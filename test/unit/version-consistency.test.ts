@@ -61,8 +61,8 @@ function cargoTomlVersion(): string {
 /** The version recorded for our own crate, not one of its dependencies. */
 function cargoLockVersion(): string {
   const lock = read("installer/src-tauri/Cargo.lock");
-  const m = lock.match(/name = "second-brain-desktop"\nversion = "([^"]+)"/);
-  if (!m) throw new Error("second-brain-desktop not found in Cargo.lock");
+  const m = lock.match(/name = "mindstrata-desktop"\nversion = "([^"]+)"/);
+  if (!m) throw new Error("mindstrata-desktop not found in Cargo.lock");
   return m[1];
 }
 
@@ -168,6 +168,6 @@ describe("release tooling stays the single path", () => {
       expect(script, `release.mjs no longer writes ${f}`).toContain(f);
     }
     // Cargo.lock is derived, so the script must run cargo rather than edit it.
-    expect(script).toContain("cargo update -p second-brain-desktop");
+    expect(script).toContain("cargo update -p mindstrata-desktop");
   });
 });

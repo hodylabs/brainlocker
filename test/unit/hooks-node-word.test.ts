@@ -34,12 +34,12 @@ function loadWord(file: string, platform: string): (p: string) => string {
 }
 
 const BARE = [
-  "C:/Users/jo/AppData/Local/SecondBrain/bin/sb-node.exe",
-  "c:\\Users\\jo\\AppData\\Local\\SecondBrain\\bin\\sb-node.exe",
-  "C:\\Users\\JOSMIT~1\\AppData\\Local\\SecondBrain\\bin\\sb-node.exe",
+  "C:/Users/jo/AppData/Local/Mindstrata/bin/sb-node.exe",
+  "c:\\Users\\jo\\AppData\\Local\\Mindstrata\\bin\\sb-node.exe",
+  "C:\\Users\\JOSMIT~1\\AppData\\Local\\Mindstrata\\bin\\sb-node.exe",
 ];
 const QUOTED: Array<[string, string]> = [
-  ["C:\\Users\\Jo Smith\\AppData\\Local\\SecondBrain\\bin\\sb-node.exe", '"C:/Users/Jo Smith/AppData/Local/SecondBrain/bin/sb-node.exe"'],
+  ["C:\\Users\\Jo Smith\\AppData\\Local\\Mindstrata\\bin\\sb-node.exe", '"C:/Users/Jo Smith/AppData/Local/Mindstrata/bin/sb-node.exe"'],
   ["C:\\Program Files\\nodejs\\node.exe", '"C:/Program Files/nodejs/node.exe"'],
   ["C:\\Users\\José\\bin\\sb-node.exe", '"C:/Users/José/bin/sb-node.exe"'],
   ["C:\\a&b\\node.exe", '"C:/a&b/node.exe"'],
@@ -77,15 +77,15 @@ describe("devin-hooks merge-config.js nodeCommand", () => {
   const merge = createRequire(import.meta.url)(join(ROOT, "integrations/devin-hooks/merge-config.js"));
 
   it("agrees with the installers on Windows", () => {
-    for (const path of BARE) expect(merge.nodeCommand({ SECOND_BRAIN_NODE: path }, "win32")).toBe(path.replace(/\\/g, "/"));
-    for (const [path, quoted] of QUOTED) expect(merge.nodeCommand({ SECOND_BRAIN_NODE: path }, "win32")).toBe(quoted);
+    for (const path of BARE) expect(merge.nodeCommand({ MINDSTRATA_NODE: path }, "win32")).toBe(path.replace(/\\/g, "/"));
+    for (const [path, quoted] of QUOTED) expect(merge.nodeCommand({ MINDSTRATA_NODE: path }, "win32")).toBe(quoted);
   });
 
-  it("is a bare node without SECOND_BRAIN_NODE, and single-quoted on POSIX", () => {
+  it("is a bare node without MINDSTRATA_NODE, and single-quoted on POSIX", () => {
     expect(merge.nodeCommand({}, "win32")).toBe("node");
     expect(merge.nodeCommand({}, "linux")).toBe("node");
     if (process.platform !== "win32") {
-      expect(merge.nodeCommand({ SECOND_BRAIN_NODE: "/opt/my node/bin/node" }, "linux")).toBe("'/opt/my node/bin/node'");
+      expect(merge.nodeCommand({ MINDSTRATA_NODE: "/opt/my node/bin/node" }, "linux")).toBe("'/opt/my node/bin/node'");
     }
   });
 });

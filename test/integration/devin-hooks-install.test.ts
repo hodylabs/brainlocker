@@ -52,7 +52,7 @@ describe.skipIf(!hasBash)("integrations/devin-hooks/install.sh", () => {
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), "sb-devin-install-"));
     devinConfig = join(home, ".config", "devin", "config.json");
-    sharedConfig = join(home, ".config", "second-brain", "config.json");
+    sharedConfig = join(home, ".config", "mindstrata", "config.json");
   });
 
   const run = (args: string[], env: Record<string, string> = {}) =>
@@ -62,9 +62,9 @@ describe.skipIf(!hasBash)("integrations/devin-hooks/install.sh", () => {
     });
   const read = () => JSON.parse(readFileSync(devinConfig, "utf8"));
 
-  it("with SECOND_BRAIN_NODE, runs and registers that node, single-quoted, with no node on PATH", () => {
+  it("with MINDSTRATA_NODE, runs and registers that node, single-quoted, with no node on PATH", () => {
     const node = privateNode(home);
-    const r = run(["https://w.example", "tok"], { SECOND_BRAIN_NODE: node, PATH: PATH_WITHOUT_TEST_NODE });
+    const r = run(["https://w.example", "tok"], { MINDSTRATA_NODE: node, PATH: PATH_WITHOUT_TEST_NODE });
     expect(r.status, r.stderr).toBe(0);
     const c = read();
     for (const [event, script] of [["SessionStart", "session-start.js"], ["UserPromptSubmit", "user-prompt.js"], ["SessionEnd", "session-end.js"]]) {
@@ -120,7 +120,7 @@ describe.skipIf(!hasBash)("integrations/devin-hooks/install.sh", () => {
   });
 
   it("reuses existing shared credentials when called with no arguments", () => {
-    mkdirSync(join(home, ".config", "second-brain"), { recursive: true });
+    mkdirSync(join(home, ".config", "mindstrata"), { recursive: true });
     writeFileSync(sharedConfig, JSON.stringify({ workerUrl: "https://w.example", authToken: "tok" }));
     const result = run([]);
     expect(result.status, result.stderr).toBe(0);
@@ -128,7 +128,7 @@ describe.skipIf(!hasBash)("integrations/devin-hooks/install.sh", () => {
   });
 
   it("does not silently reuse a malformed credentials file", () => {
-    mkdirSync(join(home, ".config", "second-brain"), { recursive: true });
+    mkdirSync(join(home, ".config", "mindstrata"), { recursive: true });
     writeFileSync(sharedConfig, "{ not json");
     // No arguments, no TTY: the installer must not report success on hooks
     // that would never have credentials — it fails the same as a missing file.
@@ -140,7 +140,7 @@ describe.skipIf(!hasBash)("integrations/devin-hooks/install.sh", () => {
   });
 
   it("does not silently reuse a credentials file missing the token", () => {
-    mkdirSync(join(home, ".config", "second-brain"), { recursive: true });
+    mkdirSync(join(home, ".config", "mindstrata"), { recursive: true });
     writeFileSync(sharedConfig, JSON.stringify({ workerUrl: "https://w.example" }));
     expect(run([]).status).toBe(2);
   });
@@ -165,12 +165,12 @@ describe.skipIf(!hasBash)("integrations/devin-hooks/install.sh", () => {
 
   it("--uninstall removes the plaintext prompt store", () => {
     expect(run(["https://w.example", "tok"]).status).toBe(0);
-    const storeDir = join(home, ".cache", "second-brain", "devin-prompts", "session-x");
+    const storeDir = join(home, ".cache", "mindstrata", "devin-prompts", "session-x");
     mkdirSync(storeDir, { recursive: true });
     writeFileSync(join(storeDir, "1-0-p1.json"), JSON.stringify({ text: "plaintext user turn" }));
     const result = run(["--uninstall"]);
     expect(result.status, result.stderr).toBe(0);
-    expect(existsSync(join(home, ".cache", "second-brain", "devin-prompts"))).toBe(false);
+    expect(existsSync(join(home, ".cache", "mindstrata", "devin-prompts"))).toBe(false);
   });
 
   it("backs up the previous file before writing", () => {
@@ -199,7 +199,7 @@ describe.skipIf(!hasPowerShell)("integrations/devin-hooks/install.ps1", () => {
     home = mkdtempSync(join(tmpdir(), "sb-devin-install-win-"));
     appData = join(home, "AppData", "Roaming");
     devinConfig = join(appData, "devin", "config.json");
-    sharedConfig = join(home, ".config", "second-brain", "config.json");
+    sharedConfig = join(home, ".config", "mindstrata", "config.json");
   });
 
   const run = (args: string[]) =>
@@ -265,7 +265,7 @@ describe.skipIf(!hasPowerShell)("integrations/devin-hooks/install.ps1", () => {
   });
 
   it("does not silently reuse a malformed credentials file", () => {
-    mkdirSync(join(home, ".config", "second-brain"), { recursive: true });
+    mkdirSync(join(home, ".config", "mindstrata"), { recursive: true });
     writeFileSync(sharedConfig, "{ not json");
     // No parameters, no console: failing closed beats reporting success on
     // hooks that would never have credentials.
@@ -278,11 +278,11 @@ describe.skipIf(!hasPowerShell)("integrations/devin-hooks/install.ps1", () => {
 
   it("uninstall removes the plaintext prompt store", () => {
     expect(run(["-WorkerUrl", "https://w.example", "-Token", "tok"]).status).toBe(0);
-    const storeDir = join(home, ".cache", "second-brain", "devin-prompts", "session-x");
+    const storeDir = join(home, ".cache", "mindstrata", "devin-prompts", "session-x");
     mkdirSync(storeDir, { recursive: true });
     writeFileSync(join(storeDir, "1-0-p1.json"), JSON.stringify({ text: "plaintext user turn" }));
     const result = run(["-Uninstall"]);
     expect(result.status, result.stderr + result.stdout).toBe(0);
-    expect(existsSync(join(home, ".cache", "second-brain", "devin-prompts"))).toBe(false);
+    expect(existsSync(join(home, ".cache", "mindstrata", "devin-prompts"))).toBe(false);
   });
 });

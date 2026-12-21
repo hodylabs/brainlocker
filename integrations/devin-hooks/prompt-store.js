@@ -314,7 +314,7 @@ if (require.main === module) {
   if (process.argv[2] === '--remove-store') {
     const result = removeStoreTree();
     if (!result.removed && result.reason !== 'absent') {
-      console.error(`[Second Brain] could not remove the local prompt store; delete ${storeRoot()} manually.`);
+      console.error(`[Mindstrata] could not remove the local prompt store; delete ${storeRoot()} manually.`);
       process.exit(1);
     }
     process.exit(0);

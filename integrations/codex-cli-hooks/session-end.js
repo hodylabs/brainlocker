@@ -17,7 +17,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { readStdinJson, captureEnabled, fail } = require('../agent-hooks-core/core');
 
-const PER_CLIENT_ENV_VAR = 'SECOND_BRAIN_HOOK_CAPTURE_CODEX';
+const PER_CLIENT_ENV_VAR = 'MINDSTRATA_HOOK_CAPTURE_CODEX';
 
 /**
  * Maps a Codex SessionEnd stdin payload onto the fields capture-worker.js

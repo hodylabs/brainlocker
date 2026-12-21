@@ -349,8 +349,8 @@ pub async fn discover_brains(
 
     if session.dry_run {
         return Ok(vec![discover::Candidate {
-            name: "second-brain".into(),
-            url: "https://second-brain.demo.workers.dev".into(),
+            name: "mindstrata".into(),
+            url: "https://mindstrata.demo.workers.dev".into(),
         }]);
     }
 
@@ -612,7 +612,7 @@ fn normalize_worker_url(input: &str, locale: Locale) -> Result<String, String> {
     Ok(origin)
 }
 
-/// The "Already have a Second Brain?" path: validate the address + password
+/// The "Already have a Mindstrata?" path: validate the address + password
 /// against the live Worker, then save them — no Cloudflare sign-in, no
 /// provisioning, nothing in the user's account is touched.
 #[tauri::command]
@@ -770,13 +770,13 @@ pub struct ToolStatus {
 /// has Node: Connect plays a simulated download and writes nothing. Ignored
 /// outside dry-run.
 fn demo_hides_node(dry_run: bool) -> bool {
-    dry_run && std::env::var_os("SECOND_BRAIN_DEMO_NO_NODE").is_some()
+    dry_run && std::env::var_os("MINDSTRATA_DEMO_NO_NODE").is_some()
 }
 
 /// Demo-only: pretend this Mac is too old for the private Node.js, to show the
 /// note under the checkbox. Ignored outside dry-run.
 fn demo_old_mac(dry_run: bool) -> bool {
-    dry_run && std::env::var_os("SECOND_BRAIN_DEMO_OLD_MAC").is_some()
+    dry_run && std::env::var_os("MINDSTRATA_DEMO_OLD_MAC").is_some()
 }
 
 /// Demo-only: the hooks result a dry-run Connect reports, by its serialized
@@ -786,7 +786,7 @@ fn demo_hooks_outcome(dry_run: bool) -> Option<HooksOutcome> {
     if !dry_run {
         return None;
     }
-    let name = std::env::var("SECOND_BRAIN_DEMO_HOOKS").ok()?;
+    let name = std::env::var("MINDSTRATA_DEMO_HOOKS").ok()?;
     serde_json::from_value(serde_json::Value::String(name)).ok()
 }
 
@@ -985,7 +985,7 @@ enum NodeChoice {
 }
 
 impl NodeChoice {
-    /// What the installer is told to register as `SECOND_BRAIN_NODE`. On
+    /// What the installer is told to register as `MINDSTRATA_NODE`. On
     /// Windows that is a path every shell reads as one word, because the
     /// command that starts with it is run by Git Bash, `cmd` or either
     /// PowerShell and a quoted first word is a parse error in PowerShell: the
@@ -1052,7 +1052,7 @@ async fn install_hooks(app: &AppHandle, tool: mcp_config::Tool, tool_id: &str, h
     let info = match checked {
         Ok(Some((info, Ok(false)))) => info,
         Ok(Some((_, Ok(true)))) => {
-            log::info!("hook install skipped: config.json points at a different Second Brain");
+            log::info!("hook install skipped: config.json points at a different Mindstrata");
             return HooksOutcome::OtherBrain;
         }
         Ok(Some((_, Err(e)))) => {
@@ -1083,7 +1083,7 @@ async fn install_hooks(app: &AppHandle, tool: mcp_config::Tool, tool_id: &str, h
         match cli_config::write_config_for_hooks(&home, &info.worker_url, &info.auth_token) {
             Ok(cli_config::SharedConfig::Written) => {}
             Ok(cli_config::SharedConfig::OtherBrain) => {
-                log::info!("hook install skipped: config.json points at a different Second Brain");
+                log::info!("hook install skipped: config.json points at a different Mindstrata");
                 return (HooksOutcome::OtherBrain, false);
             }
             Err(e) => {
@@ -1218,7 +1218,7 @@ fn demo_cli_outcome(name: Option<&str>) -> cli_install::Outcome {
     use cli_install::Outcome;
     match name {
         Some("installedHere") => Outcome::Installed {
-            location: "~/Library/Application Support/com.secondbrain.desktop/cli/bin/brain".into(),
+            location: "~/Library/Application Support/com.mindstrata.desktop/cli/bin/brain".into(),
             reachable: false,
         },
         Some("offline") => Outcome::Offline,
@@ -1267,23 +1267,23 @@ pub async fn detect_cli(session: State<'_, SetupSession>) -> Result<CliStatus, S
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum CliConnect {
-    /// The file now names this Second Brain.
+    /// The file now names this Mindstrata.
     Written { path: String },
-    /// The file names a different Second Brain and was left as it was. The
+    /// The file names a different Mindstrata and was left as it was. The
     /// webview asks the person, then calls again with `force`. Only the other
     /// brain's host is carried, never its token.
     OtherBrain { host: String },
 }
 
-/// Demo-only switch that shows the "different Second Brain" question on the CLI
+/// Demo-only switch that shows the "different Mindstrata" question on the CLI
 /// row. Ignored outside dry-run.
 fn demo_cli_other_brain(dry_run: bool) -> bool {
-    dry_run && std::env::var_os("SECOND_BRAIN_DEMO_CLI_OTHER_BRAIN").is_some()
+    dry_run && std::env::var_os("MINDSTRATA_DEMO_CLI_OTHER_BRAIN").is_some()
 }
 
-/// Writes the CLI's config file so `brain` uses this Second Brain immediately.
+/// Writes the CLI's config file so `brain` uses this Mindstrata immediately.
 /// Reads the Worker URL + token straight from secure storage — they never reach
-/// the webview. When the file already names a different Second Brain nothing is
+/// the webview. When the file already names a different Mindstrata nothing is
 /// written and `OtherBrain` comes back, unless `force` says the person chose to
 /// switch (the session hooks read the same file, so they switch too).
 #[tauri::command]
@@ -1292,7 +1292,7 @@ pub fn connect_cli(app: AppHandle, session: State<'_, SetupSession>, force: Opti
     let force = force.unwrap_or(false);
     if session.dry_run {
         if !force && demo_cli_other_brain(true) {
-            return Ok(CliConnect::OtherBrain { host: "second-brain.example.workers.dev".into() });
+            return Ok(CliConnect::OtherBrain { host: "mindstrata.example.workers.dev".into() });
         }
         return Ok(CliConnect::Written { path: "(demo) no changes written".into() });
     }
@@ -1305,7 +1305,7 @@ pub fn connect_cli(app: AppHandle, session: State<'_, SetupSession>, force: Opti
     Ok(match written {
         cli_config::CliWrite::Written(path) => CliConnect::Written { path: path.display().to_string() },
         cli_config::CliWrite::OtherBrain { host } => {
-            log::info!("cli setup paused: config.json points at a different Second Brain");
+            log::info!("cli setup paused: config.json points at a different Mindstrata");
             CliConnect::OtherBrain { host }
         }
     })
@@ -1319,8 +1319,8 @@ pub fn connect_cli(app: AppHandle, session: State<'_, SetupSession>, force: Opti
 #[tauri::command]
 pub async fn install_cli(app: AppHandle) -> cli_install::Outcome {
     let dry_run = app.state::<SetupSession>().dry_run;
-    let demo = std::env::var("SECOND_BRAIN_DEMO_CLI").ok();
-    if dry_run && std::env::var_os("SECOND_BRAIN_DEMO_NO_NODE").is_some() && demo_cli_outcome(demo.as_deref()).is_installed() {
+    let demo = std::env::var("MINDSTRATA_DEMO_CLI").ok();
+    if dry_run && std::env::var_os("MINDSTRATA_DEMO_NO_NODE").is_some() && demo_cli_outcome(demo.as_deref()).is_installed() {
         simulate_runtime_download(&app, "cli").await;
     }
     install_cli_or_demo(dry_run, demo, || async {
@@ -1575,9 +1575,9 @@ fn dashboard_credentials(
         // The check itself does not apply here either. In a real run it asks "is
         // this computer connected to a brain yet?"; in demo mode the local demo
         // brain *is* the brain, always present, so there is nothing to refuse.
-        // The local demo brain, not `second-brain.demo.workers.dev`: that address
+        // The local demo brain, not `mindstrata.demo.workers.dev`: that address
         // does not resolve, so every Worker-backed screen failed with "Couldn't
-        // reach your Second Brain". Pointing at a real server on loopback means
+        // reach your Mindstrata". Pointing at a real server on loopback means
         // settings and migration run their actual HTTP paths against real data.
         //
         // The password is asked of the brain rather than written here as a
@@ -1607,7 +1607,7 @@ pub fn open_dashboard_impl(app: &AppHandle, session: &SetupSession) -> Result<()
     //
     // Cleared because `pending_rotation` was otherwise only unset on success or
     // on logout, and `get_app_state` consults it first: the flag survived, so the
-    // next "Update your Second Brain" opened the *password-change* flow instead
+    // next "Update your Mindstrata" opened the *password-change* flow instead
     // of the update, and nothing short of restarting the app put it right.
     //
     // `stale_password` is deliberately not cleared here. That flag records
@@ -1637,7 +1637,7 @@ fn close_setup_windows(app: &AppHandle) {
     }
 }
 
-/// IPC entry for opening the dashboard after setup ("Apri il mio Second Brain").
+/// IPC entry for opening the dashboard after setup ("Apri il mio Mindstrata").
 ///
 /// Must stay `async`: a sync command runs on the WebView2 UI thread on Windows,
 /// and `WebviewWindowBuilder::build` then deadlocks waiting for that same thread
@@ -1973,8 +1973,8 @@ pub async fn start_worker_update(
 
     if session.dry_run {
         let outcome = ProvisionOutcome {
-            worker_url: "https://second-brain.demo.workers.dev".into(),
-            mcp_url: "https://second-brain.demo.workers.dev/mcp".into(),
+            worker_url: "https://mindstrata.demo.workers.dev".into(),
+            mcp_url: "https://mindstrata.demo.workers.dev/mcp".into(),
         };
         provision::update_worker(
             &DryRunBackend,
@@ -2267,7 +2267,7 @@ fn brain_index_names() -> Vec<String> {
     names
 }
 
-/// Confirms the Worker at `worker_url` really is a Second Brain, from its
+/// Confirms the Worker at `worker_url` really is a Mindstrata, from its
 /// Cloudflare bindings rather than from anything it says over HTTP.
 ///
 /// This is the #247 rule, and rotation needs it more sharply than discovery did.
@@ -2768,7 +2768,7 @@ async fn rotate_demo_password(
     // so it would refuse a demo rotation before doing anything.
     // `DryRunBackend::health_ok` resolves the stand-in back to the brain on
     // loopback, so the gate is still a real request against a real server.
-    let worker_url = "https://second-brain.demo.workers.dev";
+    let worker_url = "https://mindstrata.demo.workers.dev";
 
     provision::rotate_secret(&DryRunBackend, worker_url, new_password, progress)
         .await
@@ -2805,7 +2805,7 @@ async fn rotate_demo_password(
 }
 
 /// Signs this computer out: forgets the saved address + password and returns
-/// to the setup flow. The Second Brain itself (and every other device) is
+/// to the setup flow. The Mindstrata itself (and every other device) is
 /// untouched. Confirmation happens in the UI before this is invoked.
 ///
 /// `async` because `perform_logout` may open the setup window via
@@ -2976,7 +2976,7 @@ pub async fn begin_embedding_migration(
         provision::update_worker(
             &DryRunBackend,
             manifest,
-            "https://second-brain.demo.workers.dev",
+            "https://mindstrata.demo.workers.dev",
             // The live password, for the same reason as `start_worker_update`'s
             // dry-run branch: the health poll is authenticated, and a demo
             // rotation has already moved this.
@@ -3451,15 +3451,15 @@ mod tests {
     #[test]
     fn normalizes_pasted_addresses() {
         for input in [
-            "https://second-brain.demo.workers.dev",
-            "second-brain.demo.workers.dev",
-            "https://second-brain.demo.workers.dev/",
-            "  second-brain.demo.workers.dev/mcp  ",
-            "https://second-brain.demo.workers.dev/graph?tab=all",
+            "https://mindstrata.demo.workers.dev",
+            "mindstrata.demo.workers.dev",
+            "https://mindstrata.demo.workers.dev/",
+            "  mindstrata.demo.workers.dev/mcp  ",
+            "https://mindstrata.demo.workers.dev/graph?tab=all",
         ] {
             assert_eq!(
                 normalize_worker_url(input, Locale::En).unwrap(),
-                "https://second-brain.demo.workers.dev",
+                "https://mindstrata.demo.workers.dev",
                 "input: {input:?}"
             );
         }
@@ -3475,8 +3475,8 @@ mod tests {
     #[test]
     fn rejects_http_with_the_scheme_specific_error() {
         for input in [
-            "http://second-brain.demo.workers.dev",
-            "HTTP://second-brain.demo.workers.dev/mcp",
+            "http://mindstrata.demo.workers.dev",
+            "HTTP://mindstrata.demo.workers.dev/mcp",
             "http://localhost:8787/mcp",
         ] {
             assert_eq!(
@@ -3491,14 +3491,14 @@ mod tests {
     fn provisioning_errors_have_stable_machine_readable_shapes() {
         let existing = serde_json::to_value(existing_brain_error(
             Locale::En,
-            "https://second-brain.example.workers.dev".into(),
+            "https://mindstrata.example.workers.dev".into(),
         ))
         .unwrap();
         assert_eq!(existing["kind"], "existingBrainFound");
         assert_eq!(existing["errorKey"], "GuardExistingBrain");
         assert_eq!(
             existing["url"],
-            "https://second-brain.example.workers.dev"
+            "https://mindstrata.example.workers.dev"
         );
         assert!(existing["message"].is_string());
 
@@ -3565,19 +3565,19 @@ mod tests {
         for (key, message) in [
             (
                 "ErrorEmptyPassword",
-                "Enter the Second Brain password or the team sign-in token from your invitation.",
+                "Enter the Mindstrata password or the team sign-in token from your invitation.",
             ),
             (
                 "ErrorWrongPassword",
-                "That password or team sign-in token does not work for this Second Brain. Check the invitation or password and try again.",
+                "That password or team sign-in token does not work for this Mindstrata. Check the invitation or password and try again.",
             ),
             (
                 "ErrorEmptyPassword",
-                "Inserisci la password del Second Brain oppure il token di accesso del team presente nel tuo invito.",
+                "Inserisci la password del Mindstrata oppure il token di accesso del team presente nel tuo invito.",
             ),
             (
                 "ErrorWrongPassword",
-                "Questa password o questo token di accesso del team non funziona per questo Second Brain. Controlla l'invito o la password e riprova.",
+                "Questa password o questo token di accesso del team non funziona per questo Mindstrata. Controlla l'invito o la password e riprova.",
             ),
         ] {
             assert!(
@@ -3650,7 +3650,7 @@ mod tests {
     }
 
     /// Demo mode is pointed at the local demo brain, not at
-    /// `second-brain.demo.workers.dev` — that address does not resolve, so every
+    /// `mindstrata.demo.workers.dev` — that address does not resolve, so every
     /// Worker-backed screen failed before anything could be demonstrated.
     /// Demo mode performs zero keychain reads.
     ///
@@ -3674,8 +3674,8 @@ mod tests {
         let _brain = crate::demo_brain::scoped_brain();
         let session = SetupSession::new(true);
         *session.outcome.lock().unwrap() = Some(ProvisionOutcome {
-            worker_url: "https://second-brain.demo.workers.dev".into(),
-            mcp_url: "https://second-brain.demo.workers.dev/mcp".into(),
+            worker_url: "https://mindstrata.demo.workers.dev".into(),
+            mcp_url: "https://mindstrata.demo.workers.dev/mcp".into(),
         });
 
         assert_never_reads_the_keychain("dashboard_credentials in demo mode", || {
@@ -3707,12 +3707,12 @@ mod tests {
     fn first_migration_frees_the_shipped_index() {
         assert_eq!(
             previous_index_to_record(
-                "second-brain-vectors",
+                "mindstrata-vectors",
                 "@cf/baai/bge-small-en-v1.5",
                 384,
-                "second-brain-vectors-1024",
+                "mindstrata-vectors-1024",
             ),
-            Some("second-brain-vectors".to_string())
+            Some("mindstrata-vectors".to_string())
         );
     }
 
@@ -3727,17 +3727,17 @@ mod tests {
     fn second_migration_frees_the_current_index_not_the_shipped_one() {
         assert_eq!(
             previous_index_to_record(
-                "second-brain-vectors",
+                "mindstrata-vectors",
                 "@cf/baai/bge-large-en-v1.5",
                 384,
                 &crate::migration::index_name_for(
-                    "second-brain-vectors",
+                    "mindstrata-vectors",
                     1024,
                     384,
                     Some(crate::migration::BGE_M3_MODEL),
                 ),
             ),
-            Some("second-brain-vectors-1024".to_string())
+            Some("mindstrata-vectors-1024".to_string())
         );
     }
 
@@ -3747,10 +3747,10 @@ mod tests {
     fn same_index_has_nothing_to_free() {
         assert_eq!(
             previous_index_to_record(
-                "second-brain-vectors",
+                "mindstrata-vectors",
                 "@cf/baai/bge-large-en-v1.5",
                 384,
-                "second-brain-vectors-1024",
+                "mindstrata-vectors-1024",
             ),
             None
         );
@@ -4523,7 +4523,7 @@ mod tests {
 
         assert!(
             crate::cf::backend::probe::secret_puts()
-                .contains(&("second-brain".to_string(), "AUTH_TOKEN".to_string())),
+                .contains(&("mindstrata".to_string(), "AUTH_TOKEN".to_string())),
             "the rotation never reached the backend, so the demo proves nothing \
              about the thing it is demonstrating"
         );
@@ -4593,10 +4593,10 @@ mod tests {
     #[test]
     fn a_typed_rotation_address_may_not_be_cleartext() {
         for input in [
-            "http://second-brain.acme.workers.dev",
-            "HTTP://second-brain.acme.workers.dev",
+            "http://mindstrata.acme.workers.dev",
+            "HTTP://mindstrata.acme.workers.dev",
             "http://localhost:8787",
-            "http://second-brain.acme.workers.dev/mcp",
+            "http://mindstrata.acme.workers.dev/mcp",
         ] {
             assert!(
                 rotation_address(input, Locale::En).is_err(),
@@ -4609,13 +4609,13 @@ mod tests {
         // …and the ordinary case still works, including the bare host the manual
         // entry screen invites.
         for input in [
-            "https://second-brain.acme.workers.dev",
-            "second-brain.acme.workers.dev",
-            "  second-brain.acme.workers.dev/mcp  ",
+            "https://mindstrata.acme.workers.dev",
+            "mindstrata.acme.workers.dev",
+            "  mindstrata.acme.workers.dev/mcp  ",
         ] {
             assert_eq!(
                 rotation_address(input, Locale::En).unwrap(),
-                "https://second-brain.acme.workers.dev",
+                "https://mindstrata.acme.workers.dev",
                 "input: {input:?}"
             );
         }
@@ -4643,9 +4643,9 @@ mod tests {
 
         // Door B: the address is typed, so there is no current password…
         let (url, current) =
-            rotation_target(&session, Locale::En, Some("second-brain.acme.workers.dev".into()))
+            rotation_target(&session, Locale::En, Some("mindstrata.acme.workers.dev".into()))
                 .expect("a typed https address resolves");
-        assert_eq!(url, "https://second-brain.acme.workers.dev");
+        assert_eq!(url, "https://mindstrata.acme.workers.dev");
         assert_eq!(
             current, None,
             "someone who has lost their password has none to offer, which is why \
@@ -4654,7 +4654,7 @@ mod tests {
 
         // …and cleartext is refused here too, not only in the screen's validator.
         assert!(
-            rotation_target(&session, Locale::En, Some("http://second-brain.acme.workers.dev".into()))
+            rotation_target(&session, Locale::En, Some("http://mindstrata.acme.workers.dev".into()))
                 .is_err()
         );
 
@@ -4715,7 +4715,7 @@ mod tests {
         );
 
         // A real workers.dev address goes on to read the account's bindings.
-        confirm_target_is_a_brain("https://second-brain.demo.workers.dev", &session, Locale::En)
+        confirm_target_is_a_brain("https://mindstrata.demo.workers.dev", &session, Locale::En)
             .await
             .expect("the demo account's bindings look like a brain");
     }
@@ -4765,7 +4765,7 @@ mod tests {
             ),
             (
                 "a database and a vector index that is not one a brain uses",
-                vec![d1(), vectorize("second-brain-vectors-backup")],
+                vec![d1(), vectorize("mindstrata-vectors-backup")],
             ),
         ] {
             assert_eq!(
@@ -5003,7 +5003,7 @@ mod tests {
     ///
     /// `pending_rotation` was cleared only on success and on logout, and
     /// `app_mode` consults it before everything else — so "Not now" left it set,
-    /// and the next "Update your Second Brain" opened the *password-change* screen
+    /// and the next "Update your Mindstrata" opened the *password-change* screen
     /// instead of the update. Nothing short of restarting the app put it right.
     #[test]
     fn walking_away_from_a_password_change_does_not_wedge_the_next_flow() {
@@ -5031,7 +5031,7 @@ mod tests {
         );
     }
 
-    /// Windows report: "Apri il mio Second Brain" after setup opened a blank
+    /// Windows report: "Apri il mio Mindstrata" after setup opened a blank
     /// Not Responding window. Root cause is wry#583 — `WebviewWindowBuilder::build`
     /// deadlocks when called from a synchronous Tauri command on the WebView2 UI
     /// thread. Menu/tray stay sync because they are not IPC.
@@ -5190,7 +5190,7 @@ mod tests {
 
         assert_eq!(
             cloudflare_client_for_brain(
-                "https://second-brain.acme.workers.dev",
+                "https://mindstrata.acme.workers.dev",
                 &session,
                 Locale::En
             )
@@ -5219,7 +5219,7 @@ mod tests {
         session.accounts.lock().unwrap().clear();
         assert_eq!(
             cloudflare_client_for_brain(
-                "https://second-brain.acme.workers.dev",
+                "https://mindstrata.acme.workers.dev",
                 &session,
                 Locale::En
             )
@@ -5398,8 +5398,8 @@ mod tests {
         let _brain = crate::demo_brain::scoped_brain();
         let session = SetupSession::new(true);
         *session.outcome.lock().unwrap() = Some(ProvisionOutcome {
-            worker_url: "https://second-brain.demo.workers.dev".into(),
-            mcp_url: "https://second-brain.demo.workers.dev/mcp".into(),
+            worker_url: "https://mindstrata.demo.workers.dev".into(),
+            mcp_url: "https://mindstrata.demo.workers.dev/mcp".into(),
         });
         let (url, token) = dashboard_credentials(&session, Locale::En).unwrap();
         assert_eq!(url, crate::demo_brain::base_url());

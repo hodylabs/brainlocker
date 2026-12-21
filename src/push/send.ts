@@ -323,7 +323,7 @@ function toReportedOutcomes(outcomes: { hash: string; result: SendResult; httpSt
 }
 
 /** The attribution line, its own short sentence with the product name capitalized. */
-const FROM_SECOND_BRAIN = "From your Second Brain.";
+const FROM_MINDSTRATA = "From your Mindstrata.";
 
 /**
  * The Worker has no browser locale to render in, so the notification body's
@@ -360,16 +360,16 @@ function notificationPayload(candidate: DueCandidate, contentFree: boolean, time
   const kind = pushKindOf(candidate.tags);
 
   if (kind === "decision") {
-    return { title: reviewLabel(candidate.label), body: `How did this decision turn out? ${FROM_SECOND_BRAIN}`, entry_id: candidate.id };
+    return { title: reviewLabel(candidate.label), body: `How did this decision turn out? ${FROM_MINDSTRATA}`, entry_id: candidate.id };
   }
   if (kind === "inbound") {
     const counterparty = counterpartyOf(candidate.tags);
     const body = counterparty
-      ? `${counterparty} owes you this. Due ${dueDate}. ${FROM_SECOND_BRAIN}`
-      : `Owed to you. Due ${dueDate}. ${FROM_SECOND_BRAIN}`;
+      ? `${counterparty} owes you this. Due ${dueDate}. ${FROM_MINDSTRATA}`
+      : `Owed to you. Due ${dueDate}. ${FROM_MINDSTRATA}`;
     return { title: candidate.label, body, entry_id: candidate.id };
   }
-  return { title: candidate.label, body: `Due ${dueDate}. ${FROM_SECOND_BRAIN}`, entry_id: candidate.id };
+  return { title: candidate.label, body: `Due ${dueDate}. ${FROM_MINDSTRATA}`, entry_id: candidate.id };
 }
 
 /**
@@ -763,7 +763,7 @@ export async function sendTestNotification(
   ).bind(workspaceId).all()).results ?? []) as unknown as PushSubscriptionRow[];
   if (!subs.length) return { sent: 0, subscriptions: 0, results: [] };
 
-  const payload = { title: "Second Brain", body: "Test notification. Push is working." };
+  const payload = { title: "Mindstrata", body: "Test notification. Push is working." };
   const sends: SendRecord[] = [];
   for (const sub of subs) {
     if (budget.fetchesLeft <= 0) break;

@@ -1,4 +1,4 @@
-# Second Brain Dashboard — module layout
+# Mindstrata Dashboard — module layout
 
 Incremental split of the former monolithic `index.html`. Entry point remains `index.html` (Wrangler static assets).
 

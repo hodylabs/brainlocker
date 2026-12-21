@@ -201,8 +201,8 @@ export function stripNewReservedTags(tags: readonly string[]): { kept: string[];
 export function reservedTagsNote(ignored: readonly string[]): string {
   if (!ignored.length) return "";
   return ignored.length === 1
-    ? `Left off a tag Second Brain sets itself: ${ignored[0]}.`
-    : `Left off tags Second Brain sets itself: ${ignored.join(", ")}.`;
+    ? `Left off a tag Mindstrata sets itself: ${ignored[0]}.`
+    : `Left off tags Mindstrata sets itself: ${ignored.join(", ")}.`;
 }
 
 /**

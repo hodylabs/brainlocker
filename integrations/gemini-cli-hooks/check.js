@@ -8,7 +8,7 @@ const start = require('./session-start');
 
 async function main() {
   const creds = loadCredentials();
-  if (!creds) { console.error(`No credentials: set SECOND_BRAIN_URL/SECOND_BRAIN_TOKEN or write ${CONFIG_PATH}`); process.exit(1); }
+  if (!creds) { console.error(`No credentials: set MINDSTRATA_URL/MINDSTRATA_TOKEN or write ${CONFIG_PATH}`); process.exit(1); }
   const res = await fetchWithTimeout(`${creds.baseUrl}/health`, { headers: { Authorization: `Bearer ${creds.token}` } }, 10000);
   if (!res.ok) { console.error(`GET /health → HTTP ${res.status}. Token or URL is wrong.`); process.exit(1); }
   const health = await res.json();

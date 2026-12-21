@@ -104,7 +104,7 @@ function baseEnv(extraEnv: Record<string, string>) {
   return {
     PATH: process.env.PATH,
     HOME: scratch, USERPROFILE: scratch, XDG_CACHE_HOME: join(scratch, "cache"),
-    SECOND_BRAIN_URL: origin, SECOND_BRAIN_TOKEN: "test-token",
+    MINDSTRATA_URL: origin, MINDSTRATA_TOKEN: "test-token",
     ...extraEnv,
   } as unknown as NodeJS.ProcessEnv; // wrangler's types make AUTH_TOKEN required; the hook must not inherit it
 }
@@ -224,19 +224,19 @@ describe("session-start.js", () => {
     const r = await runStart(startPayload());
     expect(r.code).toBe(1);
     expect(r.stdout).toBe("");
-    expect(r.stderr).toMatch(/^\[Second Brain\] recall failed: HTTP 401 unauthorized/);
+    expect(r.stderr).toMatch(/^\[Mindstrata\] recall failed: HTTP 401 unauthorized/);
   });
 
   it("reports a network error when the Worker is down", async () => {
-    const r = await runStart(startPayload(), { SECOND_BRAIN_URL: "http://127.0.0.1:1" });
+    const r = await runStart(startPayload(), { MINDSTRATA_URL: "http://127.0.0.1:1" });
     expect(r.code).toBe(1);
-    expect(r.stderr).toMatch(/^\[Second Brain\] recall failed:/);
+    expect(r.stderr).toMatch(/^\[Mindstrata\] recall failed:/);
   });
 
   it("does nothing without credentials, and honours the opt-out", async () => {
-    const r = await runStart(startPayload(), { SECOND_BRAIN_URL: "", SECOND_BRAIN_TOKEN: "" });
+    const r = await runStart(startPayload(), { MINDSTRATA_URL: "", MINDSTRATA_TOKEN: "" });
     expect(r.code).toBe(0); expect(r.stdout).toBe(""); expect(captured).toHaveLength(0);
-    await runStart(startPayload(), { SECOND_BRAIN_HOOK_RECALL: "0" });
+    await runStart(startPayload(), { MINDSTRATA_HOOK_RECALL: "0" });
     expect(captured).toHaveLength(0);
   });
 });
@@ -287,16 +287,16 @@ describe("capture-worker.js", () => {
     behaviour.captureStatus = 401;
     const r = await runWorker(workerPayload("cx-401"));
     expect(r.code).toBe(1);
-    expect(r.stderr).toMatch(/^\[Second Brain\] session capture failed: HTTP 401/);
+    expect(r.stderr).toMatch(/^\[Mindstrata\] session capture failed: HTTP 401/);
   });
 
   it("spools instead of losing the capture when the Worker is down (network error)", async () => {
     // A budget audit's requirement: a transient failure (network, 5xx, 429)
     // is never lost silently. exit 0, not 1: the capture was handled
     // (spooled for retry), not dropped.
-    const r = await runWorker(workerPayload("cx-down"), { SECOND_BRAIN_URL: "http://127.0.0.1:1" });
+    const r = await runWorker(workerPayload("cx-down"), { MINDSTRATA_URL: "http://127.0.0.1:1" });
     expect(r.code).toBe(0);
-    expect(r.stderr).toContain("Second Brain: could not save this session right now. Capture kept on this computer to retry.");
+    expect(r.stderr).toContain("Mindstrata: could not save this session right now. Capture kept on this computer to retry.");
     expect(captured).toHaveLength(0);
   });
 
@@ -323,13 +323,13 @@ describe("capture-worker.js", () => {
   });
 
   it("honours the Codex-specific opt-out without touching the global one", async () => {
-    const r = await runWorker(workerPayload("cx-opt-out"), { SECOND_BRAIN_HOOK_CAPTURE_CODEX: "0" });
+    const r = await runWorker(workerPayload("cx-opt-out"), { MINDSTRATA_HOOK_CAPTURE_CODEX: "0" });
     expect(r.code, r.stderr).toBe(0);
     expect(captured.filter(c => c.url === "/capture")).toHaveLength(0);
   });
 
   it("dry run prints the body and sends nothing", async () => {
-    const r = await runWorker(workerPayload("cx-dry"), { SECOND_BRAIN_DRY_RUN: "1" });
+    const r = await runWorker(workerPayload("cx-dry"), { MINDSTRATA_DRY_RUN: "1" });
     expect(r.code, r.stderr).toBe(0);
     expect(JSON.parse(r.stdout)).toMatchObject({ source: "codex-session" });
     expect(captured.filter(c => c.url === "/capture")).toHaveLength(0);
@@ -338,7 +338,7 @@ describe("capture-worker.js", () => {
 
 describe("kept captures are resent by the next session start", () => {
   const spooled = () => {
-    const d = join(scratch, "cache", "second-brain", "capture-spool", "codex");
+    const d = join(scratch, "cache", "mindstrata", "capture-spool", "codex");
     return existsSync(d) ? readdirSync(d).filter(n => n.endsWith(".json")) : [];
   };
 
@@ -347,7 +347,7 @@ describe("kept captures are resent by the next session start", () => {
     behaviour.captureError = "daily_limit";
     const end = await runWorker(workerPayload("cx-kept"));
     expect(end.code, end.stderr).toBe(0);
-    expect(end.stderr).toContain("Second Brain: daily database limit reached (resets 00:00 UTC). Capture kept on this computer to retry.");
+    expect(end.stderr).toContain("Mindstrata: daily database limit reached (resets 00:00 UTC). Capture kept on this computer to retry.");
     expect(spooled()).toHaveLength(1);
 
     behaviour = {};

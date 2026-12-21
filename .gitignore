@@ -21,7 +21,7 @@ docs/*
 # scripts/connect-ai-clients.* fetch it from the repo's raw URL for users.
 .cursor/**
 !.cursor/rules/
-!.cursor/rules/second-brain-memory.mdc
+!.cursor/rules/mindstrata-memory.mdc
 .dev.vars
 .env
 worker-configuration.d.ts

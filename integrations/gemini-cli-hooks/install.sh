@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Installs, upgrades, checks or removes the Second Brain SessionStart hook in
+# Installs, upgrades, checks or removes the Mindstrata SessionStart hook in
 # Gemini CLI's user settings (~/.gemini/settings.json).
 #
 #   bash install.sh https://your-worker.workers.dev your-token   install or upgrade
-#   bash install.sh                                              reuse ~/.config/second-brain/config.json, or prompt
+#   bash install.sh                                              reuse ~/.config/mindstrata/config.json, or prompt
 #   bash install.sh --check                                      prove the hook reaches the Worker
 #   bash install.sh --uninstall                                  remove only our entry
 #
-# Credentials go to ~/.config/second-brain/config.json (the same file the CLI,
+# Credentials go to ~/.config/mindstrata/config.json (the same file the CLI,
 # the desktop app and every other adapter already use), never into
 # settings.json or the hook command line. Re-running always reconciles: our
 # entry is replaced, everything else in the file is preserved byte-for-byte as
@@ -27,7 +27,7 @@ set -euo pipefail
 
 HOOKS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SETTINGS_FILE="${GEMINI_SETTINGS_FILE:-$HOME/.gemini/settings.json}"
-CONFIG_DIR="$HOME/.config/second-brain"
+CONFIG_DIR="$HOME/.config/mindstrata"
 CONFIG_FILE="$CONFIG_DIR/config.json"
 
 MODE="install"
@@ -57,7 +57,7 @@ if [[ "$MODE" == "install" ]]; then
         echo "Usage: bash install.sh <worker-url> <auth-token>   (no TTY to prompt on)" >&2
         exit 2
       fi
-      [[ -z "$WORKER_URL" ]] && read -rp "Enter your Second Brain worker URL (e.g. https://your-worker.workers.dev): " WORKER_URL
+      [[ -z "$WORKER_URL" ]] && read -rp "Enter your Mindstrata worker URL (e.g. https://your-worker.workers.dev): " WORKER_URL
       [[ -z "$TOKEN" ]] && { read -rsp "Enter your AUTH_TOKEN: " TOKEN; echo; }
     fi
     while [[ "$WORKER_URL" == */ ]]; do WORKER_URL="${WORKER_URL%/}"; done
@@ -132,7 +132,7 @@ if (fs.existsSync(SETTINGS_FILE)) fs.copyFileSync(SETTINGS_FILE, `${SETTINGS_FIL
 const tmp = `${SETTINGS_FILE}.tmp-${process.pid}`;
 fs.writeFileSync(tmp, JSON.stringify(settings, null, 2) + '\n');
 fs.renameSync(tmp, SETTINGS_FILE);
-console.log(`${MODE === 'uninstall' ? 'Removed the Second Brain hook from' : 'Updated'} ${SETTINGS_FILE}`);
+console.log(`${MODE === 'uninstall' ? 'Removed the Mindstrata hook from' : 'Updated'} ${SETTINGS_FILE}`);
 NODEEOF
 
 if [[ "$MODE" == "uninstall" ]]; then
@@ -141,7 +141,7 @@ if [[ "$MODE" == "uninstall" ]]; then
 fi
 
 echo
-echo "Done. Second Brain SessionStart hook installed for Gemini CLI."
+echo "Done. Mindstrata SessionStart hook installed for Gemini CLI."
 echo "  SessionStart (startup, clear; resume is skipped): recalls context for the current project"
 echo
 echo "This writes the USER-level settings file. If you also install a hook at"

@@ -7,7 +7,7 @@
 // tolerate unknown fields.
 //
 // Bug discovered, and fix originally authored, in the
-// guoyingwei6/second-brain-cloudflare fork (commit a3fa15f).
+// guoyingwei6/mindstrata fork (commit a3fa15f).
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

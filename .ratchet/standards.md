@@ -1,6 +1,6 @@
 > DRAFT — inferred by ratchet-app-scout; review and edit.
 
-# Standards for second-brain-cloudflare
+# Standards for mindstrata
 
 1. Respect the layer import rules in `src/ARCHITECTURE.md`: pure (`memory/`, `text/`) imports only `constants.ts`; infra (`lib/`, `db/`) never imports domain or edge; domain never imports `routes/` or `mcp/`. Example: `src/db/init.ts` imports nothing from `src/routes/`.
 2. Schema and migration logic lives in `src/db/` (e.g. `src/db/init.ts`), never inline in a route or MCP handler.

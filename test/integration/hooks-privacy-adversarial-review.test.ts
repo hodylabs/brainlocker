@@ -7,7 +7,7 @@ import { cleanTemp } from '../helpers/tmp';
 const core = require('../../integrations/agent-hooks-core/core.js');
 const codex = require('../../integrations/codex-cli-hooks/capture-worker.js');
 const claude = require('../../integrations/claude-code-hooks/session-end.js');
-const credentials = { SECOND_BRAIN_URL: 'http://127.0.0.1:9', SECOND_BRAIN_TOKEN: 'local-test-token' };
+const credentials = { MINDSTRATA_URL: 'http://127.0.0.1:9', MINDSTRATA_TOKEN: 'local-test-token' };
 
 afterEach(() => { vi.unstubAllGlobals(); cleanTemp(); });
 

@@ -473,7 +473,7 @@ describe("dashboard i18n", () => {
     // between them, nothing to translate.
     "aiChanges.group",
     // PROPER NOUN — "Worker" names the Cloudflare Worker component; kept
-    // unchanged in Italian same as "Second Brain" (auth.brand) above.
+    // unchanged in Italian same as "Mindstrata" (auth.brand) above.
     "board.railVersion",
   ].sort();
 

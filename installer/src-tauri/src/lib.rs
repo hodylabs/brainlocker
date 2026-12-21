@@ -1,4 +1,4 @@
-//! Second Brain desktop app.
+//! Mindstrata desktop app.
 //!
 //! Two modes of one app:
 //!   * first run  → the setup flow (webview UI in src/, provisioning in Rust)
@@ -142,8 +142,8 @@ fn confirm_logout(app: &AppHandle) {
 /// The loader is taken lazily rather than as a value because reading it prompts
 /// for Keychain access on macOS. Dry-run always launches into the setup flow, so
 /// the loaded value was discarded anyway — the old `match` paid a credential
-/// prompt for a result it threw away, which made `SECOND_BRAIN_DRY_RUN=1`
-/// unusable for demoing on a machine that already has a Second Brain.
+/// prompt for a result it threw away, which made `MINDSTRATA_DRY_RUN=1`
+/// unusable for demoing on a machine that already has a Mindstrata.
 fn load_setup_unless_dry_run(
     dry_run: bool,
     load: impl FnOnce() -> Option<SetupInfo>,
@@ -162,11 +162,11 @@ pub fn run() {
     // Override the level with RUST_LOG. See `logging`.
     logging::init();
 
-    let dry_run = std::env::var("SECOND_BRAIN_DRY_RUN").is_ok();
+    let dry_run = std::env::var("MINDSTRATA_DRY_RUN").is_ok();
 
     // A demo has to have something to operate on. Started here rather than on
     // first use so it is listening before any window can ask for it, and only in
-    // dry-run — a real run must never have a second brain on loopback that a
+    // dry-run — a real run must never have a Mindstrata on loopback that a
     // stray address could reach.
     if dry_run {
         demo_brain::start();
@@ -314,7 +314,7 @@ pub fn run() {
             });
 
             // Mode selection. Dry-run always shows setup so the flow can be
-            // demoed even on a machine that already has a Second Brain.
+            // demoed even on a machine that already has a Mindstrata.
             match load_setup_unless_dry_run(dry_run, secure_store::load_setup) {
                 Some(info) => {
                     windows::open_wrapper_window(&handle, &info.worker_url, &info.auth_token)?;

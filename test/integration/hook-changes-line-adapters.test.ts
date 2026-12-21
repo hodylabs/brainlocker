@@ -109,7 +109,7 @@ async function runAdapter(a: AdapterSpec): Promise<string> {
   mkdirSync(cwd, { recursive: true });
   const env = {
     PATH: process.env.PATH, HOME: scratch, XDG_CACHE_HOME: join(scratch, "cache"),
-    SECOND_BRAIN_URL: origin, SECOND_BRAIN_TOKEN: "test-token",
+    MINDSTRATA_URL: origin, MINDSTRATA_TOKEN: "test-token",
   } as unknown as NodeJS.ProcessEnv;
   const res = await runNode(a.script, cwd, env, a.payload(project));
   expect(res.code, `${a.name} exited ${res.code}: ${res.stderr}`).toBe(0);

@@ -45,7 +45,7 @@ describe("no hook runs a request per prompt or per turn", () => {
     try {
       for (let i = 0; i < 25; i++) {
         await end.runSessionEnd({ conversation_id: "conv-1", workspace_roots: [dir], transcript_path: transcript },
-          { event: "stop", transcriptRoot: projects, env: { SECOND_BRAIN_URL: "https://w.example", SECOND_BRAIN_TOKEN: "t" }, cacheDir: cache });
+          { event: "stop", transcriptRoot: projects, env: { MINDSTRATA_URL: "https://w.example", MINDSTRATA_TOKEN: "t" }, cacheDir: cache });
       }
     } catch { /* an unwritable cache may throw inside the hook; the point is it never reaches the network */ } finally {
       global.fetch = real;
@@ -75,7 +75,7 @@ describe("devin hooks: UserPromptSubmit is local-only", () => {
       for (let i = 0; i < 25; i++) {
         promptHook.runUserPrompt(
           { session_id: "s-1", prompt_id: `p-${i}`, prompt: `turn ${i} ${"x".repeat(60)}` },
-          { env: { SECOND_BRAIN_URL: "https://w.example", SECOND_BRAIN_TOKEN: "t" }, cacheDir: cache },
+          { env: { MINDSTRATA_URL: "https://w.example", MINDSTRATA_TOKEN: "t" }, cacheDir: cache },
         );
       }
     } catch { /* an unwritable cache may throw inside the hook; the point is it never reaches the network */ } finally {

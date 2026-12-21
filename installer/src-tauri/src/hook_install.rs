@@ -9,7 +9,7 @@
 //! Connect refreshes its files so an app update refreshes the hooks.
 //!
 //! Credentials never travel on a command line. The caller writes
-//! `~/.config/second-brain/config.json` first (`cli_config::write_config`), and
+//! `~/.config/mindstrata/config.json` first (`cli_config::write_config`), and
 //! the installer runs with no arguments, which makes it reuse that file.
 
 use crate::cli_config::{self, Arg, Invocation, Platform};
@@ -42,12 +42,12 @@ pub const BUNDLED: [(&str, &Dir<'static>); 6] = [
 
 /// Matches `identifier` in tauri.conf.json. Kept literal (not read from the
 /// Tauri context) so the folder can never move because of a config change.
-pub(crate) const APP_IDENTIFIER: &str = "com.secondbrain.desktop";
+pub(crate) const APP_IDENTIFIER: &str = "com.mindstrata.desktop";
 
 /// The stable, app-owned root the hook folders are written to:
-/// macOS `~/Library/Application Support/com.secondbrain.desktop/integrations`,
-/// Windows `%APPDATA%\com.secondbrain.desktop\integrations`,
-/// Linux `$XDG_DATA_HOME/com.secondbrain.desktop/integrations`
+/// macOS `~/Library/Application Support/com.mindstrata.desktop/integrations`,
+/// Windows `%APPDATA%\com.mindstrata.desktop\integrations`,
+/// Linux `$XDG_DATA_HOME/com.mindstrata.desktop/integrations`
 /// (`~/.local/share/...` when unset).
 pub fn integrations_root() -> Option<PathBuf> {
     dirs::data_dir().map(|d| d.join(APP_IDENTIFIER).join("integrations"))
@@ -374,7 +374,7 @@ pub fn scrub(text: &str, secret: &str) -> String {
 }
 
 /// Runs one folder's installer the way [`installer_invocation`] builds it,
-/// with a deadline. With `node`, the installer gets `SECOND_BRAIN_NODE` (an
+/// with a deadline. With `node`, the installer gets `MINDSTRATA_NODE` (an
 /// absolute path) through its environment, never its command line, so the
 /// path needs no quoting for the login shell or PowerShell; it runs with that
 /// node and registers it in the hook command. Without, the variable is
@@ -387,8 +387,8 @@ pub fn run_installer(
 ) -> std::io::Result<Option<std::process::Output>> {
     installer_invocation(root, folder).run_with(timeout, |cmd| {
         match node {
-            Some(node) => cmd.env("SECOND_BRAIN_NODE", node),
-            None => cmd.env_remove("SECOND_BRAIN_NODE"),
+            Some(node) => cmd.env("MINDSTRATA_NODE", node),
+            None => cmd.env_remove("MINDSTRATA_NODE"),
         };
     })
 }
@@ -699,7 +699,7 @@ mod tests {
         fs::create_dir_all(&folder).unwrap();
         fs::write(
             folder.join("install.sh"),
-            "printf '%s' \"${SECOND_BRAIN_NODE-unset}\" > \"$(dirname \"$0\")/seen\"\n",
+            "printf '%s' \"${MINDSTRATA_NODE-unset}\" > \"$(dirname \"$0\")/seen\"\n",
         )
         .unwrap();
         let node = PathBuf::from("/data/Application Support/runtime/node-v1/bin/node");
@@ -707,7 +707,7 @@ mod tests {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         assert_eq!(fs::read_to_string(folder.join("seen")).unwrap(), node.display().to_string());
         // Never on the command line.
-        assert!(!installer_script(&root, "fake-hooks").contains("SECOND_BRAIN_NODE"));
+        assert!(!installer_script(&root, "fake-hooks").contains("MINDSTRATA_NODE"));
         // Without a private node the variable is absent, even if the app had one.
         let out = run_installer(&root, "fake-hooks", None, INSTALL_TIMEOUT).unwrap().unwrap();
         assert!(out.status.success());
@@ -733,7 +733,7 @@ mod tests {
     /// through cmd, whose quoting the script path would not survive.
     #[test]
     fn windows_installer_runs_powershell_directly() {
-        let root = PathBuf::from(r"C:\Users\Ada Q\AppData\Roaming\com.secondbrain.desktop\integrations");
+        let root = PathBuf::from(r"C:\Users\Ada Q\AppData\Roaming\com.mindstrata.desktop\integrations");
         let inv = installer_invocation_for(Platform::Windows, &root, "cursor-hooks", None);
         assert_eq!(inv.program, "powershell.exe");
         let script = root.join("cursor-hooks").join("install.ps1").display().to_string();
@@ -788,7 +788,7 @@ mod tests {
         }
         let claude = fs::read_to_string(home.join(".claude/settings.json")).unwrap();
         assert!(claude.contains(&root.join("claude-code-hooks/session-start.js").display().to_string()));
-        let link = home.join(".config/opencode/plugins/second-brain");
+        let link = home.join(".config/opencode/plugins/mindstrata");
         assert_eq!(
             fs::canonicalize(&link).unwrap(),
             fs::canonicalize(root.join("opencode-plugin")).unwrap()

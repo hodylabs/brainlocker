@@ -1,5 +1,5 @@
 //! The two `provision::Backend` implementations: the real Cloudflare client
-//! and a dry-run stand-in (SECOND_BRAIN_DRY_RUN=1) that exercises the whole
+//! and a dry-run stand-in (MINDSTRATA_DRY_RUN=1) that exercises the whole
 //! UI without an account, network, or side effects.
 
 use super::api::{self, CfClient};
@@ -381,7 +381,7 @@ impl Backend for DryRunBackend {
             // The vectorize binding matters in demo mode too: the embedding
             // migration reads it to show which index is bound, and without it the
             // demo silently falls through to "none".
-            serde_json::json!({ "type": "vectorize", "name": "VECTORIZE", "index_name": "second-brain-vectors" }),
+            serde_json::json!({ "type": "vectorize", "name": "VECTORIZE", "index_name": "mindstrata-vectors" }),
         ])
     }
     async fn sleep(&self, _duration: Duration) {}
@@ -486,7 +486,7 @@ mod tests {
     ///
     /// The knob is for rotation's retry loop. It used to reach the deploy as
     /// well, and `provision`'s health poll treats a 401 as terminal — so with
-    /// `SECOND_BRAIN_DEMO_ROTATE_AFTER` set, the very first thing a demo user
+    /// `MINDSTRATA_DEMO_ROTATE_AFTER` set, the very first thing a demo user
     /// does died on "Something went wrong", with no way to reach the screen the
     /// variable was exported to see.
     ///
@@ -591,12 +591,12 @@ mod tests {
     async fn an_address_with_no_demo_server_behind_it_still_passes() {
         assert!(matches!(
             DryRunBackend
-                .health_ok("https://second-brain.acme.workers.dev", "demo")
+                .health_ok("https://mindstrata.acme.workers.dev", "demo")
                 .await,
             Ok(true)
         ));
-        assert!(demo_health_target("https://second-brain.acme.workers.dev").is_none());
-        assert!(demo_health_target("https://second-brain.demo.workers.dev").is_some());
+        assert!(demo_health_target("https://mindstrata.acme.workers.dev").is_none());
+        assert!(demo_health_target("https://mindstrata.demo.workers.dev").is_some());
         assert!(demo_health_target("http://127.0.0.1:8787").is_some());
     }
 
@@ -616,10 +616,10 @@ mod tests {
             deploy_after: Some(2),
             ..demo_brain::test_options()
         });
-        let address = "https://second-brain.demo.workers.dev";
+        let address = "https://mindstrata.demo.workers.dev";
         DryRunBackend
             .deploy_worker(
-                "second-brain",
+                "mindstrata",
                 &serde_json::json!({
                     "bindings": [
                         { "type": "secret_text", "name": "AUTH_TOKEN", "text": "pw-deployed-here" }

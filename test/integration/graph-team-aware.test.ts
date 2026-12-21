@@ -179,7 +179,7 @@ describe("GET /graph — layer and author on every node", () => {
     expect(nodeById(data, "a-shared")).toMatchObject({ workspace: "company", actor_name: "You" });
   });
 
-  it("calls a pipeline-written shared node 'Second Brain', exactly as /list does", async () => {
+  it("calls a pipeline-written shared node 'Mindstrata', exactly as /list does", async () => {
     // resolveActorLabel decides this from `source`, and /list and /entry both
     // pass it. A canvas that named the member whose row the pipeline rewrote
     // would be the second vocabulary this whole task exists to prevent.
@@ -193,8 +193,8 @@ describe("GET /graph — layer and author on every node", () => {
     const graph = await jsonOf(await call("/graph", aliceToken));
     const list = await jsonOf(await call("/list?n=50", aliceToken));
 
-    expect(nodeById(graph, "b-shared").actor_name).toBe("Second Brain");
-    expect(list.find((r: any) => r.id === "b-shared").actor_name).toBe("Second Brain");
+    expect(nodeById(graph, "b-shared").actor_name).toBe("Mindstrata");
+    expect(list.find((r: any) => r.id === "b-shared").actor_name).toBe("Mindstrata");
   });
 
   it("still hides a colleague's private nodes", async () => {

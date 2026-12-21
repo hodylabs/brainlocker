@@ -424,7 +424,7 @@ fn clear_unusable(root: &Path) {
 
 // ── Where it lives ──────────────────────────────────────────────────────────
 
-/// `<app data>/com.secondbrain.desktop/runtime`, beside `integrations`.
+/// `<app data>/com.mindstrata.desktop/runtime`, beside `integrations`.
 pub fn runtime_root() -> Option<PathBuf> {
     dirs::data_dir().map(|d| d.join(crate::hook_install::APP_IDENTIFIER).join("runtime"))
 }
@@ -769,7 +769,7 @@ pub fn http_client() -> reqwest::Result<reqwest::Client> {
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(Duration::from_secs(60))
         .timeout(Duration::from_secs(30 * 60))
-        .user_agent(concat!("SecondBrainDesktop/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("MindstrataDesktop/", env!("CARGO_PKG_VERSION")))
         .build()
 }
 
@@ -1757,7 +1757,7 @@ mod tests {
             .args(["-c", &crate::hook_install::installer_script(&integrations, "claude-code-hooks")])
             .env("HOME", &home)
             .env("PATH", "/usr/bin:/bin")
-            .env("SECOND_BRAIN_NODE", &exe)
+            .env("MINDSTRATA_NODE", &exe)
             .env_remove("CLAUDE_SETTINGS_FILE")
             .stdin(std::process::Stdio::null())
             .output()

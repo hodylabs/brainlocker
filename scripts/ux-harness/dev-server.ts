@@ -95,7 +95,7 @@ if (isMain) {
   const brain = process.env.UX_BRAIN ?? "default";
   const port = process.env.UX_PORT ? Number(process.env.UX_PORT) : 8788;
   startDevServer({ brain, port }).then((h) => {
-    console.log(`ux-harness: local Second Brain running at ${h.url} (brain: ${brain}, no Cloudflare account)`);
+    console.log(`ux-harness: local Mindstrata running at ${h.url} (brain: ${brain}, no Cloudflare account)`);
     console.log(`ux-harness: AUTH_TOKEN is "ux-harness-local-token" (paste it into the dashboard's connect form)`);
   }).catch((e) => { console.error(e); process.exit(1); });
 }

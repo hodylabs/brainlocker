@@ -40,7 +40,7 @@ const OAUTH_PAGE_STYLES = `
 
 export const OAUTH_BRAND_LOCKUP = `<picture>
       <source srcset="/brand-lockup-reverse.png" media="(prefers-color-scheme: dark)" />
-      <img class="brand-lockup" src="/brand-lockup.png" alt="Second Brain" width="174" height="25" />
+      <img class="brand-lockup" src="/brand-lockup.png" alt="Mindstrata" width="174" height="25" />
     </picture>`;
 
 // Ampersand first so the entities introduced below survive later passes.
@@ -75,9 +75,9 @@ export function oauthPageHtml(title: string, body: string): string {
 
 // Hosted OAuth login page. Self-contained (no CDN) so auth works in any browser session.
 export function loginHtml(error?: string): string {
-  return oauthPageHtml("Second Brain", `
-    <h1>Second Brain</h1>
-    <p>Enter your Bearer token to connect to your personal memory layer. This is the password you chose when you set up Second Brain.</p>
+  return oauthPageHtml("Mindstrata", `
+    <h1>Mindstrata</h1>
+    <p>Enter your Bearer token to connect to your personal memory layer. This is the password you chose when you set up Mindstrata.</p>
     <form method="POST">
       <input type="password" name="password" placeholder="Bearer token (your setup password)" autofocus autocomplete="current-password" />
       <button type="submit">Connect</button>
@@ -90,7 +90,7 @@ export function authorizeErrorHtml(hint: string, detail?: string): string {
   const detailBlock = detail
     ? `<p class="auth-detail">${escapeHtml(detail)}</p>`
     : "";
-  return oauthPageHtml("Second Brain: sign-in error", `
+  return oauthPageHtml("Mindstrata: sign-in error", `
     <h1>Could not start sign-in</h1>
     <p class="auth-hint">${escapeHtml(hint)}</p>
     ${detailBlock}
@@ -99,7 +99,7 @@ export function authorizeErrorHtml(hint: string, detail?: string): string {
 
 export function authorizeErrorHint(message: string): string {
   if (message.includes("Invalid client") || message.includes("clientId")) {
-    return "Your MCP client has a stale OAuth registration. In Cursor: Settings → MCP → remove Second Brain, add it again, then click Connect.";
+    return "Your MCP client has a stale OAuth registration. In Cursor: Settings → MCP → remove Mindstrata, add it again, then click Connect.";
   }
   if (message.includes("redirect URI")) {
     return "The redirect URI from your MCP client does not match its registration. Remove and re-add the MCP server in Cursor, then authenticate again.";

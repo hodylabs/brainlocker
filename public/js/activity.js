@@ -325,7 +325,7 @@ async function exportActivityCsv(btn) {
           JSON.stringify(r.detail ?? {}),
         ]),
       ),
-      `second-brain-activity-${ts}.csv`,
+      `mindstrata-activity-${ts}.csv`,
       'text/csv;charset=utf-8',
     )
   } catch {

@@ -1,4 +1,4 @@
-# Publishes io.github.rahilp/second-brain to the official MCP Registry when an
+# Publishes io.github.hodylabs/mindstrata to the official MCP Registry when an
 # installer release is tagged. This is a separate workflow from
 # installer-release.yml on purpose: a registry rejection must not fail or
 # delay the desktop installer.

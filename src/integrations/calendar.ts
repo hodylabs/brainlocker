@@ -1,5 +1,5 @@
 /**
- * Second Brain — Calendar provider (iCal .ics).
+ * Mindstrata — Calendar provider (iCal .ics).
  *
  * Read-only. Connects each provider's SECRET iCal subscription URL (Gmail's
  * "Secret address in iCal format", Outlook's published ICS link, iCloud's
@@ -487,7 +487,7 @@ export interface CalendarService {
 
 const ICS_FETCH_HEADERS = {
   Accept: "text/calendar, text/plain, */*",
-  "User-Agent": "CalendarAgent/1.0 SecondBrain/2",
+  "User-Agent": "CalendarAgent/1.0 Mindstrata/2",
 };
 
 function normalizeUrl(raw: string): string {

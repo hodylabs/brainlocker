@@ -1,6 +1,6 @@
 # OpenCode plugin
 
-Connects an [OpenCode](https://opencode.ai) V2 session to your Second Brain:
+Connects an [OpenCode](https://opencode.ai) V2 session to your Mindstrata:
 recall before the first model call, and save the conversation when the session
 goes quiet or ends.
 
@@ -42,7 +42,7 @@ skipped for recall and capture by default.
 
 ```bash
 bash install.sh https://your-worker.workers.dev your-token   # install or upgrade
-bash install.sh                                              # reuse ~/.config/second-brain/config.json, or prompt
+bash install.sh                                              # reuse ~/.config/mindstrata/config.json, or prompt
 bash install.sh --check                                      # prove the plugin reaches the Worker
 bash install.sh --uninstall                                  # remove only our plugin link
 ```
@@ -56,19 +56,19 @@ PowerShell, for Windows without Git Bash:
 .\install.ps1 -Uninstall
 ```
 
-The installer writes credentials to `~/.config/second-brain/config.json` (mode
+The installer writes credentials to `~/.config/mindstrata/config.json` (mode
 600), the same file the CLI, the desktop app and every other adapter share. It
 then links this checkout into OpenCode's plugin directory
-(`~/.config/opencode/plugins/second-brain`, or `$XDG_CONFIG_HOME/opencode/plugins`
+(`~/.config/opencode/plugins/mindstrata`, or `$XDG_CONFIG_HOME/opencode/plugins`
 when that variable is set), which OpenCode loads automatically. It does not edit
 `opencode.json(c)`, so unrelated settings and comments are untouched. `git pull`
 updates the plugin in place. The bridge scripts run outside OpenCode's Bun host,
 so they need Node.js 18 or newer: on `PATH`, or named by `"node"` in the plugin's
-configuration. Running the installer with `SECOND_BRAIN_NODE=/absolute/path/to/node`
+configuration. Running the installer with `MINDSTRATA_NODE=/absolute/path/to/node`
 uses that node for the install and records it as `"node"` in
-`second-brain.json` (a `second-brain.jsonc` is left as it is). The desktop app
+`mindstrata.json` (a `mindstrata.jsonc` is left as it is). The desktop app
 does this with its own private Node.js on a computer that has none.
-On Windows that is its `sb-node.exe` launcher in `%LOCALAPPDATA%\SecondBrain\bin`:
+On Windows that is its `sb-node.exe` launcher in `%LOCALAPPDATA%\Mindstrata\bin`:
 the same path every other hook installer registers. OpenCode starts the bridge
 with that path directly, with no shell, so quoting does not matter here.
 
@@ -81,7 +81,7 @@ Verify the plugin loaded:
 opencode plugin list
 ```
 
-You should see `second-brain` with a `local` version and the checkout path.
+You should see `mindstrata` with a `local` version and the checkout path.
 
 ## Connect the MCP tools
 
@@ -89,7 +89,7 @@ The plugin does not register tools. OpenCode's MCP client gets the full Second
 Brain tool set from the Worker:
 
 ```bash
-opencode mcp add second-brain --global --url https://YOUR-WORKER-URL/mcp
+opencode mcp add mindstrata --global --url https://YOUR-WORKER-URL/mcp
 ```
 
 OpenCode opens a browser for the OAuth sign-in on first use. Add
@@ -102,11 +102,11 @@ If you prefer a static token instead of OAuth:
 {
   "mcp": {
     "servers": {
-      "second-brain": {
+      "mindstrata": {
         "type": "remote",
         "url": "https://YOUR-WORKER-URL/mcp?client=opencode",
         "headers": {
-          "Authorization": "Bearer {file:~/.config/opencode/second-brain-token}",
+          "Authorization": "Bearer {file:~/.config/opencode/mindstrata-token}",
         },
       },
     },
@@ -123,7 +123,7 @@ into your global `~/.config/opencode/AGENTS.md` or a project `AGENTS.md`.
 
 ## Configuration
 
-Create `~/.config/opencode/second-brain.json` or `second-brain.jsonc` (or the
+Create `~/.config/opencode/mindstrata.json` or `mindstrata.jsonc` (or the
 same names under `$XDG_CONFIG_HOME/opencode`). The file is read when the plugin
 loads; `/reload` applies changes. Options can also be passed through the object
 form in `opencode.json(c)` if you load the plugin by path instead of the
@@ -149,17 +149,17 @@ Environment overrides, useful for a one-off session:
 
 | Variable                                         | Effect                                |
 | ------------------------------------------------ | ------------------------------------- |
-| `SECOND_BRAIN_OPENCODE_RECALL=0`                 | disable recall injection              |
-| `SECOND_BRAIN_OPENCODE_CAPTURE=0`                | disable session capture               |
-| `SECOND_BRAIN_OPENCODE_CAPTURE_SUBAGENTS=true`   | include subagent sessions             |
-| `SECOND_BRAIN_OPENCODE_RECALL_SUBAGENTS=true`    | inject context into subagent sessions |
-| `SECOND_BRAIN_OPENCODE_CAPTURE_IDLE_SECONDS=300` | change the quiet period               |
-| `SECOND_BRAIN_OPENCODE_CAPTURE_EVERY_N_TURNS=6`  | periodic saves in long sessions       |
-| `SECOND_BRAIN_OPENCODE_DEBUG=1`                  | verbose logs                          |
-| `SECOND_BRAIN_NODE=/absolute/path/to/node`       | run the bridge scripts with that node |
+| `MINDSTRATA_OPENCODE_RECALL=0`                 | disable recall injection              |
+| `MINDSTRATA_OPENCODE_CAPTURE=0`                | disable session capture               |
+| `MINDSTRATA_OPENCODE_CAPTURE_SUBAGENTS=true`   | include subagent sessions             |
+| `MINDSTRATA_OPENCODE_RECALL_SUBAGENTS=true`    | inject context into subagent sessions |
+| `MINDSTRATA_OPENCODE_CAPTURE_IDLE_SECONDS=300` | change the quiet period               |
+| `MINDSTRATA_OPENCODE_CAPTURE_EVERY_N_TURNS=6`  | periodic saves in long sessions       |
+| `MINDSTRATA_OPENCODE_DEBUG=1`                  | verbose logs                          |
+| `MINDSTRATA_NODE=/absolute/path/to/node`       | run the bridge scripts with that node |
 
-The existing `SECOND_BRAIN_URL`, `SECOND_BRAIN_TOKEN`, `SECOND_BRAIN_WORKSPACE`
-and `SECOND_BRAIN_HOOK_RECALL` / `SECOND_BRAIN_HOOK_CAPTURE` variables work the
+The existing `MINDSTRATA_URL`, `MINDSTRATA_TOKEN`, `MINDSTRATA_WORKSPACE`
+and `MINDSTRATA_HOOK_RECALL` / `MINDSTRATA_HOOK_CAPTURE` variables work the
 same way they do for every other adapter.
 
 ## Why the quiet period exists
@@ -193,7 +193,7 @@ sending the same turns twice.
   different plugin API and is not loaded by this package.
 - **Headless detection.** OpenCode V2 gives plugins no per-session signal for
   `opencode run`, so a headless run is treated like an interactive session.
-  Set `SECOND_BRAIN_OPENCODE_CAPTURE=0` for a run you do not want captured.
+  Set `MINDSTRATA_OPENCODE_CAPTURE=0` for a run you do not want captured.
 - **Per-prompt recall.** Recall runs once per session and after compaction, not
   before every prompt. Use the MCP `recall` tool when you need a query-specific
   search mid-conversation.
@@ -202,19 +202,19 @@ sending the same turns twice.
 
 ## Troubleshooting
 
-**The plugin did not load.** Run `opencode plugin list`; `second-brain` should
+**The plugin did not load.** Run `opencode plugin list`; `mindstrata` should
 be there. If it is not, check that
-`~/.config/opencode/plugins/second-brain/index.js` exists and that
+`~/.config/opencode/plugins/mindstrata/index.js` exists and that
 `OPENCODE_CONFIG_DIR` does not point somewhere else.
 
 **Recall is empty or fails.** Run `bash install.sh --check`. It tests the
 credentials and prints the block recall would inject. A 401 means the token in
-`~/.config/second-brain/config.json` is wrong; re-run the installer. Behind a
+`~/.config/mindstrata/config.json` is wrong; re-run the installer. Behind a
 corporate proxy, the plugin sets `NODE_USE_ENV_PROXY=1` for its bridge children
 so Node's built-in `fetch` honors `HTTPS_PROXY`; `--check` does the same.
 
 **Capture does nothing.** Set `"debug": true` in
-`~/.config/opencode/second-brain.json`, reload, and watch the server log:
+`~/.config/opencode/mindstrata.json`, reload, and watch the server log:
 
 ```bash
 tail -f ~/.local/share/opencode/log/opencode.log
@@ -233,7 +233,7 @@ directory; re-run the installer after `git pull` to refresh the copy.
   `<private>` blocks and redacting high-confidence secret shapes in the shared
   core.
 - Assistant text, tool calls, and tool output are not sent.
-- The token stays in `~/.config/second-brain/config.json`; the bridge child
+- The token stays in `~/.config/mindstrata/config.json`; the bridge child
   reads it from that file. The plugin never puts it in the OpenCode config.
   Passing a token as an installer argument can leave it in shell history, so
   after the first install, run the installer with no arguments to reuse the

@@ -10,7 +10,7 @@ async function main() {
   const creds = core.loadCredentials();
   if (!creds) {
     console.error(
-      `No credentials: set SECOND_BRAIN_URL/SECOND_BRAIN_TOKEN or write ${core.CONFIG_PATH}`,
+      `No credentials: set MINDSTRATA_URL/MINDSTRATA_TOKEN or write ${core.CONFIG_PATH}`,
     );
     process.exit(1);
   }
@@ -30,7 +30,7 @@ async function main() {
   const body = await health.json();
   console.log(`Worker ${body.version} at ${creds.baseUrl}`);
   console.log(
-    "OpenCode plugin: credentials OK. Recall and capture settings come from ~/.config/opencode/second-brain.json(c).",
+    "OpenCode plugin: credentials OK. Recall and capture settings come from ~/.config/opencode/mindstrata.json(c).",
   );
   console.log("\n- recall against this brain -");
   const text = await recall.run({

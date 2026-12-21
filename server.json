@@ -1,10 +1,10 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.rahilp/second-brain",
-  "title": "Second Brain",
+  "name": "io.github.hodylabs/mindstrata",
+  "title": "Mindstrata",
   "description": "One memory for Claude, ChatGPT, Cursor and other MCP tools, running on your own Cloudflare account.",
   "repository": {
-    "url": "https://github.com/rahilp/second-brain-cloudflare",
+    "url": "https://github.com/hodylabs/mindstrata",
     "source": "github",
     "id": "1234232707"
   },
@@ -25,7 +25,7 @@
       "url": "https://{worker_host}/mcp",
       "variables": {
         "worker_host": {
-          "description": "Hostname only of the Second Brain Worker in your own Cloudflare account, with no https:// and no /mcp. Example: second-brain.<your-subdomain>.workers.dev, or a custom domain at origin.",
+          "description": "Hostname only of the Mindstrata Worker in your own Cloudflare account, with no https:// and no /mcp. Example: mindstrata.<your-subdomain>.workers.dev, or a custom domain at origin.",
           "isRequired": true
         }
       },

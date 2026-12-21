@@ -266,7 +266,7 @@ function stubNotion(validTokens: string[]) {
     }
     if (url.endsWith("/users/me")) {
       return new Response(JSON.stringify({
-        object: "user", type: "bot", name: "Second Brain", bot: { workspace_name: "Acme" },
+        object: "user", type: "bot", name: "Mindstrata", bot: { workspace_name: "Acme" },
       }), { status: 200 });
     }
     return new Response("not found", { status: 404 });

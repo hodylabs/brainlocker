@@ -1,5 +1,5 @@
       /* ============================================================
-       Second Brain — Journal edition
+       Mindstrata — Journal edition
        Editorial / serif-forward · warm paper · terracotta accent
        Light + dark via html[data-theme]. Variable names kept
        backward-compatible so inline styles keep resolving.
@@ -347,7 +347,7 @@
 
       /* The lockup image (.auth-lockup) already carries the wordmark
          visually; this heading stays for its accessible name rather than
-         showing "Second Brain" twice. */
+         showing "Mindstrata" twice. */
       #auth-overlay h1 {
         position: absolute;
         width: 1px;
@@ -3325,7 +3325,7 @@
 
       /* Phones give the tags their own full-width line. Squeezing them between
          the source badge and the action buttons leaves ~120px, which truncates
-         chips mid-word ("second-brain-cl…") no matter how they wrap. */
+         chips mid-word ("mindstrata-cl…") no matter how they wrap. */
       .card-footer {
         flex-wrap: wrap;
       }

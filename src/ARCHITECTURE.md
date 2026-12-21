@@ -1,4 +1,4 @@
-# Second Brain Worker — module layout
+# Mindstrata Worker — module layout
 
 Incremental split of the former monolithic `index.ts`. Entry point remains `src/index.ts` (Wrangler `main`).
 

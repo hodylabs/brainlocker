@@ -1,4 +1,4 @@
-name: Store Merged PR to Second Brain
+name: Store Merged PR to Mindstrata
 
 on:
   pull_request:
@@ -6,7 +6,7 @@ on:
       - closed
 
 jobs:
-  store-to-second-brain:
+  store-to-mindstrata:
     if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
 
@@ -21,16 +21,16 @@ jobs:
         with:
           node-version: 20
 
-      - name: Install Second Brain CLI
+      - name: Install Mindstrata CLI
         run: npm install -g second-brain-cf-cli
 
-      - name: Write Second Brain config
+      - name: Write Mindstrata config
         run: |
-          mkdir -p ~/.config/second-brain
+          mkdir -p ~/.config/mindstrata
           echo '{
-            "workerUrl": "${{ secrets.SECOND_BRAIN_URL }}",
-            "authToken": "${{ secrets.SECOND_BRAIN_TOKEN }}"
-          }' > ~/.config/second-brain/config.json
+            "workerUrl": "${{ secrets.MINDSTRATA_URL }}",
+            "authToken": "${{ secrets.MINDSTRATA_TOKEN }}"
+          }' > ~/.config/mindstrata/config.json
 
       - name: Collect commit messages
         id: commits
@@ -40,7 +40,7 @@ jobs:
           echo "$COMMITS" >> $GITHUB_OUTPUT
           echo "EOF" >> $GITHUB_OUTPUT
 
-      - name: Store PR to Second Brain
+      - name: Store PR to Mindstrata
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}

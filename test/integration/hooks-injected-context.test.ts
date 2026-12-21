@@ -24,7 +24,7 @@ const SENTINELS = ["AGENTS_SENTINEL", "ENV_SENTINEL", "TOOL_SENTINEL", "SYSTEM_S
 const TYPED_1 = "Move the nightly digest off the shared cron";
 const TYPED_2 = "Also log a line when it stops early.";
 const ASSISTANT = "Done: the digest runs in its own cron slot";
-const env = { SECOND_BRAIN_URL: "http://127.0.0.1:9", SECOND_BRAIN_TOKEN: "local-test-token" };
+const env = { MINDSTRATA_URL: "http://127.0.0.1:9", MINDSTRATA_TOKEN: "local-test-token" };
 const fixture = (client: string) => join(root, "integrations", client, "fixtures", "injected-context-transcript.jsonl");
 
 function stubWorker() {

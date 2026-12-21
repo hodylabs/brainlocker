@@ -56,7 +56,7 @@ describe("session start: performRecall request count", () => {
     const restore = stub.install();
     try {
       await core.performRecall({
-        env: { SECOND_BRAIN_URL: "https://w.example", SECOND_BRAIN_TOKEN: "t" },
+        env: { MINDSTRATA_URL: "https://w.example", MINDSTRATA_TOKEN: "t" },
         cwd: "/some/project", sessionId: "s1",
       });
     } finally { restore(); }
@@ -75,7 +75,7 @@ describe("session start: performRecall request count", () => {
     const restore = stub.install();
     try {
       await core.performRecall({
-        env: { SECOND_BRAIN_URL: "https://w.example", SECOND_BRAIN_TOKEN: "t" },
+        env: { MINDSTRATA_URL: "https://w.example", MINDSTRATA_TOKEN: "t" },
         cwd: "/some/project", sessionId: "s2",
       });
     } finally { restore(); }
@@ -100,7 +100,7 @@ describe("session end: performCapture request count", () => {
     restore = stub.install();
     try {
       const result = await core.performCapture({
-        env: { SECOND_BRAIN_URL: "https://w.example", SECOND_BRAIN_TOKEN: "t" }, userTurns: ["a".repeat(60), "b".repeat(60), "c".repeat(100)],
+        env: { MINDSTRATA_URL: "https://w.example", MINDSTRATA_TOKEN: "t" }, userTurns: ["a".repeat(60), "b".repeat(60), "c".repeat(100)],
         meta: { hostLabel: "Codex", source: "codex-session", workspace: "personal" },
         namespace: "codex", sessionId: "s3", cacheDir: dir,
       });
@@ -119,7 +119,7 @@ describe("session end: performCapture request count", () => {
     const restore = stub.install();
     try {
       const result = await core.performCapture({
-        env: { SECOND_BRAIN_URL: "https://w.example", SECOND_BRAIN_TOKEN: "t" }, userTurns: ["a".repeat(60), "b".repeat(60), "c".repeat(100)],
+        env: { MINDSTRATA_URL: "https://w.example", MINDSTRATA_TOKEN: "t" }, userTurns: ["a".repeat(60), "b".repeat(60), "c".repeat(100)],
         meta: { hostLabel: "Codex", source: "codex-session", workspace: "personal" },
         namespace: "codex", sessionId: "s4", cacheDir: dir,
       });
@@ -138,7 +138,7 @@ describe("session end: performCapture request count", () => {
     const restore = stub.install();
     try {
       const result = await core.performCapture({
-        env: { SECOND_BRAIN_URL: "https://w.example", SECOND_BRAIN_TOKEN: "t" }, userTurns: ["too short"],
+        env: { MINDSTRATA_URL: "https://w.example", MINDSTRATA_TOKEN: "t" }, userTurns: ["too short"],
         meta: { hostLabel: "Codex", source: "codex-session", workspace: "personal" },
         namespace: "codex", sessionId: "s5", cacheDir: dir,
       });

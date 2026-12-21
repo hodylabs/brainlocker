@@ -225,7 +225,7 @@ describe("the memories export, through the shared downloader", () => {
     await ctx.exportMemories("json");
 
     expect(anchors).toHaveLength(1);
-    expect(anchors[0].download).toMatch(/^second-brain-export-\d{4}-\d{2}-\d{2}\.json$/);
+    expect(anchors[0].download).toMatch(/^mindstrata-export-\d{4}-\d{2}-\d{2}\.json$/);
     expect(anchors[0].clicks).toBe(1);
     expect(anchors[0].href).toBe("blob:1");
 
@@ -247,7 +247,7 @@ describe("the memories export, through the shared downloader", () => {
     const { ctx, anchors, createdFrom, revoked } = loadForExport(EXPORT_PAYLOAD);
     await ctx.exportMemories("md");
 
-    expect(anchors[0].download).toMatch(/^second-brain-export-\d{4}-\d{2}-\d{2}\.md$/);
+    expect(anchors[0].download).toMatch(/^mindstrata-export-\d{4}-\d{2}-\d{2}\.md$/);
     expect(createdFrom[0].type).toBe("text/markdown");
     const text = await rawText(createdFrom[0]);
     expect(text.startsWith("﻿")).toBe(false);

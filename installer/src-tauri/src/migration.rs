@@ -404,20 +404,20 @@ mod tests {
     #[test]
     fn the_shipped_dimension_count_keeps_the_original_index_name() {
         assert_eq!(
-            index_name_for("second-brain-vectors", 384, 384, None),
-            "second-brain-vectors"
+            index_name_for("mindstrata-vectors", 384, 384, None),
+            "mindstrata-vectors"
         );
     }
 
     #[test]
     fn other_dimension_counts_get_their_own_index() {
         assert_eq!(
-            index_name_for("second-brain-vectors", 768, 384, None),
-            "second-brain-vectors-768"
+            index_name_for("mindstrata-vectors", 768, 384, None),
+            "mindstrata-vectors-768"
         );
         assert_eq!(
-            index_name_for("second-brain-vectors", 1024, 384, None),
-            "second-brain-vectors-1024"
+            index_name_for("mindstrata-vectors", 1024, 384, None),
+            "mindstrata-vectors-1024"
         );
     }
 
@@ -426,8 +426,8 @@ mod tests {
     /// would double storage for nothing.
     #[test]
     fn models_of_the_same_size_share_an_index() {
-        let a = index_name_for("second-brain-vectors", 768, 384, None);
-        let b = index_name_for("second-brain-vectors", 768, 384, None);
+        let a = index_name_for("mindstrata-vectors", 768, 384, None);
+        let b = index_name_for("mindstrata-vectors", 768, 384, None);
         assert_eq!(a, b);
     }
 
@@ -437,10 +437,10 @@ mod tests {
     /// names.
     #[test]
     fn bge_m3_gets_its_own_index_despite_sharing_bge_large_s_size() {
-        let large = index_name_for("second-brain-vectors", 1024, 384, Some("@cf/baai/bge-large-en-v1.5"));
-        let m3 = index_name_for("second-brain-vectors", 1024, 384, Some(BGE_M3_MODEL));
-        assert_eq!(large, "second-brain-vectors-1024");
-        assert_eq!(m3, "second-brain-vectors-m3");
+        let large = index_name_for("mindstrata-vectors", 1024, 384, Some("@cf/baai/bge-large-en-v1.5"));
+        let m3 = index_name_for("mindstrata-vectors", 1024, 384, Some(BGE_M3_MODEL));
+        assert_eq!(large, "mindstrata-vectors-1024");
+        assert_eq!(m3, "mindstrata-vectors-m3");
     }
 
     #[test]

@@ -46,8 +46,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Roughly eight average sessions; old content moves to `.old`, so the last
 /// cap's worth of history is always available even after a rotation.
 pub const MAX_FILE_BYTES: u64 = 512 * 1024;
-const FILE_NAME: &str = "second-brain.log";
-const OLD_NAME: &str = "second-brain.log.old";
+const FILE_NAME: &str = "mindstrata.log";
+const OLD_NAME: &str = "mindstrata.log.old";
 
 // ── Where the file lives ────────────────────────────────────────────────────
 
@@ -57,18 +57,18 @@ const OLD_NAME: &str = "second-brain.log.old";
 fn log_dir() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     {
-        dirs::home_dir().map(|h| h.join("Library").join("Logs").join("Second Brain"))
+        dirs::home_dir().map(|h| h.join("Library").join("Logs").join("Mindstrata"))
     }
     #[cfg(target_os = "windows")]
     {
         // %LOCALAPPDATA%, where Tauri's own log plugin puts them too.
-        dirs::cache_dir().map(|d| d.join("Second Brain").join("logs"))
+        dirs::cache_dir().map(|d| d.join("Mindstrata").join("logs"))
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         dirs::state_dir()
             .or_else(dirs::data_dir)
-            .map(|d| d.join("second-brain").join("logs"))
+            .map(|d| d.join("mindstrata").join("logs"))
     }
 }
 
@@ -186,7 +186,7 @@ impl DualLogger {
                 return level <= parsed;
             }
         }
-        match target.starts_with("second_brain_desktop_lib") {
+        match target.starts_with("mindstrata_desktop_lib") {
             true => level <= LevelFilter::Debug,
             false => level <= LevelFilter::Info,
         }
@@ -258,7 +258,7 @@ mod tests {
     #[test]
     fn url_authorities_are_redacted_while_paths_survive() {
         let scrubbed =
-            scrub("launch probe of https://second-brain.acme.workers.dev/health returned 503");
+            scrub("launch probe of https://mindstrata.acme.workers.dev/health returned 503");
         assert!(scrubbed.contains("https://[redacted]/health"), "{scrubbed}");
         assert!(!scrubbed.contains("acme.workers.dev"), "{scrubbed}");
         assert!(scrubbed.contains("returned 503"), "{scrubbed}");
@@ -273,7 +273,7 @@ mod tests {
 
     #[test]
     fn ordinary_lines_pass_through_untouched() {
-        let line = "[1719000000000 INFO second_brain_desktop_lib::cf] deploy:second-brain:6";
+        let line = "[1719000000000 INFO mindstrata_desktop_lib::cf] deploy:mindstrata:6";
         assert_eq!(scrub(line), line);
     }
 

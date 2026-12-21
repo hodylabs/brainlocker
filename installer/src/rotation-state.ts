@@ -180,7 +180,7 @@ export interface LocalFailureCopy {
   /**
    * True when secure storage is the store that failed, which is the only case
    * where this computer can no longer open the brain on its own - and so the
-   * only case where "Open my Second Brain" would 401 instead of working.
+   * only case where "Open my Mindstrata" would 401 instead of working.
    */
   reconnect: boolean;
 }

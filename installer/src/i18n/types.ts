@@ -72,7 +72,7 @@ export type Messages = {
     versions: { label: string; desc: string; levels: { brief: LevelCopy; standard: LevelCopy; extended: LevelCopy } };
     model: { label: string; desc: string; sizeNote: string; neuronsNote: string };
     /**
-     * The model used only when Second Brain reasons over a pair of memories to
+     * The model used only when Mindstrata reasons over a pair of memories to
      * draw an insight - everything `model` above covers is unaffected by this.
      */
     insightModel: { label: string; desc: string; sizeNote: string; defaultNote: string };
@@ -278,7 +278,7 @@ export type Messages = {
     footnote: string;
   };
   /**
-   * Changing the password on an existing Second Brain (#235). Two doors reach
+   * Changing the password on an existing Mindstrata (#235). Two doors reach
    * the same sequence: a voluntary change from the Connection pane, and "I
    * don't have my password" from the connect screens.
    *

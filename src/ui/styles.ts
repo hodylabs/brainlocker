@@ -5,7 +5,7 @@
  * copies them onto :root, and every rule here falls back to system colors when a
  * host sends none.
  *
- * Surfaces and text follow the host. Only the accent is Second Brain's own:
+ * Surfaces and text follow the host. Only the accent is Mindstrata's own:
  * brand orange, in the pairs below, each checked against WCAG AA (4.5:1 for text,
  * 3:1 for the focus ring and the selected edge) on common host backgrounds.
  *   light: #c43d00 with white text 5.23:1; as ink on white 5.23:1, on #f5f4ed 4.74:1

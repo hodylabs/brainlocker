@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Installs, upgrades, checks or removes the Second Brain hooks in Cursor's
+# Installs, upgrades, checks or removes the Mindstrata hooks in Cursor's
 # user-level hooks file (~/.cursor/hooks.json).
 #
 #   bash install.sh https://your-worker.workers.dev your-token   install or upgrade
-#   bash install.sh                                              reuse ~/.config/second-brain/config.json, or prompt
+#   bash install.sh                                              reuse ~/.config/mindstrata/config.json, or prompt
 #   bash install.sh --check                                      prove the hooks reach the Worker
 #   bash install.sh --uninstall                                  remove only our entries
 #
-# Credentials go to ~/.config/second-brain/config.json (the file the CLI and
-# every other Second Brain hook adapter already share), never into hooks.json
+# Credentials go to ~/.config/mindstrata/config.json (the file the CLI and
+# every other Mindstrata hook adapter already share), never into hooks.json
 # or the hook command line. Re-running always reconciles: our entries are
 # replaced, everything else in the file is preserved byte-for-byte as JSON,
 # and a malformed file is refused rather than overwritten.
@@ -27,12 +27,12 @@ set -euo pipefail
 
 HOOKS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOOKS_FILE="${CURSOR_HOOKS_FILE:-$HOME/.cursor/hooks.json}"
-CONFIG_DIR="$HOME/.config/second-brain"
+CONFIG_DIR="$HOME/.config/mindstrata"
 CONFIG_FILE="$CONFIG_DIR/config.json"
-# SECOND_BRAIN_NODE: absolute path to a node binary, for a computer where node
+# MINDSTRATA_NODE: absolute path to a node binary, for a computer where node
 # is not on PATH (the desktop app's private runtime). It runs this installer's
 # own steps and is written into the registered hook command. Unset = `node`.
-NODE_BIN="${SECOND_BRAIN_NODE:-node}"
+NODE_BIN="${MINDSTRATA_NODE:-node}"
 
 MODE="install"
 case "${1:-}" in
@@ -61,7 +61,7 @@ if [[ "$MODE" == "install" ]]; then
         echo "Usage: bash install.sh <worker-url> <auth-token>   (no TTY to prompt on)" >&2
         exit 2
       fi
-      [[ -z "$WORKER_URL" ]] && read -rp "Enter your Second Brain worker URL (e.g. https://your-worker.workers.dev): " WORKER_URL
+      [[ -z "$WORKER_URL" ]] && read -rp "Enter your Mindstrata worker URL (e.g. https://your-worker.workers.dev): " WORKER_URL
       [[ -z "$TOKEN" ]] && { read -rsp "Enter your AUTH_TOKEN: " TOKEN; echo; }
     fi
     while [[ "$WORKER_URL" == */ ]]; do WORKER_URL="${WORKER_URL%/}"; done
@@ -129,7 +129,7 @@ if (MODE !== 'uninstall') {
     const n = p.replace(/\\/g, '/');
     return /^[A-Za-z]:\/[A-Za-z0-9_.\/~-]+$/.test(n) ? n : q(n);
   };
-  const nodeCmd = process.env.SECOND_BRAIN_NODE ? word(process.env.SECOND_BRAIN_NODE) : 'node';
+  const nodeCmd = process.env.MINDSTRATA_NODE ? word(process.env.MINDSTRATA_NODE) : 'node';
   config.version = config.version || 1;
   config.hooks.sessionStart.push({ command: `${nodeCmd} ${q(`${HOOKS_DIR}/session-start.js`)}` });
   config.hooks.sessionEnd.push({ command: `${nodeCmd} ${q(`${HOOKS_DIR}/session-end.js`)} --event=sessionEnd` });
@@ -142,7 +142,7 @@ if (fs.existsSync(HOOKS_FILE)) fs.copyFileSync(HOOKS_FILE, `${HOOKS_FILE}.bak-${
 const tmp = `${HOOKS_FILE}.tmp-${process.pid}`;
 fs.writeFileSync(tmp, JSON.stringify(config, null, 2) + '\n');
 fs.renameSync(tmp, HOOKS_FILE);
-console.log(`${MODE === 'uninstall' ? 'Removed Second Brain hooks from' : 'Updated'} ${HOOKS_FILE}`);
+console.log(`${MODE === 'uninstall' ? 'Removed Mindstrata hooks from' : 'Updated'} ${HOOKS_FILE}`);
 NODEEOF
 
 if [[ "$MODE" == "uninstall" ]]; then
@@ -151,7 +151,7 @@ if [[ "$MODE" == "uninstall" ]]; then
 fi
 
 echo
-echo "Done. Second Brain hooks installed for Cursor."
+echo "Done. Mindstrata hooks installed for Cursor."
 echo "  sessionStart:        recalls context for the current project (fire-and-forget)"
 echo "  stop:                remembers where this conversation's transcript is (local only)"
 echo "  sessionEnd:          saves the last few turns of the conversation, once (needs Worker 3.0+)"

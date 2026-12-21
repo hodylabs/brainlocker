@@ -13,7 +13,7 @@
 const core = require(require("./resolve-core.cjs")());
 
 const NAMESPACE = "opencode";
-const PER_CLIENT_ENV_VAR = "SECOND_BRAIN_HOOK_CAPTURE_OPENCODE";
+const PER_CLIENT_ENV_VAR = "MINDSTRATA_HOOK_CAPTURE_OPENCODE";
 const DEFAULT_CAPTURE_TIMEOUT_MS = 20000;
 const PRIVATE_TAG = /<private>[\s\S]*?<\/private>/gi;
 

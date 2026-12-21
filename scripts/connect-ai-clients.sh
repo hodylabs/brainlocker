@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Wires up Second Brain for Claude Code and Codex CLI in one shot:
+# Wires up Mindstrata for Claude Code and Codex CLI in one shot:
 #   - installs or updates global system instructions in ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md
 #   - registers the /mcp endpoint as an MCP server via OAuth (no token ever stored here)
 #
@@ -8,12 +8,12 @@
 
 set -euo pipefail
 
-RAW_BASE="https://raw.githubusercontent.com/rahilp/second-brain-cloudflare/main"
+RAW_BASE="https://raw.githubusercontent.com/hodylabs/mindstrata/main"
 
 WORKER_URL="${1:-}"
 
 if [[ -z "$WORKER_URL" ]]; then
-  read -rp "Enter your Second Brain worker URL (e.g. https://your-worker.workers.dev): " WORKER_URL
+  read -rp "Enter your Mindstrata worker URL (e.g. https://your-worker.workers.dev): " WORKER_URL
 fi
 
 # Trim trailing slash(es)
@@ -58,7 +58,7 @@ if [[ -n "$FETCHED_INSTRUCTION_BLOCK_HELPER" ]]; then
 fi
 
 if ! command -v node >/dev/null 2>&1; then
-  echo "Error: node is required to install or update Second Brain instructions." >&2
+  echo "Error: node is required to install or update Mindstrata instructions." >&2
   exit 1
 fi
 
@@ -95,7 +95,7 @@ apply_instructions() {
       ;;
     appended-legacy-kept)
       echo "[$label] Appended instructions to $target_file"
-      echo "[$label] An older Second Brain block is still in that file. We could not tell where it ended, so nothing was deleted — please remove the old copy by hand."
+      echo "[$label] An older Mindstrata block is still in that file. We could not tell where it ended, so nothing was deleted — please remove the old copy by hand."
       ;;
     *)
       echo "[$label] Installed instructions in $target_file"
@@ -112,14 +112,14 @@ echo
 echo "── MCP server registration (OAuth — no token needed here) ──"
 
 if command -v claude >/dev/null 2>&1; then
-  if claude mcp get second-brain >/dev/null 2>&1; then
-    echo "[Claude Code] 'second-brain' MCP server is already registered — skipping."
+  if claude mcp get mindstrata >/dev/null 2>&1; then
+    echo "[Claude Code] 'mindstrata' MCP server is already registered — skipping."
   else
-    if claude mcp add --transport http second-brain "$MCP_URL"; then
-      echo "[Claude Code] Registered 'second-brain'. You'll be prompted to authorize in your browser on first use."
+    if claude mcp add --transport http mindstrata "$MCP_URL"; then
+      echo "[Claude Code] Registered 'mindstrata'. You'll be prompted to authorize in your browser on first use."
     else
-      echo "[Claude Code] Failed to register 'second-brain' — you can add it manually with:" >&2
-      echo "  claude mcp add --transport http second-brain \"$MCP_URL\"" >&2
+      echo "[Claude Code] Failed to register 'mindstrata' — you can add it manually with:" >&2
+      echo "  claude mcp add --transport http mindstrata \"$MCP_URL\"" >&2
     fi
   fi
 else
@@ -127,14 +127,14 @@ else
 fi
 
 if command -v codex >/dev/null 2>&1; then
-  if codex mcp get second-brain >/dev/null 2>&1; then
-    echo "[Codex CLI] 'second-brain' MCP server is already registered — skipping."
+  if codex mcp get mindstrata >/dev/null 2>&1; then
+    echo "[Codex CLI] 'mindstrata' MCP server is already registered — skipping."
   else
-    if codex mcp add second-brain --url "$MCP_URL"; then
-      echo "[Codex CLI] Registered 'second-brain' and started the OAuth login flow."
+    if codex mcp add mindstrata --url "$MCP_URL"; then
+      echo "[Codex CLI] Registered 'mindstrata' and started the OAuth login flow."
     else
-      echo "[Codex CLI] Failed to register 'second-brain' — you can add it manually with:" >&2
-      echo "  codex mcp add second-brain --url \"$MCP_URL\"" >&2
+      echo "[Codex CLI] Failed to register 'mindstrata' — you can add it manually with:" >&2
+      echo "  codex mcp add mindstrata --url \"$MCP_URL\"" >&2
     fi
   fi
 else
@@ -149,7 +149,7 @@ echo "    that's the one-time OAuth handshake. (If you connect both Claude Code 
 echo "    Codex in the same browser session, you may only be asked once.)"
 echo "  • Also using Cursor? Install the agent rule — see AI_Instructions/CURSOR_INSTRUCTIONS.md"
 echo "    or the wiki Cursor Instructions page. Quick copy:"
-echo "    mkdir -p ~/.cursor/rules && curl -fsSL ${RAW_BASE}/.cursor/rules/second-brain-memory.mdc -o ~/.cursor/rules/second-brain-memory.mdc"
+echo "    mkdir -p ~/.cursor/rules && curl -fsSL ${RAW_BASE}/.cursor/rules/mindstrata-memory.mdc -o ~/.cursor/rules/mindstrata-memory.mdc"
 echo "  • Also using the ChatGPT or Claude apps (not Codex CLI / Claude Code)? Their"
 echo "    personalization / custom-instruction settings are account-level and have no"
 echo "    public write API — paste AI_Instructions/CHATGPT_INSTRUCTIONS.md into ChatGPT's"

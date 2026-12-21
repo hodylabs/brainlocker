@@ -20,19 +20,19 @@ describe("checkVectorizeHealth", () => {
     // reporting FALLBACK_VECTORIZE_INDEX_NAME here would name the wrong index on
     // the dashboard banner during the migration the user is watching.
     const health = await checkVectorizeHealth(
-      envDescribing({ name: "second-brain-vectors-768", dimensions: 768, vectorCount: 12 }),
+      envDescribing({ name: "mindstrata-vectors-768", dimensions: 768, vectorCount: 12 }),
     );
-    expect(health.indexName).toBe("second-brain-vectors-768");
+    expect(health.indexName).toBe("mindstrata-vectors-768");
     expect(health.indexName).not.toBe(FALLBACK_VECTORIZE_INDEX_NAME);
   });
 
   it("returns the full healthy shape GET /health serialises", async () => {
     const health = await checkVectorizeHealth(
-      envDescribing({ name: "second-brain-vectors-768", dimensions: 768, vectorCount: 12 }),
+      envDescribing({ name: "mindstrata-vectors-768", dimensions: 768, vectorCount: 12 }),
     );
     expect(health).toEqual({
       ok: true,
-      indexName: "second-brain-vectors-768",
+      indexName: "mindstrata-vectors-768",
       dimensions: 768,
       vectorCount: 12,
     });
@@ -46,7 +46,7 @@ describe("checkVectorizeHealth", () => {
 
   it("reports the vector count from the beta describe() shape (vectorsCount)", async () => {
     const health = await checkVectorizeHealth(
-      envDescribing({ name: "second-brain-vectors", config: { dimensions: 384, metric: "cosine" }, vectorsCount: 7 }),
+      envDescribing({ name: "mindstrata-vectors", config: { dimensions: 384, metric: "cosine" }, vectorsCount: 7 }),
     );
     expect(health.vectorCount).toBe(7);
   });
@@ -76,7 +76,7 @@ describe("checkVectorizeHealth", () => {
     // and the README verify step expect.
     const health = await checkVectorizeHealth(envDescribing({ dimensions: 384 }));
     expect(health.indexName).toBe(FALLBACK_VECTORIZE_INDEX_NAME);
-    expect(health.indexName).toBe("second-brain-vectors");
+    expect(health.indexName).toBe("mindstrata-vectors");
   });
 
   it("falls back when describe() reports an empty or non-string name", async () => {

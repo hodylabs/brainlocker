@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://www.thesecondbrain.dev"><img src="https://www.thesecondbrain.dev/logos/sb-lockup.svg" alt="Second Brain" width="400"></a>
+  <a href="https://www.thesecondbrain.dev"><img src="https://www.thesecondbrain.dev/logos/sb-lockup.svg" alt="Mindstrata" width="400"></a>
 </p>
 
 **Private memory for you. Shared memory for your team. Available to every MCP-compatible AI tool you use.**
@@ -13,17 +13,17 @@ Now with **Team Edition** — private personal layers plus a shared team layer, 
 
 Claude, ChatGPT, Cursor, Codex, and the other AI tools you use do not naturally share context. You end up repeating the same projects, decisions, and preferences in every app.
 
-Second Brain gives those tools one persistent memory system. It runs in your own Cloudflare account, stays under your control, and retrieves the right context by meaning rather than exact wording.
+Mindstrata gives those tools one persistent memory system. It runs in your own Cloudflare account, stays under your control, and retrieves the right context by meaning rather than exact wording.
 
 ---
 
-The desktop app is the easiest way to start. It builds your Second Brain and connects your AI tools in about two minutes—no terminal or Cloudflare setup required.
+The desktop app is the easiest way to start. It builds your Mindstrata and connects your AI tools in about two minutes—no terminal or Cloudflare setup required.
 
-### [Download for Mac or Windows](https://github.com/rahilp/second-brain-cloudflare/releases/latest)
+### [Download for Mac or Windows](https://github.com/hodylabs/mindstrata/releases/latest)
 
 ---
 
-[Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/rahilp/second-brain-cloudflare) · [Read the documentation](https://github.com/rahilp/second-brain-cloudflare/wiki)
+[Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/hodylabs/mindstrata) · [Read the documentation](https://github.com/rahilp/second-brain-cloudflare/wiki)
 
 
 ## What it does
@@ -42,11 +42,11 @@ The desktop app is the easiest way to start. It builds your Second Brain and con
 
 https://github.com/user-attachments/assets/16ffb302-79e4-4075-8dbc-beabd3cc8031
 
-[![Second Brain demo](https://img.youtube.com/vi/h0JqRM0UxHE/hqdefault.jpg)](https://youtu.be/h0JqRM0UxHE)
+[![Mindstrata demo](https://img.youtube.com/vi/h0JqRM0UxHE/hqdefault.jpg)](https://youtu.be/h0JqRM0UxHE)
 
 ## Team Edition
 
-Second Brain can now be a team's memory without stopping being yours.
+Mindstrata can now be a team's memory without stopping being yours.
 
 - Every person gets a **Personal** workspace that nobody else can read, plus a **Shared** layer visible to the team.
 - Memories are private by default and only enter the Shared layer when someone deliberately shares them.
@@ -65,11 +65,11 @@ The same Worker supports personal and team use; there is no separate team deploy
 
 ## How it works
 
-Second Brain runs as a Cloudflare Worker backed by D1, Vectorize, Workers AI, and KV. Every app and AI client connects to that Worker through REST or the Model Context Protocol (MCP).
+Mindstrata runs as a Cloudflare Worker backed by D1, Vectorize, Workers AI, and KV. Every app and AI client connects to that Worker through REST or the Model Context Protocol (MCP).
 
 1. **Capture:** Save a decision, preference, project update, note, or source from any connected client.
-2. **Organize:** Second Brain classifies it, checks for duplicates and contradictions, creates relationships, and indexes it for semantic search.
-3. **Recall:** Ask in natural language. Second Brain retrieves relevant memories, follows useful connections, and returns source-backed context to the tool you are using.
+2. **Organize:** Mindstrata classifies it, checks for duplicates and contradictions, creates relationships, and indexes it for semantic search.
+3. **Recall:** Ask in natural language. Mindstrata retrieves relevant memories, follows useful connections, and returns source-backed context to the tool you are using.
 
 If Vectorize is unavailable, captures and keyword recall continue working. Your memories remain usable while semantic indexing is restored. The shipped embedding models read English best; the desktop app's Settings can switch a brain to a multilingual reading.
 
@@ -221,19 +221,19 @@ a shared workspace.
 
 ## Get started
 
-All three setup methods deploy the same Second Brain into your Cloudflare account.
+All three setup methods deploy the same Mindstrata into your Cloudflare account.
 
 ### 1. Desktop app—recommended
 
-[Download the latest release](https://github.com/rahilp/second-brain-cloudflare/releases/latest), open it, choose a password, and sign in to Cloudflare. The app provisions the Worker and its resources, then helps connect your AI clients, CLI, browser extension, Obsidian, and Notion.
+[Download the latest release](https://github.com/hodylabs/mindstrata/releases/latest), open it, choose a password, and sign in to Cloudflare. The app provisions the Worker and its resources, then helps connect your AI clients, CLI, browser extension, Obsidian, and Notion.
 
 The macOS build is signed and notarized by Apple. Windows release builds are code-signed; see the [code signing policy](#code-signing-policy).
 
 ### 2. Deploy to Cloudflare
 
-Use [Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/rahilp/second-brain-cloudflare) to provision the Worker yourself without cloning the repository.
+Use [Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/hodylabs/mindstrata) to provision the Worker yourself without cloning the repository.
 
-Your `AUTH_TOKEN` is the password for your Second Brain—the same value every client asks for. Use either:
+Your `AUTH_TOKEN` is the password for your Mindstrata—the same value every client asks for. Use either:
 
 - A memorable phrase, such as `coffee-lover-2026`
 - A randomly generated token:
@@ -295,7 +295,7 @@ See [Local Development](https://github.com/rahilp/second-brain-cloudflare/wiki/L
 curl -X POST https://YOUR-WORKER-URL/capture \
   -H "Authorization: Bearer YOUR-TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"content":"second brain is working","source":"test"}'
+  -d '{"content":"Mindstrata is working","source":"test"}'
 ```
 
 A successful response looks like `{"ok":true,"id":"..."}`.
@@ -366,13 +366,13 @@ A journey in `npm run ux:walkthroughs` that reaches a feature not yet built on t
 
 ## Technology and privacy
 
-Second Brain uses Cloudflare Workers, D1 SQLite, Vectorize, Workers AI, KV, the Model Context Protocol, and TypeScript. It runs within Cloudflare's free tier at personal scale.
+Mindstrata uses Cloudflare Workers, D1 SQLite, Vectorize, Workers AI, KV, the Model Context Protocol, and TypeScript. It runs within Cloudflare's free tier at personal scale.
 
 Your application resources and data stay in your Cloudflare account. The project maintainers cannot see your memories or credentials. Integrations contact only the services you choose to connect.
 
 ## Code signing policy
 
-Windows release builds of the [Second Brain desktop app](installer/) are code-signed.
+Windows release builds of the [Mindstrata desktop app](installer/) are code-signed.
 
 Free code signing is provided by [SignPath.io](https://signpath.io), with a certificate from [SignPath Foundation](https://signpath.org).
 
@@ -390,10 +390,10 @@ Release binaries are built from this repository by [GitHub Actions](.github/work
 
 <a href="https://www.star-history.com/?repos=rahilp%2Fsecond-brain-cloudflare&type=date&legend=top-left">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=rahilp/second-brain-cloudflare&type=date&theme=dark&legend=top-left&sealed_token=lbb40K-lIek3qXBEOcIcJcbSuOyrPzQgS3geQiY0-QqRpeogir2_DuXSOMrkj3dDJbgbSkUHxjfVoyn4nt_a_JMQQbdsH76GgOtnjPDQJqhUk7SXjILgQsWEqGkvEtYAJT7SGU9I7Atv41s1M-IwZVHr5U4NbINMmlVGlk25_CP-1STiobzyt7B3aw7N" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=rahilp/second-brain-cloudflare&type=date&legend=top-left&sealed_token=lbb40K-lIek3qXBEOcIcJcbSuOyrPzQgS3geQiY0-QqRpeogir2_DuXSOMrkj3dDJbgbSkUHxjfVoyn4nt_a_JMQQbdsH76GgOtnjPDQJqhUk7SXjILgQsWEqGkvEtYAJT7SGU9I7Atv41s1M-IwZVHr5U4NbINMmlVGlk25_CP-1STiobzyt7B3aw7N" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=rahilp/second-brain-cloudflare&type=date&legend=top-left&sealed_token=lbb40K-lIek3qXBEOcIcJcbSuOyrPzQgS3geQiY0-QqRpeogir2_DuXSOMrkj3dDJbgbSkUHxjfVoyn4nt_a_JMQQbdsH76GgOtnjPDQJqhUk7SXjILgQsWEqGkvEtYAJT7SGU9I7Atv41s1M-IwZVHr5U4NbINMmlVGlk25_CP-1STiobzyt7B3aw7N" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=hodylabs/mindstrata&type=date&theme=dark&legend=top-left&sealed_token=lbb40K-lIek3qXBEOcIcJcbSuOyrPzQgS3geQiY0-QqRpeogir2_DuXSOMrkj3dDJbgbSkUHxjfVoyn4nt_a_JMQQbdsH76GgOtnjPDQJqhUk7SXjILgQsWEqGkvEtYAJT7SGU9I7Atv41s1M-IwZVHr5U4NbINMmlVGlk25_CP-1STiobzyt7B3aw7N" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=hodylabs/mindstrata&type=date&legend=top-left&sealed_token=lbb40K-lIek3qXBEOcIcJcbSuOyrPzQgS3geQiY0-QqRpeogir2_DuXSOMrkj3dDJbgbSkUHxjfVoyn4nt_a_JMQQbdsH76GgOtnjPDQJqhUk7SXjILgQsWEqGkvEtYAJT7SGU9I7Atv41s1M-IwZVHr5U4NbINMmlVGlk25_CP-1STiobzyt7B3aw7N" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=hodylabs/mindstrata&type=date&legend=top-left&sealed_token=lbb40K-lIek3qXBEOcIcJcbSuOyrPzQgS3geQiY0-QqRpeogir2_DuXSOMrkj3dDJbgbSkUHxjfVoyn4nt_a_JMQQbdsH76GgOtnjPDQJqhUk7SXjILgQsWEqGkvEtYAJT7SGU9I7Atv41s1M-IwZVHr5U4NbINMmlVGlk25_CP-1STiobzyt7B3aw7N" />
  </picture>
 </a>
 
-[MIT License](LICENSE) · [Discussions](https://github.com/rahilp/second-brain-cloudflare/discussions)
+[MIT License](LICENSE) · [Discussions](https://github.com/hodylabs/mindstrata/discussions)

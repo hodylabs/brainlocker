@@ -1,6 +1,6 @@
 /**
- * Second Brain — Cloudflare Worker
- * https://github.com/rahilp/second-brain-cloudflare
+ * Mindstrata — Cloudflare Worker
+ * https://github.com/hodylabs/mindstrata
  */
 
 import { OAuthProvider } from "@cloudflare/workers-oauth-provider";

@@ -195,7 +195,7 @@ jobs:
           # Release inputs only apply on tag pushes; on workflow_dispatch the
           # action just builds and uploads workflow artifacts below.
           tagName: ${{ startsWith(github.ref, 'refs/tags/installer-v') && github.ref_name || '' }}
-          releaseName: ${{ startsWith(github.ref, 'refs/tags/installer-v') && 'Second Brain Desktop __VERSION__' || '' }}
+          releaseName: ${{ startsWith(github.ref, 'refs/tags/installer-v') && 'Mindstrata Desktop __VERSION__' || '' }}
           # Only used on tag builds (a release is created only when tagName is set).
           # Names the two real downloads and explains the auto-update plumbing.
           releaseBody: |

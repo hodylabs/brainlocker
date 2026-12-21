@@ -1,14 +1,14 @@
 <#
 .SYNOPSIS
-  Installs, upgrades, checks or removes the Second Brain SessionStart hook in
+  Installs, upgrades, checks or removes the Mindstrata SessionStart hook in
   VS Code GitHub Copilot's Local harness user-level hooks file
-  (%USERPROFILE%\.copilot\hooks\second-brain.json).
+  (%USERPROFILE%\.copilot\hooks\mindstrata.json).
 
 .DESCRIPTION
   The PowerShell mirror of install.sh, for Windows machines. Local harness
   ONLY (not Copilot CLI / cloud agent / Agent Host - see README.md). Same
-  guarantees: credentials go to ~/.config/second-brain/config.json (the file
-  every other Second Brain hook adapter and the CLI already share), never into
+  guarantees: credentials go to ~/.config/mindstrata/config.json (the file
+  every other Mindstrata hook adapter and the CLI already share), never into
   the hooks file and never onto the hook command line; re-running reconciles
   our own entry instead of appending; a hooks file that is not valid JSON is
   refused, not overwritten.
@@ -54,8 +54,8 @@ function Stop-WithError {
 
 $HooksDir = $PSScriptRoot
 $HomeDir = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
-$HooksFile = if ($env:COPILOT_HOOKS_FILE) { $env:COPILOT_HOOKS_FILE } else { Join-Path $HomeDir ".copilot/hooks/second-brain.json" }
-$ConfigDir = Join-Path $HomeDir ".config/second-brain"
+$HooksFile = if ($env:COPILOT_HOOKS_FILE) { $env:COPILOT_HOOKS_FILE } else { Join-Path $HomeDir ".copilot/hooks/mindstrata.json" }
+$ConfigDir = Join-Path $HomeDir ".config/mindstrata"
 $ConfigFile = Join-Path $ConfigDir "config.json"
 $Mode = if ($Uninstall) { "uninstall" } else { "install" }
 
@@ -87,7 +87,7 @@ const { loadCredentials, fetchWithTimeout, CONFIG_PATH } = require(process.env.C
 (async () => {
   const creds = loadCredentials();
   if (!creds) {
-    console.error(`No credentials: set SECOND_BRAIN_URL/SECOND_BRAIN_TOKEN or write ${CONFIG_PATH}`);
+    console.error(`No credentials: set MINDSTRATA_URL/MINDSTRATA_TOKEN or write ${CONFIG_PATH}`);
     process.exit(1);
   }
   let res;
@@ -172,7 +172,7 @@ if (fs.existsSync(HOOKS_FILE)) fs.copyFileSync(HOOKS_FILE, `${HOOKS_FILE}.bak-${
 const tmp = `${HOOKS_FILE}.tmp-${process.pid}`;
 fs.writeFileSync(tmp, JSON.stringify(config, null, 2) + '\n');
 fs.renameSync(tmp, HOOKS_FILE);
-console.log(`${MODE === 'uninstall' ? 'Removed Second Brain hook from' : 'Updated'} ${HOOKS_FILE}`);
+console.log(`${MODE === 'uninstall' ? 'Removed Mindstrata hook from' : 'Updated'} ${HOOKS_FILE}`);
 '@
 
 if ($Mode -eq "install") {
@@ -184,7 +184,7 @@ if ($Mode -eq "install") {
         Stop-WithError "Usage: .\install.ps1 -WorkerUrl <worker-url> -Token <auth-token>   (no console to prompt on)" 2
       }
       if ([string]::IsNullOrWhiteSpace($WorkerUrl)) {
-        $WorkerUrl = Read-Host "Enter your Second Brain worker URL (e.g. https://your-worker.workers.dev)"
+        $WorkerUrl = Read-Host "Enter your Mindstrata worker URL (e.g. https://your-worker.workers.dev)"
       }
       if ([string]::IsNullOrWhiteSpace($Token)) {
         $secure = Read-Host "Enter your AUTH_TOKEN" -AsSecureString
@@ -222,7 +222,7 @@ if ($Mode -eq "uninstall") {
 }
 
 Write-Host ""
-Write-Host "Done. Second Brain SessionStart hook installed for VS Code Copilot (Local harness)."
+Write-Host "Done. Mindstrata SessionStart hook installed for VS Code Copilot (Local harness)."
 Write-Host "  SessionStart: recalls context for the current project when a chat session opens"
 Write-Host ""
 Write-Host "Sessions already open keep the old hook config -- restart VS Code (or reload the window)."

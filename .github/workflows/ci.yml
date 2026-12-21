@@ -202,7 +202,7 @@ jobs:
   # one covers what the app hands the user's computer. PowerShell scripts are
   # parsed by BOTH shells that may run them: Windows PowerShell 5.1 (powershell.exe,
   # what the desktop app starts) and PowerShell 7. The smoke test installs every
-  # hook installer that takes SECOND_BRAIN_NODE (Claude Code, Cursor, Codex, Devin,
+  # hook installer that takes MINDSTRATA_NODE (Claude Code, Cursor, Codex, Devin,
   # OpenCode) into a throwaway profile, with the plain `node` form and with the
   # desktop app's private-node launcher (sb-node.exe, from a runtime in a folder
   # with a space), re-installs over the entries earlier releases wrote, and runs

@@ -19,7 +19,7 @@ describe.skipIf(!hasBash)("integrations/cursor-hooks/install.sh", () => {
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), "sb-cursor-install-"));
     hooksFile = join(home, ".cursor", "hooks.json");
-    config = join(home, ".config", "second-brain", "config.json");
+    config = join(home, ".config", "mindstrata", "config.json");
   });
 
   // stdin is closed so a missing-argument prompt can never hang the suite.
@@ -30,9 +30,9 @@ describe.skipIf(!hasBash)("integrations/cursor-hooks/install.sh", () => {
     });
   const read = () => JSON.parse(readFileSync(hooksFile, "utf8"));
 
-  it("with SECOND_BRAIN_NODE, runs and registers that node, so it works with no node on PATH", () => {
+  it("with MINDSTRATA_NODE, runs and registers that node, so it works with no node on PATH", () => {
     const node = privateNode(home);
-    const r = run(["https://w.example", "tok"], { SECOND_BRAIN_NODE: node, PATH: PATH_WITHOUT_TEST_NODE });
+    const r = run(["https://w.example", "tok"], { MINDSTRATA_NODE: node, PATH: PATH_WITHOUT_TEST_NODE });
     expect(r.status, r.stderr).toBe(0);
     const c = read();
     expect(c.hooks.sessionStart[0].command).toBe(`"${node}" "${HOOKS}/session-start.js"`);
@@ -110,7 +110,7 @@ describe.skipIf(!hasBash)("integrations/cursor-hooks/install.sh", () => {
   });
 
   it("reuses an existing config file when called with no arguments", () => {
-    mkdirSync(join(home, ".config", "second-brain"), { recursive: true });
+    mkdirSync(join(home, ".config", "mindstrata"), { recursive: true });
     writeFileSync(config, JSON.stringify({ workerUrl: "https://w.example", authToken: "tok" }));
     const r = run([]);
     expect(r.status, r.stderr).toBe(0);

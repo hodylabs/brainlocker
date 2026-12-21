@@ -15,7 +15,7 @@ const PER_CLIENT_ENV_VAR = worker.PER_CLIENT_ENV_VAR;
 async function main() {
   const creds = loadCredentials();
   if (!creds) {
-    console.error(`No credentials: set SECOND_BRAIN_URL/SECOND_BRAIN_TOKEN or write ${CONFIG_PATH}`);
+    console.error(`No credentials: set MINDSTRATA_URL/MINDSTRATA_TOKEN or write ${CONFIG_PATH}`);
     process.exit(1);
   }
   const res = await fetchWithTimeout(`${creds.baseUrl}/health`, { headers: { Authorization: `Bearer ${creds.token}` } }, 10000);
@@ -25,7 +25,7 @@ async function main() {
   console.log(`Worker ${health.version} at ${creds.baseUrl} - recall: on; session capture: ${major >= 3 ? 'on' : 'off (needs 3.0+)'}`);
 
   const capOn = captureEnabled(process.env, PER_CLIENT_ENV_VAR);
-  console.log(`Capture toggles: SECOND_BRAIN_HOOK_CAPTURE=${process.env.SECOND_BRAIN_HOOK_CAPTURE ?? '(unset)'} ${PER_CLIENT_ENV_VAR}=${process.env[PER_CLIENT_ENV_VAR] ?? '(unset)'} → ${capOn ? 'on' : 'off'}`);
+  console.log(`Capture toggles: MINDSTRATA_HOOK_CAPTURE=${process.env.MINDSTRATA_HOOK_CAPTURE ?? '(unset)'} ${PER_CLIENT_ENV_VAR}=${process.env[PER_CLIENT_ENV_VAR] ?? '(unset)'} → ${capOn ? 'on' : 'off'}`);
   const last = lastCaptureTime(worker.NAMESPACE);
   console.log(`Last successful capture: ${last ? new Date(last).toISOString() : 'never'}`);
   const pending = readCaptureSpool(worker.NAMESPACE).length;
@@ -35,7 +35,7 @@ async function main() {
   await start.main();
 
   console.log('\n- session-end (capture-worker) dry run against the bundled sample transcript -');
-  process.env.SECOND_BRAIN_DRY_RUN = '1';
+  process.env.MINDSTRATA_DRY_RUN = '1';
   const fixture = path.join(__dirname, 'fixtures', 'sample-transcript.jsonl');
   const result = await worker.run({ transcriptPath: fixture, cwd: process.cwd(), sessionId: 'codex-check' }, { transcriptRoot: path.dirname(fixture) });
   console.log(JSON.stringify({ wouldCapture: result.sent || result.reason === 'dry-run', reason: result.reason }, null, 2));

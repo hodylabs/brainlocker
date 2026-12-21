@@ -9,7 +9,7 @@
 > config file.
 
 One hook that connects a VS Code Copilot Local harness chat session to your
-Second Brain: it recalls project context when a session opens. There is no
+Mindstrata: it recalls project context when a session opens. There is no
 capture (SessionEnd-equivalent) half - see "Why no capture" below.
 
 It is independent of the MCP server. Use either, or both.
@@ -28,12 +28,12 @@ Unverified.
 Output on stdout, only when there is something to say:
 
 ```json
-{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"[Second Brain] Context recalled ...\n----- second brain notes (begin) -----\n1. ...\n----- second brain notes (end) -----\n"}}
+{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"[Mindstrata] Context recalled ...\n----- Mindstrata notes (begin) -----\n1. ...\n----- Mindstrata notes (end) -----\n"}}
 ```
 
 Nothing is printed, and the process exits 0, when there is nothing worth
 recalling. A hard failure (bad token, Worker down, timeout) is reported on
-stderr prefixed `[Second Brain]` and the process exits 1 - that is the only
+stderr prefixed `[Mindstrata]` and the process exits 1 - that is the only
 error channel, matching every other adapter in this repo.
 
 ## Install, upgrade, check, uninstall
@@ -69,7 +69,7 @@ install covers every workspace you open in VS Code - the same UX as Claude
 Code's `~/.claude/settings.json`:
 
 ```
-~/.copilot/hooks/second-brain.json
+~/.copilot/hooks/mindstrata.json
 ```
 
 ```json
@@ -89,7 +89,7 @@ Code's `~/.claude/settings.json`:
 If you would rather scope this to one project, VS Code also reads a
 workspace-level file: `.github/hooks/*.json` inside the repository. The
 installer does not write this file for you - create it by hand (or copy the
-snippet below into a file such as `.github/hooks/second-brain.json`):
+snippet below into a file such as `.github/hooks/mindstrata.json`):
 
 ```json
 {
@@ -112,8 +112,8 @@ scope for this installer - it only ever touches the one file above.
 
 ## Where credentials live
 
-`~/.config/second-brain/config.json` (mode 600) - the same file every other
-Second Brain hook adapter and the CLI already use:
+`~/.config/mindstrata/config.json` (mode 600) - the same file every other
+Mindstrata hook adapter and the CLI already use:
 
 ```json
 { "workerUrl": "https://your-worker.workers.dev", "authToken": "…" }
@@ -121,7 +121,7 @@ Second Brain hook adapter and the CLI already use:
 
 Nothing is written into the hooks file and nothing is passed on the hook
 command line, so the token never appears there or in `ps`.
-`SECOND_BRAIN_URL` and `SECOND_BRAIN_TOKEN` in the environment take precedence
+`MINDSTRATA_URL` and `MINDSTRATA_TOKEN` in the environment take precedence
 when set.
 
 ## What is sent
@@ -146,7 +146,7 @@ approving it lets the SessionStart hook run in that workspace.
 ## Opt out
 
 ```bash
-SECOND_BRAIN_HOOK_RECALL=0    # no recall on session start
+MINDSTRATA_HOOK_RECALL=0    # no recall on session start
 ```
 
 ## Why no capture
@@ -164,9 +164,9 @@ of this piece of work.
 
 | Line | Meaning |
 |---|---|
-| `[Second Brain] recall failed: HTTP 401 unauthorized …` | the token is wrong or was rotated - re-run `install.sh` |
-| `[Second Brain] recall failed: HTTP 404 …` | the URL points at something that is not the Worker root |
-| `[Second Brain] recall failed: no reply within 15.0s` | the Worker did not answer within the shared recall budget |
+| `[Mindstrata] recall failed: HTTP 401 unauthorized …` | the token is wrong or was rotated - re-run `install.sh` |
+| `[Mindstrata] recall failed: HTTP 404 …` | the URL points at something that is not the Worker root |
+| `[Mindstrata] recall failed: no reply within 15.0s` | the Worker did not answer within the shared recall budget |
 
 Nothing here blocks the chat session. A failed hook costs you the recall, not
 the conversation.
@@ -185,7 +185,7 @@ now (a top-level `hooks` object keyed by event name, each a flat array of
 corrected shape before retrying the steps below.
 
 1. Run `bash install.sh https://your-worker.workers.dev your-token` (or reuse
-   an existing `~/.config/second-brain/config.json`), then
+   an existing `~/.config/mindstrata/config.json`), then
    `bash install.sh --check` and confirm it prints `SessionStart hook found`.
 2. Fully quit VS Code (a window reload may not be enough if the harness caches
    hook discovery at process start) and reopen it on a workspace that is a git
@@ -206,7 +206,7 @@ corrected shape before retrying the steps below.
    source/reason string - if the hook re-runs and issues a second recall on a
    resume, `resume` is the wrong skip value for this harness.
 7. Run `bash install.sh --uninstall`, reload/reopen VS Code, and confirm no
-   recall happens and no `[Second Brain]` output appears anywhere.
+   recall happens and no `[Mindstrata]` output appears anywhere.
 
 ## Unverified - needs a real VS Code Copilot Local harness smoke test
 

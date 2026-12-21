@@ -13,7 +13,7 @@ use crate::worker_bundle::WorkerManifest;
 use serde::Serialize;
 use std::time::Duration;
 
-pub const KV_TITLE: &str = "second-brain-oauth";
+pub const KV_TITLE: &str = "mindstrata-oauth";
 const HEALTH_ATTEMPTS: u32 = 12;
 const HEALTH_WAIT: Duration = Duration::from_secs(8);
 const SUBDOMAIN_ATTEMPTS: u32 = 3;
@@ -38,7 +38,7 @@ pub enum Step {
     // stay a static bullet for the whole run, and "Finishing up" describes the
     // last stage of a deploy rather than the two distinct things that can fail
     // here — the write going out, and the brain accepting what was written.
-    /// The secret PUT — "Sending the change to your Second Brain"
+    /// The secret PUT — "Sending the change to your Mindstrata"
     Secret,
     /// Polling `/health` with the new password — "Waiting for it to take effect"
     Confirm,
@@ -153,14 +153,14 @@ pub enum ProvisionPreflight {
 pub enum ProvisionError {
     #[error(transparent)]
     Api(#[from] CfApiError),
-    #[error("the new Second Brain deployed but isn't answering its health check yet")]
+    #[error("the new Mindstrata deployed but isn't answering its health check yet")]
     HealthCheckFailed,
     /// The brain came up and *refused* the password the app sent it — every
     /// health attempt spent on [`CfApiError::WorkerAuthRejected`]. A different
     /// failure from never coming up at all, and it needs a different answer from
     /// the person reading the screen: re-authorising Cloudflare cannot fix it,
     /// and neither can waiting longer.
-    #[error("your Second Brain refused the password the app sent it")]
+    #[error("your Mindstrata refused the password the app sent it")]
     WorkerAuthRejected,
     #[error("the end-to-end write test failed")]
     CaptureFailed,
@@ -169,7 +169,7 @@ pub enum ProvisionError {
     /// The stored address is not a workers.dev address, so there is no script
     /// name to deploy to. Distinct from a generic failure because retrying
     /// cannot help.
-    #[error("this Second Brain is on its own web address, so the app can't update it")]
+    #[error("this Mindstrata is on its own web address, so the app can't update it")]
     NotAWorkersDevAddress,
 }
 
@@ -256,7 +256,7 @@ pub fn slugify_subdomain(name: &str) -> String {
     }
     let slug = slug.trim_matches('-').to_string();
     if slug.is_empty() {
-        "second-brain".to_string()
+        "mindstrata".to_string()
     } else {
         slug
     }
@@ -409,7 +409,7 @@ async fn ensure_workspace_metadata_index<B: Backend>(
 
 /// Refuses to provision over any object using one of this installer's fixed
 /// names unless the conventional script's control-plane bindings prove that it
-/// is already a Second Brain.
+/// is already a Mindstrata.
 ///
 /// All fixed-name reads happen before a decision is returned. The only allowed
 /// residue is an exact object recorded by this process for this account; an
@@ -733,7 +733,7 @@ pub async fn update_worker<B: Backend>(
     //
     // #257: deploys are a PUT, so taking the name from the manifest meant a brain
     // connected as `my-brain.acme.workers.dev` was "updated" by writing the
-    // bundle to a script called `second-brain` in that account — creating a
+    // bundle to a script called `mindstrata` in that account — creating a
     // Worker the user never asked for, or silently overwriting an unrelated one
     // that happened to hold the name. Every call below (`upload_assets`,
     // `deploy_worker`, `set_cron`, `enable_script_subdomain`) targets this one
@@ -873,7 +873,7 @@ pub async fn rotate_secret<B: Backend>(
     // from the address the user is actually connected to, never from the bundled
     // manifest: a brain reached at `my-brain.acme.workers.dev` would otherwise
     // have its password "changed" by writing AUTH_TOKEN onto a script called
-    // `second-brain` — leaving the real brain on the old password (the user is
+    // `mindstrata` — leaving the real brain on the old password (the user is
     // then locked out of nothing, but believes they rotated) while handing an
     // unrelated Worker a secret it never asked for.
     //
@@ -946,7 +946,7 @@ mod tests {
 
     fn test_manifest() -> WorkerManifest {
         serde_json::from_value(serde_json::json!({
-            "scriptName": "second-brain",
+            "scriptName": "mindstrata",
             "workerVersion": "2.0.0",
             "compatibilityDate": "2026-06-17",
             "compatibilityFlags": ["nodejs_compat"],
@@ -957,9 +957,9 @@ mod tests {
             // register every entry, not just the first.
             "cron": ["0 1 * * *", "30 * * * *", "45 1 * * *", "15 2 * * SUN"],
             "d1Binding": "DB",
-            "d1Name": "second-brain-db",
+            "d1Name": "mindstrata-db",
             "vectorizeBinding": "VECTORIZE",
-            "vectorizeName": "second-brain-vectors",
+            "vectorizeName": "mindstrata-vectors",
             "vectorizeDimensions": 384,
             "vectorizeMetric": "cosine",
             "kvBinding": "OAUTH_KV",
@@ -970,8 +970,8 @@ mod tests {
 
     fn test_brain_indexes() -> Vec<String> {
         vec![
-            "second-brain-vectors".to_string(),
-            "second-brain-vectors-768".to_string(),
+            "mindstrata-vectors".to_string(),
+            "mindstrata-vectors-768".to_string(),
         ]
     }
 
@@ -1239,21 +1239,21 @@ mod tests {
             .unwrap();
         assert_eq!(
             outcome.worker_url,
-            "https://second-brain.my-account.workers.dev"
+            "https://mindstrata.my-account.workers.dev"
         );
         assert_eq!(outcome.mcp_url, format!("{}/mcp", outcome.worker_url));
         let log = fake.entries();
         assert!(log.contains(&"register_subdomain:my-account".to_string()));
-        assert!(log.contains(&"create_d1:second-brain-db".to_string()));
-        assert!(log.contains(&"create_kv:second-brain-oauth".to_string()));
-        assert!(log.contains(&"create_vectorize:second-brain-vectors:384:cosine".to_string()));
+        assert!(log.contains(&"create_d1:mindstrata-db".to_string()));
+        assert!(log.contains(&"create_kv:mindstrata-oauth".to_string()));
+        assert!(log.contains(&"create_vectorize:mindstrata-vectors:384:cosine".to_string()));
         let at = |e: &str| log.iter().position(|l| l == e).unwrap();
         assert!(
-            at("create_metadata_index:second-brain-vectors:workspace_id:string")
-                > at("create_vectorize:second-brain-vectors:384:cosine")
+            at("create_metadata_index:mindstrata-vectors:workspace_id:string")
+                > at("create_vectorize:mindstrata-vectors:384:cosine")
         );
         // 5 fixed bindings + 1 var
-        assert!(log.contains(&"deploy:second-brain:6".to_string()));
+        assert!(log.contains(&"deploy:mindstrata:6".to_string()));
         assert!(log.contains(
             &"set_cron:0 1 * * *,30 * * * *,45 1 * * *,15 2 * * SUN".to_string()
         ));
@@ -1265,13 +1265,13 @@ mod tests {
     async fn rerun_is_stopped_before_redeploying_an_existing_brain() {
         let fake = Fake {
             existing_subdomain: Some("already-there".into()),
-            existing_workers: vec!["second-brain".into()],
+            existing_workers: vec!["mindstrata".into()],
             existing_d1: Some("d1-existing".into()),
             existing_kv: Some("kv-existing".into()),
             existing_vectorize: true,
             script_bindings: vec![
                 serde_json::json!({ "type": "d1", "name": "DB", "database_id": "d1-existing" }),
-                serde_json::json!({ "type": "vectorize", "name": "VECTORIZE", "index_name": "second-brain-vectors" }),
+                serde_json::json!({ "type": "vectorize", "name": "VECTORIZE", "index_name": "mindstrata-vectors" }),
             ],
             ..Default::default()
         };
@@ -1286,7 +1286,7 @@ mod tests {
         assert_eq!(
             guard,
             ProvisionPreflight::ExistingBrain {
-                url: "https://second-brain.already-there.workers.dev".into()
+                url: "https://mindstrata.already-there.workers.dev".into()
             }
         );
         let log = fake.entries();
@@ -1296,7 +1296,7 @@ mod tests {
             "find_d1",
             "find_kv",
             "find_vectorize",
-            "get_script_bindings:second-brain",
+            "get_script_bindings:mindstrata",
         ] {
             assert!(
                 log.contains(&read.to_string()),
@@ -1320,10 +1320,10 @@ mod tests {
     async fn a_brain_on_a_migrated_index_preflights_as_existing() {
         let fake = Fake {
             existing_subdomain: Some("already-there".into()),
-            existing_workers: vec!["second-brain".into()],
+            existing_workers: vec!["mindstrata".into()],
             script_bindings: vec![
                 serde_json::json!({ "type": "d1", "name": "DB", "database_id": "d1-existing" }),
-                serde_json::json!({ "type": "vectorize", "name": "VECTORIZE", "index_name": "second-brain-vectors-768" }),
+                serde_json::json!({ "type": "vectorize", "name": "VECTORIZE", "index_name": "mindstrata-vectors-768" }),
             ],
             ..Default::default()
         };
@@ -1338,7 +1338,7 @@ mod tests {
             .await
             .unwrap(),
             ProvisionPreflight::ExistingBrain {
-                url: "https://second-brain.already-there.workers.dev".into()
+                url: "https://mindstrata.already-there.workers.dev".into()
             },
             "a migrated brain must not be downgraded to a web-app name conflict"
         );
@@ -1367,7 +1367,7 @@ mod tests {
             first_error,
             ProvisionError::Api(CfApiError::Other(_))
         ));
-        assert!(created.owns_d1("second-brain-db", "d1-uuid-new"));
+        assert!(created.owns_d1("mindstrata-db", "d1-uuid-new"));
 
         assert_eq!(
             preflight_account(&&fake, &manifest, &test_brain_indexes(), &created)
@@ -1390,7 +1390,7 @@ mod tests {
         assert_eq!(
             fake.entries()
                 .iter()
-                .filter(|entry| entry.as_str() == "create_d1:second-brain-db")
+                .filter(|entry| entry.as_str() == "create_d1:mindstrata-db")
                 .count(),
             1,
             "the retry must reuse only the D1 whose ID was recorded"
@@ -1435,7 +1435,7 @@ mod tests {
     async fn a_worker_name_without_brain_bindings_is_a_web_app_conflict() {
         let fake = Fake {
             existing_subdomain: Some("account-name".into()),
-            existing_workers: vec!["second-brain".into()],
+            existing_workers: vec!["mindstrata".into()],
             script_bindings: vec![
                 serde_json::json!({ "type": "d1", "name": "DB", "database_id": "other" }),
                 serde_json::json!({ "type": "vectorize", "name": "VECTORIZE", "index_name": "unrelated-index" }),
@@ -1679,7 +1679,7 @@ mod tests {
         let find = |ty: &str| bindings.iter().find(|b| b["type"] == ty).unwrap();
         assert_eq!(find("d1")["name"], "DB");
         assert_eq!(find("d1")["database_id"], "d1-uuid");
-        assert_eq!(find("vectorize")["index_name"], "second-brain-vectors");
+        assert_eq!(find("vectorize")["index_name"], "mindstrata-vectors");
         assert_eq!(find("kv_namespace")["namespace_id"], "kv-id");
         assert_eq!(find("ai")["name"], "AI");
         assert_eq!(find("secret_text")["text"], "secret-pw");
@@ -1693,18 +1693,18 @@ mod tests {
             script_bindings: vec![
                 serde_json::json!({ "type": "d1", "name": "DB", "database_id": "real-d1-id" }),
                 serde_json::json!({ "type": "kv_namespace", "name": "OAUTH_KV", "namespace_id": "real-kv-id" }),
-                serde_json::json!({ "type": "vectorize", "name": "VECTORIZE", "index_name": "second-brain-vectors" }),
+                serde_json::json!({ "type": "vectorize", "name": "VECTORIZE", "index_name": "mindstrata-vectors" }),
                 serde_json::json!({ "type": "secret_text", "name": "AUTH_TOKEN" }),
             ],
             existing_vectorize: true,
             // A brain in use: its index holds vectors, so not even a metadata index is added.
-            populated_vectorize: vec!["second-brain-vectors".into()],
+            populated_vectorize: vec!["mindstrata-vectors".into()],
             ..Default::default()
         };
         update_worker(
             &&fake,
             &test_manifest(),
-            "https://second-brain.acme.workers.dev",
+            "https://mindstrata.acme.workers.dev",
             "stored-token",
             VectorizeTarget::shipped(&test_manifest()),
             |_| {},
@@ -1713,7 +1713,7 @@ mod tests {
         .unwrap();
 
         let log = fake.entries();
-        assert!(log.contains(&"get_script_bindings:second-brain".to_string()));
+        assert!(log.contains(&"get_script_bindings:mindstrata".to_string()));
         // Never re-created the resources that already exist.
         assert!(!log.iter().any(|l| l.starts_with("create_")));
 
@@ -1739,7 +1739,7 @@ mod tests {
             script_bindings: vec![
                 serde_json::json!({ "type": "d1", "name": "DB", "database_id": "real-d1-id" }),
                 serde_json::json!({ "type": "kv_namespace", "name": "OAUTH_KV", "namespace_id": "real-kv-id" }),
-                serde_json::json!({ "type": "vectorize", "name": "VECTORIZE", "index_name": "second-brain-vectors-1024" }),
+                serde_json::json!({ "type": "vectorize", "name": "VECTORIZE", "index_name": "mindstrata-vectors-1024" }),
             ],
             existing_vectorize: true,
             ..Default::default()
@@ -1747,7 +1747,7 @@ mod tests {
         update_worker(
             &&fake,
             &test_manifest(),
-            "https://second-brain.acme.workers.dev",
+            "https://mindstrata.acme.workers.dev",
             "stored-token",
             VectorizeTarget::shipped(&test_manifest()),
             |_| {},
@@ -1758,7 +1758,7 @@ mod tests {
         let meta = fake.last_deploy_metadata.lock().unwrap().clone().unwrap();
         let bindings = meta["bindings"].as_array().unwrap();
         let vectorize = bindings.iter().find(|b| b["type"] == "vectorize").unwrap();
-        assert_eq!(vectorize["index_name"], "second-brain-vectors-1024");
+        assert_eq!(vectorize["index_name"], "mindstrata-vectors-1024");
         assert!(!fake.entries().iter().any(|l| l.starts_with("create_vectorize")));
     }
 
@@ -1770,16 +1770,16 @@ mod tests {
     async fn update_falls_back_to_the_shipped_index_when_the_bound_one_is_gone() {
         let fake = Fake {
             script_bindings: vec![
-                serde_json::json!({ "type": "vectorize", "name": "VECTORIZE", "index_name": "second-brain-vectors-1024" }),
+                serde_json::json!({ "type": "vectorize", "name": "VECTORIZE", "index_name": "mindstrata-vectors-1024" }),
             ],
             existing_vectorize: true,
-            missing_vectorize: vec!["second-brain-vectors-1024".into()],
+            missing_vectorize: vec!["mindstrata-vectors-1024".into()],
             ..Default::default()
         };
         update_worker(
             &&fake,
             &test_manifest(),
-            "https://second-brain.acme.workers.dev",
+            "https://mindstrata.acme.workers.dev",
             "stored-token",
             VectorizeTarget::shipped(&test_manifest()),
             |_| {},
@@ -1790,7 +1790,7 @@ mod tests {
         let meta = fake.last_deploy_metadata.lock().unwrap().clone().unwrap();
         let bindings = meta["bindings"].as_array().unwrap();
         let vectorize = bindings.iter().find(|b| b["type"] == "vectorize").unwrap();
-        assert_eq!(vectorize["index_name"], "second-brain-vectors");
+        assert_eq!(vectorize["index_name"], "mindstrata-vectors");
     }
 
     /// A migration is the one deploy whose job is to change the binding.
@@ -1798,7 +1798,7 @@ mod tests {
     async fn a_migration_deploy_moves_the_binding_off_the_live_index() {
         let fake = Fake {
             script_bindings: vec![
-                serde_json::json!({ "type": "vectorize", "name": "VECTORIZE", "index_name": "second-brain-vectors" }),
+                serde_json::json!({ "type": "vectorize", "name": "VECTORIZE", "index_name": "mindstrata-vectors" }),
             ],
             existing_vectorize: false,
             ..Default::default()
@@ -1806,9 +1806,9 @@ mod tests {
         update_worker(
             &&fake,
             &test_manifest(),
-            "https://second-brain.acme.workers.dev",
+            "https://mindstrata.acme.workers.dev",
             "stored-token",
-            VectorizeTarget { name: "second-brain-vectors-768", dimensions: 768, keep_live_index: false },
+            VectorizeTarget { name: "mindstrata-vectors-768", dimensions: 768, keep_live_index: false },
             |_| {},
         )
         .await
@@ -1817,9 +1817,9 @@ mod tests {
         let meta = fake.last_deploy_metadata.lock().unwrap().clone().unwrap();
         let bindings = meta["bindings"].as_array().unwrap();
         let vectorize = bindings.iter().find(|b| b["type"] == "vectorize").unwrap();
-        assert_eq!(vectorize["index_name"], "second-brain-vectors-768");
-        assert!(fake.entries().contains(&"create_vectorize:second-brain-vectors-768:768:cosine".to_string()));
-        assert!(fake.entries().contains(&"create_metadata_index:second-brain-vectors-768:workspace_id:string".to_string()));
+        assert_eq!(vectorize["index_name"], "mindstrata-vectors-768");
+        assert!(fake.entries().contains(&"create_vectorize:mindstrata-vectors-768:768:cosine".to_string()));
+        assert!(fake.entries().contains(&"create_metadata_index:mindstrata-vectors-768:workspace_id:string".to_string()));
     }
 
     /// The workspace_id metadata index (#394) only filters vectors written after it
@@ -1828,9 +1828,9 @@ mod tests {
         update_worker(
             &fake,
             &test_manifest(),
-            "https://second-brain.acme.workers.dev",
+            "https://mindstrata.acme.workers.dev",
             "stored-token",
-            VectorizeTarget { name: "second-brain-vectors", dimensions: 384, keep_live_index: false },
+            VectorizeTarget { name: "mindstrata-vectors", dimensions: 384, keep_live_index: false },
             |_| {},
         )
         .await
@@ -1844,14 +1844,14 @@ mod tests {
     async fn an_update_adds_the_metadata_index_to_an_empty_index() {
         let fake = Fake { existing_vectorize: true, ..Default::default() };
         routine_update(&fake).await;
-        assert!(fake.entries().contains(&"create_metadata_index:second-brain-vectors:workspace_id:string".to_string()));
+        assert!(fake.entries().contains(&"create_metadata_index:mindstrata-vectors:workspace_id:string".to_string()));
     }
 
     #[tokio::test]
     async fn an_update_leaves_a_populated_index_without_the_metadata_index_alone() {
         let fake = Fake {
             existing_vectorize: true,
-            populated_vectorize: vec!["second-brain-vectors".into()],
+            populated_vectorize: vec!["mindstrata-vectors".into()],
             ..Default::default()
         };
         routine_update(&fake).await;
@@ -1862,7 +1862,7 @@ mod tests {
     async fn an_update_does_not_recreate_an_existing_metadata_index() {
         let fake = Fake {
             existing_vectorize: true,
-            metadata_indexes: Mutex::new(vec!["second-brain-vectors:workspace_id".into()]),
+            metadata_indexes: Mutex::new(vec!["mindstrata-vectors:workspace_id".into()]),
             ..Default::default()
         };
         routine_update(&fake).await;
@@ -1883,7 +1883,7 @@ mod tests {
         let fake = Fake { existing_vectorize: true, ..Default::default() };
         provision(&&fake, &test_manifest(), "My Account", "pw-123456789012", |_| {}).await.unwrap();
         assert!(!fake.entries().iter().any(|l| l.starts_with("create_vectorize")));
-        assert!(fake.entries().contains(&"create_metadata_index:second-brain-vectors:workspace_id:string".to_string()));
+        assert!(fake.entries().contains(&"create_metadata_index:mindstrata-vectors:workspace_id:string".to_string()));
     }
 
     /// The inversion guard's other half. An update polls with the password the
@@ -1904,7 +1904,7 @@ mod tests {
         let err = update_worker(
             &&fake,
             &test_manifest(),
-            "https://second-brain.acme.workers.dev",
+            "https://mindstrata.acme.workers.dev",
             "stored-token",
             VectorizeTarget::shipped(&test_manifest()),
             |_| {},
@@ -1929,7 +1929,7 @@ mod tests {
     ///
     /// Deploys are a `PUT`. Taking the name from the manifest meant a brain
     /// connected as `my-brain.acme.workers.dev` was "updated" by writing the
-    /// bundle to a script called `second-brain` in that account: creating a
+    /// bundle to a script called `mindstrata` in that account: creating a
     /// Worker the user never asked for, or silently overwriting an unrelated one
     /// that happened to hold the name.
     #[tokio::test]
@@ -1971,12 +1971,12 @@ mod tests {
 
         // And the manifest's name was never touched. Checked per call rather than
         // as a substring search, because the Vectorize index is legitimately
-        // named `second-brain-vectors`.
+        // named `mindstrata-vectors`.
         for forbidden in [
-            "get_script_bindings:second-brain",
-            "upload_assets:second-brain",
-            "enable_subdomain:second-brain",
-            "deploy:second-brain",
+            "get_script_bindings:mindstrata",
+            "upload_assets:mindstrata",
+            "enable_subdomain:mindstrata",
+            "deploy:mindstrata",
         ] {
             assert!(
                 !log.iter().any(|l| l.starts_with(forbidden)),
@@ -2006,9 +2006,9 @@ mod tests {
         update_worker(
             &&fake,
             &test_manifest(),
-            "https://second-brain.acme.workers.dev",
+            "https://mindstrata.acme.workers.dev",
             "tok",
-            VectorizeTarget { name: "second-brain-vectors-768", dimensions: 768, keep_live_index: false },
+            VectorizeTarget { name: "mindstrata-vectors-768", dimensions: 768, keep_live_index: false },
             |_| {},
         )
         .await
@@ -2016,18 +2016,18 @@ mod tests {
 
         let log = fake.entries();
         assert!(
-            log.contains(&"create_vectorize:second-brain-vectors-768:768:cosine".to_string()),
+            log.contains(&"create_vectorize:mindstrata-vectors-768:768:cosine".to_string()),
             "must create the target index at its own size: {log:?}"
         );
         assert!(
-            !log.iter().any(|l| l.starts_with("create_vectorize:second-brain-vectors:")),
+            !log.iter().any(|l| l.starts_with("create_vectorize:mindstrata-vectors:")),
             "must not recreate the index being abandoned: {log:?}"
         );
 
         let meta = fake.last_deploy_metadata.lock().unwrap().clone().unwrap();
         let bindings = meta["bindings"].as_array().unwrap();
         let vectorize = bindings.iter().find(|b| b["type"] == "vectorize").unwrap();
-        assert_eq!(vectorize["index_name"], "second-brain-vectors-768");
+        assert_eq!(vectorize["index_name"], "mindstrata-vectors-768");
 
         // Updating an existing install has to re-register the whole schedule set.
         // A user who installed before the integration sync got its own trigger
@@ -2049,7 +2049,7 @@ mod tests {
         update_worker(
             &&fake,
             &manifest,
-            "https://second-brain.acme.workers.dev",
+            "https://mindstrata.acme.workers.dev",
             "tok",
             VectorizeTarget::shipped(&manifest),
             |_| {},
@@ -2060,7 +2060,7 @@ mod tests {
         let meta = fake.last_deploy_metadata.lock().unwrap().clone().unwrap();
         let bindings = meta["bindings"].as_array().unwrap();
         let vectorize = bindings.iter().find(|b| b["type"] == "vectorize").unwrap();
-        assert_eq!(vectorize["index_name"], "second-brain-vectors");
+        assert_eq!(vectorize["index_name"], "mindstrata-vectors");
     }
 
     /// A brain on its own domain has no script name to derive, so the update
@@ -2126,7 +2126,7 @@ mod tests {
         let events = Mutex::new(Vec::new());
         rotate_secret(
             &&fake,
-            "https://second-brain.acme.workers.dev",
+            "https://mindstrata.acme.workers.dev",
             "new-pw-123456789",
             |e| events.lock().unwrap().push((e.step, e.status)),
         )
@@ -2135,7 +2135,7 @@ mod tests {
 
         assert_eq!(
             secret_writes(&fake),
-            vec!["put_secret:second-brain:AUTH_TOKEN:new-pw-123456789".to_string()]
+            vec!["put_secret:mindstrata:AUTH_TOKEN:new-pw-123456789".to_string()]
         );
         // Confirmed against the Worker, not just written. Success is the caller's
         // signal that the new password is safe to store locally.
@@ -2234,7 +2234,7 @@ mod tests {
         };
         rotate_secret(
             &&fake,
-            "https://second-brain.acme.workers.dev",
+            "https://mindstrata.acme.workers.dev",
             "new-pw-123456789",
             |_| {},
         )
@@ -2272,7 +2272,7 @@ mod tests {
         };
         rotate_secret(
             &&fake,
-            "https://second-brain.acme.workers.dev",
+            "https://mindstrata.acme.workers.dev",
             "new-pw-123456789",
             |_| {},
         )
@@ -2297,7 +2297,7 @@ mod tests {
         let events = Mutex::new(Vec::new());
         let err = rotate_secret(
             &&fake,
-            "https://second-brain.acme.workers.dev",
+            "https://mindstrata.acme.workers.dev",
             "new-pw-123456789",
             |e| events.lock().unwrap().push((e.step, e.status)),
         )
@@ -2368,7 +2368,7 @@ mod tests {
 
     /// #257, applied to the password. The secret goes to the script named by the
     /// address the user is connected to, never to the bundled manifest's name —
-    /// which here is `second-brain` and would be a different Worker entirely.
+    /// which here is `mindstrata` and would be a different Worker entirely.
     ///
     /// Getting this wrong is worse than the update bug it mirrors: the real brain
     /// would keep the old password while the app reported a successful change,
@@ -2396,8 +2396,8 @@ mod tests {
     fn slugify_handles_awkward_names() {
         assert_eq!(slugify_subdomain("My Account"), "my-account");
         assert_eq!(slugify_subdomain("rahil@example.com's Account"), "rahil-example-com-s-account");
-        assert_eq!(slugify_subdomain("---"), "second-brain");
-        assert_eq!(slugify_subdomain(""), "second-brain");
+        assert_eq!(slugify_subdomain("---"), "mindstrata");
+        assert_eq!(slugify_subdomain(""), "mindstrata");
         assert!(slugify_subdomain(&"x".repeat(100)).len() <= 40);
     }
 }

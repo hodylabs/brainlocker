@@ -28,7 +28,7 @@ async function load370Schema(env: import("../../src/env").Env): Promise<void> {
 }
 
 const REALISTIC_MEMORIES: { content: string; tags?: string[]; source?: string; daysAgo: number }[] = [
-  { content: "Started using Second Brain to keep track of project decisions and things I keep forgetting.", daysAgo: 60 },
+  { content: "Started using Mindstrata to keep track of project decisions and things I keep forgetting.", daysAgo: 60 },
   { content: "The Q3 planning doc lives in the shared drive under Projects/2026-Q3.", tags: ["work"], daysAgo: 55 },
   { content: "Sam prefers async updates over meetings, send a written summary after each sync.", tags: ["work", "person:sam"], daysAgo: 50 },
   { content: "Recipe: the sourdough starter needs feeding every 12 hours at room temperature.", tags: ["home"], daysAgo: 48 },
@@ -51,7 +51,7 @@ async function seedContent(env: import("../../src/env").Env, now: number): Promi
   // A prompt capsule: the always-on context block a person builds up over time.
   await env.DB.prepare(
     `INSERT INTO entries (id, content, tags, source, created_at, vector_ids) VALUES (?, ?, ?, 'api', ?, '[]')`,
-  ).bind("ux-capsule", "Working on the Second Brain 4.0 release. Priorities: shipping the UX wave, keeping the free tier honest.", '["capsule:project","capsule-slot:current-focus","status:canonical"]', now - 10 * DAY).run();
+  ).bind("ux-capsule", "Working on the Mindstrata 4.0 release. Priorities: shipping the UX wave, keeping the free tier honest.", '["capsule:project","capsule-slot:current-focus","status:canonical"]', now - 10 * DAY).run();
   // A deprecated row: superseded by the Postgres decision above.
   await env.DB.prepare(
     `INSERT INTO entries (id, content, tags, source, created_at, vector_ids) VALUES (?, ?, ?, 'api', ?, '[]')`,

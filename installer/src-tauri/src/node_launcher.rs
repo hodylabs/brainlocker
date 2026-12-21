@@ -6,7 +6,7 @@
 //! that starts with a quoted path (`"C:/Users/Jo Smith/.../node.exe" "…"`) is a
 //! parse error in PowerShell, which reads a leading string as an expression. A
 //! command whose first word is a plain path (`C:/Users/jo/AppData/Local/
-//! SecondBrain/bin/sb-node.exe "…"`) runs the same in all four, and an
+//! Mindstrata/bin/sb-node.exe "…"`) runs the same in all four, and an
 //! argument in quotes *after* the first word is fine everywhere, so the hook
 //! script's own path may contain spaces.
 //!
@@ -28,7 +28,7 @@
 //!
 //! # Where
 //!
-//! `%LOCALAPPDATA%\SecondBrain\bin`, because the profile's `AppData\Local` is
+//! `%LOCALAPPDATA%\Mindstrata\bin`, because the profile's `AppData\Local` is
 //! per user, not roamed, and writable without admin rights. It has no space in
 //! it unless the user name does (Windows allows `C:\Users\Jo Smith`), and then:
 //!
@@ -64,11 +64,11 @@ pub const LAUNCHER_FILE: &str = "sb-node.exe";
 /// touches anything else in the folder.
 const TMP_MARK: &str = ".sb-node-";
 
-/// `%LOCALAPPDATA%\SecondBrain\bin` on Windows, nothing elsewhere: macOS and
+/// `%LOCALAPPDATA%\Mindstrata\bin` on Windows, nothing elsewhere: macOS and
 /// Linux shells all accept a quoted first word, so they keep the runtime's path.
 pub fn launcher_dir() -> Option<PathBuf> {
     if cfg!(windows) {
-        dirs::data_local_dir().map(|d| d.join("SecondBrain").join("bin"))
+        dirs::data_local_dir().map(|d| d.join("Mindstrata").join("bin"))
     } else {
         None
     }
@@ -285,15 +285,15 @@ mod tests {
     #[test]
     fn bare_words_are_what_every_shell_reads_as_one_word() {
         for ok in [
-            "C:/Users/jo/AppData/Local/SecondBrain/bin/sb-node.exe",
-            r"C:\Users\jo\AppData\Local\SecondBrain\bin\sb-node.exe",
-            r"c:\Users\JOSMIT~1\AppData\Local\SecondBrain\bin\sb-node.exe",
+            "C:/Users/jo/AppData/Local/Mindstrata/bin/sb-node.exe",
+            r"C:\Users\jo\AppData\Local\Mindstrata\bin\sb-node.exe",
+            r"c:\Users\JOSMIT~1\AppData\Local\Mindstrata\bin\sb-node.exe",
             "D:/a_b/c.d/e-f.exe",
         ] {
             assert!(is_bare_word(ok), "{ok}");
         }
         for bad in [
-            r"C:\Users\Jo Smith\AppData\Local\SecondBrain\bin\sb-node.exe",
+            r"C:\Users\Jo Smith\AppData\Local\Mindstrata\bin\sb-node.exe",
             r"C:\Program Files\nodejs\node.exe",
             r"C:\Users\José\bin\sb-node.exe",
             r"C:\a&b\node.exe",
@@ -559,7 +559,7 @@ mod tests {
         #[test]
         fn a_folder_with_a_space_gets_a_short_name_or_is_refused_never_registered_with_a_space() {
             let base = temp_dir("win-short");
-            let dir = base.join("Jo Smith").join("SecondBrain").join("bin");
+            let dir = base.join("Jo Smith").join("Mindstrata").join("bin");
             fs::create_dir_all(&dir).unwrap();
             let file = dir.join(LAUNCHER_FILE);
             fs::write(&file, "x").unwrap();

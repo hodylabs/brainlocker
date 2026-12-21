@@ -1,20 +1,20 @@
 #!/usr/bin/env node
 'use strict';
-// Records an absolute node binary as "node" in OpenCode's second-brain.json, so
+// Records an absolute node binary as "node" in OpenCode's mindstrata.json, so
 // the plugin's bridge scripts can run on a computer where node is not on PATH
 // (the desktop app's private runtime). The installers call this only when
-// SECOND_BRAIN_NODE is set.
+// MINDSTRATA_NODE is set.
 //
-// The plugin reads second-brain.jsonc before second-brain.json. A .jsonc file
+// The plugin reads mindstrata.jsonc before mindstrata.json. A .jsonc file
 // is left alone: rewriting it would drop the person's comments. Every other
-// key in second-brain.json is preserved. A problem here never fails the
+// key in mindstrata.json is preserved. A problem here never fails the
 // install: the plugin then looks for node on PATH as it always has.
 const fs = require('node:fs');
 const path = require('node:path');
 
 function setNode({ dir, node }) {
-  const jsonc = path.join(dir, 'second-brain.jsonc');
-  const file = path.join(dir, 'second-brain.json');
+  const jsonc = path.join(dir, 'mindstrata.jsonc');
+  const file = path.join(dir, 'mindstrata.json');
   if (fs.existsSync(jsonc)) {
     return { ok: false, message: `left ${jsonc} unchanged; add "node": ${JSON.stringify(node)} to it to use this Node.js` };
   }
@@ -46,10 +46,10 @@ function setNode({ dir, node }) {
 module.exports = { setNode };
 
 if (require.main === module) {
-  const node = process.env.SECOND_BRAIN_NODE;
+  const node = process.env.MINDSTRATA_NODE;
   const dir = process.env.OPENCODE_DIR;
   if (!node || !dir) {
-    console.error('usage: SECOND_BRAIN_NODE=<node> OPENCODE_DIR=<dir> node set-node.cjs');
+    console.error('usage: MINDSTRATA_NODE=<node> OPENCODE_DIR=<dir> node set-node.cjs');
     process.exit(2);
   }
   try {

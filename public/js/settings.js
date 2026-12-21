@@ -494,7 +494,7 @@ async function exportMemories(format) {
 
     if (format === 'json') {
       content = JSON.stringify(data, null, 2)
-      filename = `second-brain-export-${ts}.json`
+      filename = `mindstrata-export-${ts}.json`
       mime = 'application/json'
     } else {
       const lines = [t('menu.exportMdTitle'), t('menu.exportMdExported', { date: ts }), '']
@@ -523,7 +523,7 @@ async function exportMemories(format) {
         lines.push('')
       }
       content = lines.join('\n')
-      filename = `second-brain-export-${ts}.md`
+      filename = `mindstrata-export-${ts}.md`
       mime = 'text/markdown'
     }
 

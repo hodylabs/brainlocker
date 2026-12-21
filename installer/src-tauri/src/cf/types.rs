@@ -163,7 +163,7 @@ pub enum CfApiError {
     /// so the two cannot drift back together: a setup failure that blames the
     /// sign-in sends a user re-authorising Cloudflare to fix a password
     /// problem (discussion #315).
-    #[error("the Second Brain rejected the password the app sent it")]
+    #[error("the Mindstrata rejected the password the app sent it")]
     WorkerAuthRejected,
     #[error("Cloudflare error {code}: {message}")]
     Api { code: i64, message: String },

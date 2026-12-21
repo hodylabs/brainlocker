@@ -33,7 +33,7 @@ pub struct RotateOutcome {
     /// reads at every launch, so a `false` here means this computer will ask for
     /// the password the next time it opens.
     pub keychain: bool,
-    /// `~/.config/second-brain/config.json`, which the `brain` CLI reads.
+    /// `~/.config/mindstrata/config.json`, which the `brain` CLI reads.
     ///
     /// `None` means the file is not there, i.e. the CLI was never set up on this
     /// computer. That is not a failure and gets no sentence on any screen.
@@ -106,7 +106,7 @@ pub fn persist(
     // The check is on the *file*, deliberately, and `is_file` rather than
     // `exists`. Widening it to the parent directory — which `~/.config` users
     // very often have, because anything else may have created
-    // `~/.config/second-brain/` — hands a plaintext credential file to exactly
+    // `~/.config/mindstrata/` — hands a plaintext credential file to exactly
     // the person this branch exists to protect. That widening is a one-token edit
     // and it survived every test in this module until
     // `a_cli_directory_without_a_config_file_is_still_not_an_installed_cli` was
@@ -149,7 +149,7 @@ mod tests {
         dir
     }
 
-    const URL: &str = "https://second-brain.demo.workers.dev";
+    const URL: &str = "https://mindstrata.demo.workers.dev";
     const NEW: &str = "k7hpq-3mrxd-9wfty-2njca";
 
     /// A `save_secure` seam that succeeds and records what it was handed.
@@ -240,7 +240,7 @@ mod tests {
             "changing a password must never create a plaintext credential file"
         );
         assert!(
-            !home.join(".config").join("second-brain").exists(),
+            !home.join(".config").join("mindstrata").exists(),
             "nor the directory that would hold one"
         );
     }
@@ -251,7 +251,7 @@ mod tests {
     /// That guard asserted only that the words `config_path` and `exists()`
     /// appeared in `persist`, so widening the test from the file to its parent
     /// directory kept it green — while handing a plaintext copy of the user's new
-    /// password to anyone whose `~/.config/second-brain/` exists without a
+    /// password to anyone whose `~/.config/mindstrata/` exists without a
     /// `config.json` in it. That directory is created by an uninstall that left
     /// the folder behind, by a `brain` command that failed before its first write,
     /// or by hand; the file is the only thing that means "the CLI is set up here".
@@ -286,7 +286,7 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(
             &path,
-            r#"{"workerUrl":"https://second-brain.demo.workers.dev","authToken":"old","defaultTags":["work"]}"#,
+            r#"{"workerUrl":"https://mindstrata.demo.workers.dev","authToken":"old","defaultTags":["work"]}"#,
         )
         .unwrap();
 

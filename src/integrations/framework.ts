@@ -1,5 +1,5 @@
 /**
- * Second Brain — integration framework.
+ * Mindstrata — integration framework.
  *
  * Provider-agnostic machinery for mirroring external sources into memory.
  * Each provider (src/integrations/<provider>.ts) supplies an

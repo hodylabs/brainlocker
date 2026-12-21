@@ -1,4 +1,4 @@
-// ── "Your Second Brain is out of date" banner (4.0.4) ──────────────────────
+// ── "Your Mindstrata is out of date" banner (4.0.4) ──────────────────────
 //
 // Self-hosted brains only update when their owner redeploys, and nothing told
 // them a fix was waiting. This compares the version the Worker reports in
@@ -16,8 +16,8 @@
 // expiry and no dismiss button: its AI tool connections stop working after 90
 // days until it is updated. Any other gap is dismissible, per latest version.
 
-const UPDATE_BANNER_SOURCE = 'https://raw.githubusercontent.com/rahilp/second-brain-cloudflare/main/src/env.ts';
-const UPDATE_BANNER_CHANGELOG = 'https://github.com/rahilp/second-brain-cloudflare/blob/main/CHANGELOG.md';
+const UPDATE_BANNER_SOURCE = 'https://raw.githubusercontent.com/hodylabs/mindstrata/main/src/env.ts';
+const UPDATE_BANNER_CHANGELOG = 'https://github.com/hodylabs/mindstrata/blob/main/CHANGELOG.md';
 const UPDATE_BANNER_CACHE_KEY = 'sb-latest-worker-version';
 const UPDATE_BANNER_DISMISS_KEY = 'sb-update-banner-dismissed';
 const UPDATE_BANNER_CACHE_MS = 12 * 60 * 60 * 1000;

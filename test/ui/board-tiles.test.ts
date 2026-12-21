@@ -825,7 +825,7 @@ describe("panel registration order", () => {
       "/stats/recalled": { ok: true, total_recalls: 40, entries: [{ id: "a", content: "x".repeat(30), source: "claude-code", created_at: Date.now(), recall_count: 4 }] },
       "/stats/night": { ok: true, ranAt: Date.now(), linksInferred: 3, insightsProposed: 1, digestsWritten: 1, claimsFlagged: 1 },
       "/graph?limit=120": { ok: true, ...nodesAndEdges(8) },
-      "/stats": { ok: true, digest_candidates: [{ tag: "second-brain", count: 12 }], unvectorized: 0, unclassified: 0 },
+      "/stats": { ok: true, digest_candidates: [{ tag: "mindstrata", count: 12 }], unvectorized: 0, unclassified: 0 },
       "/integrations": { ok: true, integrations: [{ provider: "gmail", name: "Gmail", connected: true, lastSyncedAt: Date.now() }] },
       "/prompt-capsules/core": { ok: true, populated: true, sections: [{ slot: "identity", source_entry_id: "a" }], omitted_slots: [] },
     };
@@ -849,7 +849,7 @@ describe("panel registration order", () => {
       total: 1204,
       activity: Array.from({ length: 14 }, (_, i) => ({ day: i, count: 5 })),
       sources: [],
-      topics: [{ tag: "second-brain", count: 40 }],
+      topics: [{ tag: "mindstrata", count: 40 }],
       patterns: [{ id: "p1", content: "x".repeat(40) }],
       resurface: { id: "r1", content: "y".repeat(60), source: "claude-code", created_at: Date.now(), tags: [] },
       attention: { unindexed: 1, stale: 1, patterns: 1 },

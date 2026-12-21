@@ -18,7 +18,7 @@ describe.skipIf(!hasBash)("integrations/gemini-cli-hooks/install.sh", () => {
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), "sb-install-"));
     settings = join(home, ".gemini", "settings.json");
-    config = join(home, ".config", "second-brain", "config.json");
+    config = join(home, ".config", "mindstrata", "config.json");
   });
 
   // stdin is closed so a missing-argument prompt can never hang the suite.
@@ -53,7 +53,7 @@ describe.skipIf(!hasBash)("integrations/gemini-cli-hooks/install.sh", () => {
       someOtherSetting: true,
       hooks: {
         SessionStart: [
-          { hooks: [{ type: "command", command: "SECOND_BRAIN_URL=x SECOND_BRAIN_TOKEN=y node /old/checkout/integrations/gemini-cli-hooks/session-start.js" }] },
+          { hooks: [{ type: "command", command: "MINDSTRATA_URL=x MINDSTRATA_TOKEN=y node /old/checkout/integrations/gemini-cli-hooks/session-start.js" }] },
           { hooks: [{ type: "command", command: "echo someone-elses-hook" }] },
         ],
       },
@@ -78,7 +78,7 @@ describe.skipIf(!hasBash)("integrations/gemini-cli-hooks/install.sh", () => {
   });
 
   it("reuses an existing config file when called with no arguments", () => {
-    mkdirSync(join(home, ".config", "second-brain"), { recursive: true });
+    mkdirSync(join(home, ".config", "mindstrata"), { recursive: true });
     writeFileSync(config, JSON.stringify({ workerUrl: "https://w.example", authToken: "tok" }));
     const r = run([]);
     expect(r.status, r.stderr).toBe(0);

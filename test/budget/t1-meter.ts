@@ -1,5 +1,5 @@
 /**
- * Shared metering helpers for the T1/ux-be free-tier budget audit (Second Brain 4.0).
+ * Shared metering helpers for the T1/ux-be free-tier budget audit (Mindstrata 4.0).
  *
  * Extends the pattern in test/integration/brief-rows-read.workerd.test.ts: a Proxy over a real
  * D1 binding (openD1("workerd") from test/eval/d1.ts, or sqlite-d1 when workerd isn't needed)

@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-    <meta name="apple-mobile-web-app-title" content="Second Brain" />
+    <meta name="apple-mobile-web-app-title" content="Mindstrata" />
     <meta name="theme-color" content="#ffffff" />
-    <title>Second Brain</title>
+    <title>Mindstrata</title>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.44.0/tabler-icons.min.css" />
     <link rel="icon" type="image/svg+xml" href="/sb-mark-square.svg" />
     <link rel="manifest" href="/manifest.json" />
@@ -24,8 +24,8 @@
     <div id="auth-overlay">
       <div class="auth-card">
         <img class="auth-lockup" src="/brand-lockup.png" alt="" width="174" height="25" />
-        <h1 data-i18n="auth.brand">Second Brain</h1>
-        <p data-i18n="auth.subtitle">Enter your Bearer token to connect to your personal memory layer. This is the password you chose when you set up Second Brain.</p>
+        <h1 data-i18n="auth.brand">Mindstrata</h1>
+        <p data-i18n="auth.subtitle">Enter your Bearer token to connect to your personal memory layer. This is the password you chose when you set up Mindstrata.</p>
         <form
           class="field-group"
           onsubmit="
@@ -42,7 +42,7 @@
         <button type="button" class="auth-link" id="auth-invite-toggle" aria-expanded="false" aria-controls="auth-invite-help" onclick="toggleInviteHelp()" data-i18n="auth.haveInvite">I received a team invite</button>
         <div class="auth-invite-help" id="auth-invite-help" style="display: none">
           <ol>
-            <li data-i18n="auth.inviteStep1">Leave the address above as it is — it is already this team's Second Brain.</li>
+            <li data-i18n="auth.inviteStep1">Leave the address above as it is — it is already this team's Mindstrata.</li>
             <li data-i18n="auth.inviteStep2">Paste the one-time token your admin sent you into the field above.</li>
             <li data-i18n="auth.inviteStep3">Press Connect. Everything you capture stays personal until you share it with the team.</li>
           </ol>
@@ -53,7 +53,7 @@
     <div id="app" style="display: none">
       <div id="sidebar">
         <div class="brand">
-          <img src="/brand-lockup.png" alt="Second Brain" width="567" height="80" />
+          <img src="/brand-lockup.png" alt="Mindstrata" width="567" height="80" />
         </div>
         <div class="rail-status">
           <!-- Which company's shared layer this member writes into. Hidden on a
@@ -76,7 +76,7 @@
                is the only way to get fresh data without quitting. -->
           <button class="sb-footer-btn refresh-now" onclick="refreshAll()" title="Refresh" data-i18n="nav.refresh" data-i18n-attr="title"><i class="ti ti-refresh"></i><span data-i18n="nav.refresh">Refresh</span></button>
           <button class="sb-footer-btn" onclick="openMenu()"><i class="ti ti-settings"></i><span data-i18n="nav.settings">Settings</span></button>
-          <a class="sb-footer-btn" href="https://github.com/rahilp/second-brain-cloudflare" target="_blank" rel="noopener noreferrer"><i class="ti ti-star"></i><span>Star on GitHub</span></a>
+          <a class="sb-footer-btn" href="https://github.com/hodylabs/mindstrata" target="_blank" rel="noopener noreferrer"><i class="ti ti-star"></i><span>Star on GitHub</span></a>
           <!-- Filled by renderRailNote() in js/board.js (Task 1.7); empty until then. -->
           <p class="rail-note" id="sb-version-note"></p>
         </div>
@@ -86,7 +86,7 @@
         <div id="topbar">
           <img src="/brand-mark.png" alt="" width="32" height="19" />
           <div class="topbar-info">
-            <div class="topbar-name">Second Brain</div>
+            <div class="topbar-name">Mindstrata</div>
             <!-- Same line the sidebar carries. The sidebar is hidden on phone
                  widths, so without this a member on their phone never learns
                  which team they are sharing into. -->
@@ -831,7 +831,7 @@
               <button data-theme-val="auto" onclick="setTheme('auto')" title="Match system" data-i18n="menu.themeMatchSystem" data-i18n-attr="title"><span data-i18n="menu.themeAuto">Auto</span></button>
             </div>
           </div>
-          <div class="about-credits" id="about-credits" aria-label="About Second Brain" data-i18n="menu.aboutAria" data-i18n-attr="aria-label"></div>
+          <div class="about-credits" id="about-credits" aria-label="About Mindstrata" data-i18n="menu.aboutAria" data-i18n-attr="aria-label"></div>
           <button class="menu-item danger" onclick="logout()"><i class="ti ti-logout"></i> <span data-i18n="menu.disconnect">Disconnect</span></button>
         </div>
       </div>
@@ -1015,7 +1015,7 @@
     <div id="install-guide-sheet">
       <div class="menu-inner">
         <div class="view-header">
-          <h2 style="margin-bottom: 0" data-i18n="installGuide.title">Install Second Brain</h2>
+          <h2 style="margin-bottom: 0" data-i18n="installGuide.title">Install Mindstrata</h2>
           <button class="btn-close-icon" onclick="closeInstallGuide()"><i class="ti ti-x"></i></button>
         </div>
         <div id="install-guide-body"></div>
@@ -1026,7 +1026,7 @@
          only. Deliberately NOT a sheet: a small dismissible banner, shown
          after sign-in by js/install-guide.js's showInstallNudge(). -->
     <div id="install-nudge-banner" class="install-nudge-banner" hidden>
-      <span data-i18n="installGuide.nudgeText">Install Second Brain to get reminders on this phone.</span>
+      <span data-i18n="installGuide.nudgeText">Install Mindstrata to get reminders on this phone.</span>
       <button type="button" class="install-nudge-action" onclick="openInstallGuideFromNudge()" data-i18n="installGuide.nudgeAction">Learn how</button>
       <button type="button" class="install-nudge-dismiss" onclick="dismissInstallNudge()" aria-label="Dismiss" data-i18n="installGuide.dismissAria" data-i18n-attr="aria-label"><i class="ti ti-x"></i></button>
     </div>

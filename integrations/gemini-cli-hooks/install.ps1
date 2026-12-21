@@ -1,11 +1,11 @@
 <#
 .SYNOPSIS
-  Installs, upgrades, checks or removes the Second Brain SessionStart hook in
+  Installs, upgrades, checks or removes the Mindstrata SessionStart hook in
   Gemini CLI's user settings (%USERPROFILE%\.gemini\settings.json).
 
 .DESCRIPTION
   The PowerShell mirror of install.sh, for Windows machines. Same guarantees:
-  credentials go to ~/.config/second-brain/config.json (the file the CLI, the
+  credentials go to ~/.config/mindstrata/config.json (the file the CLI, the
   desktop app and every other adapter already share), never into settings.json
   and never onto the hook command line; re-running reconciles our own entry
   instead of appending; a settings.json that is not valid JSON is refused, not
@@ -62,7 +62,7 @@ function Stop-WithError {
 $HooksDir = $PSScriptRoot
 $HomeDir = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
 $SettingsFile = if ($env:GEMINI_SETTINGS_FILE) { $env:GEMINI_SETTINGS_FILE } else { Join-Path $HomeDir ".gemini/settings.json" }
-$ConfigDir = Join-Path $HomeDir ".config/second-brain"
+$ConfigDir = Join-Path $HomeDir ".config/mindstrata"
 $ConfigFile = Join-Path $ConfigDir "config.json"
 $Mode = if ($Uninstall) { "uninstall" } else { "install" }
 
@@ -159,7 +159,7 @@ if (fs.existsSync(SETTINGS_FILE)) fs.copyFileSync(SETTINGS_FILE, `${SETTINGS_FIL
 const tmp = `${SETTINGS_FILE}.tmp-${process.pid}`;
 fs.writeFileSync(tmp, JSON.stringify(settings, null, 2) + '\n');
 fs.renameSync(tmp, SETTINGS_FILE);
-console.log(`${MODE === 'uninstall' ? 'Removed the Second Brain hook from' : 'Updated'} ${SETTINGS_FILE}`);
+console.log(`${MODE === 'uninstall' ? 'Removed the Mindstrata hook from' : 'Updated'} ${SETTINGS_FILE}`);
 '@
 
 if ($Mode -eq "install") {
@@ -172,7 +172,7 @@ if ($Mode -eq "install") {
         Stop-WithError "Usage: .\install.ps1 -WorkerUrl <worker-url> -Token <auth-token>   (no console to prompt on)" 2
       }
       if ([string]::IsNullOrWhiteSpace($WorkerUrl)) {
-        $WorkerUrl = Read-Host "Enter your Second Brain worker URL (e.g. https://your-worker.workers.dev)"
+        $WorkerUrl = Read-Host "Enter your Mindstrata worker URL (e.g. https://your-worker.workers.dev)"
       }
       if ([string]::IsNullOrWhiteSpace($Token)) {
         $secure = Read-Host "Enter your AUTH_TOKEN" -AsSecureString
@@ -212,7 +212,7 @@ if ($Mode -eq "uninstall") {
 }
 
 Write-Host ""
-Write-Host "Done. Second Brain SessionStart hook installed for Gemini CLI."
+Write-Host "Done. Mindstrata SessionStart hook installed for Gemini CLI."
 Write-Host "  SessionStart (startup, clear; resume is skipped): recalls context for the current project"
 Write-Host ""
 Write-Host "This writes the USER-level settings file. If you also install a hook at"

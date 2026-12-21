@@ -3,7 +3,7 @@
 //! A workers.dev host carries two facts the app acts on:
 //!
 //! ```text
-//! second-brain . acme . workers.dev
+//! mindstrata . acme . workers.dev
 //! └─ script ──┘  └ subdomain ┘
 //! ```
 //!
@@ -13,7 +13,7 @@
 //! Both must come from the stored address and nowhere else. Taking the script
 //! name from the bundled manifest instead is what #257 was: deploys are a `PUT`,
 //! so updating a brain connected as `my-brain.acme.workers.dev` wrote the bundle
-//! to a script named `second-brain` in that account — creating a Worker the user
+//! to a script named `mindstrata` in that account — creating a Worker the user
 //! never asked for, or overwriting an unrelated one that happened to hold the
 //! name.
 //!
@@ -70,12 +70,12 @@ mod tests {
 
     #[test]
     fn reads_both_halves_of_a_brain_address() {
-        let url = "https://second-brain.acme.workers.dev";
-        assert_eq!(script_of(url).as_deref(), Some("second-brain"));
+        let url = "https://mindstrata.acme.workers.dev";
+        assert_eq!(script_of(url).as_deref(), Some("mindstrata"));
         assert_eq!(subdomain_of(url).as_deref(), Some("acme"));
     }
 
-    /// The case #257 is about: a brain that is not named `second-brain`. The
+    /// The case #257 is about: a brain that is not named `mindstrata`. The
     /// script name has to follow the address, or the update deploys elsewhere.
     #[test]
     fn reads_a_brain_deployed_under_another_name() {
@@ -90,11 +90,11 @@ mod tests {
     #[test]
     fn a_path_or_trailing_slash_does_not_confuse_it() {
         for url in [
-            "https://second-brain.acme.workers.dev/",
-            "https://second-brain.acme.workers.dev/mcp",
-            "https://second-brain.acme.workers.dev/graph?tab=all",
+            "https://mindstrata.acme.workers.dev/",
+            "https://mindstrata.acme.workers.dev/mcp",
+            "https://mindstrata.acme.workers.dev/graph?tab=all",
         ] {
-            assert_eq!(script_of(url).as_deref(), Some("second-brain"), "{url}");
+            assert_eq!(script_of(url).as_deref(), Some("mindstrata"), "{url}");
             assert_eq!(subdomain_of(url).as_deref(), Some("acme"), "{url}");
         }
     }
@@ -134,8 +134,8 @@ mod tests {
     /// API path — so it must come back normalised, not as the user typed it.
     #[test]
     fn the_host_is_normalised_to_lowercase() {
-        let url = "https://Second-Brain.ACME.workers.dev";
-        assert_eq!(script_of(url).as_deref(), Some("second-brain"));
+        let url = "https://Mindstrata.ACME.workers.dev";
+        assert_eq!(script_of(url).as_deref(), Some("mindstrata"));
         assert_eq!(subdomain_of(url).as_deref(), Some("acme"));
     }
 
@@ -144,8 +144,8 @@ mod tests {
     #[test]
     fn round_trips_an_address_the_app_itself_built() {
         for (script, subdomain) in [
-            ("second-brain", "acme"),
-            ("second-brain", "dad-piranifam-com-s-account"),
+            ("mindstrata", "acme"),
+            ("mindstrata", "dad-piranifam-com-s-account"),
         ] {
             let url = format!("https://{script}.{subdomain}.workers.dev");
             assert_eq!(script_of(&url).as_deref(), Some(script));

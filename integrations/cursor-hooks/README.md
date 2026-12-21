@@ -1,6 +1,6 @@
 # Cursor editor hooks
 
-Hooks that connect a Cursor conversation to your Second Brain: one recall at
+Hooks that connect a Cursor conversation to your Mindstrata: one recall at
 the start, and one capture when the conversation ends.
 
 They are independent of the MCP server. **For recall you can rely on, also
@@ -80,12 +80,12 @@ rather than overwriting it, and it backs up the file first
 **Restart Cursor, or reload the window, after installing.** Cursor reads
 `hooks.json` at startup, so a running session keeps the old wiring.
 
-On Windows, `SECOND_BRAIN_NODE` is registered without quotes when it is a plain
+On Windows, `MINDSTRATA_NODE` is registered without quotes when it is a plain
 absolute path (the desktop app's `sb-node.exe` launcher in
-`%LOCALAPPDATA%\SecondBrain\bin`), because a quoted program path at the start
+`%LOCALAPPDATA%\Mindstrata\bin`), because a quoted program path at the start
 of a command is a syntax error in PowerShell and a bare one runs the same in Git
 Bash, `cmd` and PowerShell. Any other path stays quoted. See
-[`claude-code-hooks`](../claude-code-hooks/README.md#second_brain_node-on-windows)
+[`claude-code-hooks`](../claude-code-hooks/README.md#mindstrata_node-on-windows)
 for the reasoning.
 
 ### Where the hooks are registered
@@ -120,16 +120,16 @@ hooks run only in a trusted workspace.
 
 ## Where credentials live
 
-`~/.config/second-brain/config.json` (mode 600): the same file every other
-Second Brain hook adapter and the CLI already use:
+`~/.config/mindstrata/config.json` (mode 600): the same file every other
+Mindstrata hook adapter and the CLI already use:
 
 ```json
 { "workerUrl": "https://your-worker.workers.dev", "authToken": "…" }
 ```
 
 Nothing is written into `hooks.json` and nothing is passed on the hook command
-line, so the token never appears there or in `ps`. `SECOND_BRAIN_URL` and
-`SECOND_BRAIN_TOKEN` in the environment take precedence when set.
+line, so the token never appears there or in `ps`. `MINDSTRATA_URL` and
+`MINDSTRATA_TOKEN` in the environment take precedence when set.
 
 ## What is sent
 
@@ -174,8 +174,8 @@ assignments, including quoted values with spaces
 (`DB_PASSWORD="correct horse battery staple"`). A UUID, a commit SHA and a file path are left as they were. The
 body is capped at 2000 characters.
 
-Set `SECOND_BRAIN_WORKSPACE=company` to write to the shared layer instead. Set
-`SECOND_BRAIN_DRY_RUN=1` to print the capture body instead of sending it.
+Set `MINDSTRATA_WORKSPACE=company` to write to the shared layer instead. Set
+`MINDSTRATA_DRY_RUN=1` to print the capture body instead of sending it.
 
 ## The gate, and the Worker version
 
@@ -190,9 +190,9 @@ capture is skipped with one notice per day.
 ## Opt out
 
 ```bash
-SECOND_BRAIN_HOOK_RECALL=0            # no recall on session start
-SECOND_BRAIN_HOOK_CAPTURE=0           # no capture on any adapter (global)
-SECOND_BRAIN_HOOK_CAPTURE_CURSOR=0    # no capture from Cursor specifically, recall unaffected
+MINDSTRATA_HOOK_RECALL=0            # no recall on session start
+MINDSTRATA_HOOK_CAPTURE=0           # no capture on any adapter (global)
+MINDSTRATA_HOOK_CAPTURE_CURSOR=0    # no capture from Cursor specifically, recall unaffected
 ```
 
 ## Failure lines you will see
@@ -203,21 +203,21 @@ reliable channel, matching every other adapter in this repo.
 
 | Line | Meaning |
 |---|---|
-| `[Second Brain] recall failed: HTTP 401 unauthorized …` | the token is wrong or was rotated, re-run `install.sh` |
-| `[Second Brain] recall failed: HTTP 404 …` | the URL points at something that is not the Worker root |
-| `[Second Brain] recall failed: no reply within 3.0s` | the Worker did not answer within the 3 s cap |
-| `[Second Brain] session capture failed: HTTP 401 …` | a bad or expired token; re-run `install.sh` |
-| `[Second Brain] session capture needs Worker 3.0+ …` | the brain has not been redeployed to v3; shown once a day |
-| `Second Brain: daily database limit reached (resets 00:00 UTC). Capture kept on this computer to retry.` | the free plan's daily D1 cap is spent; capture spooled, not lost |
-| `Second Brain: could not save this session right now. Capture kept on this computer to retry.` | a network error or a 5xx; also spooled |
+| `[Mindstrata] recall failed: HTTP 401 unauthorized …` | the token is wrong or was rotated, re-run `install.sh` |
+| `[Mindstrata] recall failed: HTTP 404 …` | the URL points at something that is not the Worker root |
+| `[Mindstrata] recall failed: no reply within 3.0s` | the Worker did not answer within the 3 s cap |
+| `[Mindstrata] session capture failed: HTTP 401 …` | a bad or expired token; re-run `install.sh` |
+| `[Mindstrata] session capture needs Worker 3.0+ …` | the brain has not been redeployed to v3; shown once a day |
+| `Mindstrata: daily database limit reached (resets 00:00 UTC). Capture kept on this computer to retry.` | the free plan's daily D1 cap is spent; capture spooled, not lost |
+| `Mindstrata: could not save this session right now. Capture kept on this computer to retry.` | a network error or a 5xx; also spooled |
 
-| `Second Brain: could not save this session, and could not keep it on this computer to retry. This capture is lost.` | the upload failed and the local spool could not be written safely |
+| `Mindstrata: could not save this session, and could not keep it on this computer to retry. This capture is lost.` | the upload failed and the local spool could not be written safely |
 
 Nothing here blocks the session. A failed hook costs you the recall or the
 capture, not the conversation.
 
 A capture that fails with a network error, a 5xx, or a 429 (the daily-cap
-response) is kept as one file in `~/.cache/second-brain/capture-spool/cursor/`
+response) is kept as one file in `~/.cache/mindstrata/capture-spool/cursor/`
 (a 0700 directory the hook creates and checks is yours and not a symlink;
 each file is 0600, written to a temporary name and renamed into place). The
 "kept" line prints only after that file exists; otherwise you see the "lost"
@@ -273,5 +273,5 @@ with what you actually observed.
 4. Have a short back-and-forth (at least one substantial message) and end
    the conversation. Confirm exactly one new memory tagged with this
    project's name appears, not one per turn.
-5. `bash install.sh --uninstall`, restart Cursor, and confirm no Second Brain
+5. `bash install.sh --uninstall`, restart Cursor, and confirm no Mindstrata
    hooks remain in `~/.cursor/hooks.json`.

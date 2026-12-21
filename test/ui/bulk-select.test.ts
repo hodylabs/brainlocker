@@ -981,7 +981,7 @@ describe("the shared badge reaches both surfaces from one function", () => {
     created_at: FROZEN_NOW - 60_000,
     vector_ids: "[]",
     workspace: "company",
-    actor_name: "Second Brain",
+    actor_name: "Mindstrata",
   };
 
   it("renders the same chip on a memory card and on a pattern row", () => {
@@ -991,7 +991,7 @@ describe("the shared badge reaches both surfaces from one function", () => {
     expect(fromCard, "the memories card must carry the chip").not.toBeNull();
     expect(fromRow, "the review queue must carry the chip").not.toBeNull();
     expect(fromRow![0]).toBe(fromCard![0]);
-    expect(fromCard![0]).toContain("shared · Second Brain");
+    expect(fromCard![0]).toContain("shared · Mindstrata");
   });
 
   it("reads every workspace the row projection can carry, and badges only one", () => {

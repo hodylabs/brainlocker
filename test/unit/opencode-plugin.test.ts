@@ -21,7 +21,7 @@ import {
   parseJsonc,
 } from "../../integrations/opencode-plugin/index.js";
 
-const PROJECT = "/tmp/second-brain-opencode-project";
+const PROJECT = "/tmp/mindstrata-opencode-project";
 
 afterEach(cleanTemp);
 
@@ -116,7 +116,7 @@ function makeCtx(options: FakeCtxOptions = {}) {
 }
 
 function recallOk(
-  text = "[Second Brain] Context recalled\n----- second brain notes (begin) -----\n1. a thing\n----- second brain notes (end) -----\n",
+  text = "[Mindstrata] Context recalled\n----- Mindstrata notes (begin) -----\n1. a thing\n----- Mindstrata notes (end) -----\n",
 ) {
   return vi.fn(async (_payload: any) => ({ ok: true, text }));
 }
@@ -156,8 +156,8 @@ describe("readConfig", () => {
       { captureIdleSeconds: 30, workspace: "company" },
       { captureEveryNTurns: 4, capture: false, recallTimeoutMs: 999999 },
       {
-        SECOND_BRAIN_OPENCODE_CAPTURE: "true",
-        SECOND_BRAIN_OPENCODE_RECALL_TIMEOUT_MS: "8000",
+        MINDSTRATA_OPENCODE_CAPTURE: "true",
+        MINDSTRATA_OPENCODE_RECALL_TIMEOUT_MS: "8000",
       } as any,
     );
     expect(cfg.capture).toBe(true); // env wins over file
@@ -168,10 +168,10 @@ describe("readConfig", () => {
     expect(cfg.captureSubagents).toBe(false);
   });
 
-  it("takes an absolute node from the file, with SECOND_BRAIN_NODE winning", () => {
+  it("takes an absolute node from the file, with MINDSTRATA_NODE winning", () => {
     expect(readConfig({}, {}, {} as any).node).toBeUndefined();
     expect(readConfig({}, { node: "/rt/bin/node" }, {} as any).node).toBe("/rt/bin/node");
-    expect(readConfig({}, { node: "/rt/bin/node" }, { SECOND_BRAIN_NODE: "/env/node" } as any).node).toBe("/env/node");
+    expect(readConfig({}, { node: "/rt/bin/node" }, { MINDSTRATA_NODE: "/env/node" } as any).node).toBe("/env/node");
     expect(readConfig({}, { node: 42 }, {} as any).node).toBeUndefined();
   });
 
@@ -186,10 +186,10 @@ describe("readConfig", () => {
     expect(cfg.workspace).toBeUndefined();
   });
 
-  it("reads ~/.config/opencode/second-brain.jsonc, comments and all", () => {
+  it("reads ~/.config/opencode/mindstrata.jsonc, comments and all", () => {
     const dir = mkdtempSync(join(tmpdir(), "sb-opencode-config-"));
     writeFileSync(
-      join(dir, "second-brain.jsonc"),
+      join(dir, "mindstrata.jsonc"),
       `{
         // the quiet period, in seconds
         "captureIdleSeconds": 12,
@@ -210,7 +210,7 @@ describe("readConfig", () => {
 
   it("warns on a malformed config file and falls back to defaults", () => {
     const dir = mkdtempSync(join(tmpdir(), "sb-opencode-config-"));
-    const file = join(dir, "second-brain.jsonc");
+    const file = join(dir, "mindstrata.jsonc");
     writeFileSync(file, '{ "recall": false, oops }');
     const previous = process.env.OPENCODE_CONFIG_DIR;
     process.env.OPENCODE_CONFIG_DIR = dir;
@@ -311,7 +311,7 @@ describe("the plugin", () => {
     const first = contextEvent("s1");
     await context(first);
     expect(first.system).toHaveLength(1);
-    expect(first.system[0].text).toContain("[Second Brain] Context recalled");
+    expect(first.system[0].text).toContain("[Mindstrata] Context recalled");
     expect(runRecall).toHaveBeenCalledTimes(1);
     expect(runRecall.mock.calls[0][0]).toMatchObject({
       sessionId: "s1",

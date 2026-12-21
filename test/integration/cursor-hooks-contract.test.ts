@@ -92,7 +92,7 @@ function runHook(script: string, payload: object, extraEnv: Record<string, strin
       env: {
         PATH: process.env.PATH,
         HOME: scratch, USERPROFILE: scratch, XDG_CACHE_HOME: cacheDir,
-        SECOND_BRAIN_URL: origin, SECOND_BRAIN_TOKEN: "test-token",
+        MINDSTRATA_URL: origin, MINDSTRATA_TOKEN: "test-token",
         ...extraEnv,
       } as unknown as NodeJS.ProcessEnv, // wrangler's types make AUTH_TOKEN required; the hook must not inherit it
       stdio: "pipe",
@@ -123,7 +123,7 @@ function transcriptFor(id: string) {
 const runStop = (id: string, env: Record<string, string> = {}) => runHook("session-end.js", stopPayload(transcriptFor(id), id), env, ["--event=stop"]);
 const runEnd = (id: string, env: Record<string, string> = {}) => runHook("session-end.js", endPayload(id), env, ["--event=sessionEnd"]);
 const spooled = () => {
-  const d = join(cacheDir, "second-brain", "capture-spool", "cursor");
+  const d = join(cacheDir, "mindstrata", "capture-spool", "cursor");
   return existsSync(d) ? readdirSync(d).filter(n => n.endsWith(".json")) : [];
 };
 
@@ -136,7 +136,7 @@ describe("session-start.js", () => {
     expect(lines).toHaveLength(1);
     const parsed = JSON.parse(lines[0]);
     expect(Object.keys(parsed)).toEqual(["additional_context"]);
-    expect(parsed.additional_context).toContain("[Second Brain] Context recalled");
+    expect(parsed.additional_context).toContain("[Mindstrata] Context recalled");
     expect(parsed.additional_context).toContain("a remembered thing");
     expect(parsed.additional_context).not.toContain("Bearer");
     expect(parsed.additional_context).not.toContain("test-token");
@@ -154,22 +154,22 @@ describe("session-start.js", () => {
     expect(new URL(`http://x${recall.url}`).searchParams.get("synthesize")).toBe("0");
   });
 
-  it("reports a rejected token: exit 1, [Second Brain] stderr, no stdout, no secrets", async () => {
+  it("reports a rejected token: exit 1, [Mindstrata] stderr, no stdout, no secrets", async () => {
     behaviour.recallStatus = 401;
     const r = await runHook("session-start.js", startPayload());
     expect(r.code).toBe(1);
     expect(r.stdout).toBe("");
-    expect(r.stderr).toMatch(/^\[Second Brain\] recall failed: HTTP 401/);
+    expect(r.stderr).toMatch(/^\[Mindstrata\] recall failed: HTTP 401/);
     expect(r.stderr).not.toContain("test-token");
     expect(r.stderr).not.toContain("Bearer");
   });
 
   it("fails without hanging when the Worker is down", async () => {
     const started = Date.now();
-    const r = await runHook("session-start.js", startPayload(), { SECOND_BRAIN_URL: "http://127.0.0.1:1" });
+    const r = await runHook("session-start.js", startPayload(), { MINDSTRATA_URL: "http://127.0.0.1:1" });
     expect(r.code).toBe(1);
     expect(r.stdout).toBe("");
-    expect(r.stderr).toMatch(/^\[Second Brain\] recall failed:/);
+    expect(r.stderr).toMatch(/^\[Mindstrata\] recall failed:/);
     expect(Date.now() - started).toBeLessThan(8000);
   }, 10000);
 
@@ -179,13 +179,13 @@ describe("session-start.js", () => {
     const r = await runHook("session-start.js", startPayload());
     expect(Date.now() - started).toBeLessThan(6000);
     expect(r.code).toBe(1);
-    expect(r.stderr).toMatch(/^\[Second Brain\] recall failed: no reply within [0-3]\.\ds/);
+    expect(r.stderr).toMatch(/^\[Mindstrata\] recall failed: no reply within [0-3]\.\ds/);
   }, 10000);
 
   it("does nothing without credentials, and honours the opt-out", async () => {
-    const r = await runHook("session-start.js", startPayload(), { SECOND_BRAIN_URL: "", SECOND_BRAIN_TOKEN: "" });
+    const r = await runHook("session-start.js", startPayload(), { MINDSTRATA_URL: "", MINDSTRATA_TOKEN: "" });
     expect(r.code).toBe(0); expect(r.stdout).toBe(""); expect(captured).toHaveLength(0);
-    const r2 = await runHook("session-start.js", startPayload(), { SECOND_BRAIN_HOOK_RECALL: "0" });
+    const r2 = await runHook("session-start.js", startPayload(), { MINDSTRATA_HOOK_RECALL: "0" });
     expect(r2.stdout).toBe("");
     expect(captured).toHaveLength(0);
   });
@@ -247,7 +247,7 @@ describe("stop then sessionEnd: one capture per conversation", () => {
     await runStop("conv-5");
     const r = await runEnd("conv-5");
     expect(r.code).toBe(1);
-    expect(r.stderr).toMatch(/^\[Second Brain\] session capture failed: HTTP 401/);
+    expect(r.stderr).toMatch(/^\[Mindstrata\] session capture failed: HTTP 401/);
   });
 
   it("does not capture against a Worker older than 3.0, and says so once", async () => {
@@ -269,7 +269,7 @@ describe("stop then sessionEnd: one capture per conversation", () => {
     behaviour.captureStatus = undefined;
     captured = [];
     expect(r.code).toBe(0);
-    expect(r.stderr).toContain("Second Brain: could not save this session right now. Capture kept on this computer to retry.");
+    expect(r.stderr).toContain("Mindstrata: could not save this session right now. Capture kept on this computer to retry.");
     expect(spooled()).toHaveLength(1);
 
     const start = await runHook("session-start.js", startPayload("conv-9"));
@@ -279,16 +279,16 @@ describe("stop then sessionEnd: one capture per conversation", () => {
     expect(spooled()).toHaveLength(0);
   });
 
-  it("honours SECOND_BRAIN_HOOK_CAPTURE_CURSOR without touching recall", async () => {
+  it("honours MINDSTRATA_HOOK_CAPTURE_CURSOR without touching recall", async () => {
     await runStop("conv-10");
-    const r = await runEnd("conv-10", { SECOND_BRAIN_HOOK_CAPTURE_CURSOR: "0" });
+    const r = await runEnd("conv-10", { MINDSTRATA_HOOK_CAPTURE_CURSOR: "0" });
     expect(r.code, r.stderr).toBe(0);
     expect(captured.filter(c => c.url === "/capture")).toHaveLength(0);
   });
 
   it("dry run prints the body and sends nothing", async () => {
     await runStop("conv-11");
-    const r = await runEnd("conv-11", { SECOND_BRAIN_DRY_RUN: "1" });
+    const r = await runEnd("conv-11", { MINDSTRATA_DRY_RUN: "1" });
     expect(r.code, r.stderr).toBe(0);
     expect(JSON.parse(r.stdout)).toMatchObject({ source: "cursor-session", project: "brain-app" });
     expect(captured.filter(c => c.url === "/capture")).toHaveLength(0);

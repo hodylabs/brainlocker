@@ -1,7 +1,7 @@
-//! Sets up the Second Brain CLI (`brain`) on this computer.
+//! Sets up the Mindstrata CLI (`brain`) on this computer.
 //!
 //! Two independent parts:
-//!   * write `~/.config/second-brain/config.json` — the same Worker URL + auth
+//!   * write `~/.config/mindstrata/config.json` — the same Worker URL + auth
 //!     token the app already holds, so `brain` works the moment it's installed.
 //!     Existing keys are preserved. This is a plain file write and always works.
 //!   * detect the `brain` command. GUI apps on macOS launch with a bare PATH
@@ -21,7 +21,7 @@ pub const CLI_PACKAGE: &str = "second-brain-cf-cli";
 
 /// The CLI reads this file: `{ "workerUrl": …, "authToken": … }`.
 pub fn config_path(home: &Path) -> PathBuf {
-    home.join(".config").join("second-brain").join("config.json")
+    home.join(".config").join("mindstrata").join("config.json")
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -72,7 +72,7 @@ pub fn write_config(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SharedConfig {
     Written,
-    /// The file belongs to a different Second Brain and was left as it was.
+    /// The file belongs to a different Mindstrata and was left as it was.
     OtherBrain,
 }
 
@@ -136,7 +136,7 @@ pub fn names_other_brain(home: &Path, worker_url: &str) -> Result<bool, CliConfi
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CliWrite {
     Written(PathBuf),
-    /// The file names a different Second Brain and was left as it was. Carries
+    /// The file names a different Mindstrata and was left as it was. Carries
     /// that brain's host only (for the confirmation), never its token.
     OtherBrain { host: String },
 }
@@ -509,7 +509,7 @@ mod tests {
         dir
     }
 
-    const URL: &str = "https://second-brain.demo.workers.dev";
+    const URL: &str = "https://mindstrata.demo.workers.dev";
     const TOKEN: &str = "hunter2hunter2";
 
     #[test]
@@ -523,7 +523,7 @@ mod tests {
         let path = write_config(&home, URL, TOKEN).unwrap();
         assert_eq!(
             path,
-            home.join(".config").join("second-brain").join("config.json")
+            home.join(".config").join("mindstrata").join("config.json")
         );
         let parsed: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(parsed["workerUrl"], URL);
@@ -608,7 +608,7 @@ mod tests {
     }
 
     const OTHER_RAW: &str =
-        r#"{"workerUrl":"https://second-brain.example.workers.dev/mcp-path","authToken":"their-secret-token","defaultTags":["w"]}"#;
+        r#"{"workerUrl":"https://mindstrata.example.workers.dev/mcp-path","authToken":"their-secret-token","defaultTags":["w"]}"#;
 
     #[test]
     fn cli_writes_a_missing_config() {
@@ -657,7 +657,7 @@ mod tests {
         let bytes_before = fs::read(&path).unwrap();
 
         let out = write_config_for_cli(&home, URL, TOKEN, false).unwrap();
-        assert_eq!(out, CliWrite::OtherBrain { host: "second-brain.example.workers.dev".into() });
+        assert_eq!(out, CliWrite::OtherBrain { host: "mindstrata.example.workers.dev".into() });
 
         assert_eq!(fs::read(&path).unwrap(), bytes_before);
         #[cfg(unix)]
@@ -690,7 +690,7 @@ mod tests {
         write_raw(&home, OTHER_RAW);
         let out = write_config_for_cli(&home, URL, TOKEN, false).unwrap();
         let CliWrite::OtherBrain { host } = out else { panic!("expected OtherBrain") };
-        assert_eq!(host, "second-brain.example.workers.dev");
+        assert_eq!(host, "mindstrata.example.workers.dev");
         assert!(!host.contains("their-secret-token"));
         assert!(!host.contains('/') && !host.contains(':'));
         assert_eq!(worker_host("https://user:pw@a.workers.dev:8443/x?y=1"), "a.workers.dev");
@@ -898,7 +898,7 @@ mod tests {
 
     #[test]
     fn windows_login_shell_passes_the_script_to_cmd_verbatim() {
-        let script = "codex mcp add second-brain --url \"https://x.workers.dev/mcp\"";
+        let script = "codex mcp add mindstrata --url \"https://x.workers.dev/mcp\"";
         let inv = login_shell_for(Platform::Windows, script, None);
         assert_eq!(inv.program, "cmd.exe");
         assert_eq!(

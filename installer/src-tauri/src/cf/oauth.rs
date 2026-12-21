@@ -116,7 +116,7 @@ fn oauth_page_style() -> &'static str {
 
 fn success_page(locale: Locale) -> String {
     format!(
-        r#"<!doctype html><html><head><meta charset="utf-8"><title>Second Brain</title>
+        r#"<!doctype html><html><head><meta charset="utf-8"><title>Mindstrata</title>
 <style>{style}</style></head>
 <body><div class="card"><h1>{title}</h1><p>{body}</p></div>
 <script>setTimeout(function(){{window.close()}},1500)</script></body></html>"#,
@@ -128,7 +128,7 @@ fn success_page(locale: Locale) -> String {
 
 fn denied_page(locale: Locale) -> String {
     format!(
-        r#"<!doctype html><html><head><meta charset="utf-8"><title>Second Brain</title>
+        r#"<!doctype html><html><head><meta charset="utf-8"><title>Mindstrata</title>
 <style>{style}</style></head>
 <body><div class="card"><h1>{title}</h1><p>{body}</p></div></body></html>"#,
         style = oauth_page_style(),

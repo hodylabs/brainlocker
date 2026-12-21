@@ -430,7 +430,7 @@ describe("GET /patterns — the layer and the author of each row", () => {
   const get = (env: Env, path: string, token: string) =>
     worker.fetch(req("GET", path, { token }), env, ctx);
 
-  it("reports a company-workspace insight as the company layer, authored by Second Brain", async () => {
+  it("reports a company-workspace insight as the company layer, authored by Mindstrata", async () => {
     const fx = await teamFixture();
     sq = fx.s;
     await seedInsightIn(sq, "i-co", fx.companyWorkspaceId, "The team ships behind flags on Fridays");
@@ -438,7 +438,7 @@ describe("GET /patterns — the layer and the author of each row", () => {
     const data = await (await get(fx.env, "/patterns", fx.token)).json() as any;
 
     expect(data.patterns).toHaveLength(1);
-    expect(data.patterns[0]).toMatchObject({ workspace: "company", actor_name: "Second Brain" });
+    expect(data.patterns[0]).toMatchObject({ workspace: "company", actor_name: "Mindstrata" });
   });
 
   it("reports a personal-workspace insight as the personal layer, with the same author", async () => {
@@ -448,7 +448,7 @@ describe("GET /patterns — the layer and the author of each row", () => {
 
     const data = await (await get(fx.env, "/patterns", fx.token)).json() as any;
 
-    expect(data.patterns[0]).toMatchObject({ workspace: "personal", actor_name: "Second Brain" });
+    expect(data.patterns[0]).toMatchObject({ workspace: "personal", actor_name: "Mindstrata" });
   });
 
   it("adds the two keys and renames or drops nothing", async () => {
@@ -514,9 +514,9 @@ describe("GET /patterns — the layer and the author of each row", () => {
     const list = await (await get(fx.env, "/list?n=50", fx.token)).json() as any;
     const entry = await (await get(fx.env, "/entry?id=i-co", fx.token)).json() as any;
 
-    expect(patterns.patterns[0].actor_name).toBe("Second Brain");
-    expect(list.find((r: any) => r.id === "i-co").actor_name).toBe("Second Brain");
-    expect(entry.entry.actor_name).toBe("Second Brain");
+    expect(patterns.patterns[0].actor_name).toBe("Mindstrata");
+    expect(list.find((r: any) => r.id === "i-co").actor_name).toBe("Mindstrata");
+    expect(entry.entry.actor_name).toBe("Mindstrata");
   });
 });
 

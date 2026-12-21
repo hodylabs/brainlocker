@@ -19,16 +19,16 @@ const SYSTEM_SOURCES = new Set(["system"]);
  *
  * NOT INSIGHT-SPECIFIC, deliberately. This branch labels digests and
  * rolled-up entries too, and a source-specific special case would leave a
- * digest reading "System" and an insight reading "Second Brain" on the same
+ * digest reading "System" and an insight reading "Mindstrata" on the same
  * list — two names for one author.
  *
  * STATED RATHER THAN FIXED: "Owner", "Former member", "You" and now
- * "Second Brain" are server-produced display strings the dashboard renders
+ * "Mindstrata" are server-produced display strings the dashboard renders
  * untranslated. That hole predates this phase and this constant does not
  * widen it — it renames one of the four. Closing it means moving all four to
  * i18n keys, which is a different change.
  */
-export const SYSTEM_ACTOR_LABEL = "Second Brain";
+export const SYSTEM_ACTOR_LABEL = "Mindstrata";
 
 /** The one refusal an actor filter can give, so both surfaces say it identically. */
 const NOT_A_TEAM_MEMBER = "actor must be a member of your team";

@@ -3,7 +3,7 @@
   CI smoke test for the hook installers on Windows.
 
 .DESCRIPTION
-  Runs each installer that supports SECOND_BRAIN_NODE (Claude Code, Cursor,
+  Runs each installer that supports MINDSTRATA_NODE (Claude Code, Cursor,
   Codex CLI, Devin, OpenCode) the way the desktop app does
   (powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ...)
   against a throwaway USERPROFILE, from a copy of integrations/ in a folder
@@ -16,7 +16,7 @@
     2. A second run changes nothing (idempotent); -Uninstall removes only ours.
 
   Then, for every installer that writes a hook command, with the plain `node`
-  form and with SECOND_BRAIN_NODE set the way the desktop app sets it (see
+  form and with MINDSTRATA_NODE set the way the desktop app sets it (see
   below):
 
     3. the registered commands run in Git Bash, Windows PowerShell 5.1,
@@ -32,7 +32,7 @@
        tools' hooks untouched.
 
   The private runtime: a node.exe in a folder with a space ("Private Node"),
-  and sb-node.exe, a hard link to it in %LOCALAPPDATA%\SecondBrain\bin, which
+  and sb-node.exe, a hard link to it in %LOCALAPPDATA%\Mindstrata\bin, which
   is what installer/src-tauri/src/node_launcher.rs puts there. The installers
   are given the launcher, as the app does, so its command starts with a path
   with no quotes. (node_launcher.rs's own Windows tests cover the placement.)
@@ -59,12 +59,12 @@ $env:USERPROFILE = $userHome
 $env:HOME = $userHome
 $env:APPDATA = [System.IO.Path]::GetFullPath((Join-Path $userHome "AppData/Roaming"))
 $env:LOCALAPPDATA = [System.IO.Path]::GetFullPath((Join-Path $userHome "AppData/Local"))
-foreach ($v in @("SECOND_BRAIN_URL", "SECOND_BRAIN_TOKEN", "SECOND_BRAIN_NODE", "CLAUDE_SETTINGS_FILE", "SECOND_BRAIN_HOOK_RECALL",
+foreach ($v in @("MINDSTRATA_URL", "MINDSTRATA_TOKEN", "MINDSTRATA_NODE", "CLAUDE_SETTINGS_FILE", "MINDSTRATA_HOOK_RECALL",
     "CURSOR_HOOKS_FILE", "CODEX_HOOKS_FILE", "DEVIN_CONFIG_FILE", "OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME")) {
   Remove-Item -ErrorAction SilentlyContinue "Env:$v"
 }
 
-$configDir = Join-Path $userHome ".config/second-brain"
+$configDir = Join-Path $userHome ".config/mindstrata"
 $configFile = Join-Path $configDir "config.json"
 
 $failures = New-Object System.Collections.ArrayList
@@ -161,7 +161,7 @@ $runtimeDir = Join-Path $sandbox "Private Node"
 New-Item -ItemType Directory -Force -Path $runtimeDir | Out-Null
 $realNode = Join-Path $runtimeDir "node.exe"
 Copy-Item $nodeSource $realNode
-$launcherDir = Join-Path $env:LOCALAPPDATA "SecondBrain/bin"
+$launcherDir = Join-Path $env:LOCALAPPDATA "Mindstrata/bin"
 New-Item -ItemType Directory -Force -Path $launcherDir | Out-Null
 $launcher = [System.IO.Path]::GetFullPath((Join-Path $launcherDir "sb-node.exe"))
 try {
@@ -302,7 +302,7 @@ try {
     # What earlier releases wrote with the desktop app's private node: the runtime's
     # own path, quoted, and the desktop app's node is in a folder with a space.
     Write-Host "== $($tool.Name): the entries an earlier release wrote (quoted node path)"
-    $env:SECOND_BRAIN_NODE = $realNode
+    $env:MINDSTRATA_NODE = $realNode
     [void](Install-Ok $tool "quoted private node" $credArgs)
     $legacy = @(Our-Entries $tool)
     Check ($legacy.Count -ge 2) "$($tool.Name): the quoted form registered $($legacy.Count) commands"
@@ -326,7 +326,7 @@ try {
 
     # --- the launcher form, installed over those ---
     Write-Host "== $($tool.Name): re-install with the launcher over the old entries"
-    $env:SECOND_BRAIN_NODE = $launcher
+    $env:MINDSTRATA_NODE = $launcher
     [void](Install-Ok $tool "launcher over old entries" $credArgs)
     $entries = @(Our-Entries $tool)
     Check ($entries.Count -eq $expectedCount) "$($tool.Name): one entry per hook after re-install ($($entries.Count) of $expectedCount), the old ones are gone"
@@ -343,7 +343,7 @@ try {
       @{ Label = "plain node"; Node = $null; Word = "node" }
     )
     foreach ($form in $forms) {
-      if ($form.Node) { $env:SECOND_BRAIN_NODE = $form.Node } else { Remove-Item -ErrorAction SilentlyContinue "Env:SECOND_BRAIN_NODE" }
+      if ($form.Node) { $env:MINDSTRATA_NODE = $form.Node } else { Remove-Item -ErrorAction SilentlyContinue "Env:MINDSTRATA_NODE" }
       Write-Host "== $($tool.Name): registered commands, $($form.Label)"
       [void](Install-Ok $tool $form.Label $credArgs)
       $entries = @(Our-Entries $tool)
@@ -372,7 +372,7 @@ try {
         [void]$report.Add([pscustomobject]@{ Tool = $tool.Name; Shell = $sh.Name; Form = $form.Label; What = "stdin and exit code 2"; Ok = $ok; Detail = $detail })
       }
     }
-    Remove-Item -ErrorAction SilentlyContinue "Env:SECOND_BRAIN_NODE"
+    Remove-Item -ErrorAction SilentlyContinue "Env:MINDSTRATA_NODE"
 
     Write-Host "== $($tool.Name): uninstall"
     [void](Install-Ok $tool "uninstall" @("-Uninstall"))
@@ -386,12 +386,12 @@ try {
   Write-Host "===== OpenCode ====="
   $opencodeDir = Join-Path $sandbox "opencode"
   $env:OPENCODE_CONFIG_DIR = $opencodeDir
-  $env:SECOND_BRAIN_NODE = $launcher
+  $env:MINDSTRATA_NODE = $launcher
   $opencode = @{ Name = "OpenCode"; Folder = "opencode-plugin" }
   Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $configDir
   [void](Install-Ok $opencode "launcher" $credArgs)
   $recorded = $null
-  $recordFile = Join-Path $opencodeDir "second-brain.json"
+  $recordFile = Join-Path $opencodeDir "mindstrata.json"
   if (Test-Path $recordFile) { $recorded = (Read-Json $recordFile).node }
   Check ($recorded -eq $launcher) "OpenCode: the plugin's settings name the launcher ($recorded)"
   if ($recorded) {
@@ -403,7 +403,7 @@ try {
     [void]$report.Add([pscustomobject]@{ Tool = "OpenCode"; Shell = "no shell (spawn)"; Form = "private node (sb-node.exe launcher)"; What = "stdin and exit code 2"; Ok = $ok; Detail = $detail })
   }
   [void](Install-Ok $opencode "uninstall" @("-Uninstall"))
-  Remove-Item -ErrorAction SilentlyContinue "Env:SECOND_BRAIN_NODE", "Env:OPENCODE_CONFIG_DIR"
+  Remove-Item -ErrorAction SilentlyContinue "Env:MINDSTRATA_NODE", "Env:OPENCODE_CONFIG_DIR"
 
   # ===== informational: the old quoted form, as a leading word, in each shell ==============
   Write-Host ""
@@ -421,16 +421,16 @@ try {
   # blocking (any exit code but 2) and promptly.
   Write-Host "== Claude Code SessionStart, credentials for an unreachable worker (Git Bash, launcher)"
   $env:CLAUDE_SETTINGS_FILE = $claude.File
-  $env:SECOND_BRAIN_NODE = $launcher
+  $env:MINDSTRATA_NODE = $launcher
   [void](Install-Ok $claude "unreachable worker" $credArgs)
-  $env:SECOND_BRAIN_URL = "http://127.0.0.1:9"
-  $env:SECOND_BRAIN_TOKEN = "ci-dummy-token-not-a-secret"
+  $env:MINDSTRATA_URL = "http://127.0.0.1:9"
+  $env:MINDSTRATA_TOKEN = "ci-dummy-token-not-a-secret"
   $cmd = (Read-Json $claude.File).hooks.SessionStart[0].hooks[0].command
   $clock = [System.Diagnostics.Stopwatch]::StartNew()
   $run = Invoke-Native $gitBash @("-c", $cmd) $payload
   Write-Host ("  exit {0} in {1:N1} s; stderr: {2}" -f $run.Code, $clock.Elapsed.TotalSeconds, $run.Err.Trim())
   Check ($run.Code -ne 2 -and $run.Code -ne -1) "an unreachable worker never blocks the session (exit $($run.Code))"
-  Remove-Item Env:SECOND_BRAIN_URL, Env:SECOND_BRAIN_TOKEN, Env:SECOND_BRAIN_NODE, Env:CLAUDE_SETTINGS_FILE
+  Remove-Item Env:MINDSTRATA_URL, Env:MINDSTRATA_TOKEN, Env:MINDSTRATA_NODE, Env:CLAUDE_SETTINGS_FILE
 }
 finally {
   Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $sandbox

@@ -27,7 +27,7 @@ const KEY_CF_PREVIOUS_INDEX: &str = "cf-previous-index";
 ///
 /// Not a credential — a flag the Connection window reads to decide whether the
 /// team card is shown. Written only by the provisioning path; the "Already have
-/// a Second Brain?" path never touches it, because a connected brain's mode is
+/// a Mindstrata?" path never touches it, because a connected brain's mode is
 /// whatever its deployment says, not something this computer gets to guess.
 const KEY_TEAM_MODE: &str = "team-mode";
 pub const MODE_PERSONAL: &str = "personal";
@@ -64,7 +64,7 @@ mod backend {
     use super::StoreError;
     use keyring::Entry;
 
-    const SERVICE: &str = "com.secondbrain.desktop";
+    const SERVICE: &str = "com.mindstrata.desktop";
 
     pub fn set(key: &str, value: &str) -> Result<(), StoreError> {
         Entry::new(SERVICE, key)
@@ -230,9 +230,9 @@ mod tests {
         clear_setup();
         assert!(load_setup().is_none());
 
-        save_setup("https://second-brain.demo.workers.dev", "hunter2hunter2").unwrap();
+        save_setup("https://mindstrata.demo.workers.dev", "hunter2hunter2").unwrap();
         let info = load_setup().expect("saved setup loads");
-        assert_eq!(info.worker_url, "https://second-brain.demo.workers.dev");
+        assert_eq!(info.worker_url, "https://mindstrata.demo.workers.dev");
         assert_eq!(info.auth_token, "hunter2hunter2");
 
         clear_setup();
@@ -269,8 +269,8 @@ mod tests {
 
         // ── The outstanding-index note ──────────────────────────────────────
         assert!(load_previous_index().is_none());
-        save_previous_index("second-brain-vectors").unwrap();
-        assert_eq!(load_previous_index().as_deref(), Some("second-brain-vectors"));
+        save_previous_index("mindstrata-vectors").unwrap();
+        assert_eq!(load_previous_index().as_deref(), Some("mindstrata-vectors"));
 
         // Freeing the index clears the note without disturbing the setup.
         save_setup("https://b.workers.dev", "hunter2hunter2").unwrap();

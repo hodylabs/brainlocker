@@ -75,7 +75,7 @@ function runHook(payload: object, extraEnv: Record<string, string> = {}) {
       env: {
         PATH: process.env.PATH,
         HOME: scratch, XDG_CACHE_HOME: join(scratch, "cache"),
-        SECOND_BRAIN_URL: origin, SECOND_BRAIN_TOKEN: "test-token",
+        MINDSTRATA_URL: origin, MINDSTRATA_TOKEN: "test-token",
         ...extraEnv,
       } as unknown as NodeJS.ProcessEnv,
       stdio: "pipe",
@@ -103,7 +103,7 @@ describe("gemini-cli-hooks/session-start.js", () => {
     expect(Object.keys(parsed.hookSpecificOutput).sort()).toEqual(["additionalContext", "hookEventName"]);
     expect(parsed.hookSpecificOutput.hookEventName).toBe("SessionStart");
     expect(typeof parsed.hookSpecificOutput.additionalContext).toBe("string");
-    expect(parsed.hookSpecificOutput.additionalContext).toContain("[Second Brain] Context recalled");
+    expect(parsed.hookSpecificOutput.additionalContext).toContain("[Mindstrata] Context recalled");
     expect(parsed.hookSpecificOutput.additionalContext).toContain("a remembered thing");
     expect(parsed.hookSpecificOutput.additionalContext).not.toContain("Bearer");
     expect(parsed.hookSpecificOutput.additionalContext).not.toContain("test-token");
@@ -139,31 +139,31 @@ describe("gemini-cli-hooks/session-start.js", () => {
     expect(r.stdout).toBe("");
   });
 
-  it("reports a rejected token: exit 1, [Second Brain] stderr, no stdout, no secrets", async () => {
+  it("reports a rejected token: exit 1, [Mindstrata] stderr, no stdout, no secrets", async () => {
     behaviour.recallStatus = 401;
     const r = await runHook(payload());
     expect(r.code).toBe(1);
     expect(r.stdout).toBe("");
-    expect(r.stderr).toMatch(/^\[Second Brain\] recall failed: HTTP 401/);
+    expect(r.stderr).toMatch(/^\[Mindstrata\] recall failed: HTTP 401/);
     expect(r.stderr).not.toContain("test-token");
     expect(r.stderr).not.toContain("Bearer");
   });
 
   it("fails without hanging when the Worker is down (connection refused)", async () => {
     const started = Date.now();
-    const r = await runHook(payload(), { SECOND_BRAIN_URL: "http://127.0.0.1:1" });
+    const r = await runHook(payload(), { MINDSTRATA_URL: "http://127.0.0.1:1" });
     expect(r.code).toBe(1);
     expect(r.stdout).toBe("");
-    expect(r.stderr).toMatch(/^\[Second Brain\] recall failed:/);
+    expect(r.stderr).toMatch(/^\[Mindstrata\] recall failed:/);
     expect(Date.now() - started).toBeLessThan(8000);
   }, 10000);
 
   it("does nothing without credentials, and honours the opt-out", async () => {
-    const r = await runHook(payload(), { SECOND_BRAIN_URL: "", SECOND_BRAIN_TOKEN: "" });
+    const r = await runHook(payload(), { MINDSTRATA_URL: "", MINDSTRATA_TOKEN: "" });
     expect(r.code).toBe(0);
     expect(r.stdout).toBe("");
     expect(captured).toHaveLength(0);
-    await runHook(payload(), { SECOND_BRAIN_HOOK_RECALL: "0" });
+    await runHook(payload(), { MINDSTRATA_HOOK_RECALL: "0" });
     expect(captured).toHaveLength(0);
   });
 
@@ -182,6 +182,6 @@ describe("gemini-cli-hooks/session-start.js", () => {
     expect(elapsed).toBeLessThan(4000);
     expect(r.code).toBe(1);
     expect(r.stdout).toBe("");
-    expect(r.stderr).toMatch(/^\[Second Brain\] recall failed: no reply within [0-3]\.\ds/);
+    expect(r.stderr).toMatch(/^\[Mindstrata\] recall failed: no reply within [0-3]\.\ds/);
   }, 15000);
 });

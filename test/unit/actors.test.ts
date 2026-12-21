@@ -41,11 +41,11 @@ describe("resolveActorLabel", () => {
   // exported constant AND against the literal, so neither can be changed
   // without the other being looked at.
   it("returns the product's own name for system sources when source is provided", () => {
-    expect(SYSTEM_ACTOR_LABEL).toBe("Second Brain");
-    expect(resolveActorLabel("", labels, { source: "system" })).toBe("Second Brain");
+    expect(SYSTEM_ACTOR_LABEL).toBe("Mindstrata");
+    expect(resolveActorLabel("", labels, { source: "system" })).toBe("Mindstrata");
     // Ahead of "You": a row the pipeline wrote is not authored by whoever
     // happens to be reading it, even when their id is on it.
-    expect(resolveActorLabel("usr-ada", labels, { source: "system", viewerId: "usr-ada" })).toBe("Second Brain");
+    expect(resolveActorLabel("usr-ada", labels, { source: "system", viewerId: "usr-ada" })).toBe("Mindstrata");
   });
 });
 

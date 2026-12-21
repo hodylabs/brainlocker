@@ -2,7 +2,7 @@
 // Locate agent-hooks-core from each layout this plugin is installed in:
 //
 //   1. the checkout:        integrations/opencode-plugin/ -> ../agent-hooks-core/
-//   2. a copied install:    ~/.config/opencode/plugins/second-brain/agent-hooks-core/
+//   2. a copied install:    ~/.config/opencode/plugins/mindstrata/agent-hooks-core/
 //   3. a custom bundle:     core.js next to this file
 //
 // The plugin itself is ESM, but the shared core is CommonJS on purpose (see its

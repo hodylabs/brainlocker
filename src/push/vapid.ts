@@ -70,7 +70,7 @@ export async function recordPushOrigin(env: Env, origin: string): Promise<void> 
  * recorded at subscribe time, else undefined — an omitted VAPID `sub` is
  * valid (RFC 8292 section 2 makes it optional); there is nothing honest to
  * invent once neither is known. Never a fixed placeholder: this used to
- * default to `mailto:push@second-brain.local`, which Apple's push service
+ * default to `mailto:push@mindstrata.local`, which Apple's push service
  * (web.push.apple.com) rejects outright with 403 BadJwtToken, silently
  * losing every Safari/iOS subscriber. The identical JWT with either a real
  * mailto or an https origin as `sub` is accepted.

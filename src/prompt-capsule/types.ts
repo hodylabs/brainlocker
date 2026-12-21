@@ -4,7 +4,7 @@ export { CAPSULE_SLOT_TAG_PREFIX };
 
 export const PROMPT_CAPSULE_SCHEMA = "prompt-capsule.v1" as const;
 export const PROMPT_CAPSULE_MCP_SCHEMA = "prompt-capsule-mcp.v1" as const;
-export const PROMPT_CAPSULE_MIME = "application/vnd.second-brain.prompt-capsule+json";
+export const PROMPT_CAPSULE_MIME = "application/vnd.mindstrata.prompt-capsule+json";
 export const PROMPT_CAPSULE_MAX_CHARS = 12_000;
 export const PROMPT_CAPSULE_MAX_CANDIDATES = 200;
 export const PROMPT_CAPSULE_MAX_ENTRY_ID_CHARS = 256;

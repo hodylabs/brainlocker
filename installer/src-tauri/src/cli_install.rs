@@ -1,8 +1,8 @@
-//! Installs the `brain` command for the "Second Brain CLI" row, without the
+//! Installs the `brain` command for the "Mindstrata CLI" row, without the
 //! person needing Node.js, npm or a terminal.
 //!
 //! The command is the npm package [`CLI_PACKAGE`]. It is installed into a
-//! folder the app owns (`<app data>/com.secondbrain.desktop/cli`): never a
+//! folder the app owns (`<app data>/com.mindstrata.desktop/cli`): never a
 //! system folder, never with administrator rights, never with `-g` into
 //! whatever prefix the person's own npm happens to use.
 //!
@@ -55,7 +55,7 @@ pub const RECORD_KEY: &str = "brain-command";
 
 /// Marks a launcher as ours. A file called `brain` without it is somebody
 /// else's and is never replaced.
-const LAUNCHER_MARK: &str = "Second Brain app launcher";
+const LAUNCHER_MARK: &str = "Mindstrata app launcher";
 
 // ── Where it lives ──────────────────────────────────────────────────────────
 
@@ -66,7 +66,7 @@ pub struct Layout {
 }
 
 impl Layout {
-    /// `<app data>/com.secondbrain.desktop/cli`, beside `runtime` and
+    /// `<app data>/com.mindstrata.desktop/cli`, beside `runtime` and
     /// `integrations`.
     pub fn current() -> Option<Layout> {
         dirs::data_dir().map(|d| Layout::at(d.join(crate::hook_install::APP_IDENTIFIER).join("cli")))
@@ -748,7 +748,7 @@ mod tests {
         [
             ("PATH", "/usr/bin:/bin"),
             ("HOME", "/Users/someone"),
-            ("SECOND_BRAIN_AUTH_TOKEN", TOKEN),
+            ("MINDSTRATA_AUTH_TOKEN", TOKEN),
             ("AUTH_TOKEN", TOKEN),
             ("NPM_TOKEN", "npm_secret_decoy"),
             ("npm_config_prefix", "/usr/local"),
@@ -771,7 +771,7 @@ mod tests {
         let layout = Layout::at(PathBuf::from("/app/cli"));
         let args = npm_args(&layout);
         assert_eq!(args.last().unwrap(), "second-brain-cf-cli");
-        assert!(!args.iter().any(|a| a == concat!("second-brain-", "cli")));
+        assert!(!args.iter().any(|a| a == concat!("mindstrata-", "cli")));
     }
 
     #[test]
@@ -796,7 +796,7 @@ mod tests {
         let toolchain = Toolchain::System { npm: PathBuf::from("/opt/node/bin/npm"), node: Some(PathBuf::from("/opt/node/bin/node")) };
         let plan = plan(&layout, &toolchain, hostile_parent_env());
         let names: Vec<String> = plan.env.iter().map(|(k, _)| k.to_string_lossy().into_owned()).collect();
-        for gone in ["SECOND_BRAIN_AUTH_TOKEN", "AUTH_TOKEN", "NPM_TOKEN", "npm_config_prefix", "npm_config_ignore_scripts", "npm_config_cache", "NPM_CONFIG_USERCONFIG", "NODE_OPTIONS"] {
+        for gone in ["MINDSTRATA_AUTH_TOKEN", "AUTH_TOKEN", "NPM_TOKEN", "npm_config_prefix", "npm_config_ignore_scripts", "npm_config_cache", "NPM_CONFIG_USERCONFIG", "NODE_OPTIONS"] {
             assert!(!names.iter().any(|n| n == gone), "{gone} reached npm");
         }
         for kept in ["PATH", "HOME", "HTTPS_PROXY", "LANG"] {
@@ -1255,7 +1255,7 @@ printf 'console.log(1)\n' > "$dir/dist/index.js"
         assert!(installed_package(&layout).is_some());
         // The unrelated package, a script that is not there, and one outside the package.
         // (Spelled in two pieces: test/unit/cli-package-name.test.ts forbids the name in source.)
-        write(&format!(r#"{{"name":"{}","version":"1.0.0","bin":{{"brain":"dist/index.js"}}}}"#, concat!("second-brain-", "cli")));
+        write(&format!(r#"{{"name":"{}","version":"1.0.0","bin":{{"brain":"dist/index.js"}}}}"#, concat!("mindstrata-", "cli")));
         assert_eq!(installed_package(&layout), None);
         write(r#"{"name":"second-brain-cf-cli","version":"0.1.0","bin":{"brain":"dist/missing.js"}}"#);
         assert_eq!(installed_package(&layout), None);

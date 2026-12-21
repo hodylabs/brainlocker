@@ -496,14 +496,14 @@ impl CfClient {
 
 // ── Worker smoke tests (talk to the deployed Worker, not the CF API) ─────────
 
-/// Outcome of probing an address the user claims is an existing Second Brain.
+/// Outcome of probing an address the user claims is an existing Mindstrata.
 #[derive(Debug, PartialEq, Eq)]
 pub enum WorkerProbe {
-    /// Authenticated and answered like a Second Brain (even if its vector
+    /// Authenticated and answered like a Mindstrata (even if its vector
     /// index is degraded — the dashboard surfaces that itself).
     Valid,
     WrongPassword,
-    /// Reached something, but it doesn't speak the Second Brain health
+    /// Reached something, but it doesn't speak the Mindstrata health
     /// contract — almost certainly the wrong address.
     NotABrain,
 }
@@ -658,7 +658,7 @@ pub async fn worker_capture_ok(worker_url: &str, auth_token: &str) -> Result<boo
         .post(format!("{worker_url}/capture"))
         .bearer_auth(auth_token)
         .json(&serde_json::json!({
-            "content": "Second Brain setup complete",
+            "content": "Mindstrata setup complete",
             "source": "installer"
         }))
         .timeout(Duration::from_secs(30))
@@ -780,7 +780,7 @@ mod tests {
             let Ok(req) = server.recv() else { return };
             let body = match req.url() {
                 u if u.contains("/accounts/full/") => {
-                    r#"{"success":true,"errors":[],"result":[{"id":"second-brain"},{"id":"unrelated-api"},{"id":""}]}"#
+                    r#"{"success":true,"errors":[],"result":[{"id":"mindstrata"},{"id":"unrelated-api"},{"id":""}]}"#
                 }
                 u if u.contains("/accounts/empty/") => {
                     r#"{"success":true,"errors":[],"result":[]}"#
@@ -797,7 +797,7 @@ mod tests {
         // The blank id is dropped: it would build "https://.sub.workers.dev".
         assert_eq!(
             full.list_workers().await.unwrap(),
-            vec!["second-brain".to_string(), "unrelated-api".to_string()]
+            vec!["mindstrata".to_string(), "unrelated-api".to_string()]
         );
 
         let empty = CfClient::with_base("tok".into(), "empty".into(), base.clone());
@@ -817,7 +817,7 @@ mod tests {
                 let Ok(req) = server.recv() else { return };
                 let (status, body) = match req.url() {
                     u if u.starts_with("/valid") => {
-                        (200, r#"{"ok":false,"vectorize":{"ok":false,"indexName":"second-brain-vectors"}}"#)
+                        (200, r#"{"ok":false,"vectorize":{"ok":false,"indexName":"mindstrata-vectors"}}"#)
                     }
                     u if u.starts_with("/wrongpw") => (401, r#"{"ok":false,"error":"Unauthorized"}"#),
                     // Pre-/health Worker: 404 there, but /count answers.
@@ -956,7 +956,7 @@ mod tests {
             seen_bg.lock().unwrap().push(line.clone());
             let (status, body) = match line.as_str() {
                 // The documented success shape: `result` is an empty object.
-                "DELETE /accounts/acct/vectorize/v2/indexes/second-brain-vectors-384" => {
+                "DELETE /accounts/acct/vectorize/v2/indexes/mindstrata-vectors-384" => {
                     (200, r#"{"success":true,"errors":[],"messages":[],"result":{}}"#)
                 }
                 // Cloudflare nulls empty results on some endpoints; a delete
@@ -979,7 +979,7 @@ mod tests {
             format!("http://127.0.0.1:{port}"),
         );
         client
-            .delete_vectorize("second-brain-vectors-384")
+            .delete_vectorize("mindstrata-vectors-384")
             .await
             .unwrap();
         client.delete_vectorize("nulled").await.unwrap();
@@ -987,7 +987,7 @@ mod tests {
         assert_eq!(
             *seen.lock().unwrap(),
             vec![
-                "DELETE /accounts/acct/vectorize/v2/indexes/second-brain-vectors-384".to_string(),
+                "DELETE /accounts/acct/vectorize/v2/indexes/mindstrata-vectors-384".to_string(),
                 "DELETE /accounts/acct/vectorize/v2/indexes/nulled".to_string(),
             ]
         );

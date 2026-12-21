@@ -16,7 +16,7 @@ import { installI18n } from "./_i18n-harness";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 const SOURCE = readFileSync(resolve(ROOT, "public/js/download-app.js"), "utf8");
-const RELEASES_PAGE = "https://github.com/rahilp/second-brain-cloudflare/releases/latest";
+const RELEASES_PAGE = "https://github.com/hodylabs/mindstrata/releases/latest";
 
 type Anchor = {
   id: string; className: string; href: string; target: string;
@@ -164,16 +164,16 @@ describe("download button — resilience", () => {
   });
 
   it("upgrades the href to the exact installer once the API answers", async () => {
-    const dmg = "https://github.com/rahilp/second-brain-cloudflare/releases/download/installer-v1.1.0/Second.Brain_1.1.0_universal.dmg";
+    const dmg = "https://github.com/hodylabs/mindstrata/releases/download/installer-v1.1.0/Second.Brain_1.1.0_universal.dmg";
     const fetchImpl = vi.fn(async () => ({
       ok: true,
       json: async () => ({
         tag_name: "installer-v1.1.0",
         assets: [
           { name: "latest.json", browser_download_url: "x" },
-          { name: "Second Brain_1.1.0_universal.app.tar.gz", browser_download_url: "y" },
-          { name: "Second Brain_1.1.0_x64-setup.exe.sig", browser_download_url: "z" },
-          { name: "Second Brain_1.1.0_universal.dmg", browser_download_url: dmg },
+          { name: "Mindstrata_1.1.0_universal.app.tar.gz", browser_download_url: "y" },
+          { name: "Mindstrata_1.1.0_x64-setup.exe.sig", browser_download_url: "z" },
+          { name: "Mindstrata_1.1.0_universal.dmg", browser_download_url: dmg },
         ],
       }),
     }));
@@ -190,8 +190,8 @@ describe("download button — resilience", () => {
       json: async () => ({
         tag_name: "installer-v1.1.0",
         assets: [
-          { name: "Second Brain_1.1.0_x64-setup.exe.sig", browser_download_url: "SIG" },
-          { name: "Second Brain_1.1.0_x64-setup.exe", browser_download_url: exe },
+          { name: "Mindstrata_1.1.0_x64-setup.exe.sig", browser_download_url: "SIG" },
+          { name: "Mindstrata_1.1.0_x64-setup.exe", browser_download_url: exe },
         ],
       }),
     }));

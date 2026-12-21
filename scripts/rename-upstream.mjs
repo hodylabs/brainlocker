@@ -1,0 +1,114 @@
+#!/usr/bin/env node
+// Renames upstream's product name ("Second Brain") to ours in every tracked text file and path.
+// Run it on our tree once, and on a copy of upstream's tree before taking their changes, so their
+// commits arrive already renamed (docs/FORK.md). Running it twice changes nothing the second time.
+//
+//   node scripts/rename-upstream.mjs           rewrite files in place
+//   node scripts/rename-upstream.mjs --check   list leftovers, exit 1 if any (CI)
+import { execFileSync } from "node:child_process";
+import { lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { pathToFileURL } from "node:url";
+
+export const NAME = "Mindstrata";
+const REPO = "hodylabs/mindstrata";
+
+// Upstream's addresses that must point at ours: releases, raw files, update checks, registry name.
+// Their wiki stays theirs until we have our own docs.
+const POINTERS = [
+  [/io\.github\.rahilp\/second-brain\b(?!-)/g, "io.github.hodylabs/mindstrata"],
+  [/rahilp\/second-brain-cloudflare(?!\/wiki|-)/g, REPO],
+];
+
+// Files left exactly as upstream wrote them.
+export const SKIP_FILES = [
+  /^LICENSE$/, // MIT: the copyright notice stays
+  /^CHANGELOG\.md$/, // history written before the fork
+  /^public\/credits\.js$/,
+  /^installer\/src-tauri\/src\/credits\.rs$/,
+  /^test\/eval\/(data|corpus|legacy)\//, // recall eval sets are locked by hash
+  /^test\/fixtures\/recall-root-quality-hidden\.ts$/, // sealed by a digest
+  /^test\/unit\/distill-query\.test\.ts$/, // needs "second" and "brain" as two common words
+  /^scripts\/rename-upstream\.mjs$/,
+  /^test\/unit\/rename-upstream\.test\.ts$/,
+  /^docs\/FORK\.md$/,
+];
+
+// Text that keeps the old name on purpose, wherever it appears.
+export const KEEP = [
+  /[\w.-]*rahilp\/second-brain[\w-]*/g, // upstream's wiki and other repos (after POINTERS ran)
+  /thesecondbrain\.dev/g, // upstream's site
+  /rahilp%2Fsecond-brain[\w-]*/g, // the same, URL-encoded (badges)
+  // Upstream's separate CLI on npm. shortcut: we do not publish a CLI yet; theirs reads
+  // ~/.config/second-brain, ours writes ~/.config/mindstrata, so fork it before relying on it.
+  /Second Brain Sync for Obsidian/g, // upstream's Obsidian plugin
+  /second-brain-sync/g,
+  /second-brain-cf-cli/g,
+  /second-brain-cli/g,
+];
+
+const OLD = /second([-_ ]?)brain/gi;
+
+function replacement(match, sep) {
+  const [s, b] = [match[0], match[match.length - 5]];
+  if (s === "S" && b === "B" && match === match.toUpperCase()) return NAME.toUpperCase(); // SECOND_BRAIN
+  if (sep === " " || s === "S") return NAME; // "Second Brain", "second brain", SecondBrain
+  return NAME.toLowerCase(); // second-brain, second_brain, secondbrain
+}
+
+export function renameText(text) {
+  const kept = [];
+  let masked = text;
+  for (const [re, to] of POINTERS) masked = masked.replace(re, to);
+  for (const re of KEEP) {
+    masked = masked.replace(re, (m) => `\u0000${kept.push(m) - 1}\u0000`);
+  }
+  return masked
+    .replace(/second-brain-cloudflare/g, REPO.split("/")[1]) // their repo name, wherever it stands alone
+    .replace(OLD, replacement).replace(/\u0000(\d+)\u0000/g, (_, i) => kept[Number(i)]);
+}
+
+export function leftovers(text) {
+  let masked = text;
+  for (const re of KEEP) masked = masked.replace(re, "");
+  return masked.match(OLD) ?? [];
+}
+
+const skipped = (path) => SKIP_FILES.some((re) => re.test(path));
+
+function trackedFiles() {
+  return execFileSync("git", ["ls-files", "-z"], { encoding: "utf8", maxBuffer: 1 << 28 })
+    .split("\0")
+    .filter(Boolean);
+}
+
+function main(check) {
+  let changed = 0;
+  const left = [];
+  for (const path of trackedFiles()) {
+    if (skipped(path) || !lstatSync(path, { throwIfNoEntry: false })?.isFile()) continue; // moved, not yet staged
+    const buf = readFileSync(path);
+    if (buf.includes(0)) continue; // binary
+    const text = buf.toString("utf8");
+    const newPath = renameText(path);
+    if (check) {
+      const hits = [...leftovers(text), ...leftovers(path)];
+      if (hits.length) left.push(`${path}: ${hits.length}`);
+      continue;
+    }
+    const out = renameText(text);
+    if (out !== text) writeFileSync(path, out);
+    if (newPath !== path) {
+      mkdirSync(dirname(newPath), { recursive: true });
+      renameSync(path, newPath);
+    }
+    if (out !== text || newPath !== path) changed++;
+  }
+  if (check && left.length) {
+    console.error(`Old name still present in ${left.length} file(s):\n${left.join("\n")}`);
+    process.exit(1);
+  }
+  console.log(check ? "No leftovers." : `Renamed ${changed} file(s).`);
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1]).href) main(process.argv.includes("--check"));

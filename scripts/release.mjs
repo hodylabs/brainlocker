@@ -136,7 +136,7 @@ function writeAppVersion(v) {
   // Keep Cargo.lock in step (prefer cargo; fall back to a targeted edit).
   try {
     run(
-      `cargo update -p second-brain-desktop --precise ${v} --manifest-path installer/src-tauri/Cargo.toml`,
+      `cargo update -p mindstrata-desktop --precise ${v} --manifest-path installer/src-tauri/Cargo.toml`,
     );
   } catch {
     const lockPath = resolve(ROOT, "installer/src-tauri/Cargo.lock");
@@ -144,7 +144,7 @@ function writeAppVersion(v) {
     writeFileSync(
       lockPath,
       lock.replace(
-        /(name = "second-brain-desktop"\nversion = ")[^"]+(")/,
+        /(name = "mindstrata-desktop"\nversion = ")[^"]+(")/,
         `$1${v}$2`,
       ),
     );
