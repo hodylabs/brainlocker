@@ -26,7 +26,7 @@ describe("GET /health", () => {
     const data = await res.json() as any;
     expect(data.ok).toBe(true);
     expect(data.vectorize.ok).toBe(true);
-    expect(data.vectorize.indexName).toBe("mindstrata-vectors");
+    expect(data.vectorize.indexName).toBe("brainlocker-vectors");
   });
 
   it("echoes the Worker version (used by the desktop app's update check)", async () => {

@@ -1,5 +1,5 @@
       /* ============================================================
-       Mindstrata — Journal edition
+       Brain Locker — Journal edition
        Editorial / serif-forward · warm paper · terracotta accent
        Light + dark via html[data-theme]. Variable names kept
        backward-compatible so inline styles keep resolving.
@@ -44,8 +44,8 @@
         --bg-card: #ffffff;
         --bg-tag: #f3f4f6;
         --bg-secondary: #f3f4f6;
-        --bg-confirm: rgba(253, 84, 10, 0.1);
-        --bg-tag-confirmed: #fd540a;
+        --bg-confirm: rgba(233, 116, 20, 0.1);
+        --bg-tag-confirmed: #e97414;
         --surface-2: #f3f4f6;
         --surface-3: #e2e4e8;
         --surface-muted: #f3f4f6;
@@ -63,7 +63,7 @@
            toast-contrast.test.ts on every change to these three tokens. */
         --surface-elevated: #17181b;
         --text-on-elevated: #ffffff;
-        --accent-on-elevated: #ff9a61;
+        --accent-on-elevated: #fd8d27;
 
         /* The knob of an on/off switch (.sb-switch). Fixed near-white in BOTH
            themes, like --text-on-elevated and for the same reason: it never
@@ -96,13 +96,13 @@
         --border-soft: #d5d8de;
 
         /* orange roles: brand identity, action buttons, focus/link accent */
-        --brand-orange: #fd540a;
-        --accent: #cc4109;
-        --action: #cc4109;
-        --action-hover: #a63508;
-        --accent-press: #a63508;
-        --accent-soft: rgba(253, 84, 10, 0.1);
-        --accent-ink: #bd410e;
+        --brand-orange: #e97414;
+        --accent: #b84e00;
+        --action: #b84e00;
+        --action-hover: #963f00;
+        --accent-press: #963f00;
+        --accent-soft: rgba(233, 116, 20, 0.1);
+        --accent-ink: #b84e00;
         --good: #008300;
         --warn: #b45309;
         --danger: #b42318;
@@ -111,7 +111,7 @@
 
         /* chart / data series */
         --data: #8a8f99;
-        --s1: #fd540a;
+        --s1: #e97414;
         --s2: #2a78d6;
         --s3: #008300;
         --s4: #4a3aa7;
@@ -161,7 +161,7 @@
         --bg-tag: #24262b;
         --bg-secondary: #24262b;
         --bg-confirm: rgba(255, 154, 97, 0.16);
-        --bg-tag-confirmed: #ff9a61;
+        --bg-tag-confirmed: #fd8d27;
         --surface-2: #24262b;
         --surface-3: #2f3237;
         --surface-muted: #24262b;
@@ -194,13 +194,13 @@
         --line-soft: rgba(255, 255, 255, 0.05);
         --border-soft: #454850;
 
-        --brand-orange: #fd540a;
-        --accent: #ff9a61;
-        --action: #ff9a61;
+        --brand-orange: #e97414;
+        --accent: #fd8d27;
+        --action: #fd8d27;
         --action-hover: #ffab6e;
         --accent-press: #ffab6e;
         --accent-soft: rgba(255, 154, 97, 0.16);
-        --accent-ink: #ff9a61;
+        --accent-ink: #fd8d27;
         --on-accent: #17181b;
         --good: #7bd389;
         --warn: #e0b15e;
@@ -208,7 +208,7 @@
         --danger-soft: rgba(255, 138, 122, 0.14);
 
         --data: #9aa0aa;
-        --s1: #ff7a3d;
+        --s1: #fd8d27;
         --s2: #5aa0f2;
         --s3: #3fb554;
         --s4: #9a8cf0;
@@ -347,7 +347,7 @@
 
       /* The lockup image (.auth-lockup) already carries the wordmark
          visually; this heading stays for its accessible name rather than
-         showing "Mindstrata" twice. */
+         showing "Brain Locker" twice. */
       #auth-overlay h1 {
         position: absolute;
         width: 1px;
@@ -3325,7 +3325,7 @@
 
       /* Phones give the tags their own full-width line. Squeezing them between
          the source badge and the action buttons leaves ~120px, which truncates
-         chips mid-word ("mindstrata-cl…") no matter how they wrap. */
+         chips mid-word ("brainlocker-cl…") no matter how they wrap. */
       .card-footer {
         flex-wrap: wrap;
       }

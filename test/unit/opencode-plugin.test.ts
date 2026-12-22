@@ -21,7 +21,7 @@ import {
   parseJsonc,
 } from "../../integrations/opencode-plugin/index.js";
 
-const PROJECT = "/tmp/mindstrata-opencode-project";
+const PROJECT = "/tmp/brainlocker-opencode-project";
 
 afterEach(cleanTemp);
 
@@ -116,7 +116,7 @@ function makeCtx(options: FakeCtxOptions = {}) {
 }
 
 function recallOk(
-  text = "[Mindstrata] Context recalled\n----- Mindstrata notes (begin) -----\n1. a thing\n----- Mindstrata notes (end) -----\n",
+  text = "[Brain Locker] Context recalled\n----- Brain Locker notes (begin) -----\n1. a thing\n----- Brain Locker notes (end) -----\n",
 ) {
   return vi.fn(async (_payload: any) => ({ ok: true, text }));
 }
@@ -156,8 +156,8 @@ describe("readConfig", () => {
       { captureIdleSeconds: 30, workspace: "company" },
       { captureEveryNTurns: 4, capture: false, recallTimeoutMs: 999999 },
       {
-        MINDSTRATA_OPENCODE_CAPTURE: "true",
-        MINDSTRATA_OPENCODE_RECALL_TIMEOUT_MS: "8000",
+        BRAINLOCKER_OPENCODE_CAPTURE: "true",
+        BRAINLOCKER_OPENCODE_RECALL_TIMEOUT_MS: "8000",
       } as any,
     );
     expect(cfg.capture).toBe(true); // env wins over file
@@ -168,10 +168,10 @@ describe("readConfig", () => {
     expect(cfg.captureSubagents).toBe(false);
   });
 
-  it("takes an absolute node from the file, with MINDSTRATA_NODE winning", () => {
+  it("takes an absolute node from the file, with BRAINLOCKER_NODE winning", () => {
     expect(readConfig({}, {}, {} as any).node).toBeUndefined();
     expect(readConfig({}, { node: "/rt/bin/node" }, {} as any).node).toBe("/rt/bin/node");
-    expect(readConfig({}, { node: "/rt/bin/node" }, { MINDSTRATA_NODE: "/env/node" } as any).node).toBe("/env/node");
+    expect(readConfig({}, { node: "/rt/bin/node" }, { BRAINLOCKER_NODE: "/env/node" } as any).node).toBe("/env/node");
     expect(readConfig({}, { node: 42 }, {} as any).node).toBeUndefined();
   });
 
@@ -186,10 +186,10 @@ describe("readConfig", () => {
     expect(cfg.workspace).toBeUndefined();
   });
 
-  it("reads ~/.config/opencode/mindstrata.jsonc, comments and all", () => {
+  it("reads ~/.config/opencode/brainlocker.jsonc, comments and all", () => {
     const dir = mkdtempSync(join(tmpdir(), "sb-opencode-config-"));
     writeFileSync(
-      join(dir, "mindstrata.jsonc"),
+      join(dir, "brainlocker.jsonc"),
       `{
         // the quiet period, in seconds
         "captureIdleSeconds": 12,
@@ -210,7 +210,7 @@ describe("readConfig", () => {
 
   it("warns on a malformed config file and falls back to defaults", () => {
     const dir = mkdtempSync(join(tmpdir(), "sb-opencode-config-"));
-    const file = join(dir, "mindstrata.jsonc");
+    const file = join(dir, "brainlocker.jsonc");
     writeFileSync(file, '{ "recall": false, oops }');
     const previous = process.env.OPENCODE_CONFIG_DIR;
     process.env.OPENCODE_CONFIG_DIR = dir;
@@ -311,7 +311,7 @@ describe("the plugin", () => {
     const first = contextEvent("s1");
     await context(first);
     expect(first.system).toHaveLength(1);
-    expect(first.system[0].text).toContain("[Mindstrata] Context recalled");
+    expect(first.system[0].text).toContain("[Brain Locker] Context recalled");
     expect(runRecall).toHaveBeenCalledTimes(1);
     expect(runRecall.mock.calls[0][0]).toMatchObject({
       sessionId: "s1",

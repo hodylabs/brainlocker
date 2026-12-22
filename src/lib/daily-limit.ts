@@ -35,7 +35,7 @@ export function retryAfterSeconds(resetsAtIso: string, now: number = Date.now())
  * Copy deck 18-copy-deck.md section 6.7 (copywriter-approved, 2026-09-27, revised to end on the
  * neutral "Cloudflare's Workers Paid plan raises this limit." rather than naming the owner — a
  * member reading this has no way to act on "the owner can remove the limit"). Never says "your
- * Mindstrata used it up" — the limit belongs to the Cloudflare ACCOUNT, and other D1 databases
+ * Brain Locker used it up" — the limit belongs to the Cloudflare ACCOUNT, and other D1 databases
  * on it share the same cap.
  */
 const REST_MESSAGE: Record<D1DailyLimitKind, string> = {
@@ -44,8 +44,8 @@ const REST_MESSAGE: Record<D1DailyLimitKind, string> = {
 };
 
 const MCP_MESSAGE: Record<D1DailyLimitKind, string> = {
-  d1_rows_written: "Not saved. The Cloudflare account running this Mindstrata has used up its free daily database limit. It resets at midnight UTC, so try again after that. Cloudflare's Workers Paid plan raises this limit.",
-  d1_rows_read: "Could not load memories. The Cloudflare account running this Mindstrata has used up its free daily database limit. It resets at midnight UTC. Cloudflare's Workers Paid plan raises this limit.",
+  d1_rows_written: "Not saved. The Cloudflare account running this Brain Locker has used up its free daily database limit. It resets at midnight UTC, so try again after that. Cloudflare's Workers Paid plan raises this limit.",
+  d1_rows_read: "Could not load memories. The Cloudflare account running this Brain Locker has used up its free daily database limit. It resets at midnight UTC. Cloudflare's Workers Paid plan raises this limit.",
 };
 
 export function dailyLimitMcpMessage(kind: D1DailyLimitKind): string {

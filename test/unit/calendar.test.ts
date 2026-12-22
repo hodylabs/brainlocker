@@ -649,7 +649,7 @@ describe("validateCalendarUrl", () => {
     redirect: "follow",
     headers: expect.objectContaining({
       Accept: "text/calendar, text/plain, */*",
-      "User-Agent": "CalendarAgent/1.0 Mindstrata/2",
+      "User-Agent": "CalendarAgent/1.0 BrainLocker/2",
     }),
   });
 
@@ -781,7 +781,7 @@ describe("parseAndExpand Apple ICS quirks", () => {
   it("still emits the event when X-APPLE-STRUCTURED-LOCATION has a non-indented continuation", () => {
     // Real-world Apple bug: address continuation lacks a leading space, which
     // makes strict parsers throw "invalid line (no token ; or :)" and sink the
-    // whole feed. Mindstrata must strip/ignore that property and keep the event.
+    // whole feed. Brain Locker must strip/ignore that property and keep the event.
     const ics = [
       "BEGIN:VCALENDAR",
       "VERSION:2.0",

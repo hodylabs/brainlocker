@@ -31,7 +31,7 @@ export async function synthesizeDigest(
 
   const subject = label === undefined ? `tagged "${tag}"` : `in the project "${label}"`;
   const stateOf = label === undefined ? `"${tag}"` : `the project "${label}"`;
-  const prompt = `You are a Mindstrata assistant. Based on these stored memories ${subject}, write a single cohesive paragraph describing the current state of this area — what has been done, decided, and is being worked toward. Write as one flowing paragraph, not a list.
+  const prompt = `You are a Brain Locker assistant. Based on these stored memories ${subject}, write a single cohesive paragraph describing the current state of this area — what has been done, decided, and is being worked toward. Write as one flowing paragraph, not a list.
 
 Memories:
 ${memoriesList}

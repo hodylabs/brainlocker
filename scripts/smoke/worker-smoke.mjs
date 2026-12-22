@@ -259,7 +259,7 @@ async function mcpSession(origin) {
   await step("set_status", "mark trusted", (c) => ({ id: c.a, status: "canonical" }), { expect: /trusted|canonical/ });
   await step("list_projects", "list projects", () => ({}), { expect: /smoke/ });
   await step("list_teams", "list teams", () => ({}), { expect: /Teams/ });
-  await step("brief", "brief", () => ({}), { expect: /Mindstrata/ });
+  await step("brief", "brief", () => ({}), { expect: /Brain Locker/ });
   await step("digest", "digest a project", () => ({ project: "smoke" }), { expect: /digest/i });
   await step("get_prompt_capsule", "prompt capsule", () => ({ kind: "project", project_id: "smoke" }), {
     expect: /"ok": true/,

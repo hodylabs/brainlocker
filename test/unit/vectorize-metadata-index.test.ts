@@ -10,7 +10,7 @@ describe("vectors:create", () => {
   it("creates the workspace_id metadata index recall filters on", () => {
     expect(scripts["vectors:create"]).toContain("npm run vectors:metadata-index");
     expect(scripts["vectors:metadata-index"]).toBe(
-      "wrangler vectorize create-metadata-index mindstrata-vectors --propertyName=workspace_id --type=string",
+      "wrangler vectorize create-metadata-index brainlocker-vectors --propertyName=workspace_id --type=string",
     );
   });
 

@@ -247,7 +247,7 @@ export async function judgeCommitment(
   const excerpt = content.slice(0, ENTRY_EXCERPT_CHARS);
   const today = new Date(referenceDate).toISOString().slice(0, 10);
 
-  const prompt = `You are reading one memory from a person's Mindstrata, written on or before ${today}.
+  const prompt = `You are reading one memory from a person's Brain Locker, written on or before ${today}.
 
 Memory:
 ${excerpt}

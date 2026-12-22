@@ -18,11 +18,11 @@
   --bg: #ffffff;
   --bg-card: #ffffff;
   --bg-sunken: #ffffff;
-  --accent: #fd540a;
-  --accent-btn: #cc4109;
-  --accent-press: #a63508;
-  --accent-soft: rgba(253, 84, 10, 0.1);
-  --accent-strong: rgba(253, 84, 10, 0.17);
+  --accent: #e97414;
+  --accent-btn: #b84e00;
+  --accent-press: #963f00;
+  --accent-soft: rgba(233, 116, 20, 0.1);
+  --accent-strong: rgba(233, 116, 20, 0.17);
   --on-accent: #ffffff;
   --text-primary: #202124;
   --text-secondary: #61646c;
@@ -82,10 +82,10 @@
   --focus-ring: 0 0 0 3px var(--accent-ink);
   --focus-ring-soft: 0 0 0 3px var(--accent-ink);
 
-  --brand-orange: #fd540a;
-  --action: #cc4109;
-  --action-hover: #a63508;
-  --accent-ink: #bd410e;
+  --brand-orange: #e97414;
+  --action: #b84e00;
+  --action-hover: #963f00;
+  --accent-ink: #b84e00;
   --line: #e2e4e8;
   --border-soft: #e2e4e8;
   --surface-muted: #f3f4f6;
@@ -127,7 +127,7 @@
     --action-hover: #ff7840;
     --accent-btn: var(--action);
     --accent-press: var(--action-hover);
-    --accent-ink: #ff9a61;
+    --accent-ink: #fd8d27;
     --danger-soft: rgba(255, 122, 111, .16);
     --ok: #7ddfaa;
     --ok-soft: rgba(75, 192, 135, .16);
@@ -135,7 +135,7 @@
 
   body:has(.screen)::before {
     border-right-color: rgba(255, 255, 255, .1);
-    background: radial-gradient(circle at 48% 66%, rgba(253, 84, 10, .2), transparent 39%), var(--charcoal);
+    background: radial-gradient(circle at 48% 66%, rgba(233, 116, 20, .2), transparent 39%), var(--charcoal);
   }
 
   .btn-ghost:hover:not(:disabled),
@@ -181,7 +181,7 @@ body:has(.screen)::before {
   z-index: 0;
   border-right: 1px solid rgba(255, 255, 255, 0.08);
   background:
-    radial-gradient(circle at 48% 66%, rgba(253, 84, 10, 0.17), transparent 39%),
+    radial-gradient(circle at 48% 66%, rgba(233, 116, 20, 0.17), transparent 39%),
     #171615;
   pointer-events: none;
 }
@@ -271,7 +271,7 @@ body:has(.screen) .brand {
 }
 
 body:has(.screen) .brand::after {
-  border-color: rgba(253, 84, 10, 0.28);
+  border-color: rgba(233, 116, 20, 0.28);
 }
 
 @media (max-width: 700px) {
@@ -2097,7 +2097,7 @@ body.has-steprail .screen > *:not(.steprail) {
      not the edge one. */
   .steprail-item.is-done .steprail-mark {
     color: var(--accent);
-    border-color: rgba(253, 84, 10, 0.45);
+    border-color: rgba(233, 116, 20, 0.45);
   }
 
   .steprail-item.is-done .steprail-label {
@@ -2110,7 +2110,7 @@ body.has-steprail .screen > *:not(.steprail) {
 
   .steprail-item.is-current > * {
     background: var(--accent-strong);
-    border-color: rgba(253, 84, 10, 0.42);
+    border-color: rgba(233, 116, 20, 0.42);
     color: #fff;
   }
 

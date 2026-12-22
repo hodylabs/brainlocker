@@ -8,7 +8,7 @@ import { mkdirSync, appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "puppeteer-core";
 
-export const SCREENSHOTS_ROOT = "/home/rahil/Projects/mindstrata/mindstrata/docs/superpowers/screenshots/v4/harness";
+export const SCREENSHOTS_ROOT = "/home/rahil/Projects/second-brain/second-brain-cloudflare/docs/superpowers/screenshots/v4/harness";
 
 function timestampRunId(): string {
   return new Date().toISOString().replace(/[:.]/g, "-");

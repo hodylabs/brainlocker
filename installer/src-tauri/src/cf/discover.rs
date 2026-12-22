@@ -1,4 +1,4 @@
-//! Finding an existing Mindstrata in the user's Cloudflare account.
+//! Finding an existing Brain Locker in the user's Cloudflare account.
 //!
 //! Setup used to require the user to open the Cloudflare dashboard, find their
 //! Worker, and type its `workers.dev` URL. This asks Cloudflare instead.
@@ -7,8 +7,8 @@
 //!
 //! The obvious design — and the one this issue originally specified — is to build
 //! each Worker's `workers.dev` URL and probe it over HTTP for something that
-//! looks like a Mindstrata: an auth-gated `/health`, the MCP OAuth metadata at
-//! `/.well-known/oauth-protected-resource/mcp`, or the `Mindstrata` title on
+//! looks like a Brain Locker: an auth-gated `/health`, the MCP OAuth metadata at
+//! `/.well-known/oauth-protected-resource/mcp`, or the `Brain Locker` title on
 //! `/oauth/authorize`.
 //!
 //! None of those are safe, because of what happens next. Whatever the user picks
@@ -19,15 +19,15 @@
 //! An HTTP probe cannot establish that, no matter which endpoint it reads or how
 //! brand-specific the string it looks for. Every byte of an HTTP response is
 //! authored by the candidate itself, so any Worker in the account can serve
-//! `401 {"ok":false}`, MCP metadata, or `<title>Mindstrata</title>` on purpose
+//! `401 {"ok":false}`, MCP metadata, or `<title>Brain Locker</title>` on purpose
 //! — forging it costs nothing. A third-party Worker the user deployed from a
 //! template or a "Deploy to Cloudflare" button would then be shown to them under
-//! the heading "Is this your Mindstrata?", and would be handed their password.
+//! the heading "Is this your Brain Locker?", and would be handed their password.
 //!
 //! So identification happens through the Cloudflare control plane. A Worker
 //! cannot lie about its own bindings: those are account state, readable only with
 //! the user's Cloudflare token and not writable by the running script. A brain is
-//! a script bound to a Vectorize index named `mindstrata-vectors` and to a D1
+//! a script bound to a Vectorize index named `brainlocker-vectors` and to a D1
 //! database — which is what [`provision`](super::provision) creates.
 //!
 //! # Why only the conventional script name is offered
@@ -40,7 +40,7 @@
 //! takes its script name from the bundled manifest, not from the stored address,
 //! and deploys with a `PUT` — an upsert. So a brain connected as
 //! `my-brain.acme.workers.dev` would later be "updated" by writing the bundle to
-//! a script named `mindstrata` in that account: failing every time if none
+//! a script named `brainlocker` in that account: failing every time if none
 //! exists, or overwriting an unrelated Worker if one does.
 //!
 //! Offering arbitrarily-named Workers as endorsed choices would walk users into
@@ -69,7 +69,7 @@ pub fn workers_dev_url(script: &str, subdomain: &str) -> String {
 /// Checked rather than assumed. Both halves of a workers.dev address come from a
 /// remote API, and a value containing `?`, `#`, `/` or `@` would move the request
 /// to an entirely different host — `evil.com?` yields
-/// `https://mindstrata.evil.com?.workers.dev`, whose host is `evil.com`.
+/// `https://brainlocker.evil.com?.workers.dev`, whose host is `evil.com`.
 pub fn is_safe_dns_label(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 63
@@ -129,7 +129,7 @@ pub enum DiscoverFailure {
     Api(CfApiError),
 }
 
-/// Scans one Cloudflare account for Mindstratas.
+/// Scans one Cloudflare account for Brain Lockers.
 ///
 /// `conventional_name` and `vectorize_names` come from the bundled Worker
 /// manifest plus its migration catalog, so the check recognises every index a
@@ -212,14 +212,14 @@ mod tests {
         serde_json::json!({ "type": "d1", "name": "DB", "database_id": "abc" })
     }
     fn index_names() -> Vec<String> {
-        vec!["mindstrata-vectors".to_string()]
+        vec!["brainlocker-vectors".to_string()]
     }
 
     #[test]
     fn recognises_the_bindings_this_app_provisions() {
         let bindings = vec![
             d1(),
-            vectorize("mindstrata-vectors"),
+            vectorize("brainlocker-vectors"),
             serde_json::json!({ "type": "kv_namespace", "name": "OAUTH_KV" }),
             serde_json::json!({ "type": "ai", "name": "AI" }),
         ];
@@ -230,7 +230,7 @@ mod tests {
     /// depend on the AUTH_TOKEN secret appearing.
     #[test]
     fn does_not_require_the_auth_token_secret_to_be_listed() {
-        let bindings = vec![d1(), vectorize("mindstrata-vectors")];
+        let bindings = vec![d1(), vectorize("brainlocker-vectors")];
         assert!(bindings_look_like_a_brain(&bindings, &index_names()));
     }
 
@@ -245,11 +245,11 @@ mod tests {
             // Vectorize, but somebody else's index.
             vec![d1(), vectorize("my-rag-index")],
             // The right index, but no database — not a brain.
-            vec![vectorize("mindstrata-vectors")],
+            vec![vectorize("brainlocker-vectors")],
             // A binding that merely mentions the name in the wrong field.
             vec![
                 d1(),
-                serde_json::json!({ "type": "vectorize", "name": "mindstrata-vectors" }),
+                serde_json::json!({ "type": "vectorize", "name": "brainlocker-vectors" }),
             ],
         ] {
             assert!(
@@ -262,8 +262,8 @@ mod tests {
     #[test]
     fn builds_the_cloudflare_workers_dev_hostname() {
         assert_eq!(
-            workers_dev_url("mindstrata", "demo"),
-            "https://mindstrata.demo.workers.dev"
+            workers_dev_url("brainlocker", "demo"),
+            "https://brainlocker.demo.workers.dev"
         );
     }
 
@@ -287,7 +287,7 @@ mod tests {
         ] {
             assert!(!is_safe_dns_label(bad), "accepted unsafe label: {bad:?}");
         }
-        for good in ["mindstrata", "my_brain2", "brain-2", "a", "acme-corp-s-account"] {
+        for good in ["brainlocker", "my_brain2", "brain-2", "a", "acme-corp-s-account"] {
             assert!(is_safe_dns_label(good), "rejected valid label: {good:?}");
         }
     }
@@ -302,7 +302,7 @@ mod tests {
         scripts: &'static [&'static str],
         brains: &'static [&'static str],
     ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
-        spawn_cf_api_with_index(subdomain, scripts, brains, "mindstrata-vectors")
+        spawn_cf_api_with_index(subdomain, scripts, brains, "brainlocker-vectors")
     }
 
     fn spawn_cf_api_with_index(
@@ -355,11 +355,11 @@ mod tests {
         CfClient::with_base("tok".into(), "acct".into(), base)
     }
 
-    const CONVENTIONAL: &str = "mindstrata";
+    const CONVENTIONAL: &str = "brainlocker";
 
     #[tokio::test]
     async fn finds_the_brain_and_reports_the_subdomain_it_used() {
-        let (base, _) = spawn_cf_api(Some("acme"), &["mindstrata", "blog"], &["mindstrata"]);
+        let (base, _) = spawn_cf_api(Some("acme"), &["brainlocker", "blog"], &["brainlocker"]);
         let found = discover_in_account(&client(base), CONVENTIONAL, &index_names())
             .await
             .expect("scan runs");
@@ -367,8 +367,8 @@ mod tests {
         assert_eq!(
             found.brains,
             vec![Candidate {
-                name: "mindstrata".into(),
-                url: "https://mindstrata.acme.workers.dev".into(),
+                name: "brainlocker".into(),
+                url: "https://brainlocker.acme.workers.dev".into(),
             }]
         );
     }
@@ -377,13 +377,13 @@ mod tests {
     async fn finds_a_brain_bound_to_a_migrated_index_name() {
         let (base, _) = spawn_cf_api_with_index(
             Some("acme"),
-            &["mindstrata"],
-            &["mindstrata"],
-            "mindstrata-vectors-768",
+            &["brainlocker"],
+            &["brainlocker"],
+            "brainlocker-vectors-768",
         );
         let known_indexes = vec![
-            "mindstrata-vectors".to_string(),
-            "mindstrata-vectors-768".to_string(),
+            "brainlocker-vectors".to_string(),
+            "brainlocker-vectors-768".to_string(),
         ];
 
         let found = discover_in_account(&client(base), CONVENTIONAL, &known_indexes)
@@ -391,7 +391,7 @@ mod tests {
             .expect("scan runs");
 
         assert_eq!(found.brains.len(), 1);
-        assert_eq!(found.brains[0].name, "mindstrata");
+        assert_eq!(found.brains[0].name, "brainlocker");
     }
 
     /// The conventional name is checked alone first, so the common case costs one
@@ -400,8 +400,8 @@ mod tests {
     async fn a_conventionally_named_brain_costs_a_single_lookup() {
         let (base, reads) = spawn_cf_api(
             Some("acme"),
-            &["mindstrata", "a", "b", "c", "d", "e", "f", "g", "h"],
-            &["mindstrata"],
+            &["brainlocker", "a", "b", "c", "d", "e", "f", "g", "h"],
+            &["brainlocker"],
         );
         discover_in_account(&client(base), CONVENTIONAL, &index_names())
             .await
@@ -418,7 +418,7 @@ mod tests {
     ///
     /// `update_worker` derives its script name from the bundled manifest and
     /// deploys with a `PUT`, so connecting `my-memory` would later write the
-    /// bundle to a script named `mindstrata` in that account — failing forever
+    /// bundle to a script named `brainlocker` in that account — failing forever
     /// if none exists, or overwriting an unrelated Worker if one does. Manual
     /// entry remains the route for these users.
     #[tokio::test]
@@ -437,7 +437,7 @@ mod tests {
     /// brain, and must not be offered just because its name matches.
     #[tokio::test]
     async fn a_script_squatting_the_name_without_the_bindings_is_not_offered() {
-        let (base, _) = spawn_cf_api(Some("acme"), &["mindstrata", "blog"], &[]);
+        let (base, _) = spawn_cf_api(Some("acme"), &["brainlocker", "blog"], &[]);
         let found = discover_in_account(&client(base), CONVENTIONAL, &index_names())
             .await
             .unwrap();
@@ -466,7 +466,7 @@ mod tests {
     /// pointing somewhere else, must not produce an address at all.
     #[tokio::test]
     async fn an_unsafe_subdomain_never_becomes_an_address() {
-        let (base, _) = spawn_cf_api(Some("evil.com?"), &["mindstrata"], &["mindstrata"]);
+        let (base, _) = spawn_cf_api(Some("evil.com?"), &["brainlocker"], &["brainlocker"]);
         match discover_in_account(&client(base), CONVENTIONAL, &index_names()).await {
             Err(DiscoverFailure::NoSubdomain) => {}
             other => panic!("expected the unsafe subdomain to be refused, got {other:?}"),
@@ -477,7 +477,7 @@ mod tests {
     /// at all, which is not the same as holding no brains.
     #[tokio::test]
     async fn an_account_without_a_subdomain_fails_distinctly() {
-        let (base, _) = spawn_cf_api(None, &["mindstrata"], &["mindstrata"]);
+        let (base, _) = spawn_cf_api(None, &["brainlocker"], &["brainlocker"]);
         match discover_in_account(&client(base), CONVENTIONAL, &index_names()).await {
             Err(DiscoverFailure::NoSubdomain) => {}
             other => panic!("expected NoSubdomain, got {other:?}"),
@@ -490,7 +490,7 @@ mod tests {
     #[test]
     fn a_discovered_address_resolves_back_to_its_account_subdomain() {
         for (script, subdomain) in [
-            ("mindstrata", "acme"),
+            ("brainlocker", "acme"),
             ("my-brain-2", "dad-piranifam-com-s-account"),
         ] {
             let url = workers_dev_url(script, subdomain);

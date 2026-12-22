@@ -52,13 +52,13 @@ describe("sw.js — push", () => {
 
   it("shows a notification with the payload's title and body", async () => {
     const { ctx, showNotification } = load();
-    const event = { data: { json: () => ({ title: "File the report", body: "due 2027-01-30 - from your Mindstrata", entry_id: "e1" }) }, waitUntil: (p: Promise<unknown>) => p };
+    const event = { data: { json: () => ({ title: "File the report", body: "due 2027-01-30 - from your Brain Locker", entry_id: "e1" }) }, waitUntil: (p: Promise<unknown>) => p };
 
     await ctx.module.exports.handlePush(event);
 
     expect(showNotification).toHaveBeenCalledWith(
       "File the report",
-      expect.objectContaining({ body: "due 2027-01-30 - from your Mindstrata", data: { entry_id: "e1" } }),
+      expect.objectContaining({ body: "due 2027-01-30 - from your Brain Locker", data: { entry_id: "e1" } }),
     );
   });
 
@@ -68,7 +68,7 @@ describe("sw.js — push", () => {
 
     await ctx.module.exports.handlePush(event);
 
-    expect(showNotification).toHaveBeenCalledWith("Mindstrata", expect.anything());
+    expect(showNotification).toHaveBeenCalledWith("Brain Locker", expect.anything());
   });
 
   it("does not throw on a push with no data", async () => {

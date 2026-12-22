@@ -14,7 +14,7 @@ const merge = require("../../integrations/devin-hooks/merge-config.js");
 
 const HOOKS_DIR = resolve(import.meta.dirname, "../../integrations/devin-hooks");
 const tmp = () => mkdtempSync(join(tmpdir(), "sb-devin-hooks-"));
-const credsEnv = { MINDSTRATA_URL: "https://w.example", MINDSTRATA_TOKEN: "test-token" };
+const credsEnv = { BRAINLOCKER_URL: "https://w.example", BRAINLOCKER_TOKEN: "test-token" };
 
 describe("session-start normalization and output", () => {
   it("reads session_id/source and gives DEVIN_PROJECT_DIR precedence over payload cwd", () => {
@@ -205,7 +205,7 @@ describe("prompt-store lifecycle beyond the per-turn hook", () => {
     const oldTime = new Date(Date.now() - store.ORPHAN_TTL_MS - 1000);
     utimesSync(dir, oldTime, oldTime);
     await start.runSessionStart({ session_id: "s-new" }, {
-      env: { MINDSTRATA_HOOK_CAPTURE_DEVIN: "0", MINDSTRATA_URL: "", MINDSTRATA_TOKEN: "" },
+      env: { BRAINLOCKER_HOOK_CAPTURE_DEVIN: "0", BRAINLOCKER_URL: "", BRAINLOCKER_TOKEN: "" },
       cacheDir,
     });
     expect(existsSync(dir)).toBe(false);
@@ -308,12 +308,12 @@ describe("user-prompt hook behavior", () => {
   it("does nothing without credentials or when capture is disabled", () => {
     const cacheDir = tmp();
     // Point at a config file that does not exist, so a developer's real
-    // ~/.config/mindstrata/config.json cannot supply credentials here.
+    // ~/.config/brainlocker/config.json cannot supply credentials here.
     const configPath = join(cacheDir, "missing-config.json");
     expect(promptHook.runUserPrompt({ session_id: "s", prompt_id: "p", prompt: "hello" }, { env: {}, cacheDir, configPath }).reason).toBe("no-credentials");
     expect(promptHook.runUserPrompt(
       { session_id: "s", prompt_id: "p", prompt: "hello" },
-      { env: { ...credsEnv, MINDSTRATA_HOOK_CAPTURE_DEVIN: "0" }, cacheDir },
+      { env: { ...credsEnv, BRAINLOCKER_HOOK_CAPTURE_DEVIN: "0" }, cacheDir },
     ).reason).toBe("disabled");
     expect(store.readPrompts("s", cacheDir)).toEqual([]);
   });

@@ -4,7 +4,7 @@
  * the limit — test/budget/visible-limit.test.ts @ v4/budget-audit 0bf42b1c). This module turns that
  * raw D1 error into the named, visible daily_limit contract (director's fixed contract, 2026-09-27):
  * REST 429 + Retry-After + a fixed JSON body; MCP one plain sentence from copy deck 18-copy-deck.md
- * section 6.7. The limit is per Cloudflare ACCOUNT, never "your Mindstrata" (6.7's own truth check).
+ * section 6.7. The limit is per Cloudflare ACCOUNT, never "your Brain Locker" (6.7's own truth check).
  */
 import { describe, it, expect } from "vitest";
 import {
@@ -84,25 +84,25 @@ describe("dailyLimitRestResponse", () => {
     expect(body.limit).toBe("d1_rows_read");
   });
 
-  it("never says \"your Mindstrata used it up\"", async () => {
+  it("never says \"your Brain Locker used it up\"", async () => {
     const res1 = dailyLimitRestResponse("d1_rows_read");
     const res2 = dailyLimitRestResponse("d1_rows_written");
     const [b1, b2] = await Promise.all([res1.json() as any, res2.json() as any]);
-    expect(b1.message).not.toMatch(/your Mindstrata used/i);
-    expect(b2.message).not.toMatch(/your Mindstrata used/i);
+    expect(b1.message).not.toMatch(/your Brain Locker used/i);
+    expect(b2.message).not.toMatch(/your Brain Locker used/i);
   });
 });
 
 describe("dailyLimitMcpMessage", () => {
   it("d1_rows_written: the exact write sentence", () => {
     expect(dailyLimitMcpMessage("d1_rows_written")).toBe(
-      "Not saved. The Cloudflare account running this Mindstrata has used up its free daily database limit. It resets at midnight UTC, so try again after that. Cloudflare's Workers Paid plan raises this limit.",
+      "Not saved. The Cloudflare account running this Brain Locker has used up its free daily database limit. It resets at midnight UTC, so try again after that. Cloudflare's Workers Paid plan raises this limit.",
     );
   });
 
   it("d1_rows_read: the exact read sentence", () => {
     expect(dailyLimitMcpMessage("d1_rows_read")).toBe(
-      "Could not load memories. The Cloudflare account running this Mindstrata has used up its free daily database limit. It resets at midnight UTC. Cloudflare's Workers Paid plan raises this limit.",
+      "Could not load memories. The Cloudflare account running this Brain Locker has used up its free daily database limit. It resets at midnight UTC. Cloudflare's Workers Paid plan raises this limit.",
     );
   });
 });

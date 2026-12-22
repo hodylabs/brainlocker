@@ -78,7 +78,7 @@ describe("prompt capsule routes", () => {
 
     const first = await defaultHandler.fetch(req("GET", "/prompt-capsules/core"), env, ctx);
     expect(first.status).toBe(200);
-    expect(first.headers.get("content-type")).toBe("application/vnd.mindstrata.prompt-capsule+json");
+    expect(first.headers.get("content-type")).toBe("application/vnd.brainlocker.prompt-capsule+json");
     expect(first.headers.get("cache-control")).toBe("private, max-age=0, must-revalidate");
     const etag = first.headers.get("etag");
     expect(etag).toMatch(/^"pcv1-[0-9a-f]{64}"$/);

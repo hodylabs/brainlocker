@@ -5,11 +5,11 @@
  * copies them onto :root, and every rule here falls back to system colors when a
  * host sends none.
  *
- * Surfaces and text follow the host. Only the accent is Mindstrata's own:
+ * Surfaces and text follow the host. Only the accent is Brain Locker's own:
  * brand orange, in the pairs below, each checked against WCAG AA (4.5:1 for text,
  * 3:1 for the focus ring and the selected edge) on common host backgrounds.
  *   light: #c43d00 with white text 5.23:1; as ink on white 5.23:1, on #f5f4ed 4.74:1
- *   dark:  #fd540a with #17181b text 5.45:1; #ff9a61 as ink on #30302e 6.33:1, on #171717 8.58:1
+ *   dark:  #e97414 with #17181b text 5.45:1; #fd8d27 as ink on #30302e 6.33:1, on #171717 8.58:1
  * Project chips use a deeper light ink, #9e2f00, on an 11% accent tint: 5.6:1 light, 5.4:1 dark.
  * The selected row is an 8% accent tint over the background; its meta mixes 18% toward the
  * text color to stay at AA there (5.5:1 light, 5.8:1 dark). Muted text, tags and the held line
@@ -42,7 +42,7 @@ export const explorerStyles = [
   "--seg-on:var(--bg);--tint:color-mix(in srgb,var(--acc) 8%,var(--bg));",
   "--acc:#c43d00;--acc-fg:#fff;--acc-ink:#c43d00;--acc-hi:#a83200;--chip-ink:#9e2f00;",
   ICONS, "}",
-  "@supports(color:light-dark(#000,#fff)){:root{--acc:light-dark(#c43d00,#fd540a);--acc-fg:light-dark(#fff,#17181b);--acc-ink:light-dark(#c43d00,#ff9a61);--acc-hi:light-dark(#a83200,#ff7840);--chip-ink:light-dark(#9e2f00,#ff9a61);--seg-on:light-dark(var(--bg),color-mix(in srgb,var(--fg) 14%,var(--bg)))}}",
+  "@supports(color:light-dark(#000,#fff)){:root{--acc:light-dark(#c43d00,#e97414);--acc-fg:light-dark(#fff,#17181b);--acc-ink:light-dark(#c43d00,#fd8d27);--acc-hi:light-dark(#a83200,#ff7840);--chip-ink:light-dark(#9e2f00,#fd8d27);--seg-on:light-dark(var(--bg),color-mix(in srgb,var(--fg) 14%,var(--bg)))}}",
   // No height on html, body or main: the page is as tall as its content, and the view reports
   // that height to the host (ui/notifications/size-changed). Nothing here uses vh or height:100%.
   "html,body{height:auto}body{margin:0;padding:12px;background:var(--bg);color:var(--fg)}",

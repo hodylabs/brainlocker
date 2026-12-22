@@ -256,7 +256,7 @@ function buildCaptureBody(turns, meta) {
 }
 
 async function main() {
-  if (process.env.MINDSTRATA_HOOK_CAPTURE === '0') return;
+  if (process.env.BRAINLOCKER_HOOK_CAPTURE === '0') return;
   const creds = loadCredentials();
   if (!creds) return;
 
@@ -288,7 +288,7 @@ async function main() {
   const body = buildCaptureBody(turns, meta);
   if (!shouldCapture(turns)) return;
 
-  if (process.env.MINDSTRATA_DRY_RUN === '1') {
+  if (process.env.BRAINLOCKER_DRY_RUN === '1') {
     process.stdout.write(JSON.stringify(body, null, 2) + '\n');
     return;
   }

@@ -49,8 +49,8 @@ describe("rerankWithTimeDecay() config threading", () => {
   });
 
   it("applies the tag boost cap from the passed config", async () => {
-    const matches = [match("m", 1.0, ["work", "mindstrata", "recall"], Date.now())];
-    const queryTags = ["work", "mindstrata", "recall"];
+    const matches = [match("m", 1.0, ["work", "brainlocker", "recall"], Date.now())];
+    const queryTags = ["work", "brainlocker", "recall"];
 
     const capped = rerankWithTimeDecay(
       matches, new Map(), new Map(), queryTags, new Map(), new Map(), new Map(),

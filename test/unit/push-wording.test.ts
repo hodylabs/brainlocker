@@ -73,7 +73,7 @@ describe("push wording by kind", () => {
 
     const payload = await sentPayload(sq);
     expect(payload.title).toBe("Priya: send the signed contract");
-    expect(payload.body).toBe("Priya owes you this. Due Sep 1. From your Mindstrata.");
+    expect(payload.body).toBe("Priya owes you this. Due Sep 1. From your Brain Locker.");
     expect(payload.body).not.toContain("—");
     expect(payload.body).not.toMatch(/\d{4}-\d{2}-\d{2}/);
   });
@@ -85,7 +85,7 @@ describe("push wording by kind", () => {
     seedSubscription(sq, "sub-1", "", "https://push.example.com/s1");
 
     const payload = await sentPayload(sq);
-    expect(payload.body).toBe("Owed to you. Due Sep 1. From your Mindstrata.");
+    expect(payload.body).toBe("Owed to you. Due Sep 1. From your Brain Locker.");
   });
 
   it("adds the year when the due date falls in a different year than today", async () => {
@@ -95,7 +95,7 @@ describe("push wording by kind", () => {
     seedSubscription(sq, "sub-1", "", "https://push.example.com/s1");
 
     const payload = await sentPayload(sq);
-    expect(payload.body).toBe("Priya owes you this. Due Sep 1, 2020. From your Mindstrata.");
+    expect(payload.body).toBe("Priya owes you this. Due Sep 1, 2020. From your Brain Locker.");
   });
 
   it("titles a decision review by building 'Review: <label>' fresh, from the bare stored label", async () => {
@@ -110,7 +110,7 @@ describe("push wording by kind", () => {
 
     const payload = await sentPayload(sq);
     expect(payload.title).toBe("Review: hiring Dana");
-    expect(payload.body).toBe("How did this decision turn out? From your Mindstrata.");
+    expect(payload.body).toBe("How did this decision turn out? From your Brain Locker.");
     expect(payload.body).not.toContain("—");
   });
 
@@ -122,7 +122,7 @@ describe("push wording by kind", () => {
 
     const payload = await sentPayload(sq);
     expect(payload.title).toBe("File the report");
-    expect(payload.body).toBe("Due Sep 1. From your Mindstrata.");
+    expect(payload.body).toBe("Due Sep 1. From your Brain Locker.");
   });
 
   it("says 'today' when the due date is today in the brain's timezone, with no year or month/day", async () => {
@@ -131,7 +131,7 @@ describe("push wording by kind", () => {
     seedSubscription(sq, "sub-1", "", "https://push.example.com/s1");
 
     const payload = await sentPayload(sq);
-    expect(payload.body).toBe("Due today. From your Mindstrata.");
+    expect(payload.body).toBe("Due today. From your Brain Locker.");
   });
 
   it("omits the year when the due date falls in the current year", async () => {
@@ -143,7 +143,7 @@ describe("push wording by kind", () => {
 
     const payload = await sentPayload(sq);
     expect(payload.body).not.toMatch(/\d{4}/);
-    expect(payload.body).toContain("From your Mindstrata.");
+    expect(payload.body).toContain("From your Brain Locker.");
   });
 
   it("content-free subscriptions get the new fixed title, regardless of kind", async () => {

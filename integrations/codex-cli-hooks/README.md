@@ -1,6 +1,6 @@
 # Codex CLI hooks
 
-Two hooks that connect a Codex CLI session to your Mindstrata: one recalls
+Two hooks that connect a Codex CLI session to your Brain Locker: one recalls
 project context when a session opens, one saves the tail of the conversation
 when it closes.
 
@@ -18,7 +18,7 @@ Codex sessions: saves the last few turns of each session to your brain. You can 
 `resume` and `fork` are skipped on start: those transcripts already contain the
 earlier injection. `compact` is not skipped, since compaction discards it. On
 `startup` and `clear` the printed block is cached under
-`$XDG_CACHE_HOME/mindstrata/session-codex-<session_id>.txt`
+`$XDG_CACHE_HOME/brainlocker/session-codex-<session_id>.txt`
 (`~/.cache/…` by default) so a rerun after compaction re-emits it instead of
 paying for another recall.
 
@@ -73,12 +73,12 @@ hooks file that is not valid JSON rather than overwriting it.
 **Restart any session that is already open.** Codex CLI reads its hook config
 at startup, so a running session keeps the old wiring.
 
-On Windows, `MINDSTRATA_NODE` is registered without quotes when it is a plain
+On Windows, `BRAINLOCKER_NODE` is registered without quotes when it is a plain
 absolute path (the desktop app's `sb-node.exe` launcher in
-`%LOCALAPPDATA%\Mindstrata\bin`), because a quoted program path at the start
+`%LOCALAPPDATA%\BrainLocker\bin`), because a quoted program path at the start
 of a command is a syntax error in PowerShell and a bare one runs the same in Git
 Bash, `cmd` and PowerShell. Any other path stays quoted. See
-[`claude-code-hooks`](../claude-code-hooks/README.md#mindstrata_node-on-windows)
+[`claude-code-hooks`](../claude-code-hooks/README.md#brainlocker_node-on-windows)
 for the reasoning.
 
 ### What gets written to `~/.codex/hooks.json`
@@ -130,7 +130,7 @@ milliseconds (a review caught an earlier version of this file asking for a
 
 ## Where credentials live
 
-`~/.config/mindstrata/config.json` (mode 600) - the same file the CLI, the
+`~/.config/brainlocker/config.json` (mode 600) - the same file the CLI, the
 desktop app and every other adapter use:
 
 ```json
@@ -139,7 +139,7 @@ desktop app and every other adapter use:
 
 Nothing is written into `hooks.json` and nothing is passed on the hook command
 line, so the token never appears in Codex CLI's config or in `ps`.
-`MINDSTRATA_URL` and `MINDSTRATA_TOKEN` in the environment take precedence
+`BRAINLOCKER_URL` and `BRAINLOCKER_TOKEN` in the environment take precedence
 when set.
 
 ## Privacy: what is sent
@@ -200,11 +200,11 @@ You can forget any captured session (`forget` in the MCP tools, or the
 dashboard) the same as any other memory. Turn capture off any time:
 
 ```bash
-MINDSTRATA_HOOK_RECALL=0           # no recall on session start
-MINDSTRATA_HOOK_CAPTURE=0          # no capture on session end, any client
-MINDSTRATA_HOOK_CAPTURE_CODEX=0    # no capture on session end, Codex only
-MINDSTRATA_WORKSPACE=company       # write to the shared layer instead of personal
-MINDSTRATA_DRY_RUN=1               # print the capture body instead of sending it
+BRAINLOCKER_HOOK_RECALL=0           # no recall on session start
+BRAINLOCKER_HOOK_CAPTURE=0          # no capture on session end, any client
+BRAINLOCKER_HOOK_CAPTURE_CODEX=0    # no capture on session end, Codex only
+BRAINLOCKER_WORKSPACE=company       # write to the shared layer instead of personal
+BRAINLOCKER_DRY_RUN=1               # print the capture body instead of sending it
 ```
 
 ## The Worker version gate
@@ -219,11 +219,11 @@ A budget audit found that when a free-plan brain hits its daily D1 cap, the
 Worker answers `POST /capture` with `HTTP 429` and `error: "daily_limit"` -
 and the hook was simply logging that and moving on, silently losing the
 session. Any capture that fails to upload (network error, 5xx, or 429) is now
-kept as one file in `~/.cache/mindstrata/capture-spool/codex/`: a 0700
+kept as one file in `~/.cache/brainlocker/capture-spool/codex/`: a 0700
 directory the hook creates and checks is yours and not a symlink, each file
 0600, written to a temporary name and renamed into place. The "kept" line
 prints only after that file exists; if it cannot be written safely you see
-`Mindstrata: could not save this session, and could not keep it on this
+`Brain Locker: could not save this session, and could not keep it on this
 computer to retry. This capture is lost.` instead. At most 20 files or 5 MB
 are kept, oldest dropped first.
 
@@ -245,14 +245,14 @@ convention as every other adapter in this repo:
 
 | Line | Meaning |
 |---|---|
-| `[Mindstrata] recall failed: HTTP 401 unauthorized - token rejected…` | the token is wrong or was rotated - re-run `install.sh` |
-| `[Mindstrata] recall failed: HTTP 404 - is MINDSTRATA_URL / workerUrl the Worker origin?` | the URL points at something that is not the Worker root |
-| `[Mindstrata] recall failed: no reply within 15s` | the Worker did not answer in time |
-| `[Mindstrata] session capture needs Worker 3.0+ …` | the brain has not been redeployed to v3; shown once a day |
-| `Mindstrata: daily database limit reached (resets 00:00 UTC). Capture kept on this computer to retry.` | the free plan's daily D1 cap is spent; the capture is spooled, not lost |
-| `Mindstrata: could not save this session right now. Capture kept on this computer to retry.` | a network error or a 5xx; also spooled |
+| `[Brain Locker] recall failed: HTTP 401 unauthorized - token rejected…` | the token is wrong or was rotated - re-run `install.sh` |
+| `[Brain Locker] recall failed: HTTP 404 - is BRAINLOCKER_URL / workerUrl the Worker origin?` | the URL points at something that is not the Worker root |
+| `[Brain Locker] recall failed: no reply within 15s` | the Worker did not answer in time |
+| `[Brain Locker] session capture needs Worker 3.0+ …` | the brain has not been redeployed to v3; shown once a day |
+| `Brain Locker: daily database limit reached (resets 00:00 UTC). Capture kept on this computer to retry.` | the free plan's daily D1 cap is spent; the capture is spooled, not lost |
+| `Brain Locker: could not save this session right now. Capture kept on this computer to retry.` | a network error or a 5xx; also spooled |
 
-These last two are not the `[Mindstrata] session capture failed: …` line
+These last two are not the `[Brain Locker] session capture failed: …` line
 below, and do not set a non-zero exit code: a spooled capture is a handled,
 recoverable condition, not a hard failure. A 401/403 still uses the old line
 and exit code, since retrying it would not help.
@@ -300,7 +300,7 @@ behaviour:
    `~/.codex/hooks.json` gets the expected `SessionStart`/`SessionEnd` entries.
 2. Start a real Codex CLI session in a git checkout with a remote. Confirm
    recalled context actually appears before your first prompt (or check
-   stderr for a `[Mindstrata]` failure line).
+   stderr for a `[Brain Locker]` failure line).
 3. Have a real conversation with at least one substantial (40+ character)
    message, then end the session by whichever action fires Codex's
    `SessionEnd` hook.
@@ -313,8 +313,8 @@ behaviour:
    last few user turns, no secrets, capped length.
 7. Repeat step 3's session end via a second reason (e.g. close it, then also
    let it idle out) and confirm only one capture was made for that session id.
-8. Set `MINDSTRATA_HOOK_CAPTURE_CODEX=0` and confirm a new session's end
-   produces no capture, while `MINDSTRATA_HOOK_RECALL=0` still allows the
+8. Set `BRAINLOCKER_HOOK_CAPTURE_CODEX=0` and confirm a new session's end
+   produces no capture, while `BRAINLOCKER_HOOK_RECALL=0` still allows the
    next session's start to skip recall.
 9. Find and locate the real transcript file Codex CLI wrote for one of the
    sessions above; compare its actual shape against the three shapes

@@ -1,9 +1,9 @@
 {
-  "name": "mindstrata-opencode",
+  "name": "brainlocker-opencode",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Mindstrata recall and session capture for OpenCode",
+  "description": "Brain Locker recall and session capture for OpenCode",
   "main": "./index.js",
   "exports": {
     ".": "./index.js"

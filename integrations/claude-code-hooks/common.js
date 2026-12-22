@@ -9,8 +9,8 @@ const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 
 const HOME = os.homedir();
-const CONFIG_PATH = path.join(HOME, '.config', 'mindstrata', 'config.json');
-const CACHE_DIR = path.join(process.env.XDG_CACHE_HOME || path.join(HOME, '.cache'), 'mindstrata');
+const CONFIG_PATH = path.join(HOME, '.config', 'brainlocker', 'config.json');
+const CACHE_DIR = path.join(process.env.XDG_CACHE_HOME || path.join(HOME, '.cache'), 'brainlocker');
 const HEALTH_TTL_MS = 24 * 60 * 60 * 1000;
 
 /**
@@ -19,8 +19,8 @@ const HEALTH_TTL_MS = 24 * 60 * 60 * 1000;
  * hook command line, so the token is not in settings.json and not in `ps`.
  */
 function loadCredentials(env = process.env, configPath = CONFIG_PATH) {
-  const url = (env.MINDSTRATA_URL || '').trim();
-  const token = (env.MINDSTRATA_TOKEN || '').trim();
+  const url = (env.BRAINLOCKER_URL || '').trim();
+  const token = (env.BRAINLOCKER_TOKEN || '').trim();
   if (url && token) return { baseUrl: stripSlash(url), token };
   try {
     const cfg = JSON.parse(fs.readFileSync(configPath, 'utf8'));
@@ -35,7 +35,7 @@ function stripSlash(u) { return String(u).trim().replace(/\/+$/, ''); }
 
 /** "personal" unless the user explicitly asks for the shared layer. Anything else is personal. */
 function resolveWorkspace(env = process.env) {
-  return (env.MINDSTRATA_WORKSPACE || '').trim() === 'company' ? 'company' : 'personal';
+  return (env.BRAINLOCKER_WORKSPACE || '').trim() === 'company' ? 'company' : 'personal';
 }
 
 /**
@@ -102,13 +102,13 @@ function fetchWithTimeout(url, init, ms) {
 
 /** The one visible channel: stderr + exit 1. Claude Code drops stderr from an exit-0 hook. */
 function fail(message) {
-  process.stderr.write(`[Mindstrata] ${message}\n`);
+  process.stderr.write(`[Brain Locker] ${message}\n`);
   process.exitCode = 1;
 }
 
 function hintFor(status) {
   if (status === 401 || status === 403) return ' — token rejected; re-run integrations/claude-code-hooks/install.sh';
-  if (status === 404) return ' — is MINDSTRATA_URL / workerUrl the Worker origin?';
+  if (status === 404) return ' — is BRAINLOCKER_URL / workerUrl the Worker origin?';
   return '';
 }
 

@@ -9,7 +9,7 @@
  * USAGE
  *   node scripts/brief-preview.mjs [--url <override>] [--live-state] [--dry-run [N]]
  *
- * Credentials come from ~/.config/mindstrata/config.json's
+ * Credentials come from ~/.config/brainlocker/config.json's
  * { workerUrl, authToken } — the same file the CLI and desktop installer
  * already share (see integrations/claude-code-hooks/common.js's
  * loadCredentials for the sibling reader). --url overrides workerUrl only,
@@ -42,7 +42,7 @@ const arg = (name) => {
   return i >= 0 && args[i + 1] ? args[i + 1] : null;
 };
 
-const CONFIG_PATH = join(homedir(), ".config", "mindstrata", "config.json");
+const CONFIG_PATH = join(homedir(), ".config", "brainlocker", "config.json");
 
 function loadConfig() {
   try {
@@ -101,7 +101,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const ageDays = (createdAt) => Math.floor((Date.now() - createdAt) / DAY_MS);
 const clip = (s, n) => (s || "").slice(0, n);
 
-console.log(`Mindstrata — GET ${path}`);
+console.log(`Brain Locker — GET ${path}`);
 console.log(`  ${baseUrl}`);
 console.log("=".repeat(60));
 

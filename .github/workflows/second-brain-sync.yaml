@@ -1,4 +1,4 @@
-name: Store Merged PR to Mindstrata
+name: Store Merged PR to Brain Locker
 
 on:
   pull_request:
@@ -6,7 +6,7 @@ on:
       - closed
 
 jobs:
-  store-to-mindstrata:
+  store-to-brainlocker:
     if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
 
@@ -21,16 +21,16 @@ jobs:
         with:
           node-version: 20
 
-      - name: Install Mindstrata CLI
+      - name: Install Brain Locker CLI
         run: npm install -g second-brain-cf-cli
 
-      - name: Write Mindstrata config
+      - name: Write Brain Locker config
         run: |
-          mkdir -p ~/.config/mindstrata
+          mkdir -p ~/.config/brainlocker
           echo '{
-            "workerUrl": "${{ secrets.MINDSTRATA_URL }}",
-            "authToken": "${{ secrets.MINDSTRATA_TOKEN }}"
-          }' > ~/.config/mindstrata/config.json
+            "workerUrl": "${{ secrets.BRAINLOCKER_URL }}",
+            "authToken": "${{ secrets.BRAINLOCKER_TOKEN }}"
+          }' > ~/.config/brainlocker/config.json
 
       - name: Collect commit messages
         id: commits
@@ -40,7 +40,7 @@ jobs:
           echo "$COMMITS" >> $GITHUB_OUTPUT
           echo "EOF" >> $GITHUB_OUTPUT
 
-      - name: Store PR to Mindstrata
+      - name: Store PR to Brain Locker
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}

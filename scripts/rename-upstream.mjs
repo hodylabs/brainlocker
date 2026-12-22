@@ -10,13 +10,14 @@ import { lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "n
 import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 
-export const NAME = "Mindstrata";
-const REPO = "hodylabs/mindstrata";
+export const NAME = "Brain Locker";
+const JOINED = NAME.replace(" ", ""); // in identifiers: SecondBrain
+const REPO = "hodylabs/brainlocker";
 
 // Upstream's addresses that must point at ours: releases, raw files, update checks, registry name.
 // Their wiki stays theirs until we have our own docs.
 const POINTERS = [
-  [/io\.github\.rahilp\/second-brain\b(?!-)/g, "io.github.hodylabs/mindstrata"],
+  [/io\.github\.rahilp\/second-brain\b(?!-)/g, "io.github.hodylabs/brainlocker"],
   [/rahilp\/second-brain-cloudflare(?!\/wiki|-)/g, REPO],
 ];
 
@@ -37,41 +38,59 @@ export const SKIP_FILES = [
 // Text that keeps the old name on purpose, wherever it appears.
 export const KEEP = [
   /[\w.-]*rahilp\/second-brain[\w-]*/g, // upstream's wiki and other repos (after POINTERS ran)
+  /[\w-]+\/second-brain-cloudflare/g, // other people's forks, named in attributions
+  /\/home\/rahil\/[\w\/.-]*/g, // a path on upstream's own machine
   /thesecondbrain\.dev/g, // upstream's site
   /rahilp%2Fsecond-brain[\w-]*/g, // the same, URL-encoded (badges)
   // Upstream's separate CLI on npm. shortcut: we do not publish a CLI yet; theirs reads
-  // ~/.config/second-brain, ours writes ~/.config/mindstrata, so fork it before relying on it.
+  // ~/.config/second-brain, ours writes ~/.config/brainlocker, so fork it before relying on it.
   /Second Brain Sync for Obsidian/g, // upstream's Obsidian plugin
   /second-brain-sync/g,
   /second-brain-cf-cli/g,
   /second-brain-cli/g,
 ];
 
+// Upstream's orange family to the HodyLabs kit's. Each replacement has at least the text contrast
+// of the colour it replaces, on white and on the dark theme's backgrounds (checked 2026-12-21).
+const COLORS = [
+  [/#fd540a/gi, "#e97414"], // brand
+  [/#fd6f12/gi, "#fd8d27"],
+  [/#cc4109/gi, "#b84e00"], // accent text on light
+  [/#bd410e/gi, "#b84e00"],
+  [/#a63508/gi, "#963f00"], // pressed
+  [/#ff9a61/gi, "#fd8d27"], // accent on dark
+  [/#ff7a3d/gi, "#fd8d27"],
+  [/(?<=rgba?\(\s*)253,\s*84,\s*10\b(?!\.)/gi, "233, 116, 20"], // the brand colour inside rgba()
+];
+
 const OLD = /second([-_ ]?)brain/gi;
 
 function replacement(match, sep) {
   const [s, b] = [match[0], match[match.length - 5]];
-  if (s === "S" && b === "B" && match === match.toUpperCase()) return NAME.toUpperCase(); // SECOND_BRAIN
-  if (sep === " " || s === "S") return NAME; // "Second Brain", "second brain", SecondBrain
-  return NAME.toLowerCase(); // second-brain, second_brain, secondbrain
+  if (s === "S" && b === "B" && match === match.toUpperCase()) return JOINED.toUpperCase(); // SECOND_BRAIN
+  if (sep === " ") return NAME; // "Second Brain", "second brain"
+  if (s === "S") return JOINED; // SecondBrain
+  return JOINED.toLowerCase(); // second-brain, second_brain, secondbrain
 }
 
 export function renameText(text) {
   const kept = [];
   let masked = text;
-  for (const [re, to] of POINTERS) masked = masked.replace(re, to);
+  for (const [re, to] of [...POINTERS, ...COLORS]) masked = masked.replace(re, to);
   for (const re of KEEP) {
     masked = masked.replace(re, (m) => `\u0000${kept.push(m) - 1}\u0000`);
   }
   return masked
     .replace(/second-brain-cloudflare/g, REPO.split("/")[1]) // their repo name, wherever it stands alone
-    .replace(OLD, replacement).replace(/\u0000(\d+)\u0000/g, (_, i) => kept[Number(i)]);
+    .replace(OLD, replacement)
+    .replace(/\u0000(\d+)\u0000/g, (_, i) => kept[Number(i)]);
 }
 
 export function leftovers(text) {
+  const pointers = [...POINTERS, ...COLORS].flatMap(([re]) => text.match(re) ?? []); // must be ours by now
   let masked = text;
   for (const re of KEEP) masked = masked.replace(re, "");
-  return masked.match(OLD) ?? [];
+  return [...pointers, ...(masked.match(OLD) ?? [])];
 }
 
 const skipped = (path) => SKIP_FILES.some((re) => re.test(path));

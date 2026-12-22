@@ -1,5 +1,5 @@
 /**
- * Mindstrata — integration framework.
+ * Brain Locker — integration framework.
  *
  * Provider-agnostic machinery for mirroring external sources into memory.
  * Each provider (src/integrations/<provider>.ts) supplies an

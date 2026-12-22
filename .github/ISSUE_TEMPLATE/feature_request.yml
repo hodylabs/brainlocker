@@ -1,5 +1,5 @@
 name: Feature request
-description: A change that would make Mindstrata more useful
+description: A change that would make Brain Locker more useful
 body:
   - type: textarea
     id: problem

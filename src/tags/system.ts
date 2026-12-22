@@ -11,7 +11,7 @@
 // are not the editor's to delete.
 //
 // public/utils.js draws the same line for display and for graph clustering, and
-// additionally hides machine identifiers (`#5118`, `#fd540a`). That extra rule is
+// additionally hides machine identifiers (`#5118`, `#e97414`). That extra rule is
 // deliberately absent here: hiding a junk tag costs nothing, but treating it as
 // unowned would let an edit silently delete a tag that is genuinely stored.
 import { QUARANTINE_TAG_PREFIX, EDITED_CANONICAL_TAG_PREFIX, isHoldReasonValue, isEditedCanonicalDateValue } from "../quarantine/tags";
@@ -201,8 +201,8 @@ export function stripNewReservedTags(tags: readonly string[]): { kept: string[];
 export function reservedTagsNote(ignored: readonly string[]): string {
   if (!ignored.length) return "";
   return ignored.length === 1
-    ? `Left off a tag Mindstrata sets itself: ${ignored[0]}.`
-    : `Left off tags Mindstrata sets itself: ${ignored.join(", ")}.`;
+    ? `Left off a tag Brain Locker sets itself: ${ignored[0]}.`
+    : `Left off tags Brain Locker sets itself: ${ignored.join(", ")}.`;
 }
 
 /**

@@ -20,7 +20,7 @@ export const en: Messages = {
     ready: "Ready",
     notFound: "Not found",
     demoMode: "Demo mode",
-    appTitle: "Mindstrata",
+    appTitle: "Brain Locker",
     continueToCloudflare: "Continue to Cloudflare",
     continueToConnectionDetails: "Continue to connection details",
     trySetupAgain: "Try setup again",
@@ -29,13 +29,13 @@ export const en: Messages = {
   settings: {
     title: "Settings",
     language: "Language",
-    languageDesc: "Choose how the Mindstrata app is displayed on this computer.",
+    languageDesc: "Choose how the Brain Locker app is displayed on this computer.",
     english: "English",
     italian: "Italiano",
   },
   settingsPanel: {
     title: "Advanced Settings",
-    lede: "How your Mindstrata remembers and recalls. Changes apply to your next search.",
+    lede: "How your Brain Locker remembers and recalls. Changes apply to your next search.",
     sectionRecall: "Recall",
     sectionRemember: "Remember",
     sectionHistory: "History and trash",
@@ -77,7 +77,7 @@ export const en: Messages = {
     },
     variety: {
       label: "Variety in results",
-      desc: "When several memories say nearly the same thing, Mindstrata can return all of them or spread the results out.",
+      desc: "When several memories say nearly the same thing, Brain Locker can return all of them or spread the results out.",
       levels: {
         focused: { name: "Focused", notice: "The closest matches, even if a few repeat each other." },
         balanced: { name: "Balanced", notice: "The default." },
@@ -89,7 +89,7 @@ export const en: Messages = {
     },
     connections: {
       label: "How far to follow connections",
-      desc: "Past direct matches, Mindstrata can walk the links between memories and pull in what they connect to.",
+      desc: "Past direct matches, Brain Locker can walk the links between memories and pull in what they connect to.",
       levels: {
         off: { name: "Off", notice: "Direct matches only." },
         nearby: { name: "Nearby", notice: "One step out. Surfaces obvious context you didn't search for." },
@@ -113,7 +113,7 @@ export const en: Messages = {
     },
     duplicates: {
       label: "Blocking near-duplicate saves",
-      desc: "When something very similar is already stored, Mindstrata can block the save or let it through with a flag.",
+      desc: "When something very similar is already stored, Brain Locker can block the save or let it through with a flag.",
       note: "Applies to new saves. Duplicates already in your brain aren't affected.",
       levels: {
         permissive: { name: "Permissive", notice: "Almost everything saves. Repeats accumulate." },
@@ -158,7 +158,7 @@ export const en: Messages = {
     },
     versions: {
       label: "How many changes are kept per memory",
-      desc: "Mindstrata keeps a memory's past versions so an edit can be undone. Older versions fall off as new ones arrive.",
+      desc: "Brain Locker keeps a memory's past versions so an edit can be undone. Older versions fall off as new ones arrive.",
       levels: {
         brief: { name: "10", notice: "The last 10 changes to a memory are kept." },
         standard: { name: "20", notice: "The default. The last 20 changes to a memory are kept." },
@@ -167,18 +167,18 @@ export const en: Messages = {
     },
     model: {
       label: "Which AI model to use",
-      desc: "Used for sorting, summarizing, and spotting contradictions in your memories. It is not used for search itself or for the insights Mindstrata draws between memories, which have their own model below. Every model here runs on your own Cloudflare account.",
+      desc: "Used for sorting, summarizing, and spotting contradictions in your memories. It is not used for search itself or for the insights Brain Locker draws between memories, which have their own model below. Every model here runs on your own Cloudflare account.",
       sizeNote: "Larger models write better summaries and cost more neurons. Smaller ones are faster and cheaper.",
       neuronsNote: "Neurons are Cloudflare's usage unit for AI. Your plan includes a daily allowance.",
     },
     insightModel: {
       label: "Which AI model draws insights",
-      desc: "Used only when Mindstrata compares two memories and writes an insight about how they connect. The model above handles sorting, summarizing, and spotting contradictions.",
+      desc: "Used only when Brain Locker compares two memories and writes an insight about how they connect. The model above handles sorting, summarizing, and spotting contradictions.",
       sizeNote: "Larger models draw sharper insights and cost more neurons. Smaller ones are faster and cheaper.",
       defaultNote: "Comparing two memories is a harder judgment than summarizing one, so this defaults to a larger model than the one above. Since the comparison itself is short, it costs about the same.",
     },
     migration: {
-      lede: "How your Mindstrata reads your memories and matches them to what you ask for.",
+      lede: "How your Brain Locker reads your memories and matches them to what you ask for.",
       label: "How your memories are read",
       desc:
         "Each memory is read once when you save it, and searches are matched against that " +
@@ -242,7 +242,7 @@ export const en: Messages = {
       // grey block before a one-way operation does not get read.
       confirmLead: "Search will be incomplete until this finishes.",
       confirmBody:
-        "Your memories are safe: only what your Mindstrata uses to search gets rebuilt.",
+        "Your memories are safe: only what your Brain Locker uses to search gets rebuilt.",
       point1: "Memories not read again yet won't come back in results.",
       point2: "It uses your daily AI allowance, and pauses for the day if that runs out.",
       // How long, in the only unit the app can honestly promise: batches are
@@ -257,7 +257,7 @@ export const en: Messages = {
       cancelButton: "Not now",
       startingTitle: "Getting ready",
       startingBody:
-        "Setting up the new way of reading your memories, then pointing your Mindstrata " +
+        "Setting up the new way of reading your memories, then pointing your Brain Locker " +
         "at it. This takes a minute or two. Leave this window open.",
       runningTitle: "Reading your memories again",
       runningBody:
@@ -316,12 +316,12 @@ export const en: Messages = {
         "minutes often clears it; if it doesn't, start over.",
       doneTitle: "Your memories have all been read again",
       doneBody:
-        "Search is complete again, and your Mindstrata is now matching memories the new way.",
+        "Search is complete again, and your Brain Locker is now matching memories the new way.",
       changeAgain: "Change this again",
       freeLabel: "Free up the old search data",
       freeDesc:
         "The search data from before the rebuild is still taking up space. Your memories " +
-        "aren't touched. This only removes the leftover search data your Mindstrata no " +
+        "aren't touched. This only removes the leftover search data your Brain Locker no " +
         "longer uses. It is the one step here that can't be undone.",
       freeButton: "Free up the old data",
       freeConfirm: "Yes, free it up. I know this can't be undone",
@@ -330,14 +330,14 @@ export const en: Messages = {
       freeingBody: "This only takes a moment.",
       freedTitle: "All done",
       freedBody:
-        "Your Mindstrata reads and matches your memories the new way, and the old search " +
+        "Your Brain Locker reads and matches your memories the new way, and the old search " +
         "data is gone. Nothing else changed.",
       loading: "Checking how your memories are read…",
       loadFailed: "We couldn't check your search settings right now. Try again in a moment.",
       barRunning:
         "Reading your memories again: {done} of {total} done. Other settings are locked " +
         "until it finishes.",
-      barWorking: "Working on your Mindstrata. Other settings are locked until this finishes.",
+      barWorking: "Working on your Brain Locker. Other settings are locked until this finishes.",
     },
   },
   steps: {
@@ -356,7 +356,7 @@ export const en: Messages = {
   },
   value: {
     editorialHeading: "In their own words",
-    label: "What people say about Mindstrata",
+    label: "What people say about Brain Locker",
     sourceProductHunt: "Product Hunt",
     sourceReddit: "Reddit",
     statSetup: "2 min setup",
@@ -364,21 +364,21 @@ export const en: Messages = {
     statData: "Your data, your account",
   },
   welcome: {
-    title: "Set up your Mindstrata",
+    title: "Set up your Brain Locker",
     lede:
       "One private memory for the AI apps you choose. " +
       "It lives in a Cloudflare account you control.",
-    getStarted: "Create a new Mindstrata",
-    alreadyHave: "Connect a Mindstrata I already have",
+    getStarted: "Create a new Brain Locker",
+    alreadyHave: "Connect a Brain Locker I already have",
     footnote: "Free to start · Your data stays in the Cloudflare account you choose",
   },
   audience: {
     title: "Will you use this on your own or with a team?",
     lede:
-      "Choose how you plan to use this new Mindstrata. If you were invited to someone else's team, go back and choose 'Connect a Mindstrata I already have.'",
+      "Choose how you plan to use this new Brain Locker. If you were invited to someone else's team, go back and choose 'Connect a Brain Locker I already have.'",
     justMe: "Just me",
     aTeam: "Create a team brain",
-    existingTitle: "Will you use this Mindstrata with a team?",
+    existingTitle: "Will you use this Brain Locker with a team?",
     existingLede:
       "You can make this a team brain. Each person has private memories and can choose what to share with the team. If you choose a team, you can invite people later from the dashboard.",
     existingFootnote:
@@ -387,40 +387,40 @@ export const en: Messages = {
       "On a team brain, each person has their own sign-in and private memories. People choose which memories to share with the team.",
   },
   connectExisting: {
-    title: "Connect to a Mindstrata",
+    title: "Connect to a Brain Locker",
     // The lede on `manualEntryScreen`, which is where "none found", "Enter the
     // address myself" and a pasted address all land - so it is the screen a
     // team member reaches, their brain being in the owner's Cloudflare account
     // rather than their own. It sits directly above a field that accepts either
     // credential and must name both.
     lede:
-      "Paste the Mindstrata web address, then enter either its password or the team sign-in token from your invitation. Connecting only saves access on this computer.",
-    addressPlaceholder: "Mindstrata web address (paste the link you were given)",
+      "Paste the Brain Locker web address, then enter either its password or the team sign-in token from your invitation. Connecting only saves access on this computer.",
+    addressPlaceholder: "Brain Locker web address (paste the link you were given)",
     passwordPlaceholder: "Password or team sign-in token",
     connect: "Connect this computer",
     footnote:
       "Find the address in Connection details on another computer, or in the invitation or confirmation email.",
     chooseLede:
-      "Choose how to connect. If this is your own Mindstrata, we can look for it in your Cloudflare account. If you were invited to a team, use the address and sign-in token from your invitation.",
-    signInButton: "Find my Mindstrata in Cloudflare",
-    signInHint: "Use this only for a Mindstrata in your own Cloudflare account.",
+      "Choose how to connect. If this is your own Brain Locker, we can look for it in your Cloudflare account. If you were invited to a team, use the address and sign-in token from your invitation.",
+    signInButton: "Find my Brain Locker in Cloudflare",
+    signInHint: "Use this only for a Brain Locker in your own Cloudflare account.",
     signInFootnote:
-      "For a Mindstrata you set up yourself, Cloudflare lets us look up its address. Cloudflare handles the sign-in; this app never sees your Cloudflare password. If someone invited you to their team, you do not need a Cloudflare account: choose 'I have an address or team sign-in token.'",
+      "For a Brain Locker you set up yourself, Cloudflare lets us look up its address. Cloudflare handles the sign-in; this app never sees your Cloudflare password. If someone invited you to their team, you do not need a Cloudflare account: choose 'I have an address or team sign-in token.'",
     manualButton: "I have an address or team sign-in token",
     accountPickerTitle: "Which Cloudflare account should we search?",
-    accountPickerLede: "Choose the account where you created your Mindstrata.",
-    searchingTitle: "Looking for your Mindstrata",
+    accountPickerLede: "Choose the account where you created your Brain Locker.",
+    searchingTitle: "Looking for your Brain Locker",
     searchingLede: "Searching this Cloudflare account. This can take up to a minute.",
-    searchingStep: "Looking for Mindstratas in this account",
-    pickTitleOne: "Is this the Mindstrata you want to connect?",
-    pickTitleMany: "Which Mindstrata do you want to connect?",
+    searchingStep: "Looking for Brain Lockers in this account",
+    pickTitleOne: "Is this the Brain Locker you want to connect?",
+    pickTitleMany: "Which Brain Locker do you want to connect?",
     pickLedeOne: "Choose it to continue, or use an address from another computer or invitation.",
-    pickLedeMany: "Choose the Mindstrata you want to connect to.",
+    pickLedeMany: "Choose the Brain Locker you want to connect to.",
     noneFound:
-      "We didn't find a Mindstrata in that Cloudflare account. It may be in another account, use a different web address, or belong to a team that invited you. Paste the address you were given below.",
+      "We didn't find a Brain Locker in that Cloudflare account. It may be in another account, use a different web address, or belong to a team that invited you. Paste the address you were given below.",
     unlockTitle: "Enter your sign-in details",
     unlockLede:
-      "Use the password for this Mindstrata, or the team sign-in token from your invitation. Connecting only saves access on this computer.",
+      "Use the password for this Brain Locker, or the team sign-in token from your invitation. Connecting only saves access on this computer.",
     lostPassword: "I don't have my password",
     memberTokenHelp: "I'm a team member. Ask my admin for a new token",
     memberTokenHelpTitle: "Ask your team admin for a new token",
@@ -456,14 +456,14 @@ export const en: Messages = {
       "computers will ask for the new one the next time you open them.",
     signInButton: "Sign in and continue",
     signInFootnote:
-      "Your Mindstrata lives in your own space at Cloudflare, so we sign in " +
+      "Your Brain Locker lives in your own space at Cloudflare, so we sign in " +
       "there to change it. We never see your Cloudflare password.",
     waitingLede:
       "Finish signing in to Cloudflare in the browser window that just opened, " +
       "then come back here.",
     blockedTitle: "The password can't be changed right now",
     blockedBody:
-      "Your Mindstrata is rebuilding how it reads your memories. Changing your " +
+      "Your Brain Locker is rebuilding how it reads your memories. Changing your " +
       "password in the middle of that can stop the rebuild partway and make a " +
       "password problem look like a failed rebuild, so it waits until the " +
       "rebuild is done.",
@@ -481,7 +481,7 @@ export const en: Messages = {
     // trying again - so the sentence that says so has to come with the reason
     // the password below is still worth keeping.
     blockedMayBeLive:
-      "An earlier attempt was sent to your Mindstrata and never confirmed, so " +
+      "An earlier attempt was sent to your Brain Locker and never confirmed, so " +
       "the password below may already be the one that works. Save it before you " +
       "close this window. Trying again is what would settle that, and it has to " +
       "wait until the rebuild is finished.",
@@ -491,11 +491,11 @@ export const en: Messages = {
       "It can be replaced, though, and replacing it is how you get " +
       "back in.",
     lostBodySignedIn:
-      "You're already signed in to the Cloudflare space your Mindstrata lives " +
+      "You're already signed in to the Cloudflare space your Brain Locker lives " +
       "in, which is what decides who gets in. So you can set a new password " +
       "right now. Everything you've stored stays exactly where it is.",
     lostBodySignIn:
-      "Your Mindstrata lives in your own Cloudflare space, and that's what " +
+      "Your Brain Locker lives in your own Cloudflare space, and that's what " +
       "decides who gets in. Sign in there and you can set a new password. " +
       "Everything you've stored stays exactly where it is.",
     lostNotice:
@@ -507,12 +507,12 @@ export const en: Messages = {
     lostSignInButton: "Sign in with Cloudflare",
     pickBrainLedeOne: "Set a new password on it, or go back and pick another.",
     pickBrainLedeMany: "Pick the one you've lost the password for.",
-    addressTitle: "What's your Mindstrata's address?",
+    addressTitle: "What's your Brain Locker's address?",
     addressLede:
       "We couldn't find it in that space. Enter the address and we'll set a new " +
       "password on it. No current password needed.",
     addressLedeManual:
-      "Enter the address of the Mindstrata you want a new password for. No " +
+      "Enter the address of the Brain Locker you want a new password for. No " +
       "current password needed.",
     pickTitle: "Choose a new password",
     // Not "the copy you keep is the only copy". This computer keeps one too -
@@ -540,7 +540,7 @@ export const en: Messages = {
     progressTitle: "Changing your password",
     progressLede: "This takes up to a minute or two. Leave this window open.",
     stepSend: "Setting the new password",
-    stepConfirm: "Waiting for your Mindstrata to accept it",
+    stepConfirm: "Waiting for your Brain Locker to accept it",
     stepLocal: "Saving it on this computer",
     doneTitle: "Your password has been changed",
     doneTitleLost: "You're back in",
@@ -548,7 +548,7 @@ export const en: Messages = {
       "This computer is using the new password already. Your memories, your " +
       "address, and everything you've connected are unchanged.",
     doneNeedsHead: "What will ask for the new password",
-    doneNeeds1: "Your other computers, the next time you open Mindstrata on them.",
+    doneNeeds1: "Your other computers, the next time you open Brain Locker on them.",
     // On this computer as well: a password change writes to secure storage, the
     // brain command's config and the open dashboard window, and nothing else.
     doneNeeds2:
@@ -576,13 +576,13 @@ export const en: Messages = {
     doneHide: "Hide it",
     failNotSentTitle: "Nothing was changed",
     failNotSentBody:
-      "The new password never reached your Mindstrata, so your old one still " +
+      "The new password never reached your Brain Locker, so your old one still " +
       "works and everything is exactly as it was. Trying again is safe.",
     failNotSentLabel: "The password you chose is not in use",
     failDetail: "What went wrong: {detail}",
     failUnsureTitle: "Your new password may already be in use",
     failUnsureBody:
-      "The change was sent to your Mindstrata, but it didn't confirm in time, " +
+      "The change was sent to your Brain Locker, but it didn't confirm in time, " +
       "so we can't tell you which password is live. Save the one below before " +
       "you do anything else. It may be the one that works now.",
     failUnsureRetry:
@@ -595,32 +595,32 @@ export const en: Messages = {
     failUnsureLeave: "Leave it for now",
     recheckButton: "Check again",
     recheckConfirmed:
-      "Your Mindstrata answers to the new password, so that part is done. This " +
+      "Your Brain Locker answers to the new password, so that part is done. This " +
       "computer hasn't saved it yet. Try again to finish, and nothing on your " +
-      "Mindstrata changes.",
+      "Brain Locker changes.",
     recheckUnconfirmed:
-      "Your Mindstrata still doesn't answer to the new password. It may need " +
+      "Your Brain Locker still doesn't answer to the new password. It may need " +
       "another moment, or the change may not have landed. Trying again settles " +
       "it either way.",
     // The third answer, and not the same as "no". Collapsing a failed probe
     // into "still doesn't answer" reports a question that was never asked as an
     // answer of no.
     recheckUnreachable:
-      "We couldn't reach your Mindstrata to ask, so this settles nothing " +
+      "We couldn't reach your Brain Locker to ask, so this settles nothing " +
       "either way. The change may still have gone through. Check again in a " +
       "moment, or go straight to trying the change again.",
     failLocalTitle: "Your password was changed, but not saved on this computer",
     failLocalTitlePartial:
       "Your password was changed, but something on this computer still has the old one",
     failLocalBody:
-      "Your Mindstrata is using the new password. This computer couldn't store " +
-      "it, so it can't open your Mindstrata until you connect again with the " +
+      "Your Brain Locker is using the new password. This computer couldn't store " +
+      "it, so it can't open your Brain Locker until you connect again with the " +
       "new one. Save it now, if you haven't.",
     failLocalCli:
       "The brain command in your terminal is still set to the old password. Run " +
       "brain setup to point it at the new one.",
     failLocalDashboard:
-      "The Mindstrata window that's already open is still using the old " +
+      "The Brain Locker window that's already open is still using the old " +
       "password. Close it and open it again.",
     failLocalReconnect: "Connect this computer again",
     leaveWarn:
@@ -632,13 +632,13 @@ export const en: Messages = {
   passwordChangedElsewhere: {
     title: "Your password was changed on another computer",
     lede:
-      "Your Mindstrata has a new password, so the one saved on this computer " +
+      "Your Brain Locker has a new password, so the one saved on this computer " +
       "no longer opens it. Nothing was lost and nothing was deleted. This " +
       "computer just needs the new one.",
     body:
       "You'll find it wherever you saved it when you changed it. It's the same " +
-      "Mindstrata at the same address.",
-    findAgain: "Find a different Mindstrata",
+      "Brain Locker at the same address.",
+    findAgain: "Find a different Brain Locker",
     findAgainHint:
       "Signs in to Cloudflare and looks for it, in case you're connecting to a " +
       "different one now.",
@@ -649,31 +649,31 @@ export const en: Messages = {
   cloudflare: {
     title: "Create or connect your Cloudflare account",
     lede:
-      "Cloudflare will host this new Mindstrata in an account you control. Sign in to an existing Cloudflare account, or create a free one in the browser window that opens.",
-    signIn: "Open Cloudflare to create my Mindstrata",
+      "Cloudflare will host this new Brain Locker in an account you control. Sign in to an existing Cloudflare account, or create a free one in the browser window that opens.",
+    signIn: "Open Cloudflare to create my Brain Locker",
     footnote: "Cloudflare handles the sign-in. This app never sees your Cloudflare password.",
     waitingTitle: "Finish signing in in your browser",
     waitingLede:
       "Complete the sign-in or account creation in the browser window. When it is finished, return here.",
     watchingSignIn: "Waiting for Cloudflare sign-in to finish",
     pickerTitle: "Choose a Cloudflare account",
-    pickerLede: "Choose the account that will own and host this Mindstrata.",
+    pickerLede: "Choose the account that will own and host this Brain Locker.",
   },
   /**
-   * The two `start_provisioning` preflight guards (#P0-1): a Mindstrata
+   * The two `start_provisioning` preflight guards (#P0-1): a Brain Locker
    * already proven to exist on the chosen account, or a fixed resource name
    * already taken by something unproven. Neither screen ever mutates anything
    * - that is the whole point of the guard they render for.
    */
   guard: {
-    existingBrainTitle: "We found your existing Mindstrata",
+    existingBrainTitle: "We found your existing Brain Locker",
     existingBrainConnect: "Connect to it",
     conflictTitle: "That name is already in use",
     conflictChooseAnother: "Choose another account",
   },
   progress: {
-    title: "Creating your Mindstrata",
-    lede: "This usually takes a few minutes. Keep this window open while we create your Mindstrata; we'll show each step as it finishes.",
+    title: "Creating your Brain Locker",
+    lede: "This usually takes a few minutes. Keep this window open while we create your Brain Locker; we'll show each step as it finishes.",
     stepSpace: "Preparing your Cloudflare account",
     stepMemory: "Creating secure memory storage",
     stepRecall: "Preparing search for your memories",
@@ -687,35 +687,35 @@ export const en: Messages = {
   },
   tools: {
     title: "Connect AI apps",
-    lede: "Connect any AI apps you use now, or skip this step and add them later. Each connected app can use the same Mindstrata.",
+    lede: "Connect any AI apps you use now, or skip this step and add them later. Each connected app can use the same Brain Locker.",
     autoSetup: "Adds this computer's connection details to the app automatically.",
     notOnComputer: "Not installed on this computer. You can connect it later from Connections.",
-    doneRestart: "Done. Restart the tool to start using your Mindstrata.",
-    cliSub: "Optional: lets scripts and developer tools on this computer use your Mindstrata.",
+    doneRestart: "Done. Restart the tool to start using your Brain Locker.",
+    cliSub: "Optional: lets scripts and developer tools on this computer use your Brain Locker.",
     setupCli: "Set up CLI",
     settingUp: "Setting up…",
     cliDone: "Done. It's installed and ready to use.",
     cliOtherBrain:
-      "The Mindstrata CLI on this computer is set up for a different Mindstrata ({host}). Switch it to this one?",
-    cliOtherBrainHooks: "Automatic session saving on this computer will also use this Mindstrata.",
+      "The Brain Locker CLI on this computer is set up for a different Brain Locker ({host}). Switch it to this one?",
+    cliOtherBrainHooks: "Automatic session saving on this computer will also use this Brain Locker.",
     cliSwitch: "Switch",
     cliKeep: "Keep the current one",
-    cliKept: "Left as it was. The CLI still uses the other Mindstrata.",
+    cliKept: "Left as it was. The CLI still uses the other Brain Locker.",
     installing: "Installing…",
     installed: "Installed ✓",
     cliDoneHere:
-      "Done. It's installed inside the Mindstrata app's own folder: {location}. Nothing else on this computer was changed.",
+      "Done. It's installed inside the Brain Locker app's own folder: {location}. Nothing else on this computer was changed.",
     cliInstalling: "Installing… this can take a minute.",
     cliOffline:
       "Your connection details were saved, but the download didn't finish. Check your internet connection and try again.",
     cliNeedsMac:
-      "Your connection details were saved. Installing this needs macOS 13.5 or later, so it wasn't installed on this Mac. Your Mindstrata still works in the app.",
+      "Your connection details were saved. Installing this needs macOS 13.5 or later, so it wasn't installed on this Mac. Your Brain Locker still works in the app.",
     cliNeedsLinux:
-      "Your connection details were saved. Installing this needs a newer version of Linux than this computer has, so it wasn't installed. Your Mindstrata still works in the app.",
+      "Your connection details were saved. Installing this needs a newer version of Linux than this computer has, so it wasn't installed. Your Brain Locker still works in the app.",
     cliCantRun:
-      "Your connection details were saved. This can't run on this computer, so it wasn't installed. Your Mindstrata still works in the app.",
+      "Your connection details were saved. This can't run on this computer, so it wasn't installed. Your Brain Locker still works in the app.",
     cliFailed:
-      "Your connection details were saved, but it couldn't be installed this time. Your Mindstrata still works in the app. Try again.",
+      "Your connection details were saved, but it couldn't be installed this time. Your Brain Locker still works in the app. Try again.",
     notAvailable: "Not available",
     pasteInSettings: "Copy the link, then paste it under connectors in settings.",
     claudeCode: "Claude Code",
@@ -725,7 +725,7 @@ export const en: Messages = {
     opencode: "OpenCode",
     saveSessions: "Save my sessions automatically",
     saveSessionsHint:
-      "When you connect an app below, it also recalls what it needs from your Mindstrata at the start of each session and saves a short summary when the session ends. This sends text from your conversations to your own Mindstrata.",
+      "When you connect an app below, it also recalls what it needs from your Brain Locker at the start of each session and saves a short summary when the session ends. This sends text from your conversations to your own Brain Locker.",
     saveSessionsDownload: "The first time, Connect downloads a one-time component this needs (about {mb} MB).",
     saveSessionsNeedsMac: "Automatic session saving needs macOS 13.5 or later, so it's switched off on this Mac. Everything else works.",
     saveSessionsNeedsLinux: "Automatic session saving needs a newer version of Linux than this computer has, so it's switched off. Everything else works.",
@@ -745,20 +745,20 @@ export const en: Messages = {
     hooksNeedsAttention:
       "Connected. Automatic saving wasn't turned on: one of this tool's settings files has something this app can't safely change, so it was left exactly as it is. Everything else works.",
     hooksOtherBrain:
-      "Connected. Automatic saving wasn't turned on: this computer already saves sessions to a different Mindstrata, and that setting was left as it is. To use this Mindstrata instead, click Set up CLI on the Mindstrata CLI row, choose Switch, then click Connect again here.",
+      "Connected. Automatic saving wasn't turned on: this computer already saves sessions to a different Brain Locker, and that setting was left as it is. To use this Brain Locker instead, click Set up CLI on the Brain Locker CLI row, choose Switch, then click Connect again here.",
     connectAgain: "Connect again",
-    cliTitle: "Mindstrata CLI",
+    cliTitle: "Brain Locker CLI",
     chatgpt: "ChatGPT",
     claudeWeb: "Claude (web & desktop)",
   },
   details: {
     title: "Connections",
     lede:
-      "This window is where you connect things to your Mindstrata. " +
+      "This window is where you connect things to your Brain Locker. " +
       "Your memories themselves live in the dashboard, which opens in its own window.",
     notSetupTitle: "Not set up yet",
-    notSetupLede: "Finish creating or connecting your Mindstrata first. Connection details will appear here when setup is complete.",
-    addressLabel: "Your Mindstrata address",
+    notSetupLede: "Finish creating or connecting your Brain Locker first. Connection details will appear here when setup is complete.",
+    addressLabel: "Your Brain Locker address",
     addressDesc: "Your private web dashboard, and where you connect new tools. Save it somewhere safe.",
     mcpLabel: "Your connection link (for AI tools)",
     mcpDesc: "Paste this into any AI tool that supports connectors.",
@@ -768,7 +768,7 @@ export const en: Messages = {
     // feature writes it as plain text to the brain command's config file. A
     // card whose whole job is to explain where a secret lives has to say so.
     passwordDesc:
-      "The key to your Mindstrata. It isn't shown here, but this computer " +
+      "The key to your Brain Locker. It isn't shown here, but this computer " +
       "keeps a copy: in its secure storage, and in the brain command's settings " +
       "file if you set that up. Cloudflare can't read it back at all. If you " +
       "want a different one, you can set one now.",
@@ -809,7 +809,7 @@ export const en: Messages = {
     navTools: "AI tools",
     navIntegrations: "Integrations",
     navComputer: "This computer",
-    updateLabel: "A newer Mindstrata is available ({version})",
+    updateLabel: "A newer Brain Locker is available ({version})",
     updateDesc:
       "Update to get the latest improvements. Your memories, password, and connected tools are kept.",
     // Read by anyone who cannot perform the update: the redeploy happens inside
@@ -831,19 +831,19 @@ export const en: Messages = {
       "only runs in the Cloudflare account the brain was created in. If that " +
       "isn't yours, it will stop and say so. Updating once teaches this brain " +
       "to answer, and this note goes away.",
-    updateButton: "Update my Mindstrata",
-    allSetTitle: "Your Mindstrata is ready",
+    updateButton: "Update my Brain Locker",
+    allSetTitle: "Your Brain Locker is ready",
     allSetLede: "Save these two links if you plan to connect more devices or AI apps. You can also find them later in this app under Connections.",
     allSetTeamLede:
       "Save these two links, then invite your team from the dashboard. Each person gets their own sign-in token.",
-    teamCardLabel: "Your team's Mindstrata",
+    teamCardLabel: "Your team's Brain Locker",
     teamCardBody:
       "You set up this team. Open the dashboard and choose Team to invite people. Each person receives a separate sign-in token. Their private memories stay private; memories they choose to share are visible to the team.",
     teamCardBodyAdmin:
-      "You can invite people from the dashboard's Team area. Only the person who originally set up this Mindstrata can change its password, because it is in their Cloudflare account.",
+      "You can invite people from the dashboard's Team area. Only the person who originally set up this Brain Locker can change its password, because it is in their Cloudflare account.",
     teamCardBodyMember:
       "You are connected as a team member. Your personal memories stay private. Memories you choose to share can be found by everyone on the team. Ask a team administrator for a new sign-in token if this one stops working.",
-    openDashboard: "Open my Mindstrata dashboard",
+    openDashboard: "Open my Brain Locker dashboard",
     starOnGitHub: "Star on GitHub",
   },
   integrations: {
@@ -851,7 +851,7 @@ export const en: Messages = {
     extensionSub: "Capture any page or highlight. Paste your address and password into its setup.",
     getExtension: "Get the extension",
     obsidianTitle: "Obsidian sync",
-    obsidianSub: "Keep your vault notes and your Mindstrata in sync.",
+    obsidianSub: "Keep your vault notes and your Brain Locker in sync.",
     openObsidian: "Open in Obsidian",
     getPlugin: "Get the plugin",
     connectedPlain: "Connected.",
@@ -875,23 +875,23 @@ export const en: Messages = {
       "You can reconnect with the address and password, or with the sign-in token provided to you for a team brain.",
   },
   workerUpdate: {
-    title: "Update your Mindstrata",
+    title: "Update your Brain Locker",
     ledeWithVersion:
-      "A newer version of your Mindstrata (version {version}) is ready to install. " +
+      "A newer version of your Brain Locker (version {version}) is ready to install. " +
       "Your memories, password, and connected tools are all kept. Nothing is reset.",
     ledeGeneric:
-      "A newer version of your Mindstrata is ready to install. " +
+      "A newer version of your Brain Locker is ready to install. " +
       "Your memories, password, and connected tools are all kept. Nothing is reset.",
     notice: "You'll sign in to Cloudflare once to authorize the update. It takes about a minute.",
     signInUpdate: "Sign in and update",
     waitingLede:
       "Finish signing in to Cloudflare in the browser window that just opened, then come back here.",
-    updatingTitle: "Updating your Mindstrata",
+    updatingTitle: "Updating your Brain Locker",
     updatingLede: "This usually takes a minute. Keep this window open while the update finishes.",
     stepMemory: "Updating your memory store",
     stepRecall: "Refreshing smart recall",
     stepFinish: "Finishing up",
-    doneTitle: "Your Mindstrata is up to date",
+    doneTitle: "Your Brain Locker is up to date",
     doneLede:
       "Everything's on the latest version. Your memories, password, and connected tools are unchanged.",
     // Shown only to the owner, only when the update crosses a major version
@@ -908,8 +908,8 @@ export const en: Messages = {
     doneMajorLine: "Forgotten memories now wait in the trash for {days} days, and changes can be undone from now on.",
   },
   email: {
-    subject: "Your Mindstrata details",
-    bodyAddress: "Your Mindstrata address (your private dashboard):",
+    subject: "Your Brain Locker details",
+    bodyAddress: "Your Brain Locker address (your private dashboard):",
     bodyMcp: "Your connection link (paste into AI tools that support connectors):",
   },
   mascot: {

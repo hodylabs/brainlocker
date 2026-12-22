@@ -19,7 +19,7 @@ describe.skipIf(!hasBash)("integrations/claude-code-hooks/install.sh", () => {
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), "sb-install-"));
     settings = join(home, ".claude", "settings.json");
-    config = join(home, ".config", "mindstrata", "config.json");
+    config = join(home, ".config", "brainlocker", "config.json");
   });
 
   // stdin is closed so a missing-argument prompt can never hang the suite.
@@ -30,9 +30,9 @@ describe.skipIf(!hasBash)("integrations/claude-code-hooks/install.sh", () => {
     });
   const read = () => JSON.parse(readFileSync(settings, "utf8"));
 
-  it("with MINDSTRATA_NODE, runs and registers that node, so it works with no node on PATH", () => {
+  it("with BRAINLOCKER_NODE, runs and registers that node, so it works with no node on PATH", () => {
     const node = privateNode(home);
-    const r = run(["https://w.example", "tok"], { MINDSTRATA_NODE: node, PATH: PATH_WITHOUT_TEST_NODE });
+    const r = run(["https://w.example", "tok"], { BRAINLOCKER_NODE: node, PATH: PATH_WITHOUT_TEST_NODE });
     expect(r.status, r.stderr).toBe(0);
     const s = read();
     expect(s.hooks.SessionStart[0].hooks[0].command).toBe(`"${node}" "${HOOKS}/session-start.js"`);
@@ -54,7 +54,7 @@ describe.skipIf(!hasBash)("integrations/claude-code-hooks/install.sh", () => {
     expect(s.hooks.SessionEnd[0].matcher).toBeUndefined();
     expect(s.hooks.SessionEnd[0].hooks[0].timeout).toBeGreaterThanOrEqual(20);
     expect(readFileSync(settings, "utf8")).not.toContain("tok");
-    expect(s["mindstrata-hooks"]).toBeUndefined();
+    expect(s["brainlocker-hooks"]).toBeUndefined();
     // Credentials live in the CLI's file, mode 600, trailing slash stripped.
     expect(JSON.parse(readFileSync(config, "utf8"))).toEqual({ workerUrl: "https://w.example", authToken: "tok" });
     expect(statSync(config).mode & 0o777).toBe(0o600);
@@ -66,12 +66,12 @@ describe.skipIf(!hasBash)("integrations/claude-code-hooks/install.sh", () => {
       permissions: { allow: ["Bash(npm test)"] },
       hooks: {
         SessionStart: [
-          { matcher: ".*", hooks: [{ type: "command", command: `MINDSTRATA_URL=x MINDSTRATA_TOKEN=y node /old/checkout/integrations/claude-code-hooks/session-start.js` }] },
+          { matcher: ".*", hooks: [{ type: "command", command: `BRAINLOCKER_URL=x BRAINLOCKER_TOKEN=y node /old/checkout/integrations/claude-code-hooks/session-start.js` }] },
           { matcher: "startup", hooks: [{ type: "command", command: "echo someone-elses-hook" }] },
         ],
-        SessionEnd: [{ matcher: ".*", hooks: [{ type: "command", command: `MINDSTRATA_URL=x MINDSTRATA_TOKEN=y node /old/checkout/integrations/claude-code-hooks/session-end.js` }] }],
+        SessionEnd: [{ matcher: ".*", hooks: [{ type: "command", command: `BRAINLOCKER_URL=x BRAINLOCKER_TOKEN=y node /old/checkout/integrations/claude-code-hooks/session-end.js` }] }],
       },
-      "mindstrata-hooks": true,
+      "brainlocker-hooks": true,
     }));
     expect(run(["https://w.example", "tok"]).status).toBe(0);
     expect(run(["https://w.example", "tok"]).status).toBe(0);
@@ -82,7 +82,7 @@ describe.skipIf(!hasBash)("integrations/claude-code-hooks/install.sh", () => {
     expect(s.hooks.SessionStart.filter((e: any) => e.hooks[0].command.includes("session-start.js"))).toHaveLength(1);
     expect(s.hooks.SessionEnd).toHaveLength(1);
     expect(s.hooks.SessionEnd[0].hooks[0].timeout).toBe(30);
-    expect(s["mindstrata-hooks"]).toBeUndefined();
+    expect(s["brainlocker-hooks"]).toBeUndefined();
   });
 
   it("refuses a malformed settings.json and leaves it untouched", () => {
@@ -96,7 +96,7 @@ describe.skipIf(!hasBash)("integrations/claude-code-hooks/install.sh", () => {
   });
 
   it("reuses an existing config file when called with no arguments", () => {
-    mkdirSync(join(home, ".config", "mindstrata"), { recursive: true });
+    mkdirSync(join(home, ".config", "brainlocker"), { recursive: true });
     writeFileSync(config, JSON.stringify({ workerUrl: "https://w.example", authToken: "tok" }));
     const r = run([]);
     expect(r.status, r.stderr).toBe(0);

@@ -130,8 +130,8 @@ function runScript(
           PATH: process.env.PATH,
           HOME: scratch,
           XDG_CACHE_HOME: cacheDir,
-          MINDSTRATA_URL: origin,
-          MINDSTRATA_TOKEN: "test-token",
+          BRAINLOCKER_URL: origin,
+          BRAINLOCKER_TOKEN: "test-token",
           ...env,
         } as unknown as NodeJS.ProcessEnv,
         stdio: "pipe",
@@ -165,7 +165,7 @@ describe("session-recall.cjs", () => {
       source: "startup",
     });
     expect(r.code, r.stderr).toBe(0);
-    expect(r.stdout).toContain("[Mindstrata] Context recalled");
+    expect(r.stdout).toContain("[Brain Locker] Context recalled");
     expect(r.stdout).toContain("a remembered thing");
     expect(r.stderr).toBe("");
 
@@ -184,7 +184,7 @@ describe("session-recall.cjs", () => {
     });
     expect(r.code).toBe(1);
     expect(r.stdout).toBe("");
-    expect(r.stderr).toMatch(/^\[Mindstrata\] recall failed: HTTP 401/);
+    expect(r.stderr).toMatch(/^\[Brain Locker\] recall failed: HTTP 401/);
     expect(r.stderr).not.toContain("test-token");
   });
 
@@ -192,7 +192,7 @@ describe("session-recall.cjs", () => {
     const r = await runScript(
       "session-recall.cjs",
       { cwd: project, sessionId: "s-no-creds" },
-      { MINDSTRATA_URL: "", MINDSTRATA_TOKEN: "" },
+      { BRAINLOCKER_URL: "", BRAINLOCKER_TOKEN: "" },
     );
     expect(r.code).toBe(1);
     expect(r.stdout).toBe("");
@@ -286,7 +286,7 @@ describe("session-capture.cjs", () => {
       sent: false,
       reason: "spooled",
     });
-    const spool = join(cacheDir, "mindstrata", "capture-spool", "opencode");
+    const spool = join(cacheDir, "brainlocker", "capture-spool", "opencode");
     expect(existsSync(spool)).toBe(true);
     expect(
       readdirSync(spool).filter((name) => name.endsWith(".json")),
@@ -315,7 +315,7 @@ describe("session-capture.cjs", () => {
     expect(second.code, second.stderr).toBe(0);
     expect(JSON.parse(second.stdout.trim())).toMatchObject({ sent: true });
 
-    const spool = join(cacheDir, "mindstrata", "capture-spool", "opencode");
+    const spool = join(cacheDir, "brainlocker", "capture-spool", "opencode");
     expect(
       existsSync(spool)
         ? readdirSync(spool).filter((name) => name.endsWith(".json"))
@@ -359,8 +359,8 @@ describe("check.cjs", () => {
           PATH: process.env.PATH,
           HOME: scratch,
           XDG_CACHE_HOME: cacheDir,
-          MINDSTRATA_URL: origin,
-          MINDSTRATA_TOKEN: "test-token",
+          BRAINLOCKER_URL: origin,
+          BRAINLOCKER_TOKEN: "test-token",
         } as unknown as NodeJS.ProcessEnv,
         stdio: "pipe",
       });
@@ -377,22 +377,22 @@ describe("check.cjs", () => {
     });
     expect(r.code, r.stderr).toBe(0);
     expect(r.stdout).toContain("Worker 4.0.7");
-    expect(r.stdout).toContain("[Mindstrata] Context recalled");
+    expect(r.stdout).toContain("[Brain Locker] Context recalled");
   });
 });
 
 describe("the plugin's default child-process path", () => {
   const saved = {
-    url: process.env.MINDSTRATA_URL,
-    token: process.env.MINDSTRATA_TOKEN,
+    url: process.env.BRAINLOCKER_URL,
+    token: process.env.BRAINLOCKER_TOKEN,
     noProxy: process.env.NO_PROXY,
     nodeUseEnvProxy: process.env.NODE_USE_ENV_PROXY,
   };
   let savedCacheHome: string | undefined;
 
   beforeAll(() => {
-    process.env.MINDSTRATA_URL = origin;
-    process.env.MINDSTRATA_TOKEN = "test-token";
+    process.env.BRAINLOCKER_URL = origin;
+    process.env.BRAINLOCKER_TOKEN = "test-token";
     // runNode sets NODE_USE_ENV_PROXY=1; keep the loopback stub out of the
     // machine's proxy. Setting it to 0 also makes runNode preserve the value.
     process.env.NODE_USE_ENV_PROXY = "0";
@@ -413,8 +413,8 @@ describe("the plugin's default child-process path", () => {
 
   afterAll(() => {
     for (const [key, value] of [
-      ["MINDSTRATA_URL", saved.url],
-      ["MINDSTRATA_TOKEN", saved.token],
+      ["BRAINLOCKER_URL", saved.url],
+      ["BRAINLOCKER_TOKEN", saved.token],
       ["NO_PROXY", saved.noProxy],
       ["NODE_USE_ENV_PROXY", saved.nodeUseEnvProxy],
     ] as const) {
@@ -470,7 +470,7 @@ describe("the plugin's default child-process path", () => {
       };
       await hooks.get("context")!(event);
       expect(event.system).toHaveLength(1);
-      expect(event.system[0].text).toContain("[Mindstrata] Context recalled");
+      expect(event.system[0].text).toContain("[Brain Locker] Context recalled");
       expect(event.system[0].text).toContain("a remembered thing");
     } finally {
       await cleanup();

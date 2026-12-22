@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// Writes the shared Mindstrata credential file used by the CLI, desktop app
+// Writes the shared Brain Locker credential file used by the CLI, desktop app
 // and every hook adapter. Keeping this tiny writer in a file lets install.sh
 // and install.ps1 invoke the same code instead of drifting apart.
 const fs = require('node:fs');

@@ -12,7 +12,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const SERVER_KEY: &str = "mindstrata";
+pub const SERVER_KEY: &str = "brainlocker";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
@@ -267,7 +267,7 @@ fn codex_home_for(home: &Path, codex_home: Option<&OsStr>) -> PathBuf {
     present_path(codex_home).unwrap_or_else(|| home.join(".codex"))
 }
 
-/// The command the app runs (through the login shell) to add the Mindstrata
+/// The command the app runs (through the login shell) to add the Brain Locker
 /// server to Codex. The URL is the MCP endpoint only; no credential is ever on
 /// it.
 pub fn codex_add_script(mcp_url: &str) -> String {
@@ -284,7 +284,7 @@ fn codex_add_script_for(platform: ConfigPlatform, mcp_url: &str) -> String {
     }
 }
 
-/// What Codex's `config.toml` says about the Mindstrata server.
+/// What Codex's `config.toml` says about the Brain Locker server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CodexEntry {
     Missing,
@@ -342,7 +342,7 @@ const CODEX_ADDRESS_BOUND_KEYS: [&str; 4] =
 /// tools) are kept.
 fn codex_repoint(entry: &mut toml_edit::Item, mcp_url: &str) {
     let Some(table) = entry.as_table_like_mut() else {
-        // Not a table at all (e.g. `mindstrata = "x"`), which Codex cannot
+        // Not a table at all (e.g. `brainlocker = "x"`), which Codex cannot
         // read either: replace it with one.
         let mut inline = toml_edit::InlineTable::new();
         inline.insert("url", mcp_url.into());
@@ -396,7 +396,7 @@ fn codex_insert(doc: &mut toml_edit::DocumentMut, mcp_url: &str) -> Result<(), M
     Ok(())
 }
 
-/// Writes the Mindstrata server into Codex's `config.toml`. The file is
+/// Writes the Brain Locker server into Codex's `config.toml`. The file is
 /// parsed and edited with `toml_edit`, which keeps the person's comments,
 /// spacing and ordering. An entry that already points at `mcp_url` leaves the
 /// file byte for byte as it was; one with another address is updated in
@@ -439,7 +439,7 @@ pub fn connect_codex(
     connect_codex_toml(config_toml, mcp_url)
 }
 
-/// Merges the Mindstrata server into the tool's MCP config and returns the
+/// Merges the Brain Locker server into the tool's MCP config and returns the
 /// path written. Creates the file (and parent dir) when missing.
 pub fn connect(tool: Tool, home: &Path, mcp_url: &str) -> Result<PathBuf, McpConfigError> {
     let path = tool.config_path(home);
@@ -476,7 +476,7 @@ mod tests {
         dir
     }
 
-    const MCP: &str = "https://mindstrata.demo.workers.dev/mcp";
+    const MCP: &str = "https://brainlocker.demo.workers.dev/mcp";
 
     #[test]
     fn creates_fresh_configs() {
@@ -848,7 +848,7 @@ mod tests {
         // `exec` replaces the login shell, so a timeout stops Codex itself.
         assert_eq!(
             codex_add_script_for(ConfigPlatform::Unix, MCP),
-            "exec codex mcp add mindstrata --url 'https://mindstrata.demo.workers.dev/mcp'"
+            "exec codex mcp add brainlocker --url 'https://brainlocker.demo.workers.dev/mcp'"
         );
     }
 
@@ -857,7 +857,7 @@ mod tests {
         // cmd.exe has no `exec`; it would try to run a program by that name.
         assert_eq!(
             codex_add_script_for(ConfigPlatform::Windows, MCP),
-            "codex mcp add mindstrata --url \"https://mindstrata.demo.workers.dev/mcp\""
+            "codex mcp add brainlocker --url \"https://brainlocker.demo.workers.dev/mcp\""
         );
     }
 
@@ -870,13 +870,13 @@ mod tests {
         path
     }
 
-    /// The file still parses, has exactly one mindstrata server, and it
+    /// The file still parses, has exactly one brainlocker server, and it
     /// points at `url`.
     fn assert_one_entry(path: &Path, url: &str) -> toml_edit::DocumentMut {
         let text = fs::read_to_string(path).unwrap();
         let doc: toml_edit::DocumentMut = text.parse().expect("config.toml still parses");
         assert_eq!(doc["mcp_servers"][SERVER_KEY]["url"].as_str(), Some(url), "{text}");
-        let keys = text.replace(url, "").replace(OLD, "").matches("mindstrata").count();
+        let keys = text.replace(url, "").replace(OLD, "").matches("brainlocker").count();
         assert_eq!(keys, 1, "one entry only:\n{text}");
         doc
     }
@@ -894,7 +894,7 @@ mod tests {
         assert!(text.starts_with(
             "# my settings\nmodel = \"o3\" # fast\n\n[mcp_servers.other]\nurl = \"https://o/mcp\"\n"
         ));
-        assert!(text.ends_with(&format!("\n\n[mcp_servers.mindstrata]\nurl = \"{MCP}\"\n")));
+        assert!(text.ends_with(&format!("\n\n[mcp_servers.brainlocker]\nurl = \"{MCP}\"\n")));
         assert_eq!(codex_entry(&path, MCP).unwrap(), CodexEntry::Matches);
         // Same URL again: byte for byte unchanged.
         connect_codex_toml(&path, MCP).unwrap();
@@ -915,14 +915,14 @@ mod tests {
         connect_codex_toml(&path, MCP).unwrap();
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
-            format!("[mcp_servers.mindstrata]\nurl = \"{MCP}\"\n")
+            format!("[mcp_servers.brainlocker]\nurl = \"{MCP}\"\n")
         );
     }
 
     #[test]
     fn codex_toml_finds_a_spaced_header_with_a_trailing_comment() {
         let home = temp_home();
-        let original = format!("[ mcp_servers . \"mindstrata\" ]   # mine\nurl = \"{MCP}\"  # keep\n");
+        let original = format!("[ mcp_servers . \"brainlocker\" ]   # mine\nurl = \"{MCP}\"  # keep\n");
         let path = codex_file(&home, &original);
         assert_eq!(codex_entry(&path, MCP).unwrap(), CodexEntry::Matches);
         connect_codex_toml(&path, MCP).unwrap();
@@ -932,7 +932,7 @@ mod tests {
         connect_codex_toml(&path, MCP).unwrap();
         assert_one_entry(&path, MCP);
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.starts_with("[ mcp_servers . \"mindstrata\" ]   # mine\n"), "{text}");
+        assert!(text.starts_with("[ mcp_servers . \"brainlocker\" ]   # mine\n"), "{text}");
         assert!(text.contains("# keep"), "{text}");
     }
 
@@ -941,25 +941,25 @@ mod tests {
         let home = temp_home();
         let path = codex_file(
             &home,
-            &format!("[mcp_servers]\nother = {{ url = \"https://o/mcp\" }}\nmindstrata = {{ url = \"{OLD}\" }}\n"),
+            &format!("[mcp_servers]\nother = {{ url = \"https://o/mcp\" }}\nbrainlocker = {{ url = \"{OLD}\" }}\n"),
         );
         assert_eq!(codex_entry(&path, MCP).unwrap(), CodexEntry::Differs);
         connect_codex_toml(&path, MCP).unwrap();
         let doc = assert_one_entry(&path, MCP);
         assert_eq!(doc["mcp_servers"]["other"]["url"].as_str(), Some("https://o/mcp"));
-        assert!(fs::read_to_string(&path).unwrap().contains("mindstrata = {"));
+        assert!(fs::read_to_string(&path).unwrap().contains("brainlocker = {"));
     }
 
     #[test]
     fn codex_toml_finds_a_dotted_key_entry() {
         let home = temp_home();
-        let path = codex_file(&home, &format!("[mcp_servers]\nmindstrata.url = \"{OLD}\"\n"));
+        let path = codex_file(&home, &format!("[mcp_servers]\nbrainlocker.url = \"{OLD}\"\n"));
         assert_eq!(codex_entry(&path, OLD).unwrap(), CodexEntry::Matches);
         connect_codex_toml(&path, MCP).unwrap();
         assert_one_entry(&path, MCP);
-        assert!(fs::read_to_string(&path).unwrap().contains("mindstrata.url = "));
+        assert!(fs::read_to_string(&path).unwrap().contains("brainlocker.url = "));
 
-        let path = codex_file(&home, &format!("model = \"o3\"\nmcp_servers.mindstrata.url = \"{OLD}\"\n"));
+        let path = codex_file(&home, &format!("model = \"o3\"\nmcp_servers.brainlocker.url = \"{OLD}\"\n"));
         connect_codex_toml(&path, MCP).unwrap();
         assert_one_entry(&path, MCP);
     }
@@ -981,7 +981,7 @@ mod tests {
         let path = codex_file(
             &home,
             &format!(
-                "[mcp_servers.mindstrata]\ncommand = \"npx\"\nargs = [\n  \"mcp-remote\",\n  \"{OLD}\",\n]\nenv = {{ A = \"1\" }}\n\n[mcp_servers.other]\nargs = [\n[\"x\"],\n]\nurl = \"https://o/mcp\"\n"
+                "[mcp_servers.brainlocker]\ncommand = \"npx\"\nargs = [\n  \"mcp-remote\",\n  \"{OLD}\",\n]\nenv = {{ A = \"1\" }}\n\n[mcp_servers.other]\nargs = [\n[\"x\"],\n]\nurl = \"https://o/mcp\"\n"
             ),
         );
         assert_eq!(codex_entry(&path, MCP).unwrap(), CodexEntry::Differs);
@@ -1000,7 +1000,7 @@ mod tests {
         let path = codex_file(
             &home,
             &format!(
-                "[mcp_servers.mindstrata]\nurl = \"{OLD}\"\nbearer_token_env_var = \"OLD_TOKEN\"\nhttp_headers = {{ Authorization = \"Bearer x\" }}\nstartup_timeout_sec = 30\n"
+                "[mcp_servers.brainlocker]\nurl = \"{OLD}\"\nbearer_token_env_var = \"OLD_TOKEN\"\nhttp_headers = {{ Authorization = \"Bearer x\" }}\nstartup_timeout_sec = 30\n"
             ),
         );
         connect_codex_toml(&path, MCP).unwrap();
@@ -1026,7 +1026,7 @@ mod tests {
     fn codex_connect_fixes_a_stale_entry_after_the_codex_command_runs() {
         let home = temp_home();
         // `codex mcp add` failed and left the old entry.
-        let path = codex_file(&home, &format!("[mcp_servers.mindstrata]\nurl = \"{OLD}\"\n"));
+        let path = codex_file(&home, &format!("[mcp_servers.brainlocker]\nurl = \"{OLD}\"\n"));
         let mut ran = false;
         connect_codex(&path, MCP, || ran = true).unwrap();
         assert!(ran);
@@ -1039,7 +1039,7 @@ mod tests {
 
         // It did write the right entry: nothing more is changed.
         let path = codex_file(&home, "model = \"o3\"\n");
-        let written = format!("model = \"o3\"\n[mcp_servers.mindstrata]\nurl = \"{MCP}\"\n");
+        let written = format!("model = \"o3\"\n[mcp_servers.brainlocker]\nurl = \"{MCP}\"\n");
         connect_codex(&path, MCP, || fs::write(&path, &written).unwrap()).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), written);
     }

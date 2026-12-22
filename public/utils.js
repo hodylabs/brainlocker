@@ -1,4 +1,4 @@
-/* utils.js — helper functions for the Mindstrata UI.
+/* utils.js — helper functions for the Brain Locker UI.
  *
  * In production these are served from the Worker root. This file mirrors
  * them so the UI is fully functional in preview / offline as well.
@@ -197,7 +197,7 @@ const SOURCE_BADGE_I18N = {
 }
 
 const SOURCE_BADGES = [
-  // Terminals and code tools. `cli` is the Mindstrata CLI; an earlier version
+  // Terminals and code tools. `cli` is the Brain Locker CLI; an earlier version
   // of this table matched it to GitHub, which was simply wrong.
   [/^cli$|command-line|terminal/, 'ti-terminal-2', 'cli'],
   [/git-hook|github|^git$/, 'ti-brand-github', 'github'],
@@ -374,7 +374,7 @@ function normalizeEntry(e) {
  * fetch failure never raises a false alarm. */
 function vectorizeHealthBanner(health) {
   if (!health || !health.vectorize || health.vectorize.ok) return null;
-  const name = health.vectorize.indexName || 'mindstrata-vectors';
+  const name = health.vectorize.indexName || 'brainlocker-vectors';
   return {
     title: t('upkeep.vectorizeBannerTitle', { name }),
     command: 'npx wrangler vectorize create ' + name + ' --dimensions=384 --metric=cosine\n\n' +
@@ -588,7 +588,7 @@ const SYSTEM_TAG_NAMES = new Set([
 
 /**
  * Machine identifiers that a `#token` scan mistook for tags: `#5118` issue
- * references, `#fd540a` colour codes, `#0f3d3e` short commit SHAs.
+ * references, `#e97414` colour codes, `#0f3d3e` short commit SHAs.
  *
  * Deliberately narrow, because plenty of real tags look numeric at a glance:
  *   - a digit is required, so `facade`, `decade` and `added` stay tags;

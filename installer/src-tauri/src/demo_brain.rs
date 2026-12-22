@@ -1,7 +1,7 @@
-//! A local stand-in for a real Mindstrata, so demo mode has data to operate on.
+//! A local stand-in for a real Brain Locker, so demo mode has data to operate on.
 //!
-//! `MINDSTRATA_DRY_RUN=1` used to point the app at
-//! `https://mindstrata.demo.workers.dev`, which does not resolve. Every
+//! `BRAINLOCKER_DRY_RUN=1` used to point the app at
+//! `https://brainlocker.demo.workers.dev`, which does not resolve. Every
 //! Worker-backed screen therefore failed with "Couldn't reach your Second
 //! Brain" — the Advanced Settings window would not open at all, and the
 //! embedding-migration pane could not be exercised even once.
@@ -53,7 +53,7 @@ const BATCH_PAUSE: Duration = Duration::from_millis(250);
 /// Set to a batch count to make the rebuild pause once, as it does when the
 /// day's embedding allowance runs out. The "Paused for today" screen is
 /// otherwise unreachable in a demo.
-const STALL_ENV: &str = "MINDSTRATA_DEMO_STALL_AFTER";
+const STALL_ENV: &str = "BRAINLOCKER_DEMO_STALL_AFTER";
 
 /// Set to an attempt count to make a rotated password take that many refusals
 /// before it works, the way a Cloudflare secret takes time to propagate.
@@ -68,7 +68,7 @@ const STALL_ENV: &str = "MINDSTRATA_DEMO_STALL_AFTER";
 ///
 /// **Rotation only** — see [`Demo::deployed_with`]. A password that arrives with
 /// a deploy propagates through [`DEPLOY_ENV`] instead.
-const ROTATE_ENV: &str = "MINDSTRATA_DEMO_ROTATE_AFTER";
+const ROTATE_ENV: &str = "BRAINLOCKER_DEMO_ROTATE_AFTER";
 
 /// Set to an attempt count to make a *deployed* password take that many
 /// refusals before it works.
@@ -80,7 +80,7 @@ const ROTATE_ENV: &str = "MINDSTRATA_DEMO_ROTATE_AFTER";
 /// behind discussion #315 — and what the poll does with that refusal is exactly
 /// what had to change. Off by default: a deploy really does carry the secret
 /// with it, and every other demo flow wants setup over with on the first ask.
-const DEPLOY_ENV: &str = "MINDSTRATA_DEMO_DEPLOY_AFTER";
+const DEPLOY_ENV: &str = "BRAINLOCKER_DEMO_DEPLOY_AFTER";
 
 /// Shipped in `src/config.ts` DEFAULTS. All three must be values the pickers
 /// offer, or the settings window shows a model that is not in its own dropdown
@@ -91,7 +91,7 @@ const DEMO_INSIGHT_LLM_MODEL: &str = "@cf/openai/gpt-oss-120b";
 const DEMO_EMBEDDING_MODEL: &str = "@cf/baai/bge-small-en-v1.5";
 
 /// Returned when loopback cannot be bound at all. Port 1 refuses instantly, so
-/// the app reports "Couldn't reach your Mindstrata" — the truth — rather than
+/// the app reports "Couldn't reach your Brain Locker" — the truth — rather than
 /// hanging.
 const UNREACHABLE: &str = "http://127.0.0.1:1";
 
@@ -626,11 +626,11 @@ impl Demo {
 /// Shown when demo mode opens the dashboard. The wrapper window would otherwise
 /// load a blank page from an address that has no dashboard behind it.
 const PLACEHOLDER: &str = "<!doctype html><meta charset=\"utf-8\">\
-<title>Mindstrata — demo</title>\
+<title>Brain Locker — demo</title>\
 <style>body{font:15px/1.6 -apple-system,system-ui,sans-serif;margin:12vh auto;max-width:34rem;padding:0 1.5rem;color:#1d1d1f}\
 h1{font-size:1.35rem;margin:0 0 .6rem}p{color:#6e6e73}@media(prefers-color-scheme:dark){body{background:#1c1c1e;color:#f5f5f7}p{color:#98989d}}</style>\
 <h1>Demo brain</h1>\
-<p>This is a stand-in Mindstrata running on this computer. It answers the app's \
+<p>This is a stand-in Brain Locker running on this computer. It answers the app's \
 settings and rebuild requests with plausible data so the flow can be tried end to \
 end; it holds no memories of its own.</p>";
 
@@ -1803,7 +1803,7 @@ mod tests {
         // This is the *process-wide* brain, which one test has to rotate —
         // `rotate_to_reaches_the_brain_the_app_is_handed`, whose whole subject is
         // that `rotate_to` reaches the brain the app is handed. With
-        // `MINDSTRATA_DEMO_ROTATE_AFTER` exported that rotation opens a window
+        // `BRAINLOCKER_DEMO_ROTATE_AFTER` exported that rotation opens a window
         // several requests long in which the brain refuses exactly the token
         // every other caller sends, and this test would then be reporting that
         // test's timing rather than anything about `base_url`.

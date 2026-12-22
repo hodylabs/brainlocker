@@ -63,7 +63,7 @@ describe("MCP tools contract (InMemoryTransport)", () => {
     env = makeTestEnv(db);
   });
 
-  it("listTools exposes all Mindstrata tools", async () => {
+  it("listTools exposes all Brain Locker tools", async () => {
     await withMcpClient(env, async (client) => {
       const { tools } = await client.listTools();
       const names = tools.map((t) => t.name);
@@ -556,7 +556,7 @@ describe("README's memory-tools table matches the server", () => {
  * The surfaces every non-browser client reaches for, pinned by name.
  *
  * `second-brain-cf-cli` — the `brain` binary — lives in a SEPARATE git
- * repository (`~/Projects/mindstrata/second-brain-cli`). It is not a
+ * repository (`~/Projects/brainlocker/second-brain-cli`). It is not a
  * submodule, nothing here builds it, and CI never sees it. Its `src/client.ts`
  * posts to `/capture`, reads `GET /list`, and reaches `recall` through the MCP
  * transport, and its `--workspace` flag is nothing but the parameter below
@@ -566,7 +566,7 @@ describe("README's memory-tools table matches the server", () => {
  *
  * ## What this block covers
  *
- * Every request name and response key `~/Projects/mindstrata/second-brain-cli`
+ * Every request name and response key `~/Projects/brainlocker/second-brain-cli`
  * reads, taken from its `src/{client,mcpClient,config}.ts` and `src/commands/*`:
  *
  *   - `POST /capture` — body `content`, `tags`, `source`, `workspace`; response
@@ -581,7 +581,7 @@ describe("README's memory-tools table matches the server", () => {
  *   - `GET /stats` — `count`, `avg_importance`, `top_tags`, all snake_case.
  *   - MCP tool schemas: `workspace` on remember/recall/list_recent, `tag` and
  *     `topK` on recall, `id` on forget.
- *   - `~/.config/mindstrata/config.json` — the `workerUrl` / `authToken` keys
+ *   - `~/.config/brainlocker/config.json` — the `workerUrl` / `authToken` keys
  *     the desktop app writes and the CLI reads, asserted against the writer.
  *
  * ## What this block does NOT cover — read this before trusting it
@@ -679,7 +679,7 @@ describe("the layer parameter every non-browser client depends on", () => {
 
   it("hands the CLI its address and token under the two key names it reads", () => {
     // The one cross-repo contract entirely inside this repository's control:
-    // the desktop app WRITES ~/.config/mindstrata/config.json and the CLI
+    // the desktop app WRITES ~/.config/brainlocker/config.json and the CLI
     // READS it, and neither half can see the other. `config.ts:loadConfig()`
     // destructures `{ workerUrl, authToken }` and does no validation at all —
     // a rename here leaves `brain` fetching `undefined/capture` with

@@ -1,5 +1,5 @@
 {
-  "name": "mindstrata",
+  "name": "brainlocker",
   "version": "1.0.0",
   "private": true,
   "scripts": {
@@ -17,11 +17,11 @@
     "deploy:app": "node scripts/release.mjs app",
     "deploy:all": "node scripts/release.mjs all",
     "deploy:tag": "node scripts/release.mjs tag",
-    "db:create": "wrangler d1 create mindstrata-db",
-    "db:migrate": "wrangler d1 execute mindstrata-db --file=db/schema.sql",
-    "db:migrate:remote": "wrangler d1 execute mindstrata-db --remote --file=db/schema.sql",
-    "vectors:create": "wrangler vectorize create mindstrata-vectors --dimensions=384 --metric=cosine && npm run vectors:metadata-index",
-    "vectors:metadata-index": "wrangler vectorize create-metadata-index mindstrata-vectors --propertyName=workspace_id --type=string",
+    "db:create": "wrangler d1 create brainlocker-db",
+    "db:migrate": "wrangler d1 execute brainlocker-db --file=db/schema.sql",
+    "db:migrate:remote": "wrangler d1 execute brainlocker-db --remote --file=db/schema.sql",
+    "vectors:create": "wrangler vectorize create brainlocker-vectors --dimensions=384 --metric=cosine && npm run vectors:metadata-index",
+    "vectors:metadata-index": "wrangler vectorize create-metadata-index brainlocker-vectors --propertyName=workspace_id --type=string",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "COVERAGE=1 vitest run --coverage",

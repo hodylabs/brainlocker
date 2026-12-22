@@ -7,11 +7,11 @@ const start = require('./session-start');
 
 async function main() {
   const creds = core.loadCredentials();
-  if (!creds) { console.error(`No credentials: set MINDSTRATA_URL/MINDSTRATA_TOKEN or write ${core.CONFIG_PATH}`); process.exit(1); }
+  if (!creds) { console.error(`No credentials: set BRAINLOCKER_URL/BRAINLOCKER_TOKEN or write ${core.CONFIG_PATH}`); process.exit(1); }
   const res = await core.fetchWithTimeout(`${creds.baseUrl}/health`, { headers: { Authorization: `Bearer ${creds.token}` } }, 10000);
   if (!res.ok) { console.error(`GET /health -> HTTP ${res.status}. Token or URL is wrong.`); process.exit(1); }
   const health = await res.json();
-  const captureOn = core.captureEnabled(process.env, 'MINDSTRATA_HOOK_CAPTURE_CURSOR');
+  const captureOn = core.captureEnabled(process.env, 'BRAINLOCKER_HOOK_CAPTURE_CURSOR');
   const last = core.lastCaptureTime('cursor', core.CACHE_DIR);
   const pending = core.readCaptureSpool('cursor', core.CACHE_DIR).length;
   console.log(`Worker ${health.version} at ${creds.baseUrl} - recall: on; session capture: ${captureOn ? 'on' : 'off'}`);

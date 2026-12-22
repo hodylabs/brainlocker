@@ -262,7 +262,7 @@ describe("Reset to default", () => {
     expect(ctx.__toasts).toHaveLength(0);
     expect(el(ctx, "setting-trash-retention-error").hidden).toBe(false);
     expect(el(ctx, "setting-trash-retention-error").textContent).toBe(
-      "Not saved. Your Mindstrata couldn't save it. Try again in a moment.",
+      "Not saved. Your Brain Locker couldn't save it. Try again in a moment.",
     );
   });
 });
@@ -279,7 +279,7 @@ describe("a failed save reports inline, next to the control", () => {
     expect(ctx.__toasts).toHaveLength(0);
     expect(el(ctx, "setting-trash-retention-error").hidden).toBe(false);
     expect(el(ctx, "setting-trash-retention-error").textContent).toBe(
-      "Not saved. Your Mindstrata couldn't save it. Try again in a moment.",
+      "Not saved. Your Brain Locker couldn't save it. Try again in a moment.",
     );
     expect(el(ctx, "setting-trash-retention-error").textContent).not.toContain("search did not update");
     // The other control's error slot is untouched.
@@ -299,7 +299,7 @@ describe("a failed save reports inline, next to the control", () => {
     await ctx.onSettingChange("setting-trash-retention", "TRASH_RETENTION_DAYS");
 
     expect(el(ctx, "setting-trash-retention-error").textContent).toBe(
-      "Not saved. Your Mindstrata didn't accept that value.",
+      "Not saved. Your Brain Locker didn't accept that value.",
     );
   });
 
@@ -312,7 +312,7 @@ describe("a failed save reports inline, next to the control", () => {
     await ctx.onSettingChange("setting-trash-retention", "TRASH_RETENTION_DAYS");
 
     expect(el(ctx, "setting-trash-retention-error").textContent).toBe(
-      "Not saved. Couldn't reach your Mindstrata. Check your connection and try again.",
+      "Not saved. Couldn't reach your Brain Locker. Check your connection and try again.",
     );
   });
 

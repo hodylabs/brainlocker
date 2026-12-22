@@ -299,7 +299,7 @@ describe("toDateStr", () => {
 
 describe("vectorizeHealthBanner", () => {
   it("returns null when vectorize is healthy", () => {
-    expect(vectorizeHealthBanner({ ok: true, vectorize: { ok: true, indexName: "mindstrata-vectors" } })).toBeNull();
+    expect(vectorizeHealthBanner({ ok: true, vectorize: { ok: true, indexName: "brainlocker-vectors" } })).toBeNull();
   });
 
   it("returns null when health is null or undefined (no false alarm)", () => {
@@ -308,19 +308,19 @@ describe("vectorizeHealthBanner", () => {
   });
 
   it("returns a title and fix command naming the index when it is missing", () => {
-    const b = vectorizeHealthBanner({ ok: false, vectorize: { ok: false, indexName: "mindstrata-vectors", error: "index not found" } });
+    const b = vectorizeHealthBanner({ ok: false, vectorize: { ok: false, indexName: "brainlocker-vectors", error: "index not found" } });
     expect(b).not.toBeNull();
-    expect(b.title).toContain("mindstrata-vectors");
+    expect(b.title).toContain("brainlocker-vectors");
     expect(b.command).toBe(
-      "npx wrangler vectorize create mindstrata-vectors --dimensions=384 --metric=cosine\n\n"
-      + "npx wrangler vectorize create-metadata-index mindstrata-vectors --propertyName=workspace_id --type=string",
+      "npx wrangler vectorize create brainlocker-vectors --dimensions=384 --metric=cosine\n\n"
+      + "npx wrangler vectorize create-metadata-index brainlocker-vectors --propertyName=workspace_id --type=string",
     );
     expect(b.gui).toContain("Vectorize Edit");
   });
 
   it("falls back to the default index name when indexName is absent", () => {
     const b = vectorizeHealthBanner({ ok: false, vectorize: { ok: false } });
-    expect(b.command).toContain("mindstrata-vectors");
+    expect(b.command).toContain("brainlocker-vectors");
   });
 });
 
@@ -350,11 +350,11 @@ describe("vectorizeBannerHtml", () => {
 describe("syncVectorizeBanner", () => {
   it("mounts the banner and offsets the body when a banner is given", () => {
     const doc = makeFakeDoc();
-    const banner = vectorizeHealthBanner({ ok: false, vectorize: { ok: false, indexName: "mindstrata-vectors" } });
+    const banner = vectorizeHealthBanner({ ok: false, vectorize: { ok: false, indexName: "brainlocker-vectors" } });
     const el = syncVectorizeBanner(doc, banner);
     expect(el).not.toBeNull();
     expect(doc.getElementById("vectorize-banner")).toBe(el);
-    expect(el.innerHTML).toContain("mindstrata-vectors");
+    expect(el.innerHTML).toContain("brainlocker-vectors");
     expect(doc.body.style.paddingTop).toBe("24px");
   });
 
@@ -566,9 +566,9 @@ describe("csvDocument", () => {
  */
 describe("layerChipHtml", () => {
   it("names the author on a shared row", () => {
-    const html = layerChipHtml({ workspace: "company", actor_name: "Mindstrata" }, true);
+    const html = layerChipHtml({ workspace: "company", actor_name: "Brain Locker" }, true);
     expect(html).toContain("tag-chip--shared");
-    expect(html).toContain("shared · Mindstrata");
+    expect(html).toContain("shared · Brain Locker");
     expect(html).toContain("ti-users-group");
     expect(html).toContain("Visible to the whole team");
   });
@@ -588,11 +588,11 @@ describe("layerChipHtml", () => {
     // emits `workspace` on every row, so all of these arrive in practice —
     // "system" is what the rows nobody authored surface as, and a legacy row
     // whose column was never backfilled arrives with the empty string.
-    expect(layerChipHtml({ workspace: "personal", actor_name: "Mindstrata" }, true)).toBe("");
-    expect(layerChipHtml({ workspace: "system", actor_name: "Mindstrata" }, true)).toBe("");
-    expect(layerChipHtml({ workspace: "", actor_name: "Mindstrata" }, true)).toBe("");
+    expect(layerChipHtml({ workspace: "personal", actor_name: "Brain Locker" }, true)).toBe("");
+    expect(layerChipHtml({ workspace: "system", actor_name: "Brain Locker" }, true)).toBe("");
+    expect(layerChipHtml({ workspace: "", actor_name: "Brain Locker" }, true)).toBe("");
     expect(layerChipHtml(null, true)).toBe("");
-    expect(layerChipHtml({ workspace: "company", actor_name: "Mindstrata" }, false)).toBe("");
+    expect(layerChipHtml({ workspace: "company", actor_name: "Brain Locker" }, false)).toBe("");
   });
 
   it("escapes an author name in both the text and the title", () => {

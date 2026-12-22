@@ -34,8 +34,8 @@ describe.skipIf(!hasBash)("integrations/opencode-plugin/install.sh", () => {
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), "sb-opencode-install-"));
     pluginsDir = join(home, ".config", "opencode", "plugins");
-    target = join(pluginsDir, "mindstrata");
-    config = join(home, ".config", "mindstrata", "config.json");
+    target = join(pluginsDir, "brainlocker");
+    config = join(home, ".config", "brainlocker", "config.json");
   });
 
   // stdin is closed so a missing-argument prompt can never hang the suite.
@@ -50,36 +50,36 @@ describe.skipIf(!hasBash)("integrations/opencode-plugin/install.sh", () => {
       encoding: "utf8",
     });
 
-  it("with MINDSTRATA_NODE, runs with that node and records it for the plugin's bridge scripts", () => {
+  it("with BRAINLOCKER_NODE, runs with that node and records it for the plugin's bridge scripts", () => {
     const node = privateNode(home);
     const opencodeDir = join(home, ".config", "opencode");
     mkdirSync(opencodeDir, { recursive: true });
-    writeFileSync(join(opencodeDir, "mindstrata.json"), '{ "captureIdleSeconds": 30 }\n');
-    const r = run(["https://w.example", "tok"], { MINDSTRATA_NODE: node, PATH: PATH_WITHOUT_TEST_NODE });
+    writeFileSync(join(opencodeDir, "brainlocker.json"), '{ "captureIdleSeconds": 30 }\n');
+    const r = run(["https://w.example", "tok"], { BRAINLOCKER_NODE: node, PATH: PATH_WITHOUT_TEST_NODE });
     expect(r.status, r.stderr).toBe(0);
     expect(lstatSync(target).isSymbolicLink()).toBe(true);
-    expect(JSON.parse(readFileSync(join(opencodeDir, "mindstrata.json"), "utf8"))).toEqual({
+    expect(JSON.parse(readFileSync(join(opencodeDir, "brainlocker.json"), "utf8"))).toEqual({
       captureIdleSeconds: 30,
       node,
     });
   });
 
-  it("without MINDSTRATA_NODE, writes no plugin settings file", () => {
+  it("without BRAINLOCKER_NODE, writes no plugin settings file", () => {
     expect(run(["https://w.example", "tok"]).status).toBe(0);
-    expect(existsSync(join(home, ".config", "opencode", "mindstrata.json"))).toBe(false);
+    expect(existsSync(join(home, ".config", "opencode", "brainlocker.json"))).toBe(false);
   });
 
-  it("leaves a mindstrata.jsonc untouched and still installs", () => {
+  it("leaves a brainlocker.jsonc untouched and still installs", () => {
     const node = privateNode(home);
     const opencodeDir = join(home, ".config", "opencode");
     mkdirSync(opencodeDir, { recursive: true });
     const jsonc = '{\n  // mine\n  "recall": false,\n}\n';
-    writeFileSync(join(opencodeDir, "mindstrata.jsonc"), jsonc);
-    const r = run(["https://w.example", "tok"], { MINDSTRATA_NODE: node });
+    writeFileSync(join(opencodeDir, "brainlocker.jsonc"), jsonc);
+    const r = run(["https://w.example", "tok"], { BRAINLOCKER_NODE: node });
     expect(r.status, r.stderr).toBe(0);
-    expect(readFileSync(join(opencodeDir, "mindstrata.jsonc"), "utf8")).toBe(jsonc);
-    expect(r.stderr).toContain("mindstrata.jsonc");
-    expect(existsSync(join(opencodeDir, "mindstrata.json"))).toBe(false);
+    expect(readFileSync(join(opencodeDir, "brainlocker.jsonc"), "utf8")).toBe(jsonc);
+    expect(r.stderr).toContain("brainlocker.jsonc");
+    expect(existsSync(join(opencodeDir, "brainlocker.json"))).toBe(false);
   });
 
   it("links the plugin into OpenCode's automatic plugin directory", () => {
@@ -130,7 +130,7 @@ describe.skipIf(!hasBash)("integrations/opencode-plugin/install.sh", () => {
     mkdirSync(foreign, { recursive: true });
     writeFileSync(
       join(foreign, "package.json"),
-      '{"name":"not-mindstrata"}\n',
+      '{"name":"not-brainlocker"}\n',
     );
     mkdirSync(pluginsDir, { recursive: true });
     symlinkSync(foreign, target);
@@ -151,8 +151,8 @@ describe.skipIf(!hasBash)("integrations/opencode-plugin/install.sh", () => {
     expect(readlinkSync(target)).toBe(join(home, "missing-checkout"));
   });
 
-  it("reuses ~/.config/mindstrata/config.json when called with no arguments", () => {
-    mkdirSync(join(home, ".config", "mindstrata"), { recursive: true });
+  it("reuses ~/.config/brainlocker/config.json when called with no arguments", () => {
+    mkdirSync(join(home, ".config", "brainlocker"), { recursive: true });
     writeFileSync(
       config,
       JSON.stringify({ workerUrl: "https://w.example", authToken: "tok" }),
@@ -186,7 +186,7 @@ describe.skipIf(!hasBash)("integrations/opencode-plugin/install.sh", () => {
       OPENCODE_CONFIG_DIR: custom,
     });
     expect(r.status, r.stderr).toBe(0);
-    expect(resolve(readlinkSync(join(custom, "plugins", "mindstrata")))).toBe(
+    expect(resolve(readlinkSync(join(custom, "plugins", "brainlocker")))).toBe(
       PLUGIN,
     );
   });
@@ -196,7 +196,7 @@ describe.skipIf(!hasBash)("integrations/opencode-plugin/install.sh", () => {
     const r = run(["https://w.example", "tok"], { XDG_CONFIG_HOME: xdg });
     expect(r.status, r.stderr).toBe(0);
     expect(
-      resolve(readlinkSync(join(xdg, "opencode", "plugins", "mindstrata"))),
+      resolve(readlinkSync(join(xdg, "opencode", "plugins", "brainlocker"))),
     ).toBe(PLUGIN);
   });
 
@@ -206,7 +206,7 @@ describe.skipIf(!hasBash)("integrations/opencode-plugin/install.sh", () => {
       ".config",
       "opencode",
       "plugins",
-      "mindstrata",
+      "brainlocker",
     );
     const before = existsSync(real) ? lstatSync(real).mtimeMs : null;
     run(["https://w.example", "tok"]);

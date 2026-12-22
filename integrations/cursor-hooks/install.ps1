@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-  Installs, upgrades, checks or removes the Mindstrata hooks in Cursor's
+  Installs, upgrades, checks or removes the Brain Locker hooks in Cursor's
   user-level hooks file (%USERPROFILE%\.cursor\hooks.json).
 
 .DESCRIPTION
   The PowerShell mirror of install.sh, for Windows machines. Same guarantees:
-  credentials go to ~/.config/mindstrata/config.json (the file the CLI and
-  every other Mindstrata hook adapter already use), never into hooks.json
+  credentials go to ~/.config/brainlocker/config.json (the file the CLI and
+  every other Brain Locker hook adapter already use), never into hooks.json
   and never onto the hook command line; re-running reconciles our own entries
   instead of appending; a hooks.json that is not valid JSON is refused, not
   overwritten.
@@ -53,12 +53,12 @@ function Stop-WithError {
 $HooksDir = $PSScriptRoot
 $HomeDir = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
 $HooksFile = if ($env:CURSOR_HOOKS_FILE) { $env:CURSOR_HOOKS_FILE } else { Join-Path $HomeDir ".cursor/hooks.json" }
-$ConfigDir = Join-Path $HomeDir ".config/mindstrata"
+$ConfigDir = Join-Path $HomeDir ".config/brainlocker"
 $ConfigFile = Join-Path $ConfigDir "config.json"
-# MINDSTRATA_NODE: absolute path to node.exe, for a computer where node is
+# BRAINLOCKER_NODE: absolute path to node.exe, for a computer where node is
 # not on PATH (the desktop app's private runtime). It runs this installer's own
 # steps and is written into the registered hook command. Unset = `node`.
-$Node = if ($env:MINDSTRATA_NODE) { $env:MINDSTRATA_NODE } else { "node" }
+$Node = if ($env:BRAINLOCKER_NODE) { $env:BRAINLOCKER_NODE } else { "node" }
 $Mode = if ($Uninstall) { "uninstall" } else { "install" }
 
 if (-not (Get-Command $Node -ErrorAction SilentlyContinue)) {
@@ -137,7 +137,7 @@ if (MODE !== 'uninstall') {
     const n = p.replace(/\\/g, '/');
     return /^[A-Za-z]:\/[A-Za-z0-9_.\/~-]+$/.test(n) ? n : q(n);
   };
-  const nodeCmd = process.env.MINDSTRATA_NODE ? word(process.env.MINDSTRATA_NODE) : 'node';
+  const nodeCmd = process.env.BRAINLOCKER_NODE ? word(process.env.BRAINLOCKER_NODE) : 'node';
   config.version = config.version || 1;
   config.hooks.sessionStart.push({ command: `${nodeCmd} ${q(`${HOOKS_DIR}/session-start.js`)}` });
   config.hooks.sessionEnd.push({ command: `${nodeCmd} ${q(`${HOOKS_DIR}/session-end.js`)} --event=sessionEnd` });
@@ -150,7 +150,7 @@ if (fs.existsSync(HOOKS_FILE)) fs.copyFileSync(HOOKS_FILE, `${HOOKS_FILE}.bak-${
 const tmp = `${HOOKS_FILE}.tmp-${process.pid}`;
 fs.writeFileSync(tmp, JSON.stringify(config, null, 2) + '\n');
 fs.renameSync(tmp, HOOKS_FILE);
-console.log(`${MODE === 'uninstall' ? 'Removed Mindstrata hooks from' : 'Updated'} ${HOOKS_FILE}`);
+console.log(`${MODE === 'uninstall' ? 'Removed Brain Locker hooks from' : 'Updated'} ${HOOKS_FILE}`);
 '@
 
 if ($Mode -eq "install") {
@@ -162,7 +162,7 @@ if ($Mode -eq "install") {
         Stop-WithError "Usage: .\install.ps1 -WorkerUrl <worker-url> -Token <auth-token>   (no console to prompt on)" 2
       }
       if ([string]::IsNullOrWhiteSpace($WorkerUrl)) {
-        $WorkerUrl = Read-Host "Enter your Mindstrata worker URL (e.g. https://your-worker.workers.dev)"
+        $WorkerUrl = Read-Host "Enter your Brain Locker worker URL (e.g. https://your-worker.workers.dev)"
       }
       if ([string]::IsNullOrWhiteSpace($Token)) {
         $secure = Read-Host "Enter your AUTH_TOKEN" -AsSecureString
@@ -200,7 +200,7 @@ if ($Mode -eq "uninstall") {
 }
 
 Write-Host ""
-Write-Host "Done. Mindstrata hooks installed for Cursor."
+Write-Host "Done. Brain Locker hooks installed for Cursor."
 Write-Host "  sessionStart:        recalls context for the current project (fire-and-forget)"
 Write-Host "  stop:                remembers where this conversation's transcript is (local only)"
 Write-Host "  sessionEnd:          saves the last few turns of the conversation, once (needs Worker 3.0+)"

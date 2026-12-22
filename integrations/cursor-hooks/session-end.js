@@ -28,7 +28,7 @@ const {
 const { normalizeStdin } = require('./session-start');
 
 const NAMESPACE = 'cursor';
-const PER_CLIENT_ENV_VAR = 'MINDSTRATA_HOOK_CAPTURE_CURSOR';
+const PER_CLIENT_ENV_VAR = 'BRAINLOCKER_HOOK_CAPTURE_CURSOR';
 // Where `stop` records the transcript path for `sessionEnd` to read.
 const TRANSCRIPT_KEY = 'cursor-transcript';
 // A session worth capturing only needs its last few user turns (performCapture

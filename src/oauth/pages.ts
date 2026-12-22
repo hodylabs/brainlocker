@@ -7,8 +7,8 @@ const OAUTH_PAGE_STYLES = `
     :root {
       --bg: #ffffff; --card: #f3f4f6;
       --ink: #202124; --muted: #61646c; --line: #e2e4e8;
-      --action: #cc4109; --action-hover: #a63508; --on-action: #ffffff;
-      --focus: #bd410e; --danger: #b42318;
+      --action: #b84e00; --action-hover: #963f00; --on-action: #ffffff;
+      --focus: #b84e00; --danger: #b42318;
       --font-display: 'Sora', 'DM Sans', system-ui, sans-serif;
       --font-sans: 'DM Sans', system-ui, sans-serif;
       --ease: cubic-bezier(0.16, 1, 0.3, 1);
@@ -17,8 +17,8 @@ const OAUTH_PAGE_STYLES = `
       :root {
         --bg: #17181b; --card: #1e1f23;
         --ink: #f3f4f6; --muted: #c3c6cc; --line: #2f3237;
-        --action: #ff9a61; --action-hover: #ffab6e; --on-action: #17181b;
-        --focus: #ff9a61; --danger: #ff8a7a;
+        --action: #fd8d27; --action-hover: #ffab6e; --on-action: #17181b;
+        --focus: #fd8d27; --danger: #ff8a7a;
       }
     }
     body { background: var(--bg); font-family: var(--font-sans); color: var(--ink); min-height: 100vh; display: flex; align-items: center; justify-content: center; }
@@ -40,7 +40,7 @@ const OAUTH_PAGE_STYLES = `
 
 export const OAUTH_BRAND_LOCKUP = `<picture>
       <source srcset="/brand-lockup-reverse.png" media="(prefers-color-scheme: dark)" />
-      <img class="brand-lockup" src="/brand-lockup.png" alt="Mindstrata" width="174" height="25" />
+      <img class="brand-lockup" src="/brand-lockup.png" alt="Brain Locker" width="174" height="25" />
     </picture>`;
 
 // Ampersand first so the entities introduced below survive later passes.
@@ -75,9 +75,9 @@ export function oauthPageHtml(title: string, body: string): string {
 
 // Hosted OAuth login page. Self-contained (no CDN) so auth works in any browser session.
 export function loginHtml(error?: string): string {
-  return oauthPageHtml("Mindstrata", `
-    <h1>Mindstrata</h1>
-    <p>Enter your Bearer token to connect to your personal memory layer. This is the password you chose when you set up Mindstrata.</p>
+  return oauthPageHtml("Brain Locker", `
+    <h1>Brain Locker</h1>
+    <p>Enter your Bearer token to connect to your personal memory layer. This is the password you chose when you set up Brain Locker.</p>
     <form method="POST">
       <input type="password" name="password" placeholder="Bearer token (your setup password)" autofocus autocomplete="current-password" />
       <button type="submit">Connect</button>
@@ -90,7 +90,7 @@ export function authorizeErrorHtml(hint: string, detail?: string): string {
   const detailBlock = detail
     ? `<p class="auth-detail">${escapeHtml(detail)}</p>`
     : "";
-  return oauthPageHtml("Mindstrata: sign-in error", `
+  return oauthPageHtml("Brain Locker: sign-in error", `
     <h1>Could not start sign-in</h1>
     <p class="auth-hint">${escapeHtml(hint)}</p>
     ${detailBlock}
@@ -99,7 +99,7 @@ export function authorizeErrorHtml(hint: string, detail?: string): string {
 
 export function authorizeErrorHint(message: string): string {
   if (message.includes("Invalid client") || message.includes("clientId")) {
-    return "Your MCP client has a stale OAuth registration. In Cursor: Settings → MCP → remove Mindstrata, add it again, then click Connect.";
+    return "Your MCP client has a stale OAuth registration. In Cursor: Settings → MCP → remove Brain Locker, add it again, then click Connect.";
   }
   if (message.includes("redirect URI")) {
     return "The redirect URI from your MCP client does not match its registration. Remove and re-add the MCP server in Cursor, then authenticate again.";

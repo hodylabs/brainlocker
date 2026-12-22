@@ -37,7 +37,7 @@ describe("Cursor hooks cost one recall and one capture per conversation", () => 
   it("sessionStart on the documented payload makes one recall round", async () => {
     const start = require("../../integrations/cursor-hooks/session-start.js");
     const dir = mkdtempSync(join(tmpdir(), "sb-cursor-ids-"));
-    const env = { MINDSTRATA_URL: "https://w.example", MINDSTRATA_TOKEN: "t" };
+    const env = { BRAINLOCKER_URL: "https://w.example", BRAINLOCKER_TOKEN: "t" };
     const f = countFetches();
     const write = process.stdout.write.bind(process.stdout);
     process.stdout.write = (() => true) as typeof process.stdout.write;
@@ -54,7 +54,7 @@ describe("Cursor hooks cost one recall and one capture per conversation", () => 
     const transcriptDir = join(root, "app", "agent-transcripts", "c0ffee-conv-1");
     mkdirSync(transcriptDir, { recursive: true });
     const transcript = join(transcriptDir, "c0ffee-conv-1.jsonl");
-    const env = { MINDSTRATA_URL: "https://w.example", MINDSTRATA_TOKEN: "t" };
+    const env = { BRAINLOCKER_URL: "https://w.example", BRAINLOCKER_TOKEN: "t" };
     const f = countFetches();
     try {
       for (let i = 0; i < 25; i++) {

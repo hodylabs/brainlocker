@@ -136,7 +136,7 @@ function writeAppVersion(v) {
   // Keep Cargo.lock in step (prefer cargo; fall back to a targeted edit).
   try {
     run(
-      `cargo update -p mindstrata-desktop --precise ${v} --manifest-path installer/src-tauri/Cargo.toml`,
+      `cargo update -p brainlocker-desktop --precise ${v} --manifest-path installer/src-tauri/Cargo.toml`,
     );
   } catch {
     const lockPath = resolve(ROOT, "installer/src-tauri/Cargo.lock");
@@ -144,7 +144,7 @@ function writeAppVersion(v) {
     writeFileSync(
       lockPath,
       lock.replace(
-        /(name = "mindstrata-desktop"\nversion = ")[^"]+(")/,
+        /(name = "brainlocker-desktop"\nversion = ")[^"]+(")/,
         `$1${v}$2`,
       ),
     );

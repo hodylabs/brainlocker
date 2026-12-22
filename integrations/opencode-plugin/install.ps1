@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Installs, upgrades, checks or removes the Mindstrata plugin for OpenCode V2.
+  Installs, upgrades, checks or removes the Brain Locker plugin for OpenCode V2.
 
 .DESCRIPTION
   The PowerShell mirror of install.sh, for Windows machines. OpenCode loads
@@ -9,8 +9,8 @@
   opencode.json(c). If a junction cannot be created, it copies the plugin and
   the shared core into the plugins directory.
 
-  Credentials go to ~/.config/mindstrata/config.json (the file the CLI and
-  every other Mindstrata adapter already use), never into OpenCode's config.
+  Credentials go to ~/.config/brainlocker/config.json (the file the CLI and
+  every other Brain Locker adapter already use), never into OpenCode's config.
   Passing a token as a parameter can leave it in shell history; after the first
   install, run this with no parameters to reuse the existing file. Node.js does
   the JSON editing so this script and install.sh cannot drift.
@@ -54,16 +54,16 @@ function Stop-WithError {
 
 $HooksDir = $PSScriptRoot
 $HomeDir = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
-$ConfigDir = Join-Path $HomeDir ".config/mindstrata"
+$ConfigDir = Join-Path $HomeDir ".config/brainlocker"
 $ConfigFile = Join-Path $ConfigDir "config.json"
 $OpencodeDir = if ($env:OPENCODE_CONFIG_DIR) { $env:OPENCODE_CONFIG_DIR } elseif ($env:XDG_CONFIG_HOME) { Join-Path $env:XDG_CONFIG_HOME "opencode" } else { Join-Path $HomeDir ".config/opencode" }
 $PluginsDir = Join-Path $OpencodeDir "plugins"
-$Target = Join-Path $PluginsDir "mindstrata"
-# MINDSTRATA_NODE: absolute path to node.exe, for a computer where node is
+$Target = Join-Path $PluginsDir "brainlocker"
+# BRAINLOCKER_NODE: absolute path to node.exe, for a computer where node is
 # not on PATH (the desktop app's private runtime). It runs this installer's own
-# steps, and is saved as "node" in OpenCode's mindstrata.json
+# steps, and is saved as "node" in OpenCode's brainlocker.json
 # so the plugin's bridge scripts use it too. Unset = `node`.
-$Node = if ($env:MINDSTRATA_NODE) { $env:MINDSTRATA_NODE } else { "node" }
+$Node = if ($env:BRAINLOCKER_NODE) { $env:BRAINLOCKER_NODE } else { "node" }
 $Mode = if ($Uninstall) { "uninstall" } else { "install" }
 
 if (-not (Get-Command $Node -ErrorAction SilentlyContinue)) {
@@ -108,7 +108,7 @@ function Test-OurInstall {
   $package = Join-Path $Target "package.json"
   if (-not (Test-Path -LiteralPath $package)) { return $false }
   try {
-    return (Get-Content -Raw -LiteralPath $package) -match '"name"\s*:\s*"mindstrata-opencode"'
+    return (Get-Content -Raw -LiteralPath $package) -match '"name"\s*:\s*"brainlocker-opencode"'
   } catch { return $false }
 }
 
@@ -133,7 +133,7 @@ if ($Mode -eq "uninstall") {
   } elseif (Remove-OurInstall) {
     Write-Host "Removed $Target"
   } else {
-    Stop-WithError "Refusing to remove ${Target}: it is not a Mindstrata plugin."
+    Stop-WithError "Refusing to remove ${Target}: it is not a Brain Locker plugin."
   }
   Write-Host "Done. Credentials in $ConfigFile were left in place."
   exit 0
@@ -144,7 +144,7 @@ if (-not $WorkerUrl -or -not $Token) {
   if ($hasConfig -and -not $WorkerUrl -and -not $Token) {
     Write-Host "Using credentials from $ConfigFile"
   } else {
-    if (-not $WorkerUrl) { $WorkerUrl = Read-Host "Enter your Mindstrata worker URL (e.g. https://your-worker.workers.dev)" }
+    if (-not $WorkerUrl) { $WorkerUrl = Read-Host "Enter your Brain Locker worker URL (e.g. https://your-worker.workers.dev)" }
     if (-not $Token) {
       $secure = Read-Host "Enter your AUTH_TOKEN" -AsSecureString
       $Token = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
@@ -167,7 +167,7 @@ New-Item -ItemType Directory -Force -Path $PluginsDir | Out-Null
 
 if (Test-Path -LiteralPath $Target) {
   if (-not (Remove-OurInstall)) {
-    Stop-WithError "Refusing to replace ${Target}: it is not a Mindstrata plugin."
+    Stop-WithError "Refusing to replace ${Target}: it is not a Brain Locker plugin."
   }
 }
 
@@ -195,7 +195,7 @@ if (-not $linked) {
   Write-Host "Linked $Target -> $HooksDir"
 }
 
-if ($env:MINDSTRATA_NODE) {
+if ($env:BRAINLOCKER_NODE) {
   # The plugin runs inside OpenCode, which may not see this node on PATH.
   $env:OPENCODE_DIR = $OpencodeDir
   & $Node (Join-Path $HooksDir "set-node.cjs")
@@ -205,10 +205,10 @@ if (-not (Test-Path -LiteralPath (Join-Path $Target "index.js"))) {
   Stop-WithError "Error: $Target\index.js is missing after install. Check permissions and re-run."
 }
 
-Write-Host "Done. Mindstrata plugin installed for OpenCode."
+Write-Host "Done. Brain Locker plugin installed for OpenCode."
 Write-Host "  recall:  once before a session's first model call, again after compaction"
 Write-Host "  capture: after a quiet period, when a session is interrupted or deleted, and on shutdown"
 Write-Host ""
 Write-Host "Reload OpenCode with /reload (or restart it) so the plugin loads."
 Write-Host "Verify with: .\install.ps1 -Check"
-Write-Host "Connect MCP tools with: opencode mcp add mindstrata --global --url <your-worker>/mcp"
+Write-Host "Connect MCP tools with: opencode mcp add brainlocker --global --url <your-worker>/mcp"

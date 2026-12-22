@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Installs, upgrades, checks or removes the Mindstrata hooks in Claude Code's
+# Installs, upgrades, checks or removes the Brain Locker hooks in Claude Code's
 # user settings (~/.claude/settings.json).
 #
 #   bash install.sh https://your-worker.workers.dev your-token   install or upgrade
-#   bash install.sh                                              reuse ~/.config/mindstrata/config.json, or prompt
+#   bash install.sh                                              reuse ~/.config/brainlocker/config.json, or prompt
 #   bash install.sh --check                                      prove the hooks reach the Worker
 #   bash install.sh --uninstall                                  remove only our entries
 #
-# Credentials go to ~/.config/mindstrata/config.json (the file the CLI and the
+# Credentials go to ~/.config/brainlocker/config.json (the file the CLI and the
 # desktop app already use), never into settings.json or the hook command line.
 # Re-running always reconciles: our entries are replaced, everything else in the
 # file is preserved byte-for-byte as JSON, and a malformed file is refused.
@@ -16,12 +16,12 @@ set -euo pipefail
 
 HOOKS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SETTINGS_FILE="${CLAUDE_SETTINGS_FILE:-$HOME/.claude/settings.json}"
-CONFIG_DIR="$HOME/.config/mindstrata"
+CONFIG_DIR="$HOME/.config/brainlocker"
 CONFIG_FILE="$CONFIG_DIR/config.json"
-# MINDSTRATA_NODE: absolute path to a node binary, for a computer where node
+# BRAINLOCKER_NODE: absolute path to a node binary, for a computer where node
 # is not on PATH (the desktop app's private runtime). It runs this installer's
 # own steps and is written into the registered hook command. Unset = `node`.
-NODE_BIN="${MINDSTRATA_NODE:-node}"
+NODE_BIN="${BRAINLOCKER_NODE:-node}"
 
 MODE="install"
 case "${1:-}" in
@@ -50,7 +50,7 @@ if [[ "$MODE" == "install" ]]; then
         echo "Usage: bash install.sh <worker-url> <auth-token>   (no TTY to prompt on)" >&2
         exit 2
       fi
-      [[ -z "$WORKER_URL" ]] && read -rp "Enter your Mindstrata worker URL (e.g. https://your-worker.workers.dev): " WORKER_URL
+      [[ -z "$WORKER_URL" ]] && read -rp "Enter your Brain Locker worker URL (e.g. https://your-worker.workers.dev): " WORKER_URL
       [[ -z "$TOKEN" ]] && { read -rsp "Enter your AUTH_TOKEN: " TOKEN; echo; }
     fi
     while [[ "$WORKER_URL" == */ ]]; do WORKER_URL="${WORKER_URL%/}"; done
@@ -105,7 +105,7 @@ settings.hooks = settings.hooks && typeof settings.hooks === 'object' ? settings
 for (const ev of ['SessionStart', 'SessionEnd']) {
   settings.hooks[ev] = (Array.isArray(settings.hooks[ev]) ? settings.hooks[ev] : []).filter((e) => !isOurs(e));
 }
-delete settings['mindstrata-hooks']; // the old idempotency marker
+delete settings['brainlocker-hooks']; // the old idempotency marker
 
 if (MODE !== 'uninstall') {
   const q = (p) => `"${p.replace(/"/g, '\\"')}"`;
@@ -119,7 +119,7 @@ if (MODE !== 'uninstall') {
     const n = p.replace(/\\/g, '/');
     return /^[A-Za-z]:\/[A-Za-z0-9_.\/~-]+$/.test(n) ? n : q(n);
   };
-  const nodeCmd = process.env.MINDSTRATA_NODE ? word(process.env.MINDSTRATA_NODE) : 'node';
+  const nodeCmd = process.env.BRAINLOCKER_NODE ? word(process.env.BRAINLOCKER_NODE) : 'node';
   settings.hooks.SessionStart.push({
     matcher: 'startup|clear|compact',
     hooks: [{ type: 'command', command: `${nodeCmd} ${q(`${HOOKS_DIR}/session-start.js`)}` }],
@@ -137,7 +137,7 @@ if (fs.existsSync(SETTINGS_FILE)) fs.copyFileSync(SETTINGS_FILE, `${SETTINGS_FIL
 const tmp = `${SETTINGS_FILE}.tmp-${process.pid}`;
 fs.writeFileSync(tmp, JSON.stringify(settings, null, 2) + '\n');
 fs.renameSync(tmp, SETTINGS_FILE);
-console.log(`${MODE === 'uninstall' ? 'Removed Mindstrata hooks from' : 'Updated'} ${SETTINGS_FILE}`);
+console.log(`${MODE === 'uninstall' ? 'Removed Brain Locker hooks from' : 'Updated'} ${SETTINGS_FILE}`);
 NODEEOF
 
 if [[ "$MODE" == "uninstall" ]]; then
@@ -146,7 +146,7 @@ if [[ "$MODE" == "uninstall" ]]; then
 fi
 
 echo
-echo "Done. Mindstrata hooks installed."
+echo "Done. Brain Locker hooks installed."
 echo "  SessionStart (startup, /clear, compaction): recalls context for the current project"
 echo "  SessionEnd:                                  saves the conversation (needs Worker 3.0+)"
 echo

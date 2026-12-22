@@ -1,22 +1,22 @@
 ---
-description: Always recall at session start and remember important context via Mindstrata (MCP or brain CLI)
+description: Always recall at session start and remember important context via Brain Locker (MCP or brain CLI)
 alwaysApply: true
 ---
 
-# Mindstrata — mandatory recall and remember
+# Brain Locker — mandatory recall and remember
 
-You have a personal Mindstrata. Use it every session — not Cursor's built-in memory.
+You have a personal Brain Locker. Use it every session — not Cursor's built-in memory.
 
 ## How to reach it
 
 1. **MCP first** — if `remember`, `recall`, `get`, `list_recent`, `list_teams`, `append`, `update`, `forget`, `link`, `unlink`, `connections`, `share`, or `set_status` are in your tool list, use them.
-2. **CLI fallback** — if MCP tools are missing but `brain` is configured (`~/.config/mindstrata/config.json` exists), run via shell:
+2. **CLI fallback** — if MCP tools are missing but `brain` is configured (`~/.config/brainlocker/config.json` exists), run via shell:
    - `brain recall "<intent-framed query>"`
    - `brain remember "<condensed summary>" --tags work,project-name`
    - On team brains: `brain remember --workspace company --team <id> "..."` / `brain recall --workspace company --team <id> "..."`
-3. **Unavailable** — if both fail, say Mindstrata is unavailable and quote the error. Never skip silently or use built-in memory instead.
+3. **Unavailable** — if both fail, say Brain Locker is unavailable and quote the error. Never skip silently or use built-in memory instead.
 
-MCP tools may load lazily in Cursor — a connected server can omit tools from the visible list. **Verify with a real `recall` call** before treating Mindstrata as down.
+MCP tools may load lazily in Cursor — a connected server can omit tools from the visible list. **Verify with a real `recall` call** before treating Brain Locker as down.
 
 ## Mandatory — no exceptions
 
@@ -49,4 +49,4 @@ Store condensed summaries, not full transcripts. Tag with `cursor-response` plus
 - User says "share with the team" → `workspace: company`
 - `team` on remember, share, recall, list_recent when multi-team is enabled later; not on id-based tools (get, append, update, etc.)
 
-Full guidance: copy [CURSOR_INSTRUCTIONS.md](https://github.com/hodylabs/mindstrata/blob/main/AI_Instructions/CURSOR_INSTRUCTIONS.md) into `~/.cursor/CURSOR_INSTRUCTIONS.md`, or open it from a clone of this repository.
+Full guidance: copy [CURSOR_INSTRUCTIONS.md](https://github.com/hodylabs/brainlocker/blob/main/AI_Instructions/CURSOR_INSTRUCTIONS.md) into `~/.cursor/CURSOR_INSTRUCTIONS.md`, or open it from a clone of this repository.

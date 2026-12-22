@@ -325,7 +325,7 @@ async function exportActivityCsv(btn) {
           JSON.stringify(r.detail ?? {}),
         ]),
       ),
-      `mindstrata-activity-${ts}.csv`,
+      `brainlocker-activity-${ts}.csv`,
       'text/csv;charset=utf-8',
     )
   } catch {

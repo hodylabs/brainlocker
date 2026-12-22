@@ -1,4 +1,4 @@
-// OpenCode V2 plugin for Mindstrata.
+// OpenCode V2 plugin for Brain Locker.
 //
 // OpenCode plugins run in the OpenCode server and register callbacks; they are
 // not per-event stdin/stdout scripts. That is why this integration cannot use
@@ -77,7 +77,7 @@ const EVENT_TYPES = [
  * and fails, so resolve the person's Node from PATH. Windows uses `;` as the
  * PATH separator and names the executable `node.exe`.
  *
- * `preferred` is the "node" setting (or MINDSTRATA_NODE): an absolute path
+ * `preferred` is the "node" setting (or BRAINLOCKER_NODE): an absolute path
  * for a computer where node is not on PATH, such as the desktop app's private
  * runtime. It wins while it is executable; a stale one falls back to PATH.
  */
@@ -184,7 +184,7 @@ function runNode(script, payload, { timeoutMs, cwd, env, node }) {
 // the object form in opencode.json, then the environment. The config file is
 // read at setup, so a change takes effect on /reload or the next session.
 //
-//   ~/.config/opencode/mindstrata.json(c)
+//   ~/.config/opencode/brainlocker.json(c)
 //   {
 //     "captureIdleSeconds": 90,
 //     "captureEveryNTurns": 0,
@@ -299,7 +299,7 @@ function configDir() {
 }
 
 function readConfigFile() {
-  for (const name of ["mindstrata.jsonc", "mindstrata.json"]) {
+  for (const name of ["brainlocker.jsonc", "brainlocker.json"]) {
     const file = join(configDir(), name);
     try {
       return JSON.parse(parseJsonc(readFileSync(file, "utf8")));
@@ -308,7 +308,7 @@ function readConfigFile() {
       // A typo must not look like an empty config: the file is ignored, so say
       // which one and why before the defaults take over.
       console.error(
-        `[mindstrata] ignoring ${file}: ${e?.message ?? e}; using defaults`,
+        `[brainlocker] ignoring ${file}: ${e?.message ?? e}; using defaults`,
       );
       return {};
     }
@@ -351,51 +351,51 @@ export function readConfig(
       : undefined;
   return {
     recall: boolValue(
-      env.MINDSTRATA_OPENCODE_RECALL,
+      env.BRAINLOCKER_OPENCODE_RECALL,
       boolValue(merged.recall, true),
     ),
     capture: boolValue(
-      env.MINDSTRATA_OPENCODE_CAPTURE,
+      env.BRAINLOCKER_OPENCODE_CAPTURE,
       boolValue(merged.capture, true),
     ),
     recallTimeoutMs: intValue(
-      env.MINDSTRATA_OPENCODE_RECALL_TIMEOUT_MS,
+      env.BRAINLOCKER_OPENCODE_RECALL_TIMEOUT_MS,
       intValue(merged.recallTimeoutMs, DEFAULTS.recallTimeoutMs, 500, 30000),
       500,
       30000,
     ),
     captureTimeoutMs: intValue(
-      env.MINDSTRATA_OPENCODE_CAPTURE_TIMEOUT_MS,
+      env.BRAINLOCKER_OPENCODE_CAPTURE_TIMEOUT_MS,
       intValue(merged.captureTimeoutMs, DEFAULTS.captureTimeoutMs, 1000, 60000),
       1000,
       60000,
     ),
     captureIdleSeconds: intValue(
-      env.MINDSTRATA_OPENCODE_CAPTURE_IDLE_SECONDS,
+      env.BRAINLOCKER_OPENCODE_CAPTURE_IDLE_SECONDS,
       intValue(merged.captureIdleSeconds, DEFAULTS.captureIdleSeconds, 0, 3600),
       0,
       3600,
     ),
     captureEveryNTurns: intValue(
-      env.MINDSTRATA_OPENCODE_CAPTURE_EVERY_N_TURNS,
+      env.BRAINLOCKER_OPENCODE_CAPTURE_EVERY_N_TURNS,
       intValue(merged.captureEveryNTurns, DEFAULTS.captureEveryNTurns, 0, 100),
       0,
       100,
     ),
     captureSubagents: boolValue(
-      env.MINDSTRATA_OPENCODE_CAPTURE_SUBAGENTS,
+      env.BRAINLOCKER_OPENCODE_CAPTURE_SUBAGENTS,
       boolValue(merged.captureSubagents, false),
     ),
     recallSubagents: boolValue(
-      env.MINDSTRATA_OPENCODE_RECALL_SUBAGENTS,
+      env.BRAINLOCKER_OPENCODE_RECALL_SUBAGENTS,
       boolValue(merged.recallSubagents, false),
     ),
     workspace,
     debug: boolValue(
-      env.MINDSTRATA_OPENCODE_DEBUG,
+      env.BRAINLOCKER_OPENCODE_DEBUG,
       boolValue(merged.debug, false),
     ),
-    node: stringValue(env.MINDSTRATA_NODE) ?? stringValue(merged.node),
+    node: stringValue(env.BRAINLOCKER_NODE) ?? stringValue(merged.node),
   };
 }
 
@@ -482,7 +482,7 @@ function withTimeout(promise, ms, fallback) {
  */
 export function createPlugin(deps = {}) {
   return {
-    id: "mindstrata",
+    id: "brainlocker",
     async setup(ctx) {
       const runtime = new Runtime(ctx, readConfig(ctx.options), deps);
       await runtime.register();
@@ -498,11 +498,11 @@ class Runtime {
     this.now = deps.now ?? (() => Date.now());
     this.maxTrackedSessions = deps.maxSessions ?? MAX_TRACKED_SESSIONS;
     this.warn =
-      deps.warn ?? ((message) => console.error(`[mindstrata] ${message}`));
+      deps.warn ?? ((message) => console.error(`[brainlocker] ${message}`));
     this.log =
       deps.log ??
       (this.config.debug
-        ? (message) => console.error(`[mindstrata] ${message}`)
+        ? (message) => console.error(`[brainlocker] ${message}`)
         : () => {});
 
     this.runRecall =
@@ -651,7 +651,7 @@ class Runtime {
 
   workspaceEnv() {
     return this.config.workspace
-      ? { MINDSTRATA_WORKSPACE: this.config.workspace }
+      ? { BRAINLOCKER_WORKSPACE: this.config.workspace }
       : {};
   }
 

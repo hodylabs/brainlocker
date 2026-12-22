@@ -21,7 +21,7 @@ docs/*
 # scripts/connect-ai-clients.* fetch it from the repo's raw URL for users.
 .cursor/**
 !.cursor/rules/
-!.cursor/rules/mindstrata-memory.mdc
+!.cursor/rules/brainlocker-memory.mdc
 .dev.vars
 .env
 worker-configuration.d.ts

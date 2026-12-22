@@ -9,7 +9,7 @@ const root = resolve(import.meta.dirname, '../..');
 const core = require('../../integrations/agent-hooks-core/core.js');
 const codexWorker = require('../../integrations/codex-cli-hooks/capture-worker.js');
 const cursorStart = require('../../integrations/cursor-hooks/session-start.js');
-const creds = { MINDSTRATA_URL: 'http://127.0.0.1:9', MINDSTRATA_TOKEN: 'local-test-token' };
+const creds = { BRAINLOCKER_URL: 'http://127.0.0.1:9', BRAINLOCKER_TOKEN: 'local-test-token' };
 const body = (label: string) => ({ content: label, source: 'cursor-session', workspace: 'personal' });
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); cleanTemp(); });
@@ -152,7 +152,7 @@ describe('spool, session identity, and transcript validation', () => {
     const stdout = execFileSync(process.execPath, ['-e', preload], {
       cwd: hooksDir,
       input: JSON.stringify({ conversation_id: 'conversation-123', workspace_roots: [project], transcript_path: transcriptPath }),
-      env: { ...process.env, ...creds, HOME: scratch, USERPROFILE: scratch, MINDSTRATA_DRY_RUN: '1', XDG_CACHE_HOME: join(scratch, 'cache') },
+      env: { ...process.env, ...creds, HOME: scratch, USERPROFILE: scratch, BRAINLOCKER_DRY_RUN: '1', XDG_CACHE_HOME: join(scratch, 'cache') },
       encoding: 'utf8',
     });
     expect(JSON.parse(stdout).project).toBe('active-project');

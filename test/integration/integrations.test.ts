@@ -41,7 +41,7 @@ function stubNotionApi(fixture: NotionFixture) {
       return new Response(JSON.stringify({ message: "API token is invalid." }), { status: 401 });
     }
     if (url.endsWith("/users/me")) {
-      return new Response(JSON.stringify({ object: "user", type: "bot", name: "Mindstrata", bot: { workspace_name: "Test Workspace" } }), { status: 200 });
+      return new Response(JSON.stringify({ object: "user", type: "bot", name: "Brain Locker", bot: { workspace_name: "Test Workspace" } }), { status: 200 });
     }
     if (url.endsWith("/search")) {
       return new Response(JSON.stringify({ results: fixture.pages, has_more: false, next_cursor: null }), { status: 200 });

@@ -1,5 +1,5 @@
 /**
- * Mindstrata — Notion provider.
+ * Brain Locker — Notion provider.
  *
  * Mirrors every page shared with the user's internal Notion connection into
  * memory. Notion's sharing model IS the selection mechanism: users share pages

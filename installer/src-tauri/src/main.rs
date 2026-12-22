@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    mindstrata_desktop_lib::run()
+    brainlocker_desktop_lib::run()
 }

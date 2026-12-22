@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Installs, upgrades, checks or removes the Mindstrata hooks in Devin's user
+  Installs, upgrades, checks or removes the Brain Locker hooks in Devin's user
   configuration (%APPDATA%\devin\config.json).
 
 .DESCRIPTION
@@ -19,7 +19,7 @@
   Prove the hooks reach the Worker and show what they would do.
 
 .PARAMETER Uninstall
-  Remove only Mindstrata entries. Credentials are left in place.
+  Remove only Brain Locker entries. Credentials are left in place.
 
 .EXAMPLE
   .\install.ps1 -WorkerUrl https://your-worker.workers.dev -Token your-token
@@ -51,12 +51,12 @@ $HomeDir = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
 # The platform default config path is merge-config.js's own job; only an
 # explicit override is passed down.
 $DevinConfig = if ($env:DEVIN_CONFIG_FILE) { $env:DEVIN_CONFIG_FILE } else { "" }
-$ConfigDir = Join-Path $HomeDir ".config\mindstrata"
+$ConfigDir = Join-Path $HomeDir ".config\brainlocker"
 $ConfigFile = Join-Path $ConfigDir "config.json"
-# MINDSTRATA_NODE: absolute path to node.exe, for a computer where node is
+# BRAINLOCKER_NODE: absolute path to node.exe, for a computer where node is
 # not on PATH (the desktop app's private runtime). It runs this installer's own
 # steps and is written into the registered hook command. Unset = `node`.
-$Node = if ($env:MINDSTRATA_NODE) { $env:MINDSTRATA_NODE } else { "node" }
+$Node = if ($env:BRAINLOCKER_NODE) { $env:BRAINLOCKER_NODE } else { "node" }
 $Mode = "install"
 if ($Uninstall) { $Mode = "uninstall" }
 
@@ -89,7 +89,7 @@ if ($Mode -eq "install") {
         Stop-WithError "Usage: .\install.ps1 -WorkerUrl <worker-url> -Token <auth-token>   (no console to prompt on)" 2
       }
       if ([string]::IsNullOrWhiteSpace($WorkerUrl)) {
-        $WorkerUrl = Read-Host "Enter your Mindstrata worker URL (e.g. https://your-worker.workers.dev)"
+        $WorkerUrl = Read-Host "Enter your Brain Locker worker URL (e.g. https://your-worker.workers.dev)"
       }
       if ([string]::IsNullOrWhiteSpace($Token)) {
         $secure = Read-Host "Enter your AUTH_TOKEN" -AsSecureString
@@ -140,11 +140,11 @@ if ($Mode -eq "uninstall") {
 }
 
 Write-Host ""
-Write-Host "Done. Mindstrata hooks installed for Devin CLI/Desktop."
+Write-Host "Done. Brain Locker hooks installed for Devin CLI/Desktop."
 Write-Host "  SessionStart:      recalls project context before the first local turn"
 Write-Host "  UserPromptSubmit:  stores sanitized user turns locally (no network)"
 Write-Host "  SessionEnd:        saves the session excerpt (needs Worker 3.0+)"
 Write-Host ""
 Write-Host "Restart open Devin sessions so they load the new hooks."
 Write-Host "Verify with: powershell -File `"$HooksDir\install.ps1`" -Check"
-Write-Host "Connect MCP tools with: devin mcp add -s user mindstrata <your-worker>/mcp; then run: devin mcp login mindstrata"
+Write-Host "Connect MCP tools with: devin mcp add -s user brainlocker <your-worker>/mcp; then run: devin mcp login brainlocker"

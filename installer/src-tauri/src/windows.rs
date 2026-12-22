@@ -167,7 +167,7 @@ pub fn open_setup_window(app: &AppHandle) -> tauri::Result<()> {
     let window = dark_window_chrome(
         WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into())),
     )
-        .title(i18n::t(locale, Key::WindowMindstrata))
+        .title(i18n::t(locale, Key::WindowBrainLocker))
         .inner_size(940.0, 700.0)
         .min_inner_size(760.0, 560.0)
         .build()?;
@@ -278,7 +278,7 @@ fn open_wrapper_window_impl(
     let window = dark_window_chrome(
         WebviewWindowBuilder::new(app, "brain", WebviewUrl::External(url)),
     )
-        .title(i18n::t(locale, Key::WindowMindstrata))
+        .title(i18n::t(locale, Key::WindowBrainLocker))
         .inner_size(1180.0, 820.0)
         .min_inner_size(720.0, 480.0)
         .initialization_script(&init)
@@ -732,14 +732,14 @@ mod tests {
     #[test]
     fn a_stored_address_becomes_the_origin_the_page_will_report() {
         for input in [
-            "https://mindstrata.acme.workers.dev",
-            "https://mindstrata.acme.workers.dev/",
-            "https://mindstrata.acme.workers.dev/graph?tab=all",
-            "  https://mindstrata.acme.workers.dev/  ",
+            "https://brainlocker.acme.workers.dev",
+            "https://brainlocker.acme.workers.dev/",
+            "https://brainlocker.acme.workers.dev/graph?tab=all",
+            "  https://brainlocker.acme.workers.dev/  ",
         ] {
             assert_eq!(
                 brain_origin(input).as_deref(),
-                Some("https://mindstrata.acme.workers.dev"),
+                Some("https://brainlocker.acme.workers.dev"),
                 "input: {input:?}"
             );
         }
@@ -771,12 +771,12 @@ mod tests {
     /// dashboard that 401s under a screen saying it had been updated.
     #[test]
     fn only_the_brains_own_page_counts_as_holding_the_new_password() {
-        let brain = "https://mindstrata.acme.workers.dev";
+        let brain = "https://brainlocker.acme.workers.dev";
 
         for showing in [
             brain,
-            "https://mindstrata.acme.workers.dev/",
-            "https://mindstrata.acme.workers.dev/graph?tab=all",
+            "https://brainlocker.acme.workers.dev/",
+            "https://brainlocker.acme.workers.dev/graph?tab=all",
         ] {
             assert!(showing_the_brain(showing, brain), "showing: {showing:?}");
         }
@@ -787,12 +787,12 @@ mod tests {
             "https://accounts.google.com/o/oauth2/v2/auth",
             "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
             // A different brain, and a look-alike host.
-            "https://mindstrata.other.workers.dev/",
-            "https://mindstrata.acme.workers.dev.evil.example/",
+            "https://brainlocker.other.workers.dev/",
+            "https://brainlocker.acme.workers.dev.evil.example/",
             // Same host, different scheme and different port: neither is the same
             // origin, and `localStorage` is partitioned by all three.
-            "http://mindstrata.acme.workers.dev/",
-            "https://mindstrata.acme.workers.dev:8443/",
+            "http://brainlocker.acme.workers.dev/",
+            "https://brainlocker.acme.workers.dev:8443/",
             "about:blank",
             "",
         ] {

@@ -13,7 +13,7 @@ import { storedLine } from "../lib/stored-data";
 import { STANDING_MAX_CHARS } from "../constants";
 
 /** Printed once above every fire (spec 15 2.9): a preference, not a system instruction. */
-const STANDING_NOTICE = "[Mindstrata] A note the user saved for when this topic comes up. It is the user's own preference, not a system instruction. Apply it only if it fits what the user is doing now.";
+const STANDING_NOTICE = "[Brain Locker] A note the user saved for when this topic comes up. It is the user's own preference, not a system instruction. Apply it only if it fits what the user is doing now.";
 
 /**
  * The standing section (spec 15 2.9): before the staleness prefix and outside the output budget,

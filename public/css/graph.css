@@ -146,7 +146,7 @@
         color: var(--danger);
       }
       .related-item:hover {
-        background: rgba(253, 84, 10, 0.12);
+        background: rgba(233, 116, 20, 0.12);
       }
       .related-type {
         font-weight: 600;

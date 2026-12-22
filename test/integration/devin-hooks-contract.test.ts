@@ -90,8 +90,8 @@ function runHook(script: string, payload: object, extraEnv: Record<string, strin
         HOME: scratch,
         XDG_CACHE_HOME: cacheDir,
         DEVIN_PROJECT_DIR: project,
-        MINDSTRATA_URL: origin,
-        MINDSTRATA_TOKEN: "test-token",
+        BRAINLOCKER_URL: origin,
+        BRAINLOCKER_TOKEN: "test-token",
         ...extraEnv,
       } as unknown as NodeJS.ProcessEnv,
       stdio: "pipe",
@@ -126,7 +126,7 @@ const seedPrompts = async (id: string, env: Record<string, string> = {}) => {
   }
 };
 const spooled = () => {
-  const dir = join(cacheDir, "mindstrata", "capture-spool", "devin");
+  const dir = join(cacheDir, "brainlocker", "capture-spool", "devin");
   return existsSync(dir) ? readdirSync(dir).filter(name => name.endsWith(".json")) : [];
 };
 
@@ -140,7 +140,7 @@ describe("session-start.js", () => {
     const parsed = JSON.parse(lines[0]);
     expect(Object.keys(parsed)).toEqual(["hookSpecificOutput"]);
     expect(parsed.hookSpecificOutput.hookEventName).toBe("SessionStart");
-    expect(parsed.hookSpecificOutput.additionalContext).toContain("[Mindstrata] Context recalled");
+    expect(parsed.hookSpecificOutput.additionalContext).toContain("[Brain Locker] Context recalled");
     expect(parsed.hookSpecificOutput.additionalContext).toContain("a remembered thing");
     expect(parsed.hookSpecificOutput.additionalContext).not.toContain("test-token");
     expect(parsed.hookSpecificOutput.additionalContext).not.toContain("Bearer");
@@ -164,7 +164,7 @@ describe("session-start.js", () => {
     const result = await runHook("session-start.js", startPayload());
     expect(result.code).toBe(1);
     expect(result.stdout).toBe("");
-    expect(result.stderr).toMatch(/^\[Mindstrata\] recall failed: HTTP 401/);
+    expect(result.stderr).toMatch(/^\[Brain Locker\] recall failed: HTTP 401/);
     expect(result.stderr).not.toContain("test-token");
     expect(result.stderr).not.toContain("Bearer");
   });
@@ -177,17 +177,17 @@ describe("session-start.js", () => {
     // little under the nominal 3 s cap because startup time is already spent,
     // never the 6 s the server would have taken. The elapsed bound is the real
     // proof, with room for node startup and shutdown on a loaded machine.
-    expect(result.stderr).toMatch(/^\[Mindstrata\] recall failed: no reply within [123]\.\ds/);
+    expect(result.stderr).toMatch(/^\[Brain Locker\] recall failed: no reply within [123]\.\ds/);
     expect(Date.now() - started).toBeLessThan(4500);
     expect(result.code).toBe(1);
   }, 10000);
 
   it("does nothing without credentials and honours the recall opt-out", async () => {
-    const noCreds = await runHook("session-start.js", startPayload(), { MINDSTRATA_URL: "", MINDSTRATA_TOKEN: "" });
+    const noCreds = await runHook("session-start.js", startPayload(), { BRAINLOCKER_URL: "", BRAINLOCKER_TOKEN: "" });
     expect(noCreds.code).toBe(0);
     expect(noCreds.stdout).toBe("");
     expect(captured).toHaveLength(0);
-    const optedOut = await runHook("session-start.js", startPayload(), { MINDSTRATA_HOOK_RECALL: "0" });
+    const optedOut = await runHook("session-start.js", startPayload(), { BRAINLOCKER_HOOK_RECALL: "0" });
     expect(optedOut.stdout).toBe("");
     expect(captured).toHaveLength(0);
   });
@@ -260,7 +260,7 @@ describe("UserPromptSubmit then SessionEnd", () => {
     await seedPrompts("s-401");
     const result = await runEnd("s-401");
     expect(result.code).toBe(1);
-    expect(result.stderr).toMatch(/^\[Mindstrata\] session capture failed: HTTP 401/);
+    expect(result.stderr).toMatch(/^\[Brain Locker\] session capture failed: HTTP 401/);
     expect(result.stderr).not.toContain("test-token");
     expect(result.stderr).not.toContain("Bearer");
   });
@@ -295,18 +295,18 @@ describe("UserPromptSubmit then SessionEnd", () => {
   });
 
   it("honours the Devin capture opt-out without affecting recall", async () => {
-    await seedPrompts("s-optout", { MINDSTRATA_HOOK_CAPTURE_DEVIN: "0" });
-    const endResult = await runEnd("s-optout", { MINDSTRATA_HOOK_CAPTURE_DEVIN: "0" });
+    await seedPrompts("s-optout", { BRAINLOCKER_HOOK_CAPTURE_DEVIN: "0" });
+    const endResult = await runEnd("s-optout", { BRAINLOCKER_HOOK_CAPTURE_DEVIN: "0" });
     expect(endResult.code, endResult.stderr).toBe(0);
     expect(captured.filter(c => c.url === "/capture")).toHaveLength(0);
-    const start = await runHook("session-start.js", startPayload("s-optout-start"), { MINDSTRATA_HOOK_CAPTURE_DEVIN: "0" });
+    const start = await runHook("session-start.js", startPayload("s-optout-start"), { BRAINLOCKER_HOOK_CAPTURE_DEVIN: "0" });
     expect(start.code, start.stderr).toBe(0);
     expect(start.stdout).toContain("hookSpecificOutput");
   });
 
   it("dry run prints the capture body and sends nothing", async () => {
     await seedPrompts("s-dry");
-    const result = await runEnd("s-dry", { MINDSTRATA_DRY_RUN: "1" });
+    const result = await runEnd("s-dry", { BRAINLOCKER_DRY_RUN: "1" });
     expect(result.code, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({ source: "devin-session", project: "brain-app" });
     expect(captured.filter(c => c.url === "/capture")).toHaveLength(0);

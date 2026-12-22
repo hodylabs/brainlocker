@@ -43,7 +43,7 @@ async function run(payload = {}, overrides = {}) {
 async function main() {
   if (!core.loadCredentials()) {
     core.fail(
-      `no credentials: set MINDSTRATA_URL/MINDSTRATA_TOKEN or write ${core.CONFIG_PATH}`,
+      `no credentials: set BRAINLOCKER_URL/BRAINLOCKER_TOKEN or write ${core.CONFIG_PATH}`,
     );
     return;
   }

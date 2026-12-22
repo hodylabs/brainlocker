@@ -164,12 +164,12 @@ describe("the eight captured samples", () => {
   // suite testable against the actual failure this pass exists to catch,
   // rather than against invented text that might not reproduce it.
   const SAMPLE_1 = "You solicited feedback on setup complexity for non-devs in Memory A, and in Memory B, you noted that there were  replies posted,  upvotes clicked...";
-  const SAMPLE_2 = "You maintained a focus on promoting your Mindstrata Cloudflare project through Twitter/X, first planning a promotional strategy in Memory A and then executing it in Memory B by posting replies on X.";
-  const SAMPLE_3 = "The concept of vectorization is mentioned in both memories, with Memory A discussing it in the context of a DM from 'Tumes' about building an Obsidian Mindstrata, and Memory B describing the technical stack used in Mindstrata v2, which includes Vectorize.";
+  const SAMPLE_2 = "You maintained a focus on promoting your Brain Locker Cloudflare project through Twitter/X, first planning a promotional strategy in Memory A and then executing it in Memory B by posting replies on X.";
+  const SAMPLE_3 = "The concept of vectorization is mentioned in both memories, with Memory A discussing it in the context of a DM from 'Tumes' about building an Obsidian Brain Locker, and Memory B describing the technical stack used in Brain Locker v2, which includes Vectorize.";
   const SAMPLE_4 = "The challenge of managing information recall, specifically balancing relevance and context, is a recurring concern, as seen in Memory A's discussion of...";
   const SAMPLE_5 = "You highlight the problem of AI tools not being able to retain memories between sessions in both posts, showing a consistent concern over time.";
   const SAMPLE_6 = "You explored the technical implementation and limitations of using D1 and Vectorize together in both a GitHub discussion and a Reddit post, indicating a ongoing concern with the consistency and development of this technology stack.";
-  const SAMPLE_7 = "The concept of memory in AI ... is a recurring concern that evolved in your thinking from identifying the problem of recency bias and episodic vs semantic memory distinction to developing a solution, mindstrata, to address this issue.";
+  const SAMPLE_7 = "The concept of memory in AI ... is a recurring concern that evolved in your thinking from identifying the problem of recency bias and episodic vs semantic memory distinction to developing a solution, brainlocker, to address this issue.";
   const SAMPLE_8 = "You engaged with the Claude AI community about recall hit rates and token costs in Memory A, and later drafted YouTube comments ... suggesting a continued exploration of AI memory and cost optimization.";
 
   describe("caught by the restatement blocklist (leaked labels or bare co-occurrence)", () => {
@@ -278,15 +278,15 @@ describe("the eight captured samples", () => {
       expect(isRestatementFraming(SAMPLE_7)).toBe(false);
     });
 
-    it("clears the vocabulary floor — names recency/episodic/semantic from the earlier memory and mindstrata from the later one", () => {
+    it("clears the vocabulary floor — names recency/episodic/semantic from the earlier memory and brainlocker from the later one", () => {
       const a = "Been turning over why AI chat memory feels wrong: it's a recency bias problem, everything treated as equally salient no matter how old, and it conflates episodic memory, what actually happened, with semantic memory, general facts, into one undifferentiated blob.";
-      const b = "Started building mindstrata: entries get weighted by time instead of always surfacing whatever was said most recently, and the store keeps separate lanes so old and new information doesn't collapse into one bucket.";
+      const b = "Started building brainlocker: entries get weighted by time instead of always surfacing whatever was said most recently, and the store keeps separate lanes so old and new information doesn't collapse into one bucket.";
       expect(sharesVocabulary(SAMPLE_7, a, b)).toBe(true);
     });
 
     it("passes the full floor end to end through reasonOverPair", async () => {
       const a = { content: "Been turning over why AI chat memory feels wrong: it's a recency bias problem, everything treated as equally salient no matter how old, and it conflates episodic memory, what actually happened, with semantic memory, general facts, into one undifferentiated blob." };
-      const b = { content: "Started building mindstrata: entries get weighted by time instead of always surfacing whatever was said most recently, and the store keeps separate lanes so old and new information doesn't collapse into one bucket." };
+      const b = { content: "Started building brainlocker: entries get weighted by time instead of always surfacing whatever was said most recently, and the store keeps separate lanes so old and new information doesn't collapse into one bucket." };
       const env = makeTestEnv(makeTestDb(), {
         AI: makeAI(`{"insight": true, "shape": "throughline", "text": ${JSON.stringify(SAMPLE_7)}}`),
       });
@@ -344,7 +344,7 @@ describe("reasonOverPair()", () => {
 
   it("declines a generic statement that echoes neither entry specifically", async () => {
     const env = makeTestEnv(makeTestDb(), {
-      AI: makeAI(`{"insight": true, "shape": "throughline", "text": "You often talk about building a Mindstrata and thinking about things."}`),
+      AI: makeAI(`{"insight": true, "shape": "throughline", "text": "You often talk about building a Brain Locker and thinking about things."}`),
     });
     expect(await reasonOverPair(a, b, env)).toEqual({ outcome: "declined" });
   });

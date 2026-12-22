@@ -1,26 +1,26 @@
 #!/usr/bin/env node
-// Shared logic for installing or updating Mindstrata global instructions.
+// Shared logic for installing or updating Brain Locker global instructions.
 // Used by connect-ai-clients.{sh,ps1} and covered by unit tests.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const START_MARKER = "<!-- mindstrata:instructions:start -->";
-export const END_MARKER = "<!-- mindstrata:instructions:end -->";
+export const START_MARKER = "<!-- brainlocker:instructions:start -->";
+export const END_MARKER = "<!-- brainlocker:instructions:end -->";
 export const SENTINEL_PHRASE = "At the start of EVERY conversation, call recall";
 
 const LEGACY_BLOCK_START_HINTS = [
-  /you have access to a personal Mindstrata/i,
+  /you have access to a personal Brain Locker/i,
   /^MANDATORY RULES\b/i,
-  /^#{1,3}\s+.*Mindstrata/i,
+  /^#{1,3}\s+.*Brain Locker/i,
   /^#{1,3}\s+.*mandatory rules/i,
 ];
 
 const LEGACY_BLOCK_END_LINES = [
   /never fall back to built-in memory silently/i,
-  /only report ["']Mindstrata unavailable["'] if a real tool call returns an error/i,
-  /if the Mindstrata MCP tools are unavailable/i,
+  /only report ["']Brain Locker unavailable["'] if a real tool call returns an error/i,
+  /if the Brain Locker MCP tools are unavailable/i,
   /always set source to ["']claude-desktop["']/i,
 ];
 
@@ -39,16 +39,16 @@ export function buildMarkedBlock(body) {
   return `${START_MARKER}\n${trimmed}\n${END_MARKER}`;
 }
 
-function isMindstrataHeading(line) {
-  return /Mindstrata|mandatory rules|tool guidance|tags to use|mcp availability/i.test(line);
+function isBrainLockerHeading(line) {
+  return /Brain Locker|mandatory rules|tool guidance|tags to use|mcp availability/i.test(line);
 }
 
 /**
- * Find the line range of a legacy (unmarked) Mindstrata instruction block.
+ * Find the line range of a legacy (unmarked) Brain Locker instruction block.
  *
  * Returns `null` when the end of the block cannot be established, because the
  * caller deletes whatever range this reports. The file is the user's own global
- * instructions: prose we cannot attribute to Mindstrata is theirs, and the
+ * instructions: prose we cannot attribute to Brain Locker is theirs, and the
  * cost of guessing wrong is content they may not notice missing for weeks. So
  * every line removed has to be positively identified, and where identification
  * runs out the answer is "don't" rather than "probably".
@@ -77,7 +77,7 @@ export function findLegacyBlockRange(lines, sentinelLine) {
     }
 
     if (USER_SECTION_HEADING.test(line)) {
-      if (isMindstrataHeading(line)) startLine = i;
+      if (isBrainLockerHeading(line)) startLine = i;
       break;
     }
 
@@ -94,7 +94,7 @@ export function findLegacyBlockRange(lines, sentinelLine) {
   for (let i = sentinelLine; i < lines.length; i++) {
     const line = lines[i];
 
-    if (i > sentinelLine && USER_SECTION_HEADING.test(line) && !isMindstrataHeading(line)) {
+    if (i > sentinelLine && USER_SECTION_HEADING.test(line) && !isBrainLockerHeading(line)) {
       endLine = i - 1;
       break;
     }
@@ -149,7 +149,7 @@ function replaceLegacyBlock(normalizedExisting, newBody) {
 }
 
 /**
- * Install or refresh Mindstrata instructions in a target markdown file.
+ * Install or refresh Brain Locker instructions in a target markdown file.
  * - Marked block present → replace in place
  * - Legacy sentinel without markers → replace bounded legacy block, preserve surrounding content
  * - Otherwise → append a new marked block

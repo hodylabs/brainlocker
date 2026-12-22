@@ -1,6 +1,6 @@
 # Claude Code hooks
 
-Two hooks that connect a Claude Code session to your Mindstrata: one recalls
+Two hooks that connect a Claude Code session to your Brain Locker: one recalls
 project context when a session opens, one saves the conversation when it closes.
 
 They are independent of the MCP server. Use either, or both.
@@ -16,7 +16,7 @@ They are independent of the MCP server. Use either, or both.
 earlier injection. `compact` is not skipped — compaction discards it.
 
 On `startup` and `clear` the block that was printed is cached under
-`$XDG_CACHE_HOME/mindstrata/session-<session_id>.txt` (`~/.cache/…` by
+`$XDG_CACHE_HOME/brainlocker/session-<session_id>.txt` (`~/.cache/…` by
 default). Compaction re-prints that file verbatim and makes no request at all:
 the session id survives compaction and rotates on `/clear`, so a cached block is
 always the current session's context. With no cache, or one older than 24 h,
@@ -52,7 +52,7 @@ config at startup, so a running session keeps the old wiring.
 
 ## Where credentials live
 
-`~/.config/mindstrata/config.json` (mode 600) — the same file the CLI and the
+`~/.config/brainlocker/config.json` (mode 600) — the same file the CLI and the
 desktop app use:
 
 ```json
@@ -61,7 +61,7 @@ desktop app use:
 
 Nothing is written into `settings.json` and nothing is passed on the hook
 command line, so the token never appears in Claude Code's settings or in `ps`.
-`MINDSTRATA_URL` and `MINDSTRATA_TOKEN` in the environment take precedence
+`BRAINLOCKER_URL` and `BRAINLOCKER_TOKEN` in the environment take precedence
 when set.
 
 ## What is sent
@@ -117,8 +117,8 @@ compaction summaries and harness noise such as `<system-reminder>` or
 `<command-name>` are all dropped. The body is capped at 2000 characters, newest
 turns first.
 
-Set `MINDSTRATA_WORKSPACE=company` to write to the shared layer instead.
-Set `MINDSTRATA_DRY_RUN=1` to print the capture body instead of sending it.
+Set `BRAINLOCKER_WORKSPACE=company` to write to the shared layer instead.
+Set `BRAINLOCKER_DRY_RUN=1` to print the capture body instead of sending it.
 
 ## The gate, and the Worker version
 
@@ -134,8 +134,8 @@ hooks.
 Opt out of either half:
 
 ```bash
-MINDSTRATA_HOOK_RECALL=0    # no recall on session start
-MINDSTRATA_HOOK_CAPTURE=0   # no capture on session end
+BRAINLOCKER_HOOK_RECALL=0    # no recall on session start
+BRAINLOCKER_HOOK_CAPTURE=0   # no capture on session end
 ```
 
 ## Overlap with the MCP instructions
@@ -144,7 +144,7 @@ MINDSTRATA_HOOK_CAPTURE=0   # no capture on session end
 at the start of every conversation. If you use those instructions with the MCP
 server, the SessionStart hook is a second, unprompted recall on the same topic.
 It is still useful — it runs before the first token and cannot be skipped — but
-if you would rather have only one, set `MINDSTRATA_HOOK_RECALL=0` and leave the
+if you would rather have only one, set `BRAINLOCKER_HOOK_RECALL=0` and leave the
 MCP rule in place.
 
 The SessionEnd capture has no MCP equivalent and does not overlap with anything.
@@ -156,12 +156,12 @@ a hook that exits 0, which is why nothing is silent any more.
 
 | Line | Meaning |
 |---|---|
-| `[Mindstrata] recall failed: HTTP 401 unauthorized — token rejected…` | the token is wrong or was rotated — re-run `install.sh` |
-| `[Mindstrata] recall failed: HTTP 404 — is MINDSTRATA_URL / workerUrl the Worker origin?` | the URL points at something that is not the Worker root |
-| `[Mindstrata] recall failed: no reply within 15s` | the Worker did not answer in time |
-| `[Mindstrata] session capture failed: …` | same causes, on the capture call |
+| `[Brain Locker] recall failed: HTTP 401 unauthorized — token rejected…` | the token is wrong or was rotated — re-run `install.sh` |
+| `[Brain Locker] recall failed: HTTP 404 — is BRAINLOCKER_URL / workerUrl the Worker origin?` | the URL points at something that is not the Worker root |
+| `[Brain Locker] recall failed: no reply within 15s` | the Worker did not answer in time |
+| `[Brain Locker] session capture failed: …` | same causes, on the capture call |
 | `SessionEnd hook [<cmd>] failed: …` | Claude Code's own wrapper around the line above |
-| `[Mindstrata] session capture needs Worker 3.0+ …` | the brain has not been redeployed to v3; shown once a day |
+| `[Brain Locker] session capture needs Worker 3.0+ …` | the brain has not been redeployed to v3; shown once a day |
 
 Nothing here blocks the session. A failed hook costs you the recall or the
 capture, not the conversation.
@@ -175,9 +175,9 @@ Node does the JSON editing in both installers so the two cannot drift. The hook
 scripts themselves are plain Node and work either way once they are in
 `settings.json`.
 
-### `MINDSTRATA_NODE` on Windows
+### `BRAINLOCKER_NODE` on Windows
 
-`MINDSTRATA_NODE=<path to node>` (the desktop app sets it when there is no
+`BRAINLOCKER_NODE=<path to node>` (the desktop app sets it when there is no
 Node.js on the computer) makes the installer run, and register, that node
 instead of `node` from PATH. Claude Code runs a hook in Git Bash when it is
 installed and in PowerShell when not, and other hosts use `cmd`, so the
@@ -188,20 +188,20 @@ runs the same in Git Bash, `cmd`, Windows PowerShell 5.1 and PowerShell 7. A
 quoted argument *after* the first word is fine everywhere, so the hook script's
 own path may contain spaces.
 
-So on Windows the installer writes a plain absolute `MINDSTRATA_NODE` bare
+So on Windows the installer writes a plain absolute `BRAINLOCKER_NODE` bare
 (forward slashes, letters, digits and `_ . - ~` only), and quotes any other path
 as it always did:
 
 ```
-C:/Users/jo/AppData/Local/Mindstrata/bin/sb-node.exe "C:/Users/jo/AppData/Roaming/com.mindstrata.desktop/integrations/claude-code-hooks/session-start.js"
+C:/Users/jo/AppData/Local/BrainLocker/bin/sb-node.exe "C:/Users/jo/AppData/Roaming/com.brainlocker.desktop/integrations/claude-code-hooks/session-start.js"
 ```
 
 The desktop app makes that possible: it keeps `sb-node.exe`, a hard link to (or
-copy of) its private node.exe, in `%LOCALAPPDATA%\Mindstrata\bin`, a folder with
-no spaces, and passes that as `MINDSTRATA_NODE`. It is a real executable, not a
+copy of) its private node.exe, in `%LOCALAPPDATA%\BrainLocker\bin`, a folder with
+no spaces, and passes that as `BRAINLOCKER_NODE`. It is a real executable, not a
 `.cmd` wrapper, so stdin, stdout and the exit code reach node unchanged and a
 host that starts hooks without a shell works too. With your own `node` on PATH
-the entry stays `node "..."`. By hand, point `MINDSTRATA_NODE` at a node.exe
+the entry stays `node "..."`. By hand, point `BRAINLOCKER_NODE` at a node.exe
 whose path has no spaces if your host runs hooks in PowerShell.
 
 Re-running the installer replaces its entries whatever form an earlier version

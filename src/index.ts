@@ -1,6 +1,6 @@
 /**
- * Mindstrata — Cloudflare Worker
- * https://github.com/hodylabs/mindstrata
+ * Brain Locker — Cloudflare Worker
+ * https://github.com/hodylabs/brainlocker
  */
 
 import { OAuthProvider } from "@cloudflare/workers-oauth-provider";

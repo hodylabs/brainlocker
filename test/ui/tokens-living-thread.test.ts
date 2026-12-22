@@ -18,9 +18,9 @@ describe("living-thread tokens", () => {
     expect(val(light, "--text-secondary")).toBe("#61646c");
     expect(val(light, "--surface-muted")).toBe("#f3f4f6");
     expect(val(light, "--line")).toBe("#e2e4e8");
-    expect(val(light, "--brand-orange")).toBe("#fd540a");
-    expect(val(light, "--action")).toBe("#cc4109");
-    expect(val(light, "--accent-ink")).toBe("#bd410e");
+    expect(val(light, "--brand-orange")).toBe("#e97414");
+    expect(val(light, "--action")).toBe("#b84e00");
+    expect(val(light, "--accent-ink")).toBe("#b84e00");
   });
   it("defines every new token in both themes", () => {
     for (const t of ["--brand-orange","--action","--action-hover","--line","--border-soft","--surface-muted","--charcoal","--data","--s1","--s2","--s3","--s4","--s5"]) {

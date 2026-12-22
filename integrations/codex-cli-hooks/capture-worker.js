@@ -20,7 +20,7 @@ const {
 } = require('../agent-hooks-core/core');
 
 const NAMESPACE = 'codex';
-const PER_CLIENT_ENV_VAR = 'MINDSTRATA_HOOK_CAPTURE_CODEX';
+const PER_CLIENT_ENV_VAR = 'BRAINLOCKER_HOOK_CAPTURE_CODEX';
 // Not on Codex's 1-3s SessionEnd clock: this process was spawned separately
 // specifically so it can wait on an embedding and often a model call.
 const CAPTURE_TIMEOUT_MS = 20000;

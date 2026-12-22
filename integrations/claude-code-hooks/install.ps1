@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-  Installs, upgrades, checks or removes the Mindstrata hooks in Claude Code's
+  Installs, upgrades, checks or removes the Brain Locker hooks in Claude Code's
   user settings (%USERPROFILE%\.claude\settings.json).
 
 .DESCRIPTION
   The PowerShell mirror of install.sh, for Windows machines where Claude Code
   runs its hooks under PowerShell rather than Git Bash. Same guarantees:
-  credentials go to ~/.config/mindstrata/config.json (the file the CLI and the
+  credentials go to ~/.config/brainlocker/config.json (the file the CLI and the
   desktop app already use), never into settings.json and never onto the hook
   command line; re-running reconciles our own entries instead of appending;
   a settings.json that is not valid JSON is refused, not overwritten.
@@ -56,12 +56,12 @@ function Stop-WithError {
 $HooksDir = $PSScriptRoot
 $HomeDir = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
 $SettingsFile = if ($env:CLAUDE_SETTINGS_FILE) { $env:CLAUDE_SETTINGS_FILE } else { Join-Path $HomeDir ".claude/settings.json" }
-$ConfigDir = Join-Path $HomeDir ".config/mindstrata"
+$ConfigDir = Join-Path $HomeDir ".config/brainlocker"
 $ConfigFile = Join-Path $ConfigDir "config.json"
-# MINDSTRATA_NODE: absolute path to node.exe, for a computer where node is
+# BRAINLOCKER_NODE: absolute path to node.exe, for a computer where node is
 # not on PATH (the desktop app's private runtime). It runs this installer's own
 # steps and is written into the registered hook command. Unset = `node`.
-$Node = if ($env:MINDSTRATA_NODE) { $env:MINDSTRATA_NODE } else { "node" }
+$Node = if ($env:BRAINLOCKER_NODE) { $env:BRAINLOCKER_NODE } else { "node" }
 $Mode = if ($Uninstall) { "uninstall" } else { "install" }
 
 if (-not (Get-Command $Node -ErrorAction SilentlyContinue)) {
@@ -138,7 +138,7 @@ settings.hooks = settings.hooks && typeof settings.hooks === 'object' ? settings
 for (const ev of ['SessionStart', 'SessionEnd']) {
   settings.hooks[ev] = (Array.isArray(settings.hooks[ev]) ? settings.hooks[ev] : []).filter((e) => !isOurs(e));
 }
-delete settings['mindstrata-hooks']; // the old idempotency marker
+delete settings['brainlocker-hooks']; // the old idempotency marker
 
 if (MODE !== 'uninstall') {
   const q = (p) => `"${p.replace(/"/g, '\\"')}"`;
@@ -152,7 +152,7 @@ if (MODE !== 'uninstall') {
     const n = p.replace(/\\/g, '/');
     return /^[A-Za-z]:\/[A-Za-z0-9_.\/~-]+$/.test(n) ? n : q(n);
   };
-  const nodeCmd = process.env.MINDSTRATA_NODE ? word(process.env.MINDSTRATA_NODE) : 'node';
+  const nodeCmd = process.env.BRAINLOCKER_NODE ? word(process.env.BRAINLOCKER_NODE) : 'node';
   settings.hooks.SessionStart.push({
     matcher: 'startup|clear|compact',
     hooks: [{ type: 'command', command: `${nodeCmd} ${q(`${HOOKS_DIR}/session-start.js`)}` }],
@@ -170,7 +170,7 @@ if (fs.existsSync(SETTINGS_FILE)) fs.copyFileSync(SETTINGS_FILE, `${SETTINGS_FIL
 const tmp = `${SETTINGS_FILE}.tmp-${process.pid}`;
 fs.writeFileSync(tmp, JSON.stringify(settings, null, 2) + '\n');
 fs.renameSync(tmp, SETTINGS_FILE);
-console.log(`${MODE === 'uninstall' ? 'Removed Mindstrata hooks from' : 'Updated'} ${SETTINGS_FILE}`);
+console.log(`${MODE === 'uninstall' ? 'Removed Brain Locker hooks from' : 'Updated'} ${SETTINGS_FILE}`);
 '@
 
 if ($Mode -eq "install") {
@@ -183,7 +183,7 @@ if ($Mode -eq "install") {
         Stop-WithError "Usage: .\install.ps1 -WorkerUrl <worker-url> -Token <auth-token>   (no console to prompt on)" 2
       }
       if ([string]::IsNullOrWhiteSpace($WorkerUrl)) {
-        $WorkerUrl = Read-Host "Enter your Mindstrata worker URL (e.g. https://your-worker.workers.dev)"
+        $WorkerUrl = Read-Host "Enter your Brain Locker worker URL (e.g. https://your-worker.workers.dev)"
       }
       if ([string]::IsNullOrWhiteSpace($Token)) {
         $secure = Read-Host "Enter your AUTH_TOKEN" -AsSecureString
@@ -223,7 +223,7 @@ if ($Mode -eq "uninstall") {
 }
 
 Write-Host ""
-Write-Host "Done. Mindstrata hooks installed."
+Write-Host "Done. Brain Locker hooks installed."
 Write-Host "  SessionStart (startup, /clear, compaction): recalls context for the current project"
 Write-Host "  SessionEnd:                                  saves the conversation (needs Worker 3.0+)"
 Write-Host ""

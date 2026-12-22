@@ -7,10 +7,10 @@ import type { Env } from "../env";
  * shape (VectorizeIndexDetails) carries `name`, the current V2 shape
  * (VectorizeIndexInfo) carries no name field at all — so when the binding is
  * repointed at a differently-named index (e.g. an embedding migration to
- * mindstrata-vectors-768) this constant silently goes stale. Never treat it as
+ * brainlocker-vectors-768) this constant silently goes stale. Never treat it as
  * the identity of the live index.
  */
-export const FALLBACK_VECTORIZE_INDEX_NAME = "mindstrata-vectors";
+export const FALLBACK_VECTORIZE_INDEX_NAME = "brainlocker-vectors";
 
 export interface VectorizeHealth {
   ok: boolean;

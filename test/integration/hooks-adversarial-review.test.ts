@@ -32,7 +32,7 @@ describe('hook contract and trust boundary repros', () => {
   it('Copilot Local installer writes the documented hooks map and flat command', () => {
     const home = mkdtempSync(join(tmpdir(), 'sb-copilot-review-'));
     install('vscode-copilot-hooks', home);
-    const hooks = JSON.parse(readFileSync(join(home, '.copilot/hooks/mindstrata.json'), 'utf8'));
+    const hooks = JSON.parse(readFileSync(join(home, '.copilot/hooks/brainlocker.json'), 'utf8'));
     expect(hooks.hooks.SessionStart[0].type).toBe('command');
     expect(hooks.hooks.SessionStart[0].command).toContain('session-start.js');
   });
@@ -71,7 +71,7 @@ describe('hook contract and trust boundary repros', () => {
     }));
     const began = Date.now();
     await core.performRecall({ cwd: project, sessionId: 's1', namespace: 'gemini-review', capMs: 200,
-      env: { MINDSTRATA_URL: 'http://127.0.0.1:9', MINDSTRATA_TOKEN: 'local-test-token' }, cacheDir: join(scratch, 'cache') });
+      env: { BRAINLOCKER_URL: 'http://127.0.0.1:9', BRAINLOCKER_TOKEN: 'local-test-token' }, cacheDir: join(scratch, 'cache') });
     // 280ms cut it too close against real overhead (git subprocess spawn, JS
     // scheduling) on a loaded machine, flaking on an already-fixed
     // implementation about 1 run in 3. 330ms still fails unambiguously
@@ -102,7 +102,7 @@ describe('hook contract and trust boundary repros', () => {
       return Promise.resolve(new Response(JSON.stringify(String(url).endsWith('/health') ? { version: '4.0.0' } : { ok: true }), { status: 200 }));
     }));
     await codexWorker.run({ cwd: own, sessionId: 'own-session', transcriptPath }, {
-      env: { MINDSTRATA_URL: 'http://127.0.0.1:9', MINDSTRATA_TOKEN: 'local-test-token' },
+      env: { BRAINLOCKER_URL: 'http://127.0.0.1:9', BRAINLOCKER_TOKEN: 'local-test-token' },
       cacheDir: join(scratch, 'cache'),
     });
     expect(posts).toHaveLength(0);
@@ -119,7 +119,7 @@ describe('hook contract and trust boundary repros', () => {
       return new Response(JSON.stringify(String(url).endsWith('/health') ? { version: '4.0.0' } : { ok: true }), { status: 200 });
     }));
     const args = {
-      env: { MINDSTRATA_URL: 'http://127.0.0.1:9', MINDSTRATA_TOKEN: 'local-test-token' },
+      env: { BRAINLOCKER_URL: 'http://127.0.0.1:9', BRAINLOCKER_TOKEN: 'local-test-token' },
       userTurns: [`Important user request ${'x'.repeat(220)}`],
       meta: { hostLabel: 'Cursor', project: 'app', source: 'cursor-session', workspace: 'personal' },
       namespace: 'cursor', sessionId: 'same-session', cacheDir: join(scratch, 'cache'),
@@ -136,7 +136,7 @@ describe('hook contract and trust boundary repros', () => {
       return new Response(JSON.stringify(String(url).endsWith('/health') ? { version: '4.0.0' } : { ok: true }), { status: 200 });
     }));
     const args = {
-      env: { MINDSTRATA_URL: 'http://127.0.0.1:9', MINDSTRATA_TOKEN: 'local-test-token' },
+      env: { BRAINLOCKER_URL: 'http://127.0.0.1:9', BRAINLOCKER_TOKEN: 'local-test-token' },
       meta: { hostLabel: 'Cursor', project: 'app', source: 'cursor-session', workspace: 'personal' },
       namespace: 'cursor', sessionId: 'same-session', cacheDir: join(scratch, 'cache'),
     };

@@ -1,6 +1,6 @@
 // "Download the app" button in the sidebar footer.
 //
-// Release asset filenames carry the version (Mindstrata_1.1.0_universal.dmg),
+// Release asset filenames carry the version (Brain Locker_1.1.0_universal.dmg),
 // so there is no fixed URL for "the latest .dmg". The button therefore renders
 // immediately pointing at the releases page — which always works, with no
 // network call — and then upgrades its href to the exact installer once the
@@ -11,7 +11,7 @@
 // browser_download_url percent-encodes spaces as dots, so matching the
 // displayed filename would be fragile.
 
-const SB_REPO = 'hodylabs/mindstrata'
+const SB_REPO = 'hodylabs/brainlocker'
 const SB_RELEASES_PAGE = `https://github.com/${SB_REPO}/releases/latest`
 
 /**

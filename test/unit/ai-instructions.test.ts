@@ -67,7 +67,7 @@ describe("AI instruction files (#223 lazy MCP contract)", () => {
 
       it("does not use the old blanket unavailable rule", () => {
         expect(text).not.toMatch(
-          /^If the Mindstrata MCP tools are unavailable, tell me immediately\./m,
+          /^If the Brain Locker MCP tools are unavailable, tell me immediately\./m,
         );
       });
     });

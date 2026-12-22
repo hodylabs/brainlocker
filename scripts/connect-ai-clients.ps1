@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Wires up Mindstrata for Claude Code and Codex CLI in one shot:
+  Wires up Brain Locker for Claude Code and Codex CLI in one shot:
     - installs or updates global system instructions in ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md
     - registers the /mcp endpoint as an MCP server via OAuth (no token ever stored here)
 
@@ -14,10 +14,10 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$RawBase = "https://raw.githubusercontent.com/hodylabs/mindstrata/main"
+$RawBase = "https://raw.githubusercontent.com/hodylabs/brainlocker/main"
 
 if ([string]::IsNullOrWhiteSpace($WorkerUrl)) {
-  $WorkerUrl = Read-Host "Enter your Mindstrata worker URL (e.g. https://your-worker.workers.dev)"
+  $WorkerUrl = Read-Host "Enter your Brain Locker worker URL (e.g. https://your-worker.workers.dev)"
 }
 
 $WorkerUrl = $WorkerUrl.TrimEnd("/")
@@ -48,7 +48,7 @@ $InstructionBlockHelper = Resolve-InstructionBlockHelper
 $RemoveTempHelper = $InstructionBlockHelper -ne (Join-Path $PSScriptRoot "instruction-block.mjs")
 
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-  Write-Error "node is required to install or update Mindstrata instructions."
+  Write-Error "node is required to install or update Brain Locker instructions."
   exit 1
 }
 
@@ -86,7 +86,7 @@ function Apply-Instructions {
     }
     "appended-legacy-kept" {
       Write-Host "[$Label] Appended instructions to $TargetFile"
-      Write-Host "[$Label] An older Mindstrata block is still in that file. We could not tell where it ended, so nothing was deleted - please remove the old copy by hand."
+      Write-Host "[$Label] An older Brain Locker block is still in that file. We could not tell where it ended, so nothing was deleted - please remove the old copy by hand."
     }
     "appended" {
       Write-Host "[$Label] Appended instructions to $TargetFile"
@@ -110,16 +110,16 @@ Write-Host "-- MCP server registration (OAuth - no token needed here) --"
 
 if (Get-Command claude -ErrorAction SilentlyContinue) {
   $alreadyRegistered = $false
-  try { claude mcp get mindstrata *> $null; $alreadyRegistered = $true } catch { $alreadyRegistered = $false }
+  try { claude mcp get brainlocker *> $null; $alreadyRegistered = $true } catch { $alreadyRegistered = $false }
 
   if ($alreadyRegistered) {
-    Write-Host "[Claude Code] 'mindstrata' MCP server is already registered - skipping."
+    Write-Host "[Claude Code] 'brainlocker' MCP server is already registered - skipping."
   } else {
     try {
-      claude mcp add --transport http mindstrata $McpUrl
-      Write-Host "[Claude Code] Registered 'mindstrata'. You'll be prompted to authorize in your browser on first use."
+      claude mcp add --transport http brainlocker $McpUrl
+      Write-Host "[Claude Code] Registered 'brainlocker'. You'll be prompted to authorize in your browser on first use."
     } catch {
-      Write-Warning "[Claude Code] Failed to register 'mindstrata' - you can add it manually with:`n  claude mcp add --transport http mindstrata `"$McpUrl`""
+      Write-Warning "[Claude Code] Failed to register 'brainlocker' - you can add it manually with:`n  claude mcp add --transport http brainlocker `"$McpUrl`""
     }
   }
 } else {
@@ -128,16 +128,16 @@ if (Get-Command claude -ErrorAction SilentlyContinue) {
 
 if (Get-Command codex -ErrorAction SilentlyContinue) {
   $alreadyRegistered = $false
-  try { codex mcp get mindstrata *> $null; $alreadyRegistered = $true } catch { $alreadyRegistered = $false }
+  try { codex mcp get brainlocker *> $null; $alreadyRegistered = $true } catch { $alreadyRegistered = $false }
 
   if ($alreadyRegistered) {
-    Write-Host "[Codex CLI] 'mindstrata' MCP server is already registered - skipping."
+    Write-Host "[Codex CLI] 'brainlocker' MCP server is already registered - skipping."
   } else {
     try {
-      codex mcp add mindstrata --url $McpUrl
-      Write-Host "[Codex CLI] Registered 'mindstrata' and started the OAuth login flow."
+      codex mcp add brainlocker --url $McpUrl
+      Write-Host "[Codex CLI] Registered 'brainlocker' and started the OAuth login flow."
     } catch {
-      Write-Warning "[Codex CLI] Failed to register 'mindstrata' - you can add it manually with:`n  codex mcp add mindstrata --url `"$McpUrl`""
+      Write-Warning "[Codex CLI] Failed to register 'brainlocker' - you can add it manually with:`n  codex mcp add brainlocker --url `"$McpUrl`""
     }
   }
 } else {
@@ -153,7 +153,7 @@ Write-Host "    Codex in the same browser session, you may only be asked once.)"
 Write-Host "  - Also using Cursor? Install the agent rule - see AI_Instructions/CURSOR_INSTRUCTIONS.md"
 Write-Host "    or the wiki Cursor Instructions page. Quick copy (PowerShell):"
 Write-Host '    New-Item -ItemType Directory -Force -Path (Join-Path $env:USERPROFILE ".cursor\rules") | Out-Null'
-Write-Host "    Invoke-WebRequest -Uri `"$RawBase/.cursor/rules/mindstrata-memory.mdc`" -OutFile (Join-Path `$env:USERPROFILE `".cursor\rules\mindstrata-memory.mdc`")"
+Write-Host "    Invoke-WebRequest -Uri `"$RawBase/.cursor/rules/brainlocker-memory.mdc`" -OutFile (Join-Path `$env:USERPROFILE `".cursor\rules\brainlocker-memory.mdc`")"
 Write-Host "  - Also using the ChatGPT or Claude apps (not Codex CLI / Claude Code)? Their"
 Write-Host "    personalization / custom-instruction settings are account-level and have no"
 Write-Host "    public write API - paste AI_Instructions/CHATGPT_INSTRUCTIONS.md into ChatGPT's"

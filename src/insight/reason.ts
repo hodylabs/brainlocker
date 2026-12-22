@@ -166,7 +166,7 @@ const distinctiveTokens = (text: string): Set<string> =>
  * with each entry". A noun both entries happen to contain (the shared topic
  * that made them a candidate pair in the first place) satisfies that against
  * both sides at once, trivially, every time. That is precisely the centroid
- * failure: "you often talk about your Mindstrata project" echoes only what
+ * failure: "you often talk about your Brain Locker project" echoes only what
  * the two entries have in common and names nothing particular to either.
  *
  * The asymmetric version requires a token that is distinctive to A AND ABSENT
@@ -319,7 +319,7 @@ export async function reasonOverPair(
   const first = a.content.slice(0, ENTRY_EXCERPT_CHARS);
   const second = b.content.slice(0, ENTRY_EXCERPT_CHARS);
 
-  const prompt = `You are reading two memories from one person's Mindstrata. They were written at different times and are similar in subject.
+  const prompt = `You are reading two memories from one person's Brain Locker. They were written at different times and are similar in subject.
 
 Memory A:
 ${first}

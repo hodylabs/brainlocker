@@ -17,8 +17,8 @@ describe.skipIf(!hasBash)("integrations/vscode-copilot-hooks/install.sh", () => 
 
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), "sb-vscode-install-"));
-    hooksFile = join(home, ".copilot", "hooks", "mindstrata.json");
-    config = join(home, ".config", "mindstrata", "config.json");
+    hooksFile = join(home, ".copilot", "hooks", "brainlocker.json");
+    config = join(home, ".config", "brainlocker", "config.json");
   });
 
   // stdin is closed so a missing-argument prompt can never hang the suite.
@@ -85,12 +85,12 @@ describe.skipIf(!hasBash)("integrations/vscode-copilot-hooks/install.sh", () => 
     writeFileSync(hooksFile, JSON.stringify({ hooks: { SessionStart: [{ type: "command", command: "echo keep-me" }] } }));
     expect(run(["https://w.example", "tok"]).status).toBe(0);
     const { readdirSync } = require("node:fs") as typeof import("node:fs");
-    const backups = readdirSync(join(home, ".copilot", "hooks")).filter((f) => f.startsWith("mindstrata.json.bak-"));
+    const backups = readdirSync(join(home, ".copilot", "hooks")).filter((f) => f.startsWith("brainlocker.json.bak-"));
     expect(backups.length).toBeGreaterThanOrEqual(1);
   });
 
   it("reuses an existing config file when called with no arguments", () => {
-    mkdirSync(join(home, ".config", "mindstrata"), { recursive: true });
+    mkdirSync(join(home, ".config", "brainlocker"), { recursive: true });
     writeFileSync(config, JSON.stringify({ workerUrl: "https://w.example", authToken: "tok" }));
     const r = run([]);
     expect(r.status, r.stderr).toBe(0);
@@ -126,7 +126,7 @@ describe.skipIf(!hasBash)("integrations/vscode-copilot-hooks/install.sh", () => 
   });
 
   it("never touches the real home directory", () => {
-    const real = join(process.env.HOME!, ".copilot", "hooks", "mindstrata.json");
+    const real = join(process.env.HOME!, ".copilot", "hooks", "brainlocker.json");
     const before = existsSync(real) ? statSync(real).mtimeMs : null;
     run(["https://w.example", "tok"]);
     expect(existsSync(real) ? statSync(real).mtimeMs : null).toBe(before);

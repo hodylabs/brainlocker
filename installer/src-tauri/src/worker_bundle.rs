@@ -139,7 +139,7 @@ mod tests {
     #[test]
     fn manifest_matches_worker_expectations() {
         let m = manifest();
-        assert_eq!(m.script_name, "mindstrata");
+        assert_eq!(m.script_name, "brainlocker");
         assert!(
             m.worker_version.chars().next().is_some_and(|c| c.is_ascii_digit()),
             "worker_version should be a semver string, got {:?}",
@@ -147,7 +147,7 @@ mod tests {
         );
         assert_eq!(m.d1_binding, "DB");
         assert_eq!(m.vectorize_binding, "VECTORIZE");
-        assert_eq!(m.vectorize_name, "mindstrata-vectors");
+        assert_eq!(m.vectorize_name, "brainlocker-vectors");
         assert_eq!(m.vectorize_dimensions, 384);
         assert_eq!(m.vectorize_metric, "cosine");
         assert_eq!(m.kv_binding, "OAUTH_KV");

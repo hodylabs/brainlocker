@@ -15,7 +15,7 @@ export async function synthesizeInsight(
     .map((r, i) => `[${i + 1}] ID: ${r.id}\n${r.content}`)
     .join("\n\n");
 
-  const prompt = `You are a Mindstrata assistant. Summarize what the user's stored memories below say in relation to their query. Base the insight ONLY on these memories.
+  const prompt = `You are a Brain Locker assistant. Summarize what the user's stored memories below say in relation to their query. Base the insight ONLY on these memories.
 
 Query: "${query}"
 

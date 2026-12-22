@@ -51,7 +51,7 @@ function quoteCommandPath(file) {
   return `'${normalized.replace(/'/g, "'\\''")}'`;
 }
 
-// MINDSTRATA_NODE names an absolute node binary for a computer where node is
+// BRAINLOCKER_NODE names an absolute node binary for a computer where node is
 // not on PATH (the desktop app's private runtime). Unset = a bare `node`.
 //
 // On Windows a plain absolute path (what the desktop app registers: its
@@ -62,7 +62,7 @@ function quoteCommandPath(file) {
 const BARE_WINDOWS_PATH = /^[A-Za-z]:\/[A-Za-z0-9_.\/~-]+$/;
 
 function nodeCommand(env = process.env, platform = process.platform) {
-  const node = env.MINDSTRATA_NODE;
+  const node = env.BRAINLOCKER_NODE;
   if (!node) return 'node';
   if (platform === 'win32') {
     const normalized = normalizePathForCommand(node);
@@ -212,7 +212,7 @@ function main(argv = process.argv.slice(2)) {
     const args = parseArgs(argv);
     file = args.file;
     writeMergedConfig(args);
-    console.log(`${args.mode === 'uninstall' ? 'Removed Mindstrata hooks from' : 'Updated'} ${args.file}`);
+    console.log(`${args.mode === 'uninstall' ? 'Removed Brain Locker hooks from' : 'Updated'} ${args.file}`);
   } catch (e) {
     const target = file || 'Devin configuration';
     if (e instanceof MergeConfigError) {

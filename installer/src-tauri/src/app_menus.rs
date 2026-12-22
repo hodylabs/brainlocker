@@ -56,7 +56,7 @@ impl AppMenus {
             .separator()
             .item(&self.tray_quit)
             .build()?;
-        if let Some(tray) = app.tray_by_id("mindstrata-tray") {
+        if let Some(tray) = app.tray_by_id("brainlocker-tray") {
             tray.set_menu(Some(tray_menu))?;
         }
         Ok(())
@@ -212,7 +212,7 @@ fn about_metadata(app: &AppHandle, locale: Locale) -> AboutMetadata<'_> {
         authors: Some(crate::credits::author_names()),
         copyright: Some(format!("© {}", crate::credits::CREATOR.name)),
         license: Some("MIT".into()),
-        website: Some("https://github.com/hodylabs/mindstrata".into()),
+        website: Some("https://github.com/hodylabs/brainlocker".into()),
         website_label: Some("GitHub".into()),
         ..Default::default()
     }
@@ -357,7 +357,7 @@ pub fn install_tray<F>(
 where
     F: Fn(&AppHandle, tauri::menu::MenuEvent) + Send + Sync + 'static,
 {
-    TrayIconBuilder::with_id("mindstrata-tray")
+    TrayIconBuilder::with_id("brainlocker-tray")
         .icon(
             app.default_window_icon()
                 .expect("bundled icon")

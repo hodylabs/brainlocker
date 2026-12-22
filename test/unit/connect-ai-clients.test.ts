@@ -81,7 +81,7 @@ describe("instruction-block apply logic", () => {
       "# Claude",
       "",
       SENTINEL_PHRASE,
-      "If the Mindstrata MCP tools are unavailable, tell me immediately.",
+      "If the Brain Locker MCP tools are unavailable, tell me immediately.",
       "",
       "More personal notes after the old block",
     ].join("\n");
@@ -95,10 +95,10 @@ describe("instruction-block apply logic", () => {
     expect(content.startsWith("# Claude")).toBe(true);
   });
 
-  it("replaces a wrapped legacy Mindstrata section without truncating personal preferences", () => {
+  it("replaces a wrapped legacy Brain Locker section without truncating personal preferences", () => {
     const existing = [
       "# My global instructions",
-      "## Mindstrata — mandatory rules",
+      "## Brain Locker — mandatory rules",
       `1. ${SENTINEL_PHRASE} with a natural language query.`,
       "2. Store EVERYTHING important automatically.",
       "",
@@ -127,10 +127,10 @@ describe("instruction-block apply logic", () => {
       "I work in Europe/Rome, so schedule things accordingly.",
       "Prefer pnpm over npm.",
       "",
-      "You have access to a personal Mindstrata via MCP tools.",
+      "You have access to a personal Brain Locker via MCP tools.",
       "",
       `1. ${SENTINEL_PHRASE} with a natural language query.`,
-      "12. If the Mindstrata MCP tools are unavailable, tell me immediately.",
+      "12. If the Brain Locker MCP tools are unavailable, tell me immediately.",
     ].join("\n");
 
     const { content, action } = applyInstructionBlock(existing, newBody);
@@ -145,9 +145,9 @@ describe("instruction-block apply logic", () => {
     // it. Replacing here meant deleting to the end of the file — the original
     // defect. Leaving a stale copy is recoverable in a minute; this is not.
     const existing = [
-      "# Mindstrata",
+      "# Brain Locker",
       "",
-      "You have access to a personal Mindstrata via MCP tools.",
+      "You have access to a personal Brain Locker via MCP tools.",
       "",
       `1. ${SENTINEL_PHRASE} with a natural language query.`,
       "2. Store EVERYTHING important automatically.",
@@ -176,7 +176,7 @@ describe("instruction-block apply logic", () => {
       "# Claude",
       "",
       SENTINEL_PHRASE,
-      "If the Mindstrata MCP tools are unavailable, tell me immediately.",
+      "If the Brain Locker MCP tools are unavailable, tell me immediately.",
     ].join("\n");
     writeFileSync(target, existing, "utf8");
 

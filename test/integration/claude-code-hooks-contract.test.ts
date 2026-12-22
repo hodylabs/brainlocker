@@ -110,7 +110,7 @@ function runHook(script: string, payload: object, extraEnv: Record<string, strin
       env: {
         PATH: process.env.PATH,
         HOME: scratch, XDG_CACHE_HOME: join(scratch, "cache"),
-        MINDSTRATA_URL: origin, MINDSTRATA_TOKEN: "test-token",
+        BRAINLOCKER_URL: origin, BRAINLOCKER_TOKEN: "test-token",
         ...extraEnv,
       } as unknown as NodeJS.ProcessEnv, // wrangler's types make AUTH_TOKEN required; the hook must not inherit it
       stdio: "pipe",
@@ -142,7 +142,7 @@ describe("session-start.js", () => {
   it("makes a recall request GET /recall accepts, and prints framed context", async () => {
     const r = await runHook("session-start.js", startPayload());
     expect(r.code).toBe(0);
-    expect(r.stdout.startsWith("[Mindstrata] Context recalled")).toBe(true);
+    expect(r.stdout.startsWith("[Brain Locker] Context recalled")).toBe(true);
     expect(r.stdout).not.toContain("Bearer");
     expect(r.stdout.trimStart().startsWith("{")).toBe(false);
 
@@ -239,7 +239,7 @@ describe("session-start.js", () => {
     behaviour.unknownProject = true;
     const r = await runHook("session-start.js", startPayload());
     expect(r.code).toBe(0);
-    expect(r.stdout.startsWith("[Mindstrata] Context recalled")).toBe(true);
+    expect(r.stdout.startsWith("[Brain Locker] Context recalled")).toBe(true);
     const recalls = captured.filter(c => c.url.startsWith("/recall?"));
     expect(recalls).toHaveLength(2);
     expect(new URL(`http://x${recalls[0].url}`).searchParams.get("project")).toBeTruthy();
@@ -250,7 +250,7 @@ describe("session-start.js", () => {
     behaviour.badProject = true;
     const r = await runHook("session-start.js", startPayload());
     expect(r.code).toBe(0);
-    expect(r.stdout.startsWith("[Mindstrata] Context recalled")).toBe(true);
+    expect(r.stdout.startsWith("[Brain Locker] Context recalled")).toBe(true);
     const recalls = captured.filter(c => c.url.startsWith("/recall?"));
     expect(recalls).toHaveLength(2);
     expect(new URL(`http://x${recalls[1].url}`).searchParams.get("project")).toBeNull();
@@ -269,7 +269,7 @@ describe("session-start.js", () => {
     const r = await runHook("session-start.js", startPayload());
     expect(r.code).toBe(1);
     expect(r.stdout).toBe("");
-    expect(r.stderr).toMatch(/^\[Mindstrata\] recall failed: HTTP 401 unauthorized/);
+    expect(r.stderr).toMatch(/^\[Brain Locker\] recall failed: HTTP 401 unauthorized/);
   });
 
   it("skips resume and fork, runs on compact", async () => {
@@ -302,9 +302,9 @@ describe("session-start.js", () => {
   });
 
   it("does nothing without credentials, and honours the opt-out", async () => {
-    const r = await runHook("session-start.js", startPayload(), { MINDSTRATA_URL: "", MINDSTRATA_TOKEN: "" });
+    const r = await runHook("session-start.js", startPayload(), { BRAINLOCKER_URL: "", BRAINLOCKER_TOKEN: "" });
     expect(r.code).toBe(0); expect(r.stdout).toBe(""); expect(captured).toHaveLength(0);
-    await runHook("session-start.js", startPayload(), { MINDSTRATA_HOOK_RECALL: "0" });
+    await runHook("session-start.js", startPayload(), { BRAINLOCKER_HOOK_RECALL: "0" });
     expect(captured).toHaveLength(0);
   });
 });
@@ -363,9 +363,9 @@ describe("session-end.js", () => {
   it("reports a failed capture: stderr line and exit 1", async () => {
     const transcript = join(scratch, "fx.jsonl"); copyFileSync(FIXTURE, transcript);
     // Point at a closed port so the POST fails at the network layer.
-    const r = await runHook("session-end.js", endPayload(transcript), { MINDSTRATA_URL: "http://127.0.0.1:1" });
+    const r = await runHook("session-end.js", endPayload(transcript), { BRAINLOCKER_URL: "http://127.0.0.1:1" });
     expect(r.code).toBe(1);
-    expect(r.stderr).toMatch(/^\[Mindstrata\] session capture failed:/);
+    expect(r.stderr).toMatch(/^\[Brain Locker\] session capture failed:/);
   });
 
   it("still exits within its own timeout when the Worker is slow", async () => {
@@ -379,7 +379,7 @@ describe("session-end.js", () => {
 
   it("dry run prints the body and sends nothing", async () => {
     const transcript = join(scratch, "fx.jsonl"); copyFileSync(FIXTURE, transcript);
-    const r = await runHook("session-end.js", endPayload(transcript), { MINDSTRATA_DRY_RUN: "1" });
+    const r = await runHook("session-end.js", endPayload(transcript), { BRAINLOCKER_DRY_RUN: "1" });
     expect(JSON.parse(r.stdout)).toMatchObject({ source: "claude-code" });
     expect(captured.filter(c => c.url === "/capture")).toHaveLength(0);
   });

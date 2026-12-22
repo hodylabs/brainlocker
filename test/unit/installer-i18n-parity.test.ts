@@ -55,7 +55,7 @@ describe("the three strings a member-token install depends on", () => {
     "details.teamCardBodyAdmin",
     "details.teamCardBodyMember",
     "connectExisting.passwordPlaceholder",
-    // What a non-owner reads in place of the "Update my Mindstrata" button.
+    // What a non-owner reads in place of the "Update my Brain Locker" button.
     "details.updateDescOther",
     // And what an owner reads NEXT TO that button on a brain too old to confirm
     // they are the owner.
@@ -140,7 +140,7 @@ describe("the three strings a member-token install depends on", () => {
         String(catalog.get("details.updateDesc")),
       );
       // And it must not offer an action, which is the whole point.
-      expect(other).not.toMatch(/Update my Mindstrata|Aggiorna il Mindstrata/);
+      expect(other).not.toMatch(/Update my Brain Locker|Aggiorna il Brain Locker/);
     }
     expect(String(enFlat.get("details.updateDescOther"))).toMatch(/Cloudflare/);
     expect(String(itFlat.get("details.updateDescOther"))).toMatch(/Cloudflare/);
@@ -192,7 +192,7 @@ describe("the three strings a member-token install depends on", () => {
   });
 });
 
-describe("the Mindstrata CLI row", () => {
+describe("the Brain Locker CLI row", () => {
   // The desktop app is for people who never open a terminal. Installing the
   // command is the app's job (it brings its own Node.js), so no message on the
   // row may send anyone to install a developer tool or to type something.

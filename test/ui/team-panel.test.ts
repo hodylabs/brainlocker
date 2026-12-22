@@ -432,7 +432,7 @@ describe("team panel", () => {
     ctx.initI18n("it");
     await ctx.submitNewMember();
     ctx.copyInviteMessage();
-    expect(copied[0]).toContain("Mindstrata condiviso");
+    expect(copied[0]).toContain("Brain Locker condiviso");
     expect(copied[0]).toContain("Incolla il tuo token di accesso del team");
     expect(copied[0]).toContain("Conservalo: ti servirà di nuovo se configuri un altro computer");
     expect(copied[0]).not.toContain("token monouso");

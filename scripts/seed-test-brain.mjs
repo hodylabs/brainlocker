@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Fills a throwaway Mindstrata with enough varied memories to exercise the
+ * Fills a throwaway Brain Locker with enough varied memories to exercise the
  * embedding migration (#248) end to end.
  *
  * WHY THIS EXISTS
@@ -35,7 +35,7 @@
  *
  * USAGE
  *
- *   node scripts/seed-test-brain.mjs --url https://mindstrata.<sub>.workers.dev \
+ *   node scripts/seed-test-brain.mjs --url https://brainlocker.<sub>.workers.dev \
  *                                    --token <the brain's password> \
  *                                    [--count 120]
  *

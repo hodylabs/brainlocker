@@ -97,7 +97,7 @@ const FOUR_AXES =
   + "tags = free-form facets, source = where it came from.";
 
 export const RECALL_DESCRIPTION =
-  "Recall: semantically search your Mindstrata for relevant notes and context. "
+  "Recall: semantically search your Brain Locker for relevant notes and context. "
   + "Call recall automatically at the start of every conversation and every 3-4 messages.\n\n"
   + "EVALUATE, DON'T ASSUME. Ask for enough candidates to compare — topK 5 (the default) unless the task "
   + "justifies otherwise — then read the returned content and decide which memory actually answers the "
@@ -147,7 +147,7 @@ const CONNECTIONS_DESCRIPTION =
 
 const REMEMBER_DESCRIPTION =
   "Store a distinct, durable idea, fact, decision, task, preference, event, or reusable observation in your "
-  + "Mindstrata. Call this automatically, without asking permission, whenever the user shares something "
+  + "Brain Locker. Call this automatically, without asking permission, whenever the user shares something "
   + "durable enough to be worth retrieving in a later conversation — a goal, a decision, a preference, a "
   + "commitment, a lasting piece of project or personal context. Passing conversational detail that will not "
   + "matter later does not need storing.\n\n"
@@ -192,7 +192,7 @@ const UPDATE_DESCRIPTION =
   + "the entry ID from recall or list_recent first.";
 
 const LIST_RECENT_DESCRIPTION =
-  "list_recent: List the most recent entries by date from your Mindstrata. Use it to browse recent activity "
+  "list_recent: List the most recent entries by date from your Brain Locker. Use it to browse recent activity "
   + "or to locate an entry by time. It returns entries by recency, not by semantic relevance — when you want "
   + "memories that match a meaning, use recall. Long entries are shortened: a result ending in a [truncated …] "
   + "marker is PARTIAL, so call get(id) for its full text. "
@@ -205,7 +205,7 @@ const LIST_RECENT_DESCRIPTION =
 const EXPLORE_MEMORY_DESCRIPTION =
   "Opens the Memory Explorer, a panel where the user browses and searches their memories. Call it ONLY when "
   + "the user explicitly asks to see, browse, review or explore their memories (\"show me my memories\", \"open my "
-  + "Mindstrata\", \"let me look through what you remember\"). Do NOT call it to answer a question, look "
+  + "Brain Locker\", \"let me look through what you remember\"). Do NOT call it to answer a question, look "
   + "something up, find an ID, orient yourself or at session start: use recall, list_recent or get.";
 
 const LIST_TEAMS_DESCRIPTION =
@@ -507,7 +507,7 @@ export function buildMcpServer(
   clientProps?: McpClientProps,
   bearer?: string | null,
 ): McpServer {
-  const server = new McpServer({ name: "mindstrata", version: SB_VERSION });
+  const server = new McpServer({ name: "brainlocker", version: SB_VERSION });
   // Memory Explorer (MCP Apps view, opened only by explore_memory). Hosts that do not render MCP Apps ignore it.
   registerMemoryExplorer(server);
 

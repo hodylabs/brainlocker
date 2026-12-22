@@ -11,7 +11,7 @@
  * their own Cloudflare account.
  *
  * On a maintainer's machine that same command is a footgun. wrangler.jsonc
- * still names the Worker "mindstrata", so running it there aims at the
+ * still names the Worker "brainlocker", so running it there aims at the
  * maintainer's live Worker but with an unresolved OAUTH_KV binding — a
  * production deploy with a broken OAuth binding, from a command that looks
  * completely routine.
@@ -53,7 +53,7 @@ console.error(`
 ${list}
 
   wrangler.jsonc has no account resource IDs in it, but it still names the
-  Worker "mindstrata" — so a bare deploy from here would target your live
+  Worker "brainlocker" — so a bare deploy from here would target your live
   Worker with an unresolved OAUTH_KV binding.
 
   Deploy to your own brain with:

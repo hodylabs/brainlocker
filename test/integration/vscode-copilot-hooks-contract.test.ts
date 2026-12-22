@@ -75,7 +75,7 @@ function runHook(payload: object, extraEnv: Record<string, string> = {}) {
       env: {
         PATH: process.env.PATH,
         HOME: scratch, XDG_CACHE_HOME: join(scratch, "cache"),
-        MINDSTRATA_URL: origin, MINDSTRATA_TOKEN: "test-token",
+        BRAINLOCKER_URL: origin, BRAINLOCKER_TOKEN: "test-token",
         ...extraEnv,
       } as unknown as NodeJS.ProcessEnv,
       stdio: "pipe",
@@ -103,7 +103,7 @@ describe("vscode-copilot-hooks/session-start.js", () => {
     expect(Object.keys(parsed.hookSpecificOutput).sort()).toEqual(["additionalContext", "hookEventName"]);
     expect(parsed.hookSpecificOutput.hookEventName).toBe("SessionStart");
     expect(typeof parsed.hookSpecificOutput.additionalContext).toBe("string");
-    expect(parsed.hookSpecificOutput.additionalContext).toContain("[Mindstrata] Context recalled");
+    expect(parsed.hookSpecificOutput.additionalContext).toContain("[Brain Locker] Context recalled");
     expect(parsed.hookSpecificOutput.additionalContext).toContain("a remembered thing");
     expect(parsed.hookSpecificOutput.additionalContext).not.toContain("Bearer");
     expect(parsed.hookSpecificOutput.additionalContext).not.toContain("test-token");
@@ -127,22 +127,22 @@ describe("vscode-copilot-hooks/session-start.js", () => {
     expect(captured).toHaveLength(0);
   });
 
-  it("reports a rejected token: exit 1, [Mindstrata] stderr, no stdout, no secrets", async () => {
+  it("reports a rejected token: exit 1, [Brain Locker] stderr, no stdout, no secrets", async () => {
     behaviour.recallStatus = 401;
     const r = await runHook(payload());
     expect(r.code).toBe(1);
     expect(r.stdout).toBe("");
-    expect(r.stderr).toMatch(/^\[Mindstrata\] recall failed: HTTP 401/);
+    expect(r.stderr).toMatch(/^\[Brain Locker\] recall failed: HTTP 401/);
     expect(r.stderr).not.toContain("test-token");
     expect(r.stderr).not.toContain("Bearer");
   });
 
   it("fails without hanging when the Worker is down", async () => {
     const started = Date.now();
-    const r = await runHook(payload(), { MINDSTRATA_URL: "http://127.0.0.1:1" });
+    const r = await runHook(payload(), { BRAINLOCKER_URL: "http://127.0.0.1:1" });
     expect(r.code).toBe(1);
     expect(r.stdout).toBe("");
-    expect(r.stderr).toMatch(/^\[Mindstrata\] recall failed:/);
+    expect(r.stderr).toMatch(/^\[Brain Locker\] recall failed:/);
     expect(Date.now() - started).toBeLessThan(8000);
   }, 10000);
 

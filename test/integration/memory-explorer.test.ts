@@ -51,14 +51,14 @@ describe("Memory Explorer resource and tool metadata", () => {
       const { resources } = await client.listResources();
       const listed = resources.find((r) => r.uri === MEMORY_EXPLORER_URI);
       expect(listed?.mimeType).toBe("text/html;profile=mcp-app");
-      expect(MEMORY_EXPLORER_URI).toBe("ui://mindstrata/memory-explorer-v1.html");
+      expect(MEMORY_EXPLORER_URI).toBe("ui://brainlocker/memory-explorer-v1.html");
 
       const read = await client.readResource({ uri: MEMORY_EXPLORER_URI });
       const content = read.contents[0] as { mimeType: string; text: string; _meta?: any };
       expect(content.mimeType).toBe(MEMORY_EXPLORER_MIME);
       expect(content._meta?.ui?.csp).toEqual({ connectDomains: [], resourceDomains: [] });
       expect(content.text).toContain("Memory Explorer");
-      expect(content.text).toContain("Mindstrata");
+      expect(content.text).toContain("Brain Locker");
       expect(content.text).toContain("ui/update-model-context");
       expect(content.text).not.toContain("innerHTML");
       expect(content.text.toLowerCase()).not.toContain("secbrain");

@@ -10,7 +10,7 @@ const core = require('../agent-hooks-core/core');
 const { appendPrompt, sweepOrphans } = require('./prompt-store');
 
 const NAMESPACE = 'devin';
-const PER_CLIENT_ENV_VAR = 'MINDSTRATA_HOOK_CAPTURE_DEVIN';
+const PER_CLIENT_ENV_VAR = 'BRAINLOCKER_HOOK_CAPTURE_DEVIN';
 
 function normalizePromptEvent(payload, env = process.env) {
   const p = payload && typeof payload === 'object' ? payload : {};
@@ -26,7 +26,7 @@ function normalizePromptEvent(payload, env = process.env) {
 }
 
 /**
- * Persists one prompt when capture is enabled and static Mindstrata
+ * Persists one prompt when capture is enabled and static Brain Locker
  * credentials exist. Returns a reason object for tests; the hook itself stays
  * silent either way because this is a per-turn path.
  */

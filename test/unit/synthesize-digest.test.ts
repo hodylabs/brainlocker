@@ -74,9 +74,9 @@ describe("synthesizeDigest()", () => {
 
   it("includes the tag in the prompt sent to LLM", async () => {
     const env = makeTestEnv(undefined, { AI: aiMock("ok") });
-    await synthesizeDigest("mindstrata", [{ id: "1", content: "note" }], env);
+    await synthesizeDigest("brainlocker", [{ id: "1", content: "note" }], env);
     const [, { messages }] = (env.AI.run as ReturnType<typeof vi.fn>).mock.calls[0];
-    expect(messages[0].content).toContain("mindstrata");
+    expect(messages[0].content).toContain("brainlocker");
   });
 
   it("includes all row content in the prompt", async () => {

@@ -177,7 +177,7 @@ describe("the activity CSV export", () => {
 
     const today = new Date().toISOString().slice(0, 10);
     expect(anchors).toHaveLength(1);
-    expect(anchors[0].download).toBe(`mindstrata-activity-${today}.csv`);
+    expect(anchors[0].download).toBe(`brainlocker-activity-${today}.csv`);
     expect(anchors[0].clicks).toBe(1);
 
     expect(createdFrom[0].type).toBe("text/csv;charset=utf-8");

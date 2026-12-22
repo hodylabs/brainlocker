@@ -98,7 +98,7 @@ function runHook(script: string, payload: object) {
       env: {
         PATH: process.env.PATH,
         HOME: scratch, XDG_CACHE_HOME: join(scratch, "cache"),
-        MINDSTRATA_URL: origin, MINDSTRATA_TOKEN: "test-token",
+        BRAINLOCKER_URL: origin, BRAINLOCKER_TOKEN: "test-token",
       } as unknown as NodeJS.ProcessEnv,
       stdio: "pipe",
     });

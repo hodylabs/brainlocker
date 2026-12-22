@@ -62,7 +62,7 @@ function stubNotion(validTokens: string[], pages: any[] = [], blocks: Record<str
     }
     if (url.endsWith("/users/me")) {
       return new Response(JSON.stringify({
-        object: "user", type: "bot", name: "Mindstrata", bot: { workspace_name: "Acme" },
+        object: "user", type: "bot", name: "Brain Locker", bot: { workspace_name: "Acme" },
       }), { status: 200 });
     }
     if (url.endsWith("/search")) {

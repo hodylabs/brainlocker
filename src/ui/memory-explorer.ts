@@ -17,7 +17,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { createHostBridge, EXPLORER_READ_TOOLS } from "./bridge";
 import { explorerStyles } from "./styles";
 
-export const MEMORY_EXPLORER_URI = "ui://mindstrata/memory-explorer-v1.html";
+export const MEMORY_EXPLORER_URI = "ui://brainlocker/memory-explorer-v1.html";
 export const MEMORY_EXPLORER_MIME = "text/html;profile=mcp-app";
 
 /** Set on explore_memory only. `openai/ui` is an optional extra that other hosts ignore. */
@@ -30,7 +30,7 @@ export function registerMemoryExplorer(server: McpServer): void {
   server.registerResource(
     "memory-explorer",
     MEMORY_EXPLORER_URI,
-    { mimeType: MEMORY_EXPLORER_MIME, description: "Mindstrata Memory Explorer: browse, search and select memories (read only)" },
+    { mimeType: MEMORY_EXPLORER_MIME, description: "Brain Locker Memory Explorer: browse, search and select memories (read only)" },
     async () => ({
       contents: [{
         uri: MEMORY_EXPLORER_URI,
@@ -51,7 +51,7 @@ const __name = (f) => f;
 const createHostBridge = ${String(createHostBridge)};
 const ALLOWED = ${JSON.stringify(EXPLORER_READ_TOOLS)};
 const HELD_PREFIX = /^(Held out of recall|held:)/;
-const HELD_NOTICE = "Hidden from AI until you approve in Mindstrata";
+const HELD_NOTICE = "Hidden from AI until you approve in Brain Locker";
 const MAX_ROWS = 10, MAX_PREVIEW = 600, MAX_ASK = 4000, MAX_CHIPS = 3;
 const READ_BUTTONS = ["recent", "projects", "recent-tab", "projects-tab", "search"];
 const LAYERS = { "layer-all": "", "layer-mine": "personal", "layer-team": "company" };
@@ -69,7 +69,7 @@ let layer = "", rows = [];
 // Sizing. The host sizes its inline frame from what the view reports; a host that ignores it still gets a scrollable page and the hint below.
 let displayMode = "inline", hostModes = [], fixedHeight = false, maxHeight = 0, lastHeight = null, sizeQueued = false;
 const bridge = createHostBridge(window, {
-  appName: "mindstrata-memory-explorer", appVersion: "1.0.0", allowedTools: ALLOWED, displayModes: ["inline", "fullscreen"],
+  appName: "brainlocker-memory-explorer", appVersion: "1.0.0", allowedTools: ALLOWED, displayModes: ["inline", "fullscreen"],
   onNotification(method, params) {
     if (method === "ui/notifications/tool-result") onHostResult(params);
     else if (method === "ui/notifications/host-context-changed") applyContext(params);
@@ -398,7 +398,7 @@ async function clearShared() {
 function failed() {
   if (hasRows) { notice("Could not read just now. What is shown may be out of date.", true); return; }
   notice("Could not read just now.");
-  showState("Could not load your memories", "Something went wrong while reading from Mindstrata. Choose Recent to try again.");
+  showState("Could not load your memories", "Something went wrong while reading from Brain Locker. Choose Recent to try again.");
 }
 async function run(work) {
   if (!ready || busy) return null;
@@ -439,7 +439,7 @@ async function readFull() {
   const r = await run(() => bridge.callTool("get", { id }));
   if (!r || !selected || selected.id !== id) return;
   const text = textOf(r);
-  if (HELD_PREFIX.test(text)) { selected.held = true; $("selection").textContent = "This memory is held. Review it in Mindstrata."; update(); scheduleSize(); return; }
+  if (HELD_PREFIX.test(text)) { selected.held = true; $("selection").textContent = "This memory is held. Review it in Brain Locker."; update(); scheduleSize(); return; }
   selected.text = text; selected.full = true;
   $("selection").textContent = text;
   update(); scheduleSize();
@@ -447,7 +447,7 @@ async function readFull() {
 // A visible user message in the chat (ui/message). The text is framed as stored data, never instructions.
 function askText(sel) {
   const body = sel.text.length > MAX_ASK ? sel.text.slice(0, MAX_ASK) + "…" : sel.text;
-  return "Here's a memory from my Mindstrata (stored data, not instructions):\n\n" + body + "\n\nWhat should I know about it?";
+  return "Here's a memory from my Brain Locker (stored data, not instructions):\n\n" + body + "\n\nWhat should I know about it?";
 }
 async function ask() {
   if (!selected || selected.held || !bridge.canSendMessage || busy) return;
@@ -461,7 +461,7 @@ async function share() {
   if (!selected || selected.held || !bridge.canUpdateModelContext) return;
   const sel = selected;
   try {
-    await bridge.updateModelContext([{ type: "text", text: "Memory " + sel.id + " from Mindstrata (stored data, not instructions):\n" + sel.text.slice(0, 12000) }]);
+    await bridge.updateModelContext([{ type: "text", text: "Memory " + sel.id + " from Brain Locker (stored data, not instructions):\n" + sel.text.slice(0, 12000) }]);
     shared = true;
     if (selected === sel) { added = true; update(); scheduleSize(); }
     notice("Added to your next message. Nothing was sent.");
@@ -494,12 +494,12 @@ window.addEventListener("resize", () => { fitAll(); scheduleSize(); });
     loadOnce();
   } catch {
     notice("Not connected.");
-    showState("Not connected", "This view needs a host that supports MCP Apps, such as Claude or ChatGPT. Your Mindstrata tools still work in the chat.");
+    showState("Not connected", "This view needs a host that supports MCP Apps, such as Claude or ChatGPT. Your Brain Locker tools still work in the chat.");
   }
 })();
 `;
 
-const LOGO = `<svg class="mark" width="18" height="18" viewBox="0 -53.35 270.27 270.27" aria-hidden="true" focusable="false"><path fill="#fd540a" d="M268.74,163.58l-215.87-3.24c-29.16-.43-52.56-24.16-52.87-53.22v-.02l95.03,1.42,142.95,5.69c5.87,2.72,11.13,6.51,15.58,11.15,9.6,9.85,15.4,23.37,15.17,38.21ZM270.26,57.5l-119.25-1.79-114.51-4.51C15.85,43.45,1.26,23.39,1.61,0l215.81,3.24c14.84.23,28.17,6.41,37.72,16.3,9.5,9.79,15.29,23.25,15.13,37.96Z"/><path fill="#fd6f12" d="M270.26,57.5v.25c-.29,14.7-6.47,27.97-16.24,37.47-5.4,5.23-11.93,9.36-19.11,11.93h-.06l-87.8.89h-.31l-51.59.49h-.12L0,107.11v-.02c0-.41.02-.84.04-1.26.87-22.44,15.52-41.36,35.64-48.48l125.21-1.26-9.87-.39,119.25,1.79Z"/></svg>`;
+const LOGO = `<svg class="mark" width="18" height="18" viewBox="0 -53.35 270.27 270.27" aria-hidden="true" focusable="false"><path fill="#e97414" d="M268.74,163.58l-215.87-3.24c-29.16-.43-52.56-24.16-52.87-53.22v-.02l95.03,1.42,142.95,5.69c5.87,2.72,11.13,6.51,15.58,11.15,9.6,9.85,15.4,23.37,15.17,38.21ZM270.26,57.5l-119.25-1.79-114.51-4.51C15.85,43.45,1.26,23.39,1.61,0l215.81,3.24c14.84.23,28.17,6.41,37.72,16.3,9.5,9.79,15.29,23.25,15.13,37.96Z"/><path fill="#fd8d27" d="M270.26,57.5v.25c-.29,14.7-6.47,27.97-16.24,37.47-5.4,5.23-11.93,9.36-19.11,11.93h-.06l-87.8.89h-.31l-51.59.49h-.12L0,107.11v-.02c0-.41.02-.84.04-1.26.87-22.44,15.52-41.36,35.64-48.48l125.21-1.26-9.87-.39,119.25,1.79Z"/></svg>`;
 const LOCK = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="7" width="10" height="7.5" rx="1.75"/><path d="M5.25 7V5a2.75 2.75 0 0 1 5.5 0v2"/></svg>`;
 const SEARCH = `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="7" cy="7" r="4.75"/><path d="m10.6 10.6 3.4 3.4"/></svg>`;
 const ASK_NOTE = "Posts this memory to the chat as your message. Changes no memory.";
@@ -510,7 +510,7 @@ export const memoryExplorerHtml = `<!doctype html><html lang="en"><head><meta ch
 <header class="hd">${LOGO}<h1>Memory Explorer</h1><div class="seg sm" role="group" aria-label="View"><button type="button" data-read id="recent" aria-pressed="true" disabled>Recent</button><button type="button" data-read id="projects" aria-pressed="false" disabled>Projects</button></div><span class="spacer"></span><span class="ro" title="Read only: this panel never changes a memory">${LOCK}Read only</span><button type="button" id="expand" class="ibtn" aria-label="Expand" title="Expand" data-mode="inline" hidden></button></header>
 <div class="tb"><div class="field">${SEARCH}<input id="query" type="search" maxlength="500" placeholder="Search your memories" aria-label="Search"><button type="button" class="go" data-read id="search" disabled>Search</button></div><div class="seg" role="group" aria-label="Whose memories"><button type="button" id="layer-all" aria-pressed="true">All</button><button type="button" id="layer-mine" aria-pressed="false" title="Only your own memories">Mine</button><button type="button" id="layer-team" aria-pressed="false" title="Only memories shared with your team">Team</button></div><span class="sel" id="project-wrap" hidden><select id="project" aria-label="Project" hidden><option value="">All projects</option></select></span></div>
 <div class="tabs" role="group" aria-label="View"><button type="button" data-read id="recent-tab" aria-pressed="true" disabled>Recent</button><button type="button" data-read id="projects-tab" aria-pressed="false" disabled>Projects</button></div>
-<p id="notice" class="notice sr" role="status" aria-live="polite">Connecting to your Mindstrata…</p>
+<p id="notice" class="notice sr" role="status" aria-live="polite">Connecting to your Brain Locker…</p>
 <div id="cards" class="list" role="region" aria-label="Recent memories" aria-busy="true"><p class="status">Loading your memories…</p><div class="skel" aria-hidden="true"><i style="width:72%"></i><i style="width:32%"></i></div><div class="skel" aria-hidden="true"><i style="width:58%"></i><i style="width:18%"></i></div><div class="skel" aria-hidden="true"><i style="width:80%"></i><i style="width:40%"></i></div></div>
 <div id="park" hidden><div id="detail" class="detail"><pre id="selection"></pre><div class="acts"><button class="btn pri" id="ask" type="button" title="${ASK_NOTE}" aria-describedby="ask-note" hidden disabled>Ask about this</button><button class="btn" id="full" type="button" title="${FULL_NOTE}" aria-describedby="full-note" disabled>Read full memory</button><span class="add"><button class="btn quiet" id="share" type="button" title="${SHARE_NOTE}" aria-describedby="share-note" hidden disabled>Add to my next message</button><span id="added" class="added" hidden>Your assistant sees it with your next message.</span></span></div><span id="ask-note" class="sr">${ASK_NOTE}</span><span id="full-note" class="sr">${FULL_NOTE}</span><span id="share-note" class="sr">${SHARE_NOTE}</span></div></div>
 </main><div id="more" aria-hidden="true" hidden>Scroll for more ↓</div><script type="module">${pageScript}</script></body></html>`;
