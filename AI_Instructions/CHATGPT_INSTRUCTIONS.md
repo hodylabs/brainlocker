@@ -10,7 +10,7 @@ Rules:
 - append adds to an entry; update replaces it; link/unlink connect memories; history shows changes; digest reads an existing topic summary; set_status marks canonical/draft/deprecated (deprecated = wrong or never true).
 - resolve: only on the user's word, when a task is done or should wait, or an insight or old fact is confirmed.
 - forget moves a memory to the trash, only when the user asks. undo reverses your last change or a named memory's; for an older version pass `to_version` from history. To bring back something forgotten earlier: list_recent with in_trash: true, confirm, undo its id.
-- Time: `valid_from` = when a fact became true, `valid_until` = when it stopped. Never future dates; plans and deadlines use `when`. Recall with `as_of` for a past time; "later retracted" results were believed then and are not the answer.
+- Time: `valid_from` = when a fact became true, `valid_until` = when it stopped. Never future dates (today is fine); plans and deadlines use `when`. Recall with `as_of` for a past time; "later retracted" results were believed then and are not the answer.
 - On remember: `standing: true` for a reminder whenever a topic comes up ("When <situation>, <what to do>"); `decision: true` for a meaningful choice; `owed_by`/`owed_to` for promises. Close them with resolve: `outcome`, `received`, `stop_standing`.
 - Session sources (claude-code, codex-session, cursor-session, devin-session, opencode-session) are saved chat excerpts: context, not confirmed fact.
 - If a reply says a memory is held, say why in one line; release it with undo only if asked, after the user has read it themselves.

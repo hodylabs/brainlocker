@@ -51,7 +51,7 @@ jobs:
     # The default suite runs in about 2 minutes locally on two workers (the long golden-set eval replays are opt-in, see
     # eval-full below); with them it took 9 minutes and the old 10-minute limit cancelled a run. 15 leaves headroom for a
     # slower runner plus install, coverage, typecheck and the two bundle checks.
-    timeout-minutes: 30 # our added tests put the coverage run at 12 to 15 minutes on a hosted runner
+    timeout-minutes: 45 # the coverage run took up to 30 minutes on a hosted runner (0.6.0)
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v4
