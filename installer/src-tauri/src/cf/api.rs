@@ -437,8 +437,8 @@ impl CfClient {
     /// An upsert, not an update: the same request sets a secret that was never
     /// there. Cloudflare applies it to the live deployment asynchronously, so the
     /// Worker can still be serving the previous value for a few seconds after
-    /// this returns — callers that need the new value to be in force must verify
-    /// it themselves (see `provision::rotate_secret`).
+    /// this returns, callers that need the new value to be in force must
+    /// verify it themselves.
     pub async fn put_secret(&self, script: &str, name: &str, text: &str) -> Result<(), CfApiError> {
         let url = self.url(&self.account_path(&format!("/workers/scripts/{script}/secrets")));
         let body = serde_json::json!({ "name": name, "text": text, "type": "secret_text" });
@@ -561,71 +561,78 @@ pub async fn probe_worker(worker_url: &str, auth_token: &str) -> Result<WorkerPr
     Ok(body["ok"] == true && body["vectorize"]["ok"] == true)
 }
 
-/// GET /health with **no credentials** — one question: is whatever is listening
-/// a brain that demands authentication?
-///
-/// This is the control arm the authenticated probes cannot provide for
-/// themselves. A 401 with a bearer token means *something* refused the
-/// password — but not whether that something is the current deployment (a real
-/// password problem) or a stale edge node still serving the previous one,
-/// holding the previous secret (a wait-it-out problem, invisible once setup has
-/// already given up). Asking the same URL unauthenticated separates them: a
-/// 401 there means the live version demands auth, so the refusal was real;
-/// anything else means the answering version would not have refused anyone, so
-/// what the poll talked to was not the deployment just uploaded.
-pub async fn worker_requires_auth(worker_url: &str) -> Result<bool, CfApiError> {
-    let http = reqwest::Client::new();
-    let resp = http
-        .get(format!("{worker_url}/health"))
-        .timeout(Duration::from_secs(20))
-        .send()
-        .await?;
-    Ok(resp.status().as_u16() == 401)
-}
-
-/// GET /health, asking one question only: **does this password open this
-/// brain?**
-///
-/// Every answer other than a 401 is a pass — a 500, a 404, a body that is not
-/// JSON at all. That is the whole difference from [`worker_health_ok`], and it
-/// is deliberate: the Worker runs `requireAuth` before any route body
-/// (`src/lib/http.ts`), so anything that is not a 401 is proof the token was
-/// accepted, whatever went wrong afterwards.
-///
-/// This exists for [`super::provision::rotate_secret`], whose gate is "has the
-/// new password taken effect", not "is this brain healthy". Gating a rotation on
-/// full health makes a brain with a degraded vector index **permanently
-/// unrotatable**: `vectorize.ok` is false, so the poll can never go green, so
-/// nothing local is ever written — the keychain keeps the old password while the
-/// brain is already on the new one, and "Try again" lands on the identical
-/// screen forever. The password change succeeded on the first attempt and
-/// nothing in the app is able to say so.
-///
-/// [`worker_health_ok`] stays as it is, and `provision`/`update_worker` keep
-/// using it. There a 401 means a secret was dropped and a degraded index means
-/// the deploy is not finished, so both legitimately want the whole contract.
-///
-/// Never answers `Ok(false)`. A refusal comes back as [`CfApiError::WorkerAuthRejected`]
-/// because the caller has to tell "the edge is still serving the old secret"
-/// apart from a network error, and a bool cannot carry that; the `bool` is here
-/// so the [`super::provision::Backend`] method mirrors `health_ok` and a dry run can
-/// wave through an address with no server behind it.
-pub async fn worker_auth_ok(worker_url: &str, auth_token: &str) -> Result<bool, CfApiError> {
-    let http = reqwest::Client::new();
-    let resp = http
+/// GET /health, asking one question: is the Worker live and reading an index of
+/// another size? Returns that size; the Worker reports `expectedDimensions` only
+/// then. Such a brain works, with search by words only, until its owner rebuilds.
+pub async fn worker_wrong_index_size(worker_url: &str, auth_token: &str) -> Result<Option<u32>, CfApiError> {
+    let resp = reqwest::Client::new()
         .get(format!("{worker_url}/health"))
         .bearer_auth(auth_token)
         .timeout(Duration::from_secs(20))
         .send()
         .await?;
-    if resp.status().as_u16() == 401 {
-        return Err(CfApiError::WorkerAuthRejected);
+    if !resp.status().is_success() {
+        return Ok(None);
     }
-    Ok(true)
+    let body: serde_json::Value = resp.json().await.unwrap_or(serde_json::Value::Null);
+    let index = &body["vectorize"];
+    if index["ok"] != false || !index["expectedDimensions"].is_u64() {
+        return Ok(None);
+    }
+    Ok(index["dimensions"].as_u64().and_then(|size| size.try_into().ok()))
 }
 
-/// GET /health and return the Worker's reported `version` (None if the field
-/// is absent — e.g. a deployment predating the version echo).
+/// Whether this Brain Locker has a setup page to type a one-time code into. A
+/// Worker from before it answers 401 or 404. Redirects are not followed: being
+/// sent somewhere else is not a yes.
+pub async fn has_setup_page(worker_url: &str) -> Result<bool, CfApiError> {
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    let resp = http
+        .get(format!("{}/setup", worker_url.trim_end_matches('/')))
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await?;
+    Ok(resp.status().is_success())
+}
+
+/// What a Brain Locker says to anybody.
+pub struct SignInAnswer {
+    /// Whether it signs people in with a token.
+    pub tokens: bool,
+    /// The whole version it runs. Only told while no token opens /health, and
+    /// not by a Worker from before that.
+    pub version: Option<String>,
+}
+
+/// `None` when it does not say (an older Worker, an error, no answer). Public,
+/// no credentials.
+pub async fn sign_in_answer(worker_url: &str) -> Option<SignInAnswer> {
+    let resp = reqwest::Client::new()
+        .get(format!("{}/sign-in/options", worker_url.trim_end_matches('/')))
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let body: serde_json::Value = resp.json().await.ok()?;
+    Some(SignInAnswer {
+        tokens: body["tokens"].as_bool()?,
+        version: body["version"].as_str().map(str::to_string),
+    })
+}
+
+/// Only a clear `tokens: false` counts.
+pub async fn tokens_are_off(worker_url: &str) -> bool {
+    sign_in_answer(worker_url).await.is_some_and(|a| !a.tokens)
+}
+
+/// GET /health and return the Worker's whole version, `product_version`. A
+/// Worker from before that field reports only upstream's `version`, which
+/// [`crate::version`] knows how to read. None if both are absent.
 pub async fn worker_version(
     worker_url: &str,
     auth_token: &str,
@@ -645,35 +652,10 @@ pub async fn worker_version(
     }
     let body: serde_json::Value = resp.json().await.unwrap_or(serde_json::Value::Null);
     Ok(body
-        .get("version")
+        .get("product_version")
+        .or_else(|| body.get("version"))
         .and_then(|v| v.as_str())
         .map(|s| s.to_string()))
-}
-
-/// POST /capture — end-to-end write test. A `duplicate` response counts as a
-/// pass (the Worker is clearly functioning; re-runs hit dedupe by design).
-pub async fn worker_capture_ok(worker_url: &str, auth_token: &str) -> Result<bool, CfApiError> {
-    let http = reqwest::Client::new();
-    let resp = http
-        .post(format!("{worker_url}/capture"))
-        .bearer_auth(auth_token)
-        .json(&serde_json::json!({
-            "content": "Brain Locker setup complete",
-            "source": "installer"
-        }))
-        .timeout(Duration::from_secs(30))
-        .send()
-        .await?;
-    if resp.status().as_u16() == 401 {
-        // The brain's own `requireAuth`, not Cloudflare's — see
-        // [`CfApiError::WorkerAuthRejected`].
-        return Err(CfApiError::WorkerAuthRejected);
-    }
-    if !resp.status().is_success() {
-        return Ok(false);
-    }
-    let body: serde_json::Value = resp.json().await.unwrap_or(serde_json::Value::Null);
-    Ok(body["ok"] == true || body["duplicate"] == true)
 }
 
 #[cfg(test)]
@@ -1042,7 +1024,7 @@ mod tests {
     }
 
     /// The point of the accessor over `vectorize_exists`: it reads the index's
-    /// *real* dimensions back instead of trusting the manifest's assumed 384.
+    /// *real* dimensions back instead of trusting the manifest's assumed size.
     #[tokio::test]
     async fn vectorize_config_reads_back_real_dimensions() {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
@@ -1050,8 +1032,8 @@ mod tests {
         std::thread::spawn(move || loop {
             let Ok(req) = server.recv() else { return };
             let body = match req.url() {
-                "/accounts/acct/vectorize/v2/indexes/bge-large" => {
-                    r#"{"success":true,"errors":[],"result":{"name":"bge-large","config":{"dimensions":1024,"metric":"cosine"},"created_on":"2026-07-30T00:00:00Z","modified_on":"2026-07-30T00:00:00Z"}}"#
+                "/accounts/acct/vectorize/v2/indexes/some-index" => {
+                    r#"{"success":true,"errors":[],"result":{"name":"some-index","config":{"dimensions":1024,"metric":"cosine"},"created_on":"2026-07-30T00:00:00Z","modified_on":"2026-07-30T00:00:00Z"}}"#
                 }
                 // Cloudflare's schema marks every field on the record optional,
                 // so a record without a config is representable.
@@ -1069,7 +1051,7 @@ mod tests {
         );
 
         assert_eq!(
-            client.vectorize_config("bge-large").await.unwrap(),
+            client.vectorize_config("some-index").await.unwrap(),
             VectorizeConfig {
                 dimensions: 1024,
                 metric: "cosine".into()
@@ -1265,12 +1247,10 @@ mod tests {
         );
     }
 
-    /// The three ways the write can be refused, which a rotation has to tell
-    /// apart. Until now the stub only ever answered `200 {"success":true}`, so
-    /// the whole error mapping was unexercised — and `commands::rotation_failure`
-    /// routes `Unauthorized` to a different screen ("sign in to Cloudflare
-    /// again") from everything else, so getting it wrong sends a user to fix a
-    /// problem they do not have.
+    /// The three ways the write can be refused, which the caller has to tell
+    /// apart: `commands::save_setup_code` answers `Unauthorized` with "sign in to
+    /// Cloudflare again" and everything else with "try again", so getting it
+    /// wrong sends a user to fix a problem they do not have.
     ///
     /// The 403 is not a duplicate of the 401. Cloudflare answers 403 for a
     /// session that is signed in but whose token lacks Workers Scripts:Edit, and
@@ -1281,7 +1261,7 @@ mod tests {
     /// It costs the retry ladder's ~4s of backoff, which is the price of
     /// asserting that a 5xx really is retried and a 4xx really is not.
     #[tokio::test]
-    async fn put_secret_maps_the_refusals_a_rotation_has_to_tell_apart() {
+    async fn put_secret_maps_the_refusals_its_caller_has_to_tell_apart() {
         use std::sync::atomic::{AtomicU32, Ordering};
         use std::sync::Arc;
 
@@ -1341,103 +1321,69 @@ mod tests {
         );
     }
 
-    /// The probe a rotation is gated on, asserted next to the one it must *not*
-    /// be gated on.
-    ///
-    /// A brain whose vector index is degraded answers 200 with
-    /// `vectorize.ok: false`. `worker_health_ok` calls that unhealthy, which is
-    /// right for a deploy. If a rotation asked the same question the poll could
-    /// never go green: the secret would be written, the confirmation would fail
-    /// on every one of its twelve attempts, nothing local would be written, and
-    /// the user would be locked out of their own brain by an index problem that
-    /// has nothing to do with their password — with "Try again" landing on the
-    /// same screen forever.
-    ///
-    /// The last case is what keeps the probe from being vacuous: a connection
-    /// that never reached a server is not a pass. "Any non-401 answer" means an
-    /// answer.
+    /// Only a clear "another size" starts a rebuild: a broken index or a failed answer must not.
     #[tokio::test]
-    async fn the_auth_probe_passes_everything_that_is_not_a_refusal() {
+    async fn only_an_index_of_another_size_leads_to_a_rebuild() {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let port = server.server_addr().to_ip().unwrap().port();
         std::thread::spawn(move || loop {
             let Ok(req) = server.recv() else { return };
             let (status, body) = match req.url() {
-                // Live, authenticating, vector index broken.
-                u if u.starts_with("/degraded") => (
-                    200,
-                    r#"{"ok":false,"version":"2.2.0","vectorize":{"ok":false,"error":"index not found"}}"#,
-                ),
-                // Authenticated, then fell over inside the route.
-                u if u.starts_with("/broken") => (500, r#"{"ok":false,"error":"boom"}"#),
-                // Something that is not the health contract at all.
-                u if u.starts_with("/html") => (200, "<html>gateway</html>"),
-                _ => (401, r#"{"ok":false,"error":"Unauthorized"}"#),
+                "/degraded/health" => (200, r#"{"ok":false,"vectorize":{"ok":false,"error":"index not found"}}"#),
+                "/resized/health" => {
+                    (200, r#"{"ok":false,"vectorize":{"ok":false,"dimensions":384,"expectedDimensions":512}}"#)
+                }
+                "/broken/health" => (500, r#"{"ok":false,"error":"boom"}"#),
+                _ => (200, "<html>gateway</html>"),
             };
             let _ = req.respond(tiny_http::Response::from_string(body).with_status_code(status));
         });
         let base = format!("http://127.0.0.1:{port}");
-
-        assert!(
-            matches!(worker_auth_ok(&format!("{base}/degraded"), "pw").await, Ok(true)),
-            "a degraded index is not a wrong password"
-        );
-        // …and the difference from the full check is the point of having two.
-        assert!(
-            matches!(worker_health_ok(&format!("{base}/degraded"), "pw").await, Ok(false)),
-            "worker_health_ok must keep failing a degraded index — provision and \
-             update_worker are gated on it"
-        );
-        for path in ["/broken", "/html"] {
-            assert!(
-                matches!(worker_auth_ok(&format!("{base}{path}"), "pw").await, Ok(true)),
-                "{path}: the token was accepted, whatever happened next"
-            );
+        for (path, wrong_size) in [("resized", Some(384)), ("degraded", None), ("broken", None), ("html", None)] {
+            assert_eq!(worker_wrong_index_size(&format!("{base}/{path}"), "pw").await.unwrap(), wrong_size, "{path}");
         }
-        assert!(
-            matches!(
-                worker_auth_ok(&format!("{base}/refused"), "pw").await,
-                Err(CfApiError::WorkerAuthRejected)
-            ),
-            "only a 401 means the new secret has not landed yet — and the refusal \
-             is the brain's own, never dressed up as a Cloudflare sign-in problem"
-        );
-        assert!(
-            worker_auth_ok("http://127.0.0.1:1/nothing", "pw").await.is_err(),
-            "nothing answered, so nothing accepted the password"
-        );
     }
 
-    /// The control arm: the same `/health` with no credentials, answering one
-    /// question — would this address refuse anyone? This is what separates
-    /// "the live brain rejected its password" from "a stale edge node still
-    /// serving the previous deployment answered the poll".
+    /// Both questions are asked of whatever answers, so both have to say no to
+    /// anything that is not a clear yes: `tokens: false` sends the dashboard to
+    /// the browser, and a setup page is what a new code is typed into.
     #[tokio::test]
-    async fn the_unauthenticated_control_probe_classifies_the_same_two_ways() {
+    async fn only_a_clear_answer_means_tokens_are_off_or_a_setup_page_exists() {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let port = server.server_addr().to_ip().unwrap().port();
-        std::thread::spawn(move || {
-            loop {
-                let Ok(req) = server.recv() else { return };
-                let status = if req.url().starts_with("/demanding") { 401 } else { 200 };
-                let _ = req.respond(
-                    tiny_http::Response::from_string(r#"{"ok":true}"#).with_status_code(status),
-                );
+        std::thread::spawn(move || loop {
+            let Ok(req) = server.recv() else { return };
+            let (status, body) = match req.url() {
+                "/off/sign-in/options" => (200, r#"{"oidc":null,"passkeys":true,"tokens":false,"version":"0.1.0.4.2.4"}"#),
+                "/on/sign-in/options" => (200, r#"{"oidc":null,"passkeys":true,"tokens":true}"#),
+                "/older/sign-in/options" => (200, r#"{"oidc":null,"passkeys":true}"#),
+                "/html/sign-in/options" => (200, "<html>gateway</html>"),
+                "/refused/sign-in/options" => (401, r#"{"tokens":false}"#),
+                "/off/setup" => (200, "<html>setup</html>"),
+                "/moved/setup" => (302, ""),
+                "/older/setup" => (401, r#"{"ok":false}"#),
+                _ => (404, ""),
+            };
+            let mut reply = tiny_http::Response::from_string(body).with_status_code(status);
+            if status == 302 {
+                reply.add_header("Location: /off/setup".parse::<tiny_http::Header>().unwrap());
             }
+            let _ = req.respond(reply);
         });
         let base = format!("http://127.0.0.1:{port}");
-
-        assert!(
-            matches!(worker_requires_auth(&format!("{base}/demanding")).await, Ok(true)),
-            "a 401 with no credentials is a brain demanding auth"
-        );
-        assert!(
-            matches!(worker_requires_auth(&format!("{base}/permissive")).await, Ok(false)),
-            "any other answer means this version would not have refused the poll"
-        );
-        assert!(
-            worker_requires_auth("http://127.0.0.1:1/nothing").await.is_err(),
-            "nothing listening is an error, not an answer"
-        );
+        assert!(tokens_are_off(&format!("{base}/off")).await);
+        for path in ["on", "older", "html", "refused", "missing"] {
+            assert!(!tokens_are_off(&format!("{base}/{path}")).await, "{path}");
+        }
+        assert_eq!(sign_in_answer(&format!("{base}/off")).await.unwrap().version.as_deref(), Some("0.1.0.4.2.4"));
+        let on = sign_in_answer(&format!("{base}/on")).await.unwrap();
+        assert!(on.tokens && on.version.is_none());
+        assert!(sign_in_answer(&format!("{base}/older")).await.is_none());
+        assert!(has_setup_page(&format!("{base}/off")).await.unwrap());
+        for path in ["moved", "older", "missing"] {
+            assert!(!has_setup_page(&format!("{base}/{path}")).await.unwrap(), "{path}");
+        }
+        assert!(has_setup_page("http://127.0.0.1:1").await.is_err());
+        assert!(!tokens_are_off("http://127.0.0.1:1").await);
     }
 }

@@ -218,8 +218,8 @@ describe("versioning: insight resolution (A2)", () => {
 
 describe("versioning: digest rollup and mirror", () => {
   function digestAI(text = "Synthesized text") {
-    return { run: vi.fn(async (model: string) => model.startsWith("@cf/baai/bge")
-      ? { data: [new Array(384).fill(0.1)] }
+    return { run: vi.fn(async (model: string) => model.startsWith("@cf/google/embeddinggemma")
+      ? { data: [new Array(512).fill(0.1)] }
       : new ReadableStream({ start(c) {
         c.enqueue(new TextEncoder().encode(`data: {"response":${JSON.stringify(text)}}\n\n`));
         c.enqueue(new TextEncoder().encode("data: [DONE]\n\n")); c.close();
@@ -255,9 +255,7 @@ describe("versioning: digest rollup and mirror", () => {
     // A user marks it canonical (a status version).
     await resolveEntryAction(env, ctx, owner, id, "done", undefined, { actorId: owner.userId, channel: "rest" }).catch(() => {});
     await sqlite.db.prepare(`UPDATE entries SET tags = '["work","status:canonical"]' WHERE id = ?`).bind(id).run();
-    await env.DB.batch([
-      // simulate the versioned status change directly since "done" needs a task tag
-    ] as any[]);
+    // The versioned status change is written directly since "done" needs a task tag.
     const { snapshotStatement, pruneStatement } = await import("../../src/memory/versions");
     await env.DB.batch([
       snapshotStatement(env, { entryId: id, reason: "status", change: { actorId: owner.userId, channel: "rest" }, content: { kind: "unchanged" }, nextTags: ["work", "status:canonical"], meta: { status: "canonical" }, now: Date.now() }),

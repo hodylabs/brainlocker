@@ -25,7 +25,7 @@ afterAll(() => {
 
 
 vi.mock("agents/mcp", () => ({
-  createMcpHandler: vi.fn().mockReturnValue(() => new Response("mcp")),
+  createLegacyMcpHandler: vi.fn().mockReturnValue(() => new Response("mcp")),
 }));
 
 // The IMAP client imports `cloudflare:sockets` (connect()), which the node test
@@ -43,6 +43,8 @@ vi.mock("cloudflare:sockets", () => ({
 // defaultHandler, and gate the apiRoute with resolveExternalToken (the static
 // AUTH_TOKEN path) so the existing auth tests still pass.
 vi.mock("@cloudflare/workers-oauth-provider", () => ({
+  // Only that it is there. test/integration/passkeys.test.ts runs the real one.
+  authorizationErrorRedirect: () => { throw new Error("use the real provider in this test"); },
   OAuthProvider: class {
     options: any;
     constructor(options: any) { this.options = options; }

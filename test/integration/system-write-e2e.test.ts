@@ -1,3 +1,4 @@
+import "../helpers/auto-rewrite-on";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { compressTag } from "../../src/compression/digest";
 import { runWeeklyInsights } from "../../src/insight/weekly";
@@ -20,7 +21,7 @@ const sse = (text: string) => new ReadableStream({
 function makeAI(decision: () => string) {
   return {
     run: vi.fn().mockImplementation(async (model: string, opts: any) => {
-      if (model.startsWith("@cf/baai/bge")) return { data: [new Array(384).fill(0.1)] };
+      if (model.startsWith("@cf/google/embeddinggemma")) return { data: [new Array(512).fill(0.1)] };
       const prompt = String(opts?.messages?.[0]?.content ?? "");
       if (prompt.includes("Choose exactly one action") || prompt.includes("checking if a new memory contradicts")) return sse(decision());
       return opts?.stream ? sse("A digest of the work memories.") : { response: "3" };
@@ -32,7 +33,7 @@ describe("ADV systemWrite", () => {
   // Real system row: actor "" plus a system tag, as the digest itself writes.
   let sqlite: SqliteD1;
   let target = "";
-  let score = 0.9;
+  let score = 0.958;
   let decision = () => "";
   let env: Env;
   beforeEach(async () => {
@@ -51,7 +52,7 @@ describe("ADV systemWrite", () => {
 
   it("A: flagged digest (merge into its OWN earlier digest) inserts an orphan row, sources never roll up, repeats", async () => {
     sqlite.seed({ id: "old-digest", content: "[Synthesized from 12 entries tagged \"work\"]\n\nOlder digest", createdAt: now - 3 * DAY, tags: ["synthesized", "work"], source: "system" });
-    target = "old-digest"; score = 0.9;
+    target = "old-digest"; score = 0.958;
     decision = () => JSON.stringify({ action: "merge", target_id: "old-digest", merged_content: "combined digest" });
     const r1 = await compressTag("work", env, ctx);
     now += 2 * DAY;
@@ -72,7 +73,7 @@ describe("ADV systemWrite", () => {
   it("B: a row whose source string is 'system' but written by a user is deprecated by a digest contradiction", async () => {
     // What POST /capture {source:"system"} or MCP remember {source:"system"} stores.
     sqlite.seed({ id: "user-row", content: "We decided the work plan is X", createdAt: now - 1 * DAY, tags: ["decisions"], source: "system" });
-    target = "user-row"; score = 0.8; // below flag, above candidate: contradiction-only prompt
+    target = "user-row"; score = 0.891; // below flag, above candidate: contradiction-only prompt
     decision = () => JSON.stringify({ contradicts: true, conflicting_id: "user-row", reason: "changed" });
     await compressTag("work", env, ctx);
     const row = sqlite.rows().find(r => r.id === "user-row")!;
@@ -82,7 +83,7 @@ describe("ADV systemWrite", () => {
 
   it("C: a protected contradiction leaves the user row alone and stores a draft digest without rolling sources up", async () => {
     sqlite.seed({ id: "user-row", content: "We decided the work plan is X", createdAt: now - 1 * DAY, tags: ["decisions"], source: "api" });
-    target = "user-row"; score = 0.8;
+    target = "user-row"; score = 0.891;
     decision = () => JSON.stringify({ contradicts: true, conflicting_id: "user-row", reason: "changed" });
     const r = await compressTag("work", env, ctx);
     const rows = sqlite.rows();
@@ -102,7 +103,7 @@ describe("ADV systemWrite", () => {
   it("D: a user row that merely carries the system tags but has an actor is still protected from merge", async () => {
     sqlite.seed({ id: "user-digest", content: "[Synthesized from 12 entries tagged \"work\"]\n\nMine", createdAt: now - 3 * DAY, tags: ["synthesized", "work"], source: "system" });
     sqlite.db.prepare(`UPDATE entries SET actor_id = 'u1' WHERE id = 'user-digest'`).run();
-    target = "user-digest"; score = 0.9;
+    target = "user-digest"; score = 0.958;
     decision = () => JSON.stringify({ action: "merge", target_id: "user-digest", merged_content: "combined" });
     await compressTag("work", env, ctx);
     const row = sqlite.rows().find(r => r.id === "user-digest")!;
@@ -117,7 +118,7 @@ describe("ADV systemWrite", () => {
       `INSERT INTO insight_candidates (id, a_id, b_id, similarity, gap_ms, score, signal, status, created_at)
        VALUES ('cand-0', 'a-0', 'b-0', 0.87, ?, 10, 'vector', 'pending', ?)`,
     ).bind(120 * DAY, now).run();
-    target = "a-0"; score = 0.9;
+    target = "a-0"; score = 0.958;
     decision = () => JSON.stringify({ action: "keep_both" });
     const ai = env.AI as any;
     const base = ai.run.getMockImplementation();
@@ -158,7 +159,7 @@ describe("ADV systemWrite", () => {
     // Every capture in this run sees the same near-duplicate target and the
     // same "replace" verdict — both pairs replace into insight-0, one after
     // the other, inside the SAME weekly batch build.
-    target = "insight-0"; score = 0.9;
+    target = "insight-0"; score = 0.958;
     decision = () => JSON.stringify({ action: "replace", target_id: "insight-0" });
     const ai = env.AI as any;
     const base = ai.run.getMockImplementation();

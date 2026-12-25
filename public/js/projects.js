@@ -64,12 +64,33 @@ function projectCountLabel(p) {
   return tPlural('projects.count', p.count, { n: formatNumberUI(p.count) })
 }
 
-/** Workspace badge, team brains only: a solo brain has no other layer to tell apart. */
+/** The locker a project lives in. Nothing while My Locker is the only one. */
 function projectLayerBadge(p) {
   if (!TEAM_MODE) return ''
   const shared = p.layer === 'company'
   const icon = shared ? '<i class="ti ti-users-group"></i> ' : ''
-  return `<span class="tag-chip${shared ? ' tag-chip--shared' : ''}">${icon}${escHtml(shared ? t('home.layerShared') : t('home.layerPersonal'))}</span>`
+  return `<span class="tag-chip${shared ? ' tag-chip--shared' : ''}">${icon}${escHtml(shared ? cardTeam(p) || t('memories.sharedChip') : t('lockers.mine'))}</span>`
+}
+
+/** The create form's locker: their default until they pick, and no menu while there is one place. teams.js redraws it. */
+function renderProjectLocker() {
+  const wrap = document.getElementById('project-layer-wrap')
+  const el = document.getElementById('project-layer')
+  const ids = saveLockers()
+  if (wrap) wrap.style.display = ids.length > 1 ? '' : 'none'
+  const now = layerChoice(el ? el.value : '')
+  const id = now.team || now.layer
+  fillLockerMenu(el, { ids, selected: lockerValue(ids.includes(id) ? id : defaultLocker()) })
+}
+
+/** Where a new project goes: { layer, team }, both empty while there is one place. */
+function projectLockerChoice() {
+  return saveLockers().length > 1 ? layerChoice(document.getElementById('project-layer').value) : { layer: '', team: '' }
+}
+
+/** Which shared locker it is in: two of them can hold the same short name. */
+function projectTeam(p) {
+  return (p.layer === 'company' && p.workspace_id) || ''
 }
 
 function renderProjectRow(p) {
@@ -77,7 +98,7 @@ function renderProjectRow(p) {
   const desc = String(p.description || '').split('\n')[0].trim()
   const count = projectCountLabel(p)
   return (
-    `<button type="button" class="project-row${archived ? ' project-row--archived' : ''}" onclick="openProject('${escAttr(p.id)}', '${escAttr(p.layer || '')}')">` +
+    `<button type="button" class="project-row${archived ? ' project-row--archived' : ''}" onclick="openProject('${escAttr(p.id)}', '${escAttr(p.layer || '')}'${projectTeam(p) ? `, '${escAttr(projectTeam(p))}'` : ''})">` +
     `<span class="project-row-main">` +
     `<span class="project-row-name">${escHtml(p.name || p.id)}</span>` +
     (desc ? `<span class="project-row-desc">${escHtml(desc)}</span>` : '') +
@@ -99,9 +120,7 @@ function renderProjectsList() {
   const archivedList = document.getElementById('projects-archived-list')
   const archivedToggle = document.getElementById('projects-archived-toggle')
   const newBtn = document.getElementById('project-new-btn')
-  const layerWrap = document.getElementById('project-layer-wrap')
-  // Both branches, every render: the flag is only settled once /health answers.
-  if (layerWrap) layerWrap.style.display = TEAM_MODE ? '' : 'none'
+  renderProjectLocker()
 
   if (projectsLoadFailed) {
     list.innerHTML =
@@ -155,12 +174,10 @@ function toggleProjectCreate() {
   setProjectCreateOpen(!projectCreateOpen, { focus: true })
 }
 
-/** Is this slug already used in the workspace the project would land in? */
+/** Is this slug already used in the locker the project would land in? */
 function projectSlugTaken(slug) {
-  const layer = TEAM_MODE ? document.getElementById('project-layer').value : ''
-  // Auto could land in either layer, so any match counts; the Worker's 409 is
-  // the backstop for the rest.
-  return projectsList.some((p) => p.id === slug && (!layer || p.layer === layer))
+  const { layer, team } = saveLockers().length > 1 ? projectLockerChoice() : { layer: 'personal' }
+  return projectsList.some((p) => p.id === slug && (!layer || (team ? p.workspace_id === team : p.layer === layer)))
 }
 
 /** Live slug preview and the Create button's readiness, on every keystroke. */
@@ -201,11 +218,17 @@ async function submitProject() {
   const name = document.getElementById('project-name').value.trim()
   const slug = deriveProjectSlug(name)
   if (!slug || projectSlugTaken(slug)) return
+  if (saveLockers().length > 1 && !document.getElementById('project-layer').value) {
+    showProjectCreateError(t('lockers.chooseFirst'))
+    document.getElementById('project-layer').focus()
+    return
+  }
   const body = { id: slug, name }
   const description = document.getElementById('project-desc').value.trim()
   if (description) body.description = description
-  const layer = TEAM_MODE ? document.getElementById('project-layer').value : ''
+  const { layer, team } = projectLockerChoice()
   if (layer) body.workspace = layer
+  if (team) body.team = team
 
   projectCreating = true
   const btn = document.getElementById('project-create-btn')
@@ -229,14 +252,15 @@ async function submitProject() {
 
   document.getElementById('project-name').value = ''
   document.getElementById('project-desc').value = ''
-  showToast(t('projects.createdToast', { name }))
+  const back = res.data.fell_back_from
+  showToast(t('projects.createdToast', { name }) + (back ? ` ${t('lockers.savedFellBack', { locker: placeName(back) })}` : ''))
   setProjectCreateOpen(false)
   await loadProjects()
 }
 
 // ── Detail view ───────────────────────────────────────────────────────────
 
-/** { slug, layer } of the open project; null while the list is showing. */
+/** { slug, layer, team } of the open project; null while the list is showing. */
 let projectDetail = null
 /** Tags a person already uses, as [{ tag, count }] — count null when unknown. */
 let projectVocab = []
@@ -250,17 +274,22 @@ const PROJECT_ALIAS_MAX = 16
 const PROJECT_SUGGEST_MAX = 12
 const PROJECT_CAPSULE_SLOTS = ['current-state', 'decisions', 'open-questions']
 
-function findProject(slug, layer) {
-  return projectsList.find((p) => p.id === slug && (p.layer || '') === (layer || '')) || null
+function findProject(slug, layer, team) {
+  return projectsList.find((p) => p.id === slug && (p.layer || '') === (layer || '') && (!team || p.workspace_id === team)) || null
 }
 
 function openProjectRow() {
-  return projectDetail ? findProject(projectDetail.slug, projectDetail.layer) : null
+  return projectDetail ? findProject(projectDetail.slug, projectDetail.layer, projectDetail.team) : null
 }
 
 /** The workspace to name in a request. Team brains only: a solo brain has one layer. */
 function projectWorkspace() {
   return TEAM_MODE && projectDetail ? projectDetail.layer : ''
+}
+
+/** And the team, when it is known. */
+function projectDetailTeam() {
+  return TEAM_MODE && projectDetail ? projectDetail.team : ''
 }
 
 function showProjectsView(detail) {
@@ -271,9 +300,9 @@ function showProjectsView(detail) {
   document.getElementById('projects-body').scrollTop = 0
 }
 
-async function openProject(slug, layer) {
-  if (!findProject(slug, layer)) return
-  projectDetail = { slug, layer: layer || '' }
+async function openProject(slug, layer, team) {
+  if (!findProject(slug, layer, team)) return
+  projectDetail = { slug, layer: layer || '', team: team || '' }
   // Whatever the last project left in these belongs to it, not to this one.
   for (const id of ['project-alias-error', 'project-edit-error']) {
     const el = document.getElementById(id)
@@ -384,8 +413,8 @@ async function loadProjectMemories() {
   // capsule. A capsule memory is not necessarily filed under the project, so
   // the first alone could report a filled slot as empty.
   const [scan, capsule] = await Promise.all([
-    apiList(50, workspace, null, '', detail.slug).catch(() => null),
-    apiList(20, workspace, null, `capsule:project:${detail.slug}`).catch(() => null),
+    apiList(50, workspace, null, '', detail.slug, projectDetailTeam()).catch(() => null),
+    apiList(20, workspace, null, `capsule:project:${detail.slug}`, '', projectDetailTeam()).catch(() => null),
   ])
   // Superseded by another project, or by leaving: this answer is for nobody.
   if (projectDetail !== detail) return
@@ -498,12 +527,12 @@ function showProjectAliasError(message) {
 /** Save a new alias list, or say why not. Returns whether it stuck. */
 async function saveProjectAliases(aliases) {
   const detail = projectDetail
-  const res = await apiProjectPatch(detail.slug, { aliases }, projectWorkspace()).catch(() => null)
+  const res = await apiProjectPatch(detail.slug, { aliases }, projectWorkspace(), projectDetailTeam()).catch(() => null)
   if (!res || !res.ok) {
     showProjectAliasError((res && res.data.error) || t('projects.aliasFailed'))
     return false
   }
-  const row = findProject(detail.slug, detail.layer)
+  const row = findProject(detail.slug, detail.layer, detail.team)
   if (row) Object.assign(row, res.data.project || { aliases })
   if (projectDetail !== detail) return true
   renderProjectAliases()
@@ -567,7 +596,7 @@ async function saveProjectDetails() {
   const btn = document.getElementById('project-save-btn')
   btn.disabled = true
   btn.textContent = t('memories.saving')
-  const res = await apiProjectPatch(projectDetail.slug, changes, projectWorkspace()).catch(() => null)
+  const res = await apiProjectPatch(projectDetail.slug, changes, projectWorkspace(), projectDetailTeam()).catch(() => null)
   btn.textContent = t('projects.save')
   if (!res || !res.ok) {
     onProjectEditInput()
@@ -576,7 +605,7 @@ async function saveProjectDetails() {
     err.hidden = false
     return
   }
-  const row = findProject(detail.slug, detail.layer)
+  const row = findProject(detail.slug, detail.layer, detail.team)
   if (row) Object.assign(row, res.data.project || changes)
   if (projectDetail === detail) renderProjectDetail()
   showToast(t('projects.savedToast'))
@@ -597,6 +626,7 @@ async function runProjectDigest() {
   try {
     const params = new URLSearchParams({ project: detail.slug })
     if (projectWorkspace()) params.set('workspace', projectWorkspace())
+    if (projectDetailTeam()) params.set('team', projectDetailTeam())
     const res = await fetch(`${WORKER_URL}/digest?${params}`, { headers: { Authorization: `Bearer ${AUTH_TOKEN}` } })
     data = await res.json()
   } catch {}
@@ -608,12 +638,13 @@ async function runProjectDigest() {
     return
   }
   if (!data.synthesis) {
-    out.innerHTML = `<p class="project-digest-error">${escHtml(data.error || t('upkeep.digestFailed'))}</p>`
+    out.innerHTML = `<p class="project-digest-error">${escHtml([refusedWords(data.code, data.error) || t('upkeep.digestFailed'), digestLeftOut(data)].filter(Boolean).join(' '))}</p>`
     return
   }
   out.innerHTML =
     `<div class="digest-result">${escHtml(data.synthesis)}` +
-    `<div class="digest-result-meta"><i class="ti ti-lock"></i> ${escHtml(tPlural('upkeep.digestPreserved', data.source_count))}</div></div>`
+    `<div class="digest-result-meta"><i class="ti ti-lock"></i> ${escHtml(tPlural('upkeep.digestPreserved', data.source_count))}</div>` +
+    `${digestLeftOut(data) ? `<p class="digest-note">${escHtml(digestLeftOut(data))}</p>` : ''}</div>`
   // The digest is filed inside the project, so it belongs in the list above.
   if (projectDetail === detail) loadProjectMemories()
 }
@@ -621,17 +652,17 @@ async function runProjectDigest() {
 // ── Archive and delete ──
 
 /** Set a project's status, wherever the user is by the time it lands. */
-async function setProjectStatus(slug, layer, status) {
-  const res = await apiProjectPatch(slug, { status }, TEAM_MODE ? layer : '').catch(() => null)
+async function setProjectStatus(slug, layer, team, status) {
+  const res = await apiProjectPatch(slug, { status }, TEAM_MODE ? layer : '', TEAM_MODE ? team : '').catch(() => null)
   if (!res || !res.ok) {
-    showToast(t('projects.updateFailed'))
+    showToast((res && res.data.error) || t('projects.updateFailed'))
     return
   }
-  const row = findProject(slug, layer)
+  const row = findProject(slug, layer, team)
   if (row) row.status = status
-  if (projectDetail && projectDetail.slug === slug && projectDetail.layer === (layer || '')) renderProjectDetail()
+  if (projectDetail && projectDetail.slug === slug && projectDetail.layer === (layer || '') && projectDetail.team === team) renderProjectDetail()
   // Only archiving is offered an undo: restoring is already the way back.
-  if (status === 'archived') showToast(t('projects.archivedToast'), { action: t('team.undo'), onAction: () => setProjectStatus(slug, layer, 'active') })
+  if (status === 'archived') showToast(t('projects.archivedToast'), { action: t('team.undo'), onAction: () => setProjectStatus(slug, layer, team, 'active') })
   else showToast(t('projects.restoredToast'))
 }
 
@@ -642,7 +673,7 @@ async function setProjectStatus(slug, layer, status) {
 function toggleProjectArchived() {
   const p = openProjectRow()
   if (!p) return
-  return setProjectStatus(p.id, p.layer || '', p.status === 'archived' ? 'active' : 'archived')
+  return setProjectStatus(p.id, p.layer || '', projectDetail.team, p.status === 'archived' ? 'active' : 'archived')
 }
 
 function confirmDeleteProject() {
@@ -654,13 +685,13 @@ function confirmDeleteProject() {
     body: t('projects.deleteBody'),
     confirmLabel: t('projects.delete'),
     onConfirm: async (_checked, done) => {
-      const res = await apiProjectDelete(detail.slug, TEAM_MODE ? detail.layer : '').catch(() => null)
+      const res = await apiProjectDelete(detail.slug, TEAM_MODE ? detail.layer : '', TEAM_MODE ? detail.team : '').catch(() => null)
       done()
       if (!res || !res.ok) {
-        showToast(t('projects.deleteFailed'))
+        showToast((res && res.data.error) || t('projects.deleteFailed'))
         return
       }
-      projectsList = projectsList.filter((x) => !(x.id === detail.slug && (x.layer || '') === detail.layer))
+      projectsList = projectsList.filter((x) => !(x.id === detail.slug && (x.layer || '') === detail.layer && (!detail.team || x.workspace_id === detail.team)))
       showToast(t('projects.deletedToast'))
       if (projectDetail === detail) backToProjects()
     },
@@ -671,14 +702,46 @@ function confirmDeleteProject() {
 
 /** Active projects, as the composer picker and the two filters offer them. */
 let composerProjects = []
+/** Every active row, one per workspace: the same slug can sit in several teams. */
+let composerProjectRows = []
 /** The picker's slug. null until first read, so storage is not touched at load. */
 let composerProject = null
 const PROJECT_LAST_KEY = 'sb-project-last'
+/** Whether the picker has had its rows, and the read that will bring them. */
+let composerProjectsKnown = false
+let composerProjectsRead = null
+
+function rememberedProject() {
+  try {
+    return localStorage.getItem(PROJECT_LAST_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+/** Waits for a remembered project the picker is about to show, so a note is not saved without it. */
+async function projectsReady() {
+  if (composerProjectsKnown || !rememberedProject()) return
+  await atMost(composerProjectsRead || loadComposerProjects())
+}
 
 /** The composer's project, or '' for none: what the next capture files under. */
 function selectedComposerProject() {
   const sel = document.getElementById('home-project')
   return sel ? sel.value : ''
+}
+
+/**
+ * Where a capture goes: { workspace, team }, or a `problem` to show instead.
+ * `shown` is the locker the page named when they pressed Send, '' when it named none.
+ * A project never changes WHETHER a note is shared unseen: it moves the menu, in view.
+ */
+async function composerCaptureTarget(slug, shown) {
+  // No need to wait for a read that cannot change what was shown to be only theirs.
+  if (typeof teamsReady === 'function' && shown !== 'personal') await teamsReady(true)
+  if (TEAM_MODE === false || typeof composerDestination !== 'function') return { workspace: null, team: '' }
+  await projectsReady()
+  return composerDestination(slug, shown || undefined)
 }
 
 function projectOptionsHtml(noneLabel) {
@@ -691,13 +754,7 @@ function projectOptionsHtml(noneLabel) {
 /** Paint the composer picker and both filters from composerProjects. */
 function renderProjectPickers() {
   const has = composerProjects.length > 0
-  if (composerProject === null) {
-    try {
-      composerProject = localStorage.getItem(PROJECT_LAST_KEY) || ''
-    } catch {
-      composerProject = ''
-    }
-  }
+  if (composerProject === null) composerProject = rememberedProject()
   // A choice that has since been archived or deleted is not offered any more.
   if (!composerProjects.some((p) => p.id === composerProject)) composerProject = ''
   const filterVanished = selectedProject !== '' && !composerProjects.some((p) => p.id === selectedProject)
@@ -720,6 +777,8 @@ function renderProjectPickers() {
     const fwrap = document.getElementById(`project-filter-wrap-${which}`)
     if (fwrap) fwrap.style.display = has ? '' : 'none'
   }
+  // The locker shown can depend on the project just restored.
+  if (typeof renderComposerMenu === 'function' && typeof renderCaptureHint === 'function') renderCaptureHint()
   // The rows on screen were filtered by the project that just went away.
   if (filterVanished && currentTab === 'memories' && typeof loadRecent === 'function') loadRecent()
 }
@@ -728,6 +787,8 @@ function renderProjectPickers() {
 function setComposerProjects(rows) {
   const before = JSON.stringify(composerProjects.map((p) => [p.id, p.name]))
   const seen = new Set()
+  composerProjectsKnown = true
+  composerProjectRows = (rows || []).filter((p) => p.status !== 'archived')
   composerProjects = (rows || []).filter((p) => p.status !== 'archived' && !seen.has(p.id) && seen.add(p.id))
   renderProjectPickers()
   // Cards already on screen named their projects before the names arrived.
@@ -736,12 +797,17 @@ function setComposerProjects(rows) {
 }
 
 /** A light fetch: no counts, no archived rows. Quiet when the Worker has no /projects. */
-async function loadComposerProjects() {
-  try {
-    const res = await apiProjects({ counts: false, includeArchived: false })
-    if (res.ok && Array.isArray(res.data.projects)) setComposerProjects(res.data.projects)
-    else if (res.status === 404) setComposerProjects([])
-  } catch {}
+function loadComposerProjects() {
+  const read = (async () => {
+    try {
+      const res = await apiProjects({ counts: false, includeArchived: false })
+      if (res.ok && Array.isArray(res.data.projects)) setComposerProjects(res.data.projects)
+      else if (res.status === 404) setComposerProjects([])
+    } catch {}
+    if (composerProjectsRead === read) composerProjectsRead = null
+  })()
+  composerProjectsRead = read
+  return read
 }
 
 function onHomeProjectChange(slug) {
@@ -750,19 +816,15 @@ function onHomeProjectChange(slug) {
     if (slug) localStorage.setItem(PROJECT_LAST_KEY, slug)
     else localStorage.removeItem(PROJECT_LAST_KEY)
   } catch {}
-  // A project lives in one workspace, so filing into it means capturing there.
-  // The layer control moves with it, in view, rather than being overridden.
-  const row = composerProjects.find((p) => p.id === slug)
-  if (TEAM_MODE && row && row.layer) {
-    const layer = document.getElementById('home-layer')
-    if (layer) layer.value = row.layer
-    onHomeLayerChange(row.layer)
-  }
+  // A project lives in one locker, so an unpicked "Save to" moves there with it, in view (composerLocker).
+  // One the person picked stays: the line under it says when the two do not go together.
+  if (typeof renderCaptureHint === 'function') renderCaptureHint()
 }
 
 /** The Memories and recall filter: one selection, shown in both places. */
 function onProjectFilterChange(slug) {
   selectedProject = slug || ''
+  if (typeof dropSummary === 'function') dropSummary()
   renderProjectPickers()
   // Recall reads the selection when it asks; the list has to be refetched, since
   // the Worker expands aliases and the browser cannot.

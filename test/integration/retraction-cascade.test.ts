@@ -13,16 +13,17 @@ import { applyTagReplacement, isWorkerOwnedTag } from "../../src/tags/system";
 import { RETRACTED_SOURCE_TAG } from "../../src/memory/validity";
 import { DEFAULTS } from "../../src/config";
 import type { Identity } from "../../src/lib/identity";
+import { makeIdentity } from "../helpers/make-identity";
 
 let t: TrashEnv;
 afterEach(() => t?.close());
 
 const ctx = { waitUntil: () => {} } as unknown as ExecutionContext;
 const change = () => ({ actorId: t.roots.ownerUserId, channel: "rest" as const });
-const owner = (): Identity => ({
+const owner = (): Identity => (makeIdentity({
   userId: t.roots.ownerUserId, role: "admin", personalWorkspaceId: t.roots.ownerPersonalWorkspaceId,
   companyWorkspaceIds: [t.roots.companyWorkspaceId], defaultShare: "",
-});
+}));
 const ws = () => t.roots.ownerPersonalWorkspaceId;
 const tagsOf = async (id: string) => JSON.parse((await t.one<any>(`SELECT tags FROM entries WHERE id = ?`, id))!.tags) as string[];
 const versions = async (id: string) => t.all<any>(`SELECT * FROM entry_versions WHERE entry_id = ? ORDER BY seq`, id);

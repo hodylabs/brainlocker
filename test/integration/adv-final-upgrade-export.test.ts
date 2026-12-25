@@ -22,7 +22,7 @@ async function legacyBrain() {
   sqlite = makeSqliteD1({ schema: false });
   const fixture = readFileSync(resolve(import.meta.dirname, "../fixtures/schema-3.7.0.sql"), "utf8");
   for (const statement of splitSchemaStatements(stripSqlComments(fixture))) {
-    if (statement.trim()) await sqlite.db.exec(statement);
+    if (statement.trim()) await sqlite.db.prepare(statement).run();
   }
   // A deployed 3.7 brain has the runtime ALTER column, including old NULLs.
   await sqlite.db.exec("ALTER TABLE entries ADD COLUMN updated_at INTEGER");

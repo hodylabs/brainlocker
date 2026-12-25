@@ -184,13 +184,11 @@ describe("restore", () => {
     t.seed("a");
     await forget("a");
     vi.spyOn(health, "isVectorizeUnavailable").mockResolvedValue(false);
-    const real = t.env.VECTORIZE.upsert as any;
-    (t.env.VECTORIZE as any).upsert = vi.fn().mockRejectedValue(new Error("down"));
+    (t.env.AI as any).run = vi.fn().mockRejectedValue(new Error("down"));
     const res = await restore("a");
     expect(res.status).toBe("reembed_failed");
     expect(await t.one(`SELECT id FROM entries_trash WHERE id = 'a'`)).not.toBeNull();
     expect(await t.one(`SELECT id FROM entries WHERE id = 'a'`)).toBeNull();
-    void real;
   });
 
   it("keyword-only restore when Vectorize is unavailable", async () => {
@@ -347,29 +345,26 @@ describe("POST /restore route", () => {
   });
 });
 
-describe("Class 1 audit (R3-1): restoreEntry does not need an authorizedWorkspaceId guard, because a trash row cannot move", () => {
-  it("no statement anywhere updates entries_trash.workspace_id (the invariant this relies on): only INSERT (trash) and DELETE (restore, purge) ever touch the table", async () => {
+describe("Class 1 audit (R3-1): a trash row whose locker changed after the caller read it is not restored", () => {
+  it("nothing in this file updates entries_trash: only a deleted or merged locker's drain (src/teams/delete.ts) moves a trash row", async () => {
     const fs = await import("node:fs");
     const path = await import("node:path");
     const src = fs.readFileSync(path.join(process.cwd(), "src/memory/trash.ts"), "utf8");
     expect(src).not.toMatch(/UPDATE\s+entries_trash\b/i);
   });
 
-  it("restoring reads workspace_id from the trash row's own row_json snapshot, not its (never-updated) column: forcing the column after authorization does not redirect the restore", async () => {
+  it("one that a drain took to another locker after authorization is a conflict, and stays in the trash", async () => {
     t = await makeTrashEnv();
     const { createMember } = await import("../../src/lib/team-admin");
     const { member: bob } = await createMember(t.env, { name: "Bob" });
     t.seed("moved", { workspace_id: t.roots.companyWorkspaceId, actor_id: bob.userId });
     await forgetEntry("moved", t.env, { actorId: "u", channel: "rest" }, { reason: "forget", config: await resolveConfig(t.env), purge: false }, t.roots.companyWorkspaceId);
     const trashed = await getTrashedEntry(t.env, undefined, "moved");
-    // No production path ever does this (confirmed above) — simulated here only to prove that even
-    // if the column were somehow forced to a different workspace after authorization, restoreEntry's
-    // own batch would still land the row where its immutable row_json snapshot says it came from.
     await t.sqlite.db.prepare(`UPDATE entries_trash SET workspace_id = ? WHERE id = 'moved'`).bind(bob.personalWorkspaceId).run();
     const res = await restoreEntry(t.env, trashed!, { actorId: "u", channel: "rest" }, await resolveConfig(t.env));
-    expect(res.status).toBe("restored");
-    const row = await t.one<any>(`SELECT workspace_id FROM entries WHERE id = 'moved'`);
-    expect(row!.workspace_id).toBe(t.roots.companyWorkspaceId);
+    expect(res.status).toBe("conflict");
+    expect(await t.one<any>(`SELECT workspace_id FROM entries WHERE id = 'moved'`)).toBeNull();
+    expect((await t.one<any>(`SELECT workspace_id FROM entries_trash WHERE id = 'moved'`))!.workspace_id).toBe(bob.personalWorkspaceId);
   });
 });
 

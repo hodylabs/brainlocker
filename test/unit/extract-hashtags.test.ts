@@ -2,8 +2,14 @@ import { describe, it, expect } from "vitest";
 import { extractHashtags, extractHashtagsKeepLines, hashtagAt } from "../../src/text/hashtags";
 import { MAX_INPUT_TAGS, MAX_INPUT_TAG_CHARS, validInputTags } from "../../src/tags/system";
 import { normalizeCaptureInput } from "../../src/capture/entry";
+import { expectLinear } from "../helpers/quick";
 
 describe("extractHashtags", () => {
+  it("leaves hex colours in the text, and still lifts tags that only look a little like one", () => {
+    expect(extractHashtags("palette #fd8d27, #E97414 and #fd8d27cc #brand")).toEqual({ cleanContent: "palette #fd8d27, #E97414 and #fd8d27cc", hashtags: ["brand"] });
+    expect(extractHashtags("note #decade #b2b #fd8d27-old").hashtags).toEqual(["decade", "b2b", "fd8d27-old"]);
+  });
+
   it("returns empty hashtags and unchanged content when no hashtags present", () => {
     const { cleanContent, hashtags } = extractHashtags("plain text");
     expect(cleanContent).toBe("plain text");
@@ -590,31 +596,12 @@ describe("linear time on 128 KB adversarial input", () => {
     "many escaped-label definitions": N => "[a\\]b]: #c\n".repeat(N / 12),
   };
 
-  // Measures growth, not speed: CI runs this under coverage on shared runners, where
-  // absolute times swing several-fold. Linear work grows ~4x from a quarter of the
-  // input to all of it; the quadratic hard-break regex this guards against grew ~16x.
-  const best = (extract: (s: string) => unknown, input: string) => {
-    let min = Infinity;
-    for (let i = 0; i < 5; i++) {
-      const t = performance.now();
-      extract(input);
-      min = Math.min(min, performance.now() - t);
-    }
-    return min;
-  };
-
   it.each(Object.entries(CASES))("%s", (_name, make) => {
     const small = make(N / 4);
     const large = make(N);
     expect(large.length).toBeLessThanOrEqual(N);
     for (const extract of BOTH) {
-      extract(large);
-      const tSmall = best(extract, small);
-      const tLarge = best(extract, large);
-      // Too fast to measure a ratio reliably is fine; otherwise growth must stay well
-      // under quadratic (16x).
-      if (tLarge >= 20) expect(tLarge / Math.max(tSmall, 0.5)).toBeLessThan(9);
-      expect(tLarge).toBeLessThan(2000);
+      expectLinear(extract, small, large);
     }
   });
 });

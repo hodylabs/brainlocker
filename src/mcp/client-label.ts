@@ -28,7 +28,7 @@ const MAX_CLIENT_LABEL_LENGTH = 48;
  * the value is otherwise stored raw, so "Claude" displays exactly as the
  * client registered it.
  */
-function clampClientLabel(raw: unknown): string | null {
+export function clampClientLabel(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const cleaned = raw
     // eslint-disable-next-line no-control-regex

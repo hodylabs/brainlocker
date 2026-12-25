@@ -14,6 +14,13 @@ const body = (label: string) => ({ content: label, source: 'cursor-session', wor
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); cleanTemp(); });
 
+/** Until when each request may run, in ms after now. AbortSignal.timeout still runs: only what it is asked for is noted. */
+function requestEnds() {
+  const began = performance.now(), ends: number[] = [], real = AbortSignal.timeout.bind(AbortSignal);
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => { ends.push(performance.now() - began + ms); return real(ms); });
+  return ends;
+}
+
 describe('spool, session identity, and transcript validation', () => {
   it('accepts conversation_id as the shared Cursor identity', () => {
     expect(cursorStart.normalizeStdin({ conversation_id: 'conversation-123' }).sessionId).toBe('conversation-123');
@@ -107,13 +114,15 @@ describe('spool, session identity, and transcript validation', () => {
     mkdirSync(project);
     core.spoolCapture('cursor', body('queued'), scratch, 'http://127.0.0.1:9');
     vi.stubGlobal('fetch', vi.fn((url: string, init: RequestInit) => {
-      if (String(url).endsWith('/capture')) return new Promise((resolve) => setTimeout(() => resolve(new Response('{}', { status: 200 })), 150));
+      if (String(url).endsWith('/capture')) return new Promise((resolve) => setTimeout(() => resolve(new Response('{}', { status: 200 })), 1500));
       if (String(url).includes('/brief')) return Promise.resolve(new Response('{}', { status: 200 }));
       return new Promise((_resolve, reject) => init.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true }));
     }));
-    const began = Date.now();
-    await core.performRecall({ env: creds, namespace: 'cursor', cwd: project, sessionId: 'new-session', capMs: 200, cacheDir: scratch });
-    expect(Date.now() - began).toBeLessThan(330);
+    const ends = requestEnds();
+    await core.performRecall({ env: creds, namespace: 'cursor', cwd: project, sessionId: 'new-session', capMs: 2000, cacheDir: scratch });
+    // No request may run past the 2,000 ms that all of them share: recall takes them all here, and the queue waits for the next time.
+    expect(ends.length).toBeGreaterThan(0);
+    for (const end of ends) expect(end).toBeLessThan(2750);
   });
 
   it('rejects a same-named transcript reached with dot-dot or a symlink', async () => {

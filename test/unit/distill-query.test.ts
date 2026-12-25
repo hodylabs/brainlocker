@@ -59,11 +59,11 @@ describe("distillToRareTerms", () => {
   });
 
   it("strips grammatical stopwords, then drops saturating content words", async () => {
-    // "what/on/the/to" are grammatical stopwords (removed first); "happened" is a content
+    // "what/on/the/to" are grammatical stopwords (removed first); "planned" is a content
     // word but saturates the corpus (>30%) so it's dropped, leaving the rare subject.
-    const order = ["happened", "trip", "cleveland"];
-    const env = envWith(100, { happened: 45, trip: 12, cleveland: 3 }, order);
-    const out = await distillToRareTerms("what happened on the trip to cleveland", env);
+    const order = ["planned", "trip", "cleveland"];
+    const env = envWith(100, { planned: 45, trip: 12, cleveland: 3 }, order);
+    const out = await distillToRareTerms("what planned on the trip to cleveland", env);
     expect(out.query).toBe("trip cleveland");
   });
 

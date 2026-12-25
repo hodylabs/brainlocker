@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { Identity } from "../../src/lib/identity";
+import { makeIdentity } from "../helpers/make-identity";
 
-const member: Identity = {
+const member: Identity = makeIdentity({
   userId: "member",
   role: "member",
   personalWorkspaceId: "ws-personal",
   companyWorkspaceIds: ["ws-team-a", "ws-team-b"],
   defaultShare: "",
-};
+});
 const admin: Identity = { ...member, role: "admin" };
 const noTeams: Identity = { ...member, companyWorkspaceIds: [] };
 

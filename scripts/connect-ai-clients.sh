@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Wires up Brain Locker for Claude Code and Codex CLI in one shot:
 #   - installs or updates global system instructions in ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md
-#   - registers the /mcp endpoint as an MCP server via OAuth (no token ever stored here)
+#   - registers the /mcp endpoint as an MCP server; you approve each app by signing in, in your browser
 #
 # Usage:
 #   curl -fsSL <raw-url>/scripts/connect-ai-clients.sh | bash -s -- https://YOUR-WORKER-URL
@@ -13,14 +13,15 @@ RAW_BASE="https://raw.githubusercontent.com/hodylabs/brainlocker/main"
 WORKER_URL="${1:-}"
 
 if [[ -z "$WORKER_URL" ]]; then
-  read -rp "Enter your Brain Locker worker URL (e.g. https://your-worker.workers.dev): " WORKER_URL
+  read -rp "Enter the address of your Brain Locker (e.g. https://your-worker.workers.dev): " WORKER_URL
 fi
 
 # Trim trailing slash(es)
 while [[ "$WORKER_URL" == */ ]]; do WORKER_URL="${WORKER_URL%/}"; done
 
-if [[ ! "$WORKER_URL" =~ ^https?:// ]]; then
-  echo "Error: worker URL must start with http:// or https:// (got: $WORKER_URL)" >&2
+HTTPS_OR_LOCAL='^(https://|http://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?(/|$))'
+if [[ ! "$WORKER_URL" =~ $HTTPS_OR_LOCAL ]]; then
+  echo "Error: worker URL must start with https:// (got: $WORKER_URL)" >&2
   exit 1
 fi
 
@@ -108,18 +109,18 @@ apply_instructions "$HOME/.claude/CLAUDE.md" "AI_Instructions/CLAUDE_INSTRUCTION
 apply_instructions "$HOME/.codex/AGENTS.md" "AI_Instructions/CODEX_INSTRUCTIONS.md" "Codex CLI"
 echo
 
-# ─── Register MCP server via OAuth ────────────────────────────────────────────
-echo "── MCP server registration (OAuth — no token needed here) ──"
+# ─── Register the MCP server; signing in happens in the browser (OAuth) ────────────────────────────────────────────
+echo "── MCP server registration (you sign in from your browser) ──"
 
 if command -v claude >/dev/null 2>&1; then
   if claude mcp get brainlocker >/dev/null 2>&1; then
     echo "[Claude Code] 'brainlocker' MCP server is already registered — skipping."
   else
-    if claude mcp add --transport http brainlocker "$MCP_URL"; then
-      echo "[Claude Code] Registered 'brainlocker'. You'll be prompted to authorize in your browser on first use."
+    if claude mcp add --transport http --scope user brainlocker "$MCP_URL"; then
+      echo "[Claude Code] Registered 'brainlocker'. Now sign in: claude mcp login brainlocker"
     else
-      echo "[Claude Code] Failed to register 'brainlocker' — you can add it manually with:" >&2
-      echo "  claude mcp add --transport http brainlocker \"$MCP_URL\"" >&2
+      echo "[Claude Code] Failed to register 'brainlocker'. You can add it by hand with:" >&2
+      echo "  claude mcp add --transport http --scope user brainlocker \"$MCP_URL\"" >&2
     fi
   fi
 else
@@ -131,10 +132,12 @@ if command -v codex >/dev/null 2>&1; then
     echo "[Codex CLI] 'brainlocker' MCP server is already registered — skipping."
   else
     if codex mcp add brainlocker --url "$MCP_URL"; then
-      echo "[Codex CLI] Registered 'brainlocker' and started the OAuth login flow."
+      echo "[Codex CLI] Registered 'brainlocker' and started the sign-in."
     else
-      echo "[Codex CLI] Failed to register 'brainlocker' — you can add it manually with:" >&2
+      echo "[Codex CLI] Failed to register 'brainlocker'. You can add it by hand with:" >&2
       echo "  codex mcp add brainlocker --url \"$MCP_URL\"" >&2
+      echo "If it was added but the sign-in failed, run:" >&2
+      echo "  codex mcp login brainlocker" >&2
     fi
   fi
 else
@@ -144,17 +147,18 @@ fi
 echo
 echo "── Done ──"
 echo "Reminders:"
-echo "  • On first use you'll be prompted in your browser to enter your AUTH_TOKEN —"
-echo "    that's the one-time OAuth handshake. (If you connect both Claude Code and"
-echo "    Codex in the same browser session, you may only be asked once.)"
-echo "  • Also using Cursor? Install the agent rule — see AI_Instructions/CURSOR_INSTRUCTIONS.md"
-echo "    or the wiki Cursor Instructions page. Quick copy:"
-echo "    mkdir -p ~/.cursor/rules && curl -fsSL ${RAW_BASE}/.cursor/rules/brainlocker-memory.mdc -o ~/.cursor/rules/brainlocker-memory.mdc"
-echo "  • Also using the ChatGPT or Claude apps (not Codex CLI / Claude Code)? Their"
-echo "    personalization / custom-instruction settings are account-level and have no"
-echo "    public write API — paste AI_Instructions/CHATGPT_INSTRUCTIONS.md into ChatGPT's"
-echo "    Settings → Personalization → Custom Instructions, and a similar block into"
-echo "    claude.ai's profile preferences, by hand."
-echo "  • Team Edition (v3.0.0): re-run this script after upgrades to refresh AI_Instructions/*.md."
-echo "    v3.0.0 ships one shared team per brain; optional team/list_teams params are API plumbing"
-echo "    for a future multi-team release. See CHANGELOG.md."
+echo "  • Each app opens Brain Locker in your browser. Sign in there the way you always do, with your"
+echo "    passkey or your company sign-in, check that the page names the app you are connecting, and"
+echo "    approve it. No password or key goes into the app."
+echo "    To sign in later or again:"
+echo "      claude mcp login brainlocker"
+echo "      codex mcp login brainlocker"
+echo "  • Also using Cursor? Paste AI_Instructions/CURSOR_INSTRUCTIONS.md into Customize → Rules as a user rule,"
+echo "    or run this in a project folder to add the rule to that project only:"
+echo "    mkdir -p .cursor/rules && curl -fsSL ${RAW_BASE}/.cursor/rules/brainlocker-memory.mdc -o .cursor/rules/brainlocker-memory.mdc"
+echo "  • Also using the ChatGPT or Claude apps? Paste AI_Instructions/CHATGPT_INSTRUCTIONS.md into ChatGPT's"
+echo "    Settings → Personalization → Custom instructions, and AI_Instructions/CLAUDE_INSTRUCTIONS.md into the"
+echo "    instructions field in Claude's settings. ChatGPT Free and Go take 1,500 characters, too few for that file."
+echo "  • Also using the Gemini app? Paste AI_Instructions/GEMINI_INSTRUCTIONS.md into Settings → Personal Intelligence →"
+echo "    Instructions for Gemini."
+echo "  • Run this script again after you update Brain Locker, to refresh the instructions."

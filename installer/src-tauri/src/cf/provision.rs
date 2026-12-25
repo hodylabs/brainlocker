@@ -1,12 +1,13 @@
 //! The idempotent provisioning pipeline behind the "Setting up" screen.
 //!
-//! Given an authenticated backend + the user's chosen password, this creates
+//! Given an authenticated backend + a one-time setup code, this creates
 //! (or finds — every step checks before creating, so re-runs never duplicate)
 //! the database, key-value namespace, vector index, uploads the dashboard
-//! assets and Worker, wires the schedule and web address, and smoke-tests the
-//! result. Progress is reported through a callback as coarse, user-friendly
+//! assets and Worker, wires the schedule and web address, and waits for the
+//! result to answer. Progress is reported through a callback as coarse, user-friendly
 //! steps; raw error detail stays internal.
 
+use super::api::SignInAnswer;
 use super::discover;
 use super::types::CfApiError;
 use crate::worker_bundle::WorkerManifest;
@@ -16,6 +17,9 @@ use std::time::Duration;
 pub const KV_TITLE: &str = "brainlocker-oauth";
 const HEALTH_ATTEMPTS: u32 = 12;
 const HEALTH_WAIT: Duration = Duration::from_secs(8);
+/// Cloudflare took almost 3 minutes in a rehearsal, so 6 before giving up.
+const FILTER_ATTEMPTS: u32 = 36;
+const FILTER_WAIT: Duration = Duration::from_secs(10);
 const SUBDOMAIN_ATTEMPTS: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -29,25 +33,6 @@ pub enum Step {
     Recall,
     /// Assets + Worker + schedule + smoke tests — "Finishing up"
     Finish,
-    // The three below belong to a password change (#235) and to nothing else.
-    // A rotation is not a shortened setup: it writes one secret and then waits,
-    // and the wait is the part the user is being asked to sit through — up to
-    // `HEALTH_ATTEMPTS × HEALTH_WAIT`, on a screen that says "Leave this window
-    // open". Reusing `Finish` for all of it was tried and is wrong twice over:
-    // the rotation screen's checklist is keyed by these ids, so every row would
-    // stay a static bullet for the whole run, and "Finishing up" describes the
-    // last stage of a deploy rather than the two distinct things that can fail
-    // here — the write going out, and the brain accepting what was written.
-    /// The secret PUT — "Sending the change to your Brain Locker"
-    Secret,
-    /// Polling `/health` with the new password — "Waiting for it to take effect"
-    Confirm,
-    /// The local stores — "Updating this computer".
-    ///
-    /// Emitted by `commands::rotate_password` around `rotate::persist`, never
-    /// from here: nothing local may be written until [`rotate_secret`] has
-    /// returned, so the step does not exist inside it.
-    Local,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -155,15 +140,14 @@ pub enum ProvisionError {
     Api(#[from] CfApiError),
     #[error("the new Brain Locker deployed but isn't answering its health check yet")]
     HealthCheckFailed,
-    /// The brain came up and *refused* the password the app sent it — every
-    /// health attempt spent on [`CfApiError::WorkerAuthRejected`]. A different
-    /// failure from never coming up at all, and it needs a different answer from
+    /// The updated brain came up and *refused* the password the app sent it. A
+    /// different failure from never coming up at all, and it needs a different answer from
     /// the person reading the screen: re-authorising Cloudflare cannot fix it,
     /// and neither can waiting longer.
     #[error("your Brain Locker refused the password the app sent it")]
     WorkerAuthRejected,
-    #[error("the end-to-end write test failed")]
-    CaptureFailed,
+    #[error("Cloudflare has not finished preparing the search index")]
+    SearchIndexNotReady,
     #[error("could not reserve a web address for this space")]
     SubdomainUnavailable,
     /// The stored address is not a workers.dev address, so there is no script
@@ -185,6 +169,8 @@ pub trait Backend {
     async fn find_kv(&self, title: &str) -> Result<Option<String>, CfApiError>;
     async fn create_kv(&self, title: &str) -> Result<String, CfApiError>;
     async fn vectorize_exists(&self, name: &str) -> Result<bool, CfApiError>;
+    /// The size the index was made with, as Cloudflare reports it.
+    async fn vectorize_dimensions(&self, name: &str) -> Result<u32, CfApiError>;
     /// Deletes an index and everything in it. Irreversible, so callers must have
     /// confirmed with the user first — see the embedding migration, which only
     /// reaches this after a rebuild has been verified.
@@ -215,22 +201,16 @@ pub trait Backend {
     async fn set_cron(&self, script: &str, crons: &[String]) -> Result<(), CfApiError>;
     async fn enable_script_subdomain(&self, script: &str) -> Result<(), CfApiError>;
     /// Writes one secret on a deployed script without redeploying it. Takes
-    /// effect at the edge a little after it returns — see [`rotate_secret`],
-    /// which is the only caller that may treat it as done.
+    /// effect at the edge a little after it returns.
     async fn put_secret(&self, script: &str, name: &str, text: &str) -> Result<(), CfApiError>;
     /// The full health contract: live *and* its vector index wired. What a
     /// deploy has to wait for.
     async fn health_ok(&self, worker_url: &str, auth_token: &str) -> Result<bool, CfApiError>;
-    /// Does this password open this brain — and nothing else. What a *rotation*
-    /// has to wait for; see [`super::api::worker_auth_ok`] for why the two must
-    /// not be merged, and [`rotate_secret`] for what merging them costs.
-    async fn auth_ok(&self, worker_url: &str, auth_token: &str) -> Result<bool, CfApiError>;
-    /// The same `/health` with no credentials: does whatever is listening
-    /// demand authentication at all? The control arm that tells a real password
-    /// rejection apart from a stale edge node still serving the previous
-    /// deployment — see [`super::api::worker_requires_auth`].
-    async fn requires_auth(&self, worker_url: &str) -> Result<bool, CfApiError>;
-    async fn capture_ok(&self, worker_url: &str, auth_token: &str) -> Result<bool, CfApiError>;
+    /// The size of the index a live Worker reads, when that is not the size it
+    /// writes: only a rebuild makes [`Self::health_ok`] true then.
+    async fn wrong_index_size(&self, worker_url: &str, auth_token: &str) -> Result<Option<u32>, CfApiError>;
+    /// What the Worker says to anybody. See [`super::api::sign_in_answer`].
+    async fn sign_in_answer(&self, worker_url: &str) -> Option<SignInAnswer>;
     /// The deployed script's current bindings (for a preserve-everything update).
     async fn get_script_bindings(&self, script: &str)
         -> Result<Vec<serde_json::Value>, CfApiError>;
@@ -264,11 +244,14 @@ pub fn slugify_subdomain(name: &str) -> String {
 
 /// The multipart `metadata` part for the Worker upload — bindings must match
 /// the names the Worker reads (see wrangler.jsonc / worker_bundle manifest).
+///
+/// `SETUP_CODE` and no `AUTH_TOKEN`: a Worker that starts this way signs nobody
+/// in with a token, and its owner makes a passkey with the code.
 pub fn build_worker_metadata(
     manifest: &WorkerManifest,
     d1_id: &str,
     kv_id: &str,
-    auth_token: &str,
+    setup_code: &str,
     assets_jwt: &str,
 ) -> serde_json::Value {
     let mut bindings = vec![
@@ -276,7 +259,7 @@ pub fn build_worker_metadata(
         serde_json::json!({ "type": "vectorize", "name": manifest.vectorize_binding, "index_name": manifest.vectorize_name }),
         serde_json::json!({ "type": "kv_namespace", "name": manifest.kv_binding, "namespace_id": kv_id }),
         serde_json::json!({ "type": "ai", "name": manifest.ai_binding }),
-        serde_json::json!({ "type": "secret_text", "name": "AUTH_TOKEN", "text": auth_token }),
+        serde_json::json!({ "type": "secret_text", "name": "SETUP_CODE", "text": setup_code }),
     ];
     for (name, value) in &manifest.vars {
         bindings.push(serde_json::json!({ "type": "plain_text", "name": name, "text": value }));
@@ -294,7 +277,7 @@ pub fn build_worker_metadata(
                 "run_worker_first": false
             }
         },
-        "observability": { "enabled": true }
+        "observability": { "enabled": true, "redact_query_string": true }
     })
 }
 
@@ -377,7 +360,7 @@ pub fn build_update_metadata(
                 "run_worker_first": false
             }
         },
-        "observability": { "enabled": true }
+        "observability": { "enabled": true, "redact_query_string": true }
     })
 }
 
@@ -388,11 +371,13 @@ const WORKSPACE_METADATA_PROPERTY: &str = "workspace_id";
 /// (#394), and only vectors written after the index exists are filterable. So
 /// the index is added only while the Vectorize index is empty; a populated one
 /// without it is left for a re-embed, and the Worker queries it unfiltered.
+/// Cloudflare builds it after answering, so this returns once it is listed:
+/// notes written before that would never be found.
 async fn ensure_workspace_metadata_index<B: Backend>(
     backend: &B,
     index: &str,
     known_empty: bool,
-) -> Result<(), CfApiError> {
+) -> Result<(), ProvisionError> {
     let existing = backend.vectorize_metadata_indexes(index).await?;
     if existing.iter().any(|p| p == WORKSPACE_METADATA_PROPERTY) {
         return Ok(());
@@ -401,9 +386,24 @@ async fn ensure_workspace_metadata_index<B: Backend>(
         log::warn!("{index} has vectors but no workspace_id metadata index; it needs a re-embed to filter by workspace");
         return Ok(());
     }
-    backend
+    if let Err(e) = backend
         .create_vectorize_metadata_index(index, WORKSPACE_METADATA_PROPERTY, "string")
         .await
+    {
+        if known_empty {
+            return Err(e.into());
+        }
+        // An earlier try may have asked for it already, and it is still being made.
+        log::warn!("could not ask for the workspace_id metadata index on {index}: {e}");
+    }
+    for _ in 0..FILTER_ATTEMPTS {
+        match backend.vectorize_metadata_indexes(index).await {
+            Ok(listed) if listed.iter().any(|p| p == WORKSPACE_METADATA_PROPERTY) => return Ok(()),
+            Err(CfApiError::Unauthorized) => return Err(CfApiError::Unauthorized.into()),
+            _ => backend.sleep(FILTER_WAIT).await,
+        }
+    }
+    Err(ProvisionError::SearchIndexNotReady)
 }
 
 
@@ -415,6 +415,10 @@ async fn ensure_workspace_metadata_index<B: Backend>(
 /// residue is an exact object recorded by this process for this account; an
 /// unrecorded name remains no evidence of ownership. Cross-process recovery
 /// still requires the transaction journal planned for Gate 4.
+///
+/// A Worker on a database this session created is our own unfinished one: the
+/// caller forgets `created` once setup succeeds or anybody has seen a code for
+/// it, so until then nobody can have signed in and deploying again loses nothing.
 pub async fn preflight_account<B: Backend>(
     backend: &B,
     manifest: &WorkerManifest,
@@ -454,9 +458,15 @@ pub async fn preflight_account<B: Backend>(
         None
     };
 
-    if script_bindings
+    let unfinished = script_bindings
         .as_deref()
-        .is_some_and(|bindings| discover::bindings_look_like_a_brain(bindings, brain_index_names))
+        .and_then(|bindings| binding_field(bindings, "d1", "database_id"))
+        .is_some_and(|id| created.owns_d1(&manifest.d1_name, id));
+
+    if !unfinished
+        && script_bindings.as_deref().is_some_and(|bindings| {
+            discover::bindings_look_like_a_brain(bindings, brain_index_names)
+        })
     {
         if let Some(subdomain) = subdomain.filter(|name| discover::is_safe_dns_label(name)) {
             return Ok(ProvisionPreflight::ExistingBrain {
@@ -473,7 +483,7 @@ pub async fn preflight_account<B: Backend>(
 
     // A script name alone is explicitly not ownership. Put it first because a
     // subsequent deploy would overwrite executable code, bindings, and secrets.
-    if script_exists {
+    if script_exists && !unfinished {
         return Ok(ProvisionPreflight::NameConflict {
             kind: ResourceKind::WebApp,
         });
@@ -528,7 +538,7 @@ pub async fn provision<B: Backend>(
     backend: &B,
     manifest: &WorkerManifest,
     account_name: &str,
-    auth_token: &str,
+    setup_code: &str,
     progress: impl Fn(StepEvent),
 ) -> Result<ProvisionOutcome, ProvisionError> {
     let mut created = CreatedResources::default();
@@ -536,7 +546,7 @@ pub async fn provision<B: Backend>(
         backend,
         manifest,
         account_name,
-        auth_token,
+        setup_code,
         &mut created,
         progress,
     )
@@ -550,7 +560,7 @@ pub async fn provision_recording<B: Backend>(
     backend: &B,
     manifest: &WorkerManifest,
     account_name: &str,
-    auth_token: &str,
+    setup_code: &str,
     created: &mut CreatedResources,
     progress: impl Fn(StepEvent),
 ) -> Result<ProvisionOutcome, ProvisionError> {
@@ -615,96 +625,29 @@ pub async fn provision_recording<B: Backend>(
         Ok::<_, ProvisionError>(())
     });
 
-    // 4. Finish — assets, Worker, schedule, address, smoke tests.
+    // 4. Finish: assets, Worker, schedule, address, and an answer.
     let worker_url = format!("https://{script}.{subdomain}.workers.dev");
     step!(Step::Finish, async {
         let assets_jwt = backend.upload_assets(script).await?;
-        let metadata = build_worker_metadata(manifest, &d1_id, &kv_id, auth_token, &assets_jwt);
+        let metadata = build_worker_metadata(manifest, &d1_id, &kv_id, setup_code, &assets_jwt);
         backend.deploy_worker(script, &metadata).await?;
         backend.set_cron(script, &manifest.cron).await?;
         backend.enable_script_subdomain(script).await?;
 
-        // Fresh workers.dev hostnames can take a little while to resolve — and,
-        // less obviously, so can the deploy itself: edge nodes keep serving the
-        // previous version, holding the previous secret, until the new upload
-        // reaches them. Both look like this poll failing, and only the second
-        // one looks like a 401.
-        //
-        // A refusal here used to be terminal (#315): the brain refusing the very
-        // password this deploy carried aborted setup on the spot — and one layer
-        // up was reported as "your Cloudflare sign-in expired", which sent the
-        // user re-authorising a session that was never the problem. But a
-        // refusal inside this window is *expected*, exactly as it is during a
-        // rotation's wait (see `rotate_secret` below), so it rides the same
-        // ladder. What the last attempt saw decides how the exhaustion is
-        // reported: a brain that refused every probe is a different problem
-        // from one that never answered at all.
-        let mut healthy = false;
-        let mut refused_last = false;
+        // A fresh workers.dev hostname takes a little while to resolve, and the
+        // edge to serve this upload. The public answer is the one check that
+        // needs no credential, and `tokens: false` is what a Worker started
+        // with only a setup code says: its database is ready and the deploy
+        // that answers is this one.
         for attempt in 0..HEALTH_ATTEMPTS {
-            match backend.health_ok(&worker_url, auth_token).await {
-                Ok(true) => {
-                    healthy = true;
-                    break;
-                }
-                Ok(false) => refused_last = false,
-                Err(CfApiError::WorkerAuthRejected) => refused_last = true,
-                Err(_) => refused_last = false, // network/DNS not ready yet — keep waiting
+            if backend.sign_in_answer(&worker_url).await.is_some_and(|a| !a.tokens) {
+                return Ok::<_, ProvisionError>(());
             }
             if attempt + 1 < HEALTH_ATTEMPTS {
                 backend.sleep(HEALTH_WAIT).await;
             }
         }
-        if !healthy {
-            if refused_last {
-                // The refused ladder cannot tell its two causes apart on its
-                // own, so ask the one question that can: would this address
-                // have refused *anyone*? A live brain demanding auth means the
-                // password really was rejected; anything else means the version
-                // answering was not the deployment just uploaded.
-                match backend.requires_auth(&worker_url).await {
-                    Ok(true) => log::info!(
-                        "setup: the deployed brain is live and rejected the password it was \
-                         deployed with"
-                    ),
-                    Ok(false) => log::info!(
-                        "setup: an unauthenticated /health was not refused — the version \
-                         answering may predate the deployment just uploaded"
-                    ),
-                    Err(e) => log::debug!("setup: control probe could not run: {e}"),
-                }
-                return Err(ProvisionError::WorkerAuthRejected);
-            }
-            return Err(ProvisionError::HealthCheckFailed);
-        }
-        // One real write, once, per Appendix A — duplicates on re-run pass. The
-        // write rides the same propagation window the poll just rode out: an
-        // edge node that answered `/health` with the previous secret can serve
-        // `/capture` too. Its refusal gets the same patience; everything else
-        // stays what it always was.
-        let mut captured = false;
-        for attempt in 0..HEALTH_ATTEMPTS {
-            match backend.capture_ok(&worker_url, auth_token).await {
-                // A definite no is a real failure — retrying would only repeat
-                // it.
-                Ok(false) => return Err(ProvisionError::CaptureFailed),
-                Ok(true) => {
-                    captured = true;
-                    break;
-                }
-                Err(CfApiError::WorkerAuthRejected) => {}
-                Err(e) => return Err(e.into()),
-            }
-            if attempt + 1 < HEALTH_ATTEMPTS {
-                backend.sleep(HEALTH_WAIT).await;
-            }
-        }
-        if !captured {
-            // The loop only ever runs to exhaustion on refusals — every other
-            // outcome returns from inside it.
-            return Err(ProvisionError::WorkerAuthRejected);
-        }
-        Ok::<_, ProvisionError>(())
+        Err(ProvisionError::HealthCheckFailed)
     });
 
     Ok(ProvisionOutcome {
@@ -718,14 +661,20 @@ pub async fn provision_recording<B: Backend>(
 /// binding IDs; the password rides along via `keep_bindings`. Idempotent and
 /// safe to retry. Reports progress through the Memory/Recall/Finish steps
 /// (Space is skipped — the account already has its address).
+///
+/// Returns whether search by meaning needs a rebuild: an install from before
+/// this build's search model keeps its own index, which is another size.
+///
+/// `auth_token` is `None` when this computer holds none. The deploy itself runs
+/// on the Cloudflare sign-in; the token only makes the check at the end stronger.
 pub async fn update_worker<B: Backend>(
     backend: &B,
     manifest: &WorkerManifest,
     worker_url: &str,
-    auth_token: &str,
+    auth_token: Option<&str>,
     vectorize: VectorizeTarget<'_>,
     progress: impl Fn(StepEvent),
-) -> Result<(), ProvisionError> {
+) -> Result<bool, ProvisionError> {
     let emit = |step: Step, status: StepStatus| progress(StepEvent { step, status });
 
     // The script to deploy to comes from the address being updated, NOT from the
@@ -802,6 +751,9 @@ pub async fn update_worker<B: Backend>(
             // A new index is filled by the re-embed that follows; it must filter from the start.
             ensure_workspace_metadata_index(backend, vectorize.name, true).await?;
         } else if let Err(e) = ensure_workspace_metadata_index(backend, vectorize.name, false).await {
+            if matches!(e, ProvisionError::SearchIndexNotReady) {
+                return Err(e);
+            }
             // A routine update must not start failing over an optional index.
             log::warn!("update: could not check the workspace_id metadata index on {}: {e}", vectorize.name);
         }
@@ -809,29 +761,62 @@ pub async fn update_worker<B: Backend>(
     });
 
     // Finish — upload the newer assets + Worker (password preserved), then verify.
-    step!(Step::Finish, async {
+    let needs_rebuild = step!(Step::Finish, async {
         let assets_jwt = backend.upload_assets(script).await?;
         let metadata = build_update_metadata(manifest, &d1_id, &kv_id, &assets_jwt, &index_name);
         backend.deploy_worker(script, &metadata).await?;
         backend.set_cron(script, &manifest.cron).await?;
         backend.enable_script_subdomain(script).await?;
 
+        let bound_size = match backend.vectorize_dimensions(&index_name).await {
+            Ok(size) => Some(size),
+            Err(_) => (index_name == vectorize.name).then_some(vectorize.dimensions),
+        };
+        // Without a token only the public answer is left, and the version being replaced gives one too.
+        let is_deployed =
+            |a: &SignInAnswer| a.tokens || a.version.as_ref() == Some(&manifest.product_version);
         let mut healthy = false;
+        let mut wrong_size = false;
         for attempt in 0..HEALTH_ATTEMPTS {
-            match backend.health_ok(worker_url, auth_token).await {
+            let answer = match auth_token {
+                Some(token) => match backend.health_ok(worker_url, token).await {
+                    // Tokens were turned off: the refusal is right, and the public answer decides.
+                    Err(CfApiError::WorkerAuthRejected) => match backend.sign_in_answer(worker_url).await {
+                        Some(a) if !a.tokens => Ok(is_deployed(&a)),
+                        _ => Err(CfApiError::WorkerAuthRejected),
+                    },
+                    answer => answer,
+                },
+                None => Ok(backend.sign_in_answer(worker_url).await.is_some_and(|a| is_deployed(&a))),
+            };
+            match answer {
                 Ok(true) => {
                     healthy = true;
                     break;
                 }
+                // Updated and working: waiting cannot resize an index. Only when it
+                // is the index just bound, or the version being replaced would end
+                // the wait and a rebuild would start against the old index.
+                Ok(false) => {
+                    // Only a token opens the full answer; without one, Cloudflare's record below decides.
+                    let size = match auth_token {
+                        Some(token) => backend.wrong_index_size(worker_url, token).await.unwrap_or(None),
+                        None => None,
+                    };
+                    if size.is_some() && (bound_size.is_none() || size == bound_size) {
+                        healthy = true;
+                        wrong_size = true;
+                        break;
+                    }
+                }
                 // A wrong token here means the secret was NOT preserved — fail
-                // rather than silently locking the user out. Deliberately not
-                // the fresh-deploy ladder above: this poll uses the password the
-                // app already had, so a refusal is a lost secret, and waiting
-                // only delays telling the user they are locked out.
+                // rather than silently locking the user out. This poll uses the
+                // password the app already had, so a refusal is a lost secret,
+                // and waiting only delays telling the user they are locked out.
                 Err(CfApiError::WorkerAuthRejected) => {
                     return Err(ProvisionError::WorkerAuthRejected)
                 }
-                Ok(false) | Err(_) => {}
+                Err(_) => {}
             }
             if attempt + 1 < HEALTH_ATTEMPTS {
                 backend.sleep(HEALTH_WAIT).await;
@@ -840,103 +825,14 @@ pub async fn update_worker<B: Backend>(
         if !healthy {
             return Err(ProvisionError::HealthCheckFailed);
         }
-        Ok::<_, ProvisionError>(())
+        // The poll may have been answered by the version just replaced, for which
+        // the old size was right. So Cloudflare's own record of the index counts too.
+        Ok::<_, ProvisionError>(
+            wrong_size || bound_size.is_some_and(|size| size != manifest.vectorize_dimensions),
+        )
     });
 
-    Ok(())
-}
-
-/// Replaces the brain's password and waits for it to take effect.
-///
-/// Returns only once the Worker authenticates the NEW token, so a caller may
-/// treat success as "safe to persist locally".
-///
-/// The deployment is otherwise untouched: no assets are re-uploaded, no bindings
-/// are rewritten, and no code is redeployed. Progress is reported as
-/// [`Step::Secret`] then [`Step::Confirm`] — the two things that can fail, and
-/// the two rows the rotation screen draws.
-///
-/// A failure here is *not* proof that the password is unchanged. The write and
-/// the confirmation are two separate operations, and only the second one can
-/// time out, so a caller must present the failure as "your new password may
-/// already be live" rather than "nothing happened".
-#[allow(dead_code)] // called by the #235 rotation flow landing alongside this
-pub async fn rotate_secret<B: Backend>(
-    backend: &B,
-    worker_url: &str,
-    new_token: &str,
-    progress: impl Fn(StepEvent),
-) -> Result<(), ProvisionError> {
-    let emit = |step: Step, status: StepStatus| progress(StepEvent { step, status });
-
-    // #257, and it bites harder here than it did there. The script name comes
-    // from the address the user is actually connected to, never from the bundled
-    // manifest: a brain reached at `my-brain.acme.workers.dev` would otherwise
-    // have its password "changed" by writing AUTH_TOKEN onto a script called
-    // `brainlocker` — leaving the real brain on the old password (the user is
-    // then locked out of nothing, but believes they rotated) while handing an
-    // unrelated Worker a secret it never asked for.
-    //
-    // Derived before anything is emitted or written, so a brain on a custom
-    // domain is refused without a half-started progress screen.
-    let script =
-        crate::worker_url::script_of(worker_url).ok_or(ProvisionError::NotAWorkersDevAddress)?;
-
-    emit(Step::Secret, StepStatus::Running);
-    if let Err(e) = backend.put_secret(&script, "AUTH_TOKEN", new_token).await {
-        emit(Step::Secret, StepStatus::Error);
-        return Err(e.into());
-    }
-    emit(Step::Secret, StepStatus::Done);
-
-    // The write is asynchronous at the edge, so the point of this loop is to wait
-    // out the propagation with the *new* token. The secret is PUT once, above:
-    // re-sending it on every attempt would be a second write racing the first,
-    // and would tell us nothing new.
-    emit(Step::Confirm, StepStatus::Running);
-    for attempt in 0..HEALTH_ATTEMPTS {
-        // `auth_ok`, not `health_ok`, and the difference is the difference
-        // between a recoverable rotation and an unrecoverable one.
-        //
-        // The full health check requires `ok && vectorize.ok`. A brain whose
-        // vector index is degraded fails it on every attempt forever — so a
-        // rotation gated on it writes the secret, never confirms, never persists,
-        // and leaves the keychain on the old password while the brain is on the
-        // new one. "Try again" then repeats that exact sequence for as long as
-        // the index stays broken. All this gate has to establish is that the new
-        // password opens the brain; the dashboard is where a degraded index gets
-        // reported, and it is not this flow's business.
-        match backend.auth_ok(worker_url, new_token).await {
-            Ok(true) => {
-                emit(Step::Confirm, StepStatus::Done);
-                return Ok(());
-            }
-            // Read this next to `update_worker`'s health poll before changing
-            // it: the two treat a 401 in opposite ways, on purpose.
-            //
-            // There, the poll uses the token the app already had, so a 401
-            // means the redeploy dropped the secret — retrying would only
-            // delay telling the user they are locked out, and it is terminal.
-            //
-            // Here the poll uses the token that was just written, so a 401
-            // means the edge is still serving the *old* secret and the change
-            // has not landed yet. It is the expected answer for the first few
-            // seconds of every rotation. Making it terminal turns any deploy
-            // slower than one probe into a reported failure — of a rotation
-            // that then succeeds seconds later, leaving the user with a
-            // password the app told them was not applied.
-            Err(CfApiError::WorkerAuthRejected) => {}
-            // Nothing answered yet — DNS/network still catching up.
-            Ok(false) | Err(_) => {}
-        }
-        if attempt + 1 < HEALTH_ATTEMPTS {
-            backend.sleep(HEALTH_WAIT).await;
-        }
-    }
-    // Every attempt used up. The password may still be in force — see the note on
-    // this function.
-    emit(Step::Confirm, StepStatus::Error);
-    Err(ProvisionError::HealthCheckFailed)
+    Ok(needs_rebuild)
 }
 
 #[cfg(test)]
@@ -948,6 +844,7 @@ mod tests {
         serde_json::from_value(serde_json::json!({
             "scriptName": "brainlocker",
             "workerVersion": "2.0.0",
+            "productVersion": "0.1.0.2.0.0",
             "compatibilityDate": "2026-06-17",
             "compatibilityFlags": ["nodejs_compat"],
             "vars": { "VECTORIZE_GRACE_MS": "300000" },
@@ -960,6 +857,7 @@ mod tests {
             "d1Name": "brainlocker-db",
             "vectorizeBinding": "VECTORIZE",
             "vectorizeName": "brainlocker-vectors",
+            "vectorizeBaseName": "brainlocker-vectors",
             "vectorizeDimensions": 384,
             "vectorizeMetric": "cosine",
             "kvBinding": "OAUTH_KV",
@@ -996,22 +894,16 @@ mod tests {
         /// Probes to answer with a 401 before anything else, standing in for a
         /// secret that has not propagated to the edge yet.
         health_unauthorized: Mutex<u32>,
-        /// Refusals scripted for the capture smoke test only, so a test about
-        /// the write's propagation window does not have to share its script
-        /// with the health poll's.
-        capture_unauthorized: Mutex<u32>,
-        /// Every probe of either kind, answered or not — a count the log cannot
+        /// Every authenticated probe, answered or not: a count the log cannot
         /// give, since the log only records the ones that pass.
         probe_calls: Mutex<u32>,
-        /// How many times the control arm was asked — the behavioural difference
-        /// between an exhausted-by-refusal ladder (which asks it) and one
-        /// exhausted by anything else (which has no password question to ask).
-        control_probes: Mutex<u32>,
-        /// A brain that is up and authenticating with a broken vector index:
-        /// `health_ok` answers no for as long as it lasts, `auth_ok` still says
-        /// the password is good. This is the state that made a rotation gated on
-        /// full health permanently unrecoverable.
-        degraded_vector_index: bool,
+        /// Public questions left unanswered before `tokens_on` is told.
+        silent_answers: Mutex<u32>,
+        tokens_on: bool,
+        /// Public answers that name `other_version` in place of the test
+        /// manifest's (`None`: a Worker too old to tell).
+        other_answers: Mutex<u32>,
+        other_version: Option<String>,
         script_bindings: Vec<serde_json::Value>,
         last_deploy_metadata: Mutex<Option<serde_json::Value>>,
         /// `index:property` pairs that already have a metadata index.
@@ -1019,6 +911,18 @@ mod tests {
         /// Index names that hold vectors.
         populated_vectorize: Vec<String>,
         metadata_list_fails: bool,
+        /// Lists after the request that do not show the metadata index yet.
+        metadata_index_delay: Mutex<u32>,
+        metadata_create_fails: bool,
+        /// The size of each index that existed before the test. Unlisted: Cloudflare
+        /// does not say.
+        index_dimensions: Vec<(String, u32)>,
+        /// The size the deployed Worker writes. `None`: the test is not about sizes.
+        worker_dimensions: Option<u32>,
+        /// Polls the version being replaced still answers.
+        stale_polls: Mutex<u32>,
+        /// The index size that version reports as wrong. `None`: it is happy with its index.
+        stale_wrong_size: Option<u32>,
     }
 
     impl Fake {
@@ -1028,8 +932,24 @@ mod tests {
         fn entries(&self) -> Vec<String> {
             self.log.lock().unwrap().clone()
         }
-        /// The half both probes share: the scripted refusals, spent in order, and
-        /// the call count. `None` means nothing was scripted and the probe is
+        fn size_of(&self, name: &str) -> Option<u32> {
+            self.index_dimensions.iter().find(|(n, _)| n == name).map(|(_, size)| *size).or_else(|| {
+                let prefix = format!("create_vectorize:{name}:");
+                self.entries().iter().find_map(|l| l.strip_prefix(&prefix)?.split(':').next()?.parse().ok())
+            })
+        }
+        /// The size of the bound index, when the deployed Worker writes another one.
+        fn bound_index_wrong_size(&self) -> Option<u32> {
+            let metadata = self.last_deploy_metadata.lock().unwrap().clone();
+            let bound = metadata.as_ref().and_then(|m| {
+                Some(binding_field(m["bindings"].as_array()?, "vectorize", "index_name")?.to_string())
+            });
+            match (self.worker_dimensions, bound.and_then(|name| self.size_of(&name))) {
+                (Some(writes), Some(holds)) if writes != holds => Some(holds),
+                _ => None,
+            }
+        }
+        /// The scripted refusals, spent in order, and the call count. `None` means nothing was scripted and the probe is
         /// free to answer for itself.
         fn scripted_probe(&self) -> Option<Result<bool, CfApiError>> {
             *self.probe_calls.lock().unwrap() += 1;
@@ -1111,6 +1031,9 @@ mod tests {
                     .iter()
                     .any(|candidate| candidate == name))
         }
+        async fn vectorize_dimensions(&self, name: &str) -> Result<u32, CfApiError> {
+            self.size_of(name).ok_or_else(|| CfApiError::Other("scripted: size unknown".into()))
+        }
         async fn delete_vectorize(&self, name: &str) -> Result<(), CfApiError> {
             self.log(format!("delete_vectorize:{name}"));
             Ok(())
@@ -1135,6 +1058,14 @@ mod tests {
             if self.metadata_list_fails {
                 return Err(CfApiError::Other("scripted metadata list failure".into()));
             }
+            if self.entries().iter().any(|l| l.starts_with("create_metadata_index:")) {
+                let mut delay = self.metadata_index_delay.lock().unwrap();
+                if *delay > 0 {
+                    *delay -= 1;
+                    return Ok(Vec::new());
+                }
+                self.log("metadata_index_listed");
+            }
             let prefix = format!("{name}:");
             Ok(self.metadata_indexes.lock().unwrap().iter()
                 .filter_map(|e| e.strip_prefix(&prefix).map(str::to_string))
@@ -1148,6 +1079,9 @@ mod tests {
         ) -> Result<(), CfApiError> {
             self.log(format!("create_metadata_index:{name}:{property}:{index_type}"));
             self.metadata_indexes.lock().unwrap().push(format!("{name}:{property}"));
+            if self.metadata_create_fails {
+                return Err(CfApiError::Other("scripted: already asked for".into()));
+            }
             Ok(())
         }
         async fn upload_assets(&self, script: &str) -> Result<String, CfApiError> {
@@ -1185,28 +1119,38 @@ mod tests {
             if let Some(scripted) = self.scripted_probe() {
                 return scripted;
             }
-            if self.degraded_vector_index {
-                // `ok && vectorize.ok` is what the real check requires, and this
-                // half of it never recovers on its own.
+            let mut stale = self.stale_polls.lock().unwrap();
+            if *stale > 0 && self.stale_wrong_size.is_none() {
+                *stale -= 1;
+            } else if *stale > 0 || self.bound_index_wrong_size().is_some() {
                 return Ok(false);
             }
             self.log("health_ok");
             Ok(true)
         }
-        async fn auth_ok(&self, _url: &str, _token: &str) -> Result<bool, CfApiError> {
-            if let Some(scripted) = self.scripted_probe() {
-                return scripted;
+        async fn wrong_index_size(&self, _url: &str, _token: &str) -> Result<Option<u32>, CfApiError> {
+            let mut stale = self.stale_polls.lock().unwrap();
+            if *stale > 0 {
+                *stale -= 1;
+                return Ok(self.stale_wrong_size);
             }
-            // Deliberately blind to `degraded_vector_index`: the only question
-            // this probe answers is whether the password was accepted.
-            self.log("auth_ok");
-            Ok(true)
+            Ok(self.bound_index_wrong_size())
         }
-        async fn requires_auth(&self, _url: &str) -> Result<bool, CfApiError> {
-            *self.control_probes.lock().unwrap() += 1;
-            // The fake's answer stands in for a live brain: whatever refused
-            // the ladder was the real deployment demanding credentials.
-            Ok(true)
+        async fn sign_in_answer(&self, _url: &str) -> Option<SignInAnswer> {
+            self.log("tokens");
+            let mut silent = self.silent_answers.lock().unwrap();
+            if *silent > 0 {
+                *silent -= 1;
+                return None;
+            }
+            let mut old = self.other_answers.lock().unwrap();
+            let version = if *old > 0 {
+                *old -= 1;
+                self.other_version.clone()
+            } else {
+                Some(test_manifest().product_version)
+            };
+            Some(SignInAnswer { tokens: self.tokens_on, version: version.filter(|_| !self.tokens_on) })
         }
         async fn put_secret(
             &self,
@@ -1216,17 +1160,6 @@ mod tests {
         ) -> Result<(), CfApiError> {
             self.log(format!("put_secret:{script}:{name}:{text}"));
             Ok(())
-        }
-        async fn capture_ok(&self, _url: &str, _token: &str) -> Result<bool, CfApiError> {
-            *self.probe_calls.lock().unwrap() += 1;
-            let mut refused = self.capture_unauthorized.lock().unwrap();
-            if *refused > 0 {
-                *refused -= 1;
-                return Err(CfApiError::WorkerAuthRejected);
-            }
-            drop(refused);
-            self.log("capture_ok");
-            Ok(true)
         }
         async fn sleep(&self, _duration: Duration) {}
     }
@@ -1257,8 +1190,9 @@ mod tests {
         assert!(log.contains(
             &"set_cron:0 1 * * *,30 * * * *,45 1 * * *,15 2 * * SUN".to_string()
         ));
-        assert!(log.contains(&"health_ok".to_string()));
-        assert!(log.contains(&"capture_ok".to_string()));
+        // Asked in public, and nothing signed in with a token it does not have.
+        assert_eq!(log.last().map(String::as_str), Some("tokens"));
+        assert_eq!(*fake.probe_calls.lock().unwrap(), 0);
     }
 
     #[tokio::test]
@@ -1533,123 +1467,67 @@ mod tests {
             .any(|l| l.starts_with("register_subdomain:taken-name-")));
     }
 
+    /// A new address takes a while to answer. Setup waits, and stops waiting.
     #[tokio::test]
-    async fn health_check_retries_until_live() {
-        let fake = Fake {
-            health_failures: Mutex::new(3),
-            ..Default::default()
-        };
-        provision(&&fake, &test_manifest(), "acct", "pw-123456789012", |_| {})
-            .await
-            .unwrap();
-        assert!(fake.entries().contains(&"capture_ok".to_string()));
-    }
+    async fn setup_waits_for_the_new_worker_to_answer_and_then_gives_up() {
+        let slow = Fake { silent_answers: Mutex::new(3), ..Default::default() };
+        provision(&&slow, &test_manifest(), "acct", "pw-123456789012", |_| {}).await.unwrap();
+        assert_eq!(slow.entries().iter().filter(|e| *e == "tokens").count(), 4);
 
-    /// A brain refusing its freshly deployed password is what a real redeploy
-    /// looks like for a few seconds at the edge — every node still serving the
-    /// previous version holds the previous secret. Setup must ride that out,
-    /// exactly as a rotation's confirm poll does; aborting on the first refusal
-    /// turned a normal deployment into "your Cloudflare sign-in expired"
-    /// (discussion #315).
-    #[tokio::test]
-    async fn setup_rides_out_the_deployed_password_propagating() {
-        let fake = Fake {
-            health_unauthorized: Mutex::new(3),
-            ..Default::default()
-        };
-        provision(&&fake, &test_manifest(), "acct", "pw-123456789012", |_| {})
+        let silent = Fake { silent_answers: Mutex::new(u32::MAX), ..Default::default() };
+        let err = provision(&&silent, &test_manifest(), "acct", "pw-123456789012", |_| {})
             .await
-            .unwrap();
-
-        // Three refusals spent by the poll, one green probe, then the capture
-        // write — which only happens when the poll let setup through.
+            .unwrap_err();
+        assert!(matches!(err, ProvisionError::HealthCheckFailed), "{err:?}");
         assert_eq!(
-            *fake.probe_calls.lock().unwrap(),
-            5,
-            "the poll must retry through refusals, not abort on the first"
+            silent.entries().iter().filter(|e| *e == "tokens").count(),
+            HEALTH_ATTEMPTS as usize
         );
-        assert!(fake.entries().contains(&"capture_ok".to_string()));
     }
 
-    /// …but a brain that refuses every probe never came around, and the failure
-    /// has to say *that* rather than "didn't answer its health check": the two
-    /// need different responses from the person reading the screen, and only one
-    /// of them was being blamed on Cloudflare.
+    /// A Worker that says tokens still work is not the one just deployed.
     #[tokio::test]
-    async fn setup_names_a_brain_that_never_accepted_its_password() {
-        let fake = Fake {
-            health_unauthorized: Mutex::new(HEALTH_ATTEMPTS + 5),
-            ..Default::default()
-        };
+    async fn setup_does_not_accept_a_worker_that_still_takes_tokens() {
+        let fake = Fake { tokens_on: true, ..Default::default() };
         let err = provision(&&fake, &test_manifest(), "acct", "pw-123456789012", |_| {})
             .await
             .unwrap_err();
-
-        assert!(
-            matches!(err, ProvisionError::WorkerAuthRejected),
-            "expected WorkerAuthRejected, got {err:?}"
-        );
-        assert_eq!(
-            *fake.probe_calls.lock().unwrap(),
-            HEALTH_ATTEMPTS,
-            "every attempt is used before giving up — but no more"
-        );
-        assert!(
-            !err.to_string().contains("Cloudflare"),
-            "the brain's own refusal must not be dressed up as a sign-in problem: {err}"
-        );
+        assert!(matches!(err, ProvisionError::HealthCheckFailed), "{err:?}");
     }
 
-    /// The capture write rides the same propagation window the poll just rode
-    /// out: an edge node serving the previous secret can refuse `/capture` too.
-    /// Its refusal gets the same patience, without turning a real `Ok(false)`
-    /// into a retry loop.
+    /// The Worker went up and never answered: the same session may deploy over
+    /// it, because nobody has seen its code. Any other session may not.
     #[tokio::test]
-    async fn capture_smoke_test_rides_out_the_same_window() {
-        let fake = Fake {
-            capture_unauthorized: Mutex::new(2),
-            ..Default::default()
-        };
-        provision(&&fake, &test_manifest(), "acct", "pw-123456789012", |_| {})
-            .await
-            .unwrap();
-        assert!(
-            fake.entries().contains(&"capture_ok".to_string()),
-            "the write must land once the window closes: {:?}",
-            fake.entries()
-        );
-    }
-
-    /// The control arm is asked exactly when refusals — and nothing else —
-    /// exhaust the ladder: that is the one failure whose cause the refused
-    /// probes cannot name. A brain that never answered is a different failure
-    /// with no password question in it.
-    #[tokio::test]
-    async fn the_control_probe_is_asked_when_refusals_exhaust_the_ladder() {
-        let refused = Fake {
-            health_unauthorized: Mutex::new(HEALTH_ATTEMPTS + 5),
-            ..Default::default()
-        };
-        let _ = provision(&&refused, &test_manifest(), "acct", "pw-123456789012", |_| {}).await;
-        assert_eq!(
-            *refused.control_probes.lock().unwrap(),
-            1,
-            "exhausted by refusals: ask whether what refused us was really the \
-             deployment just uploaded"
-        );
-
-        let unanswered = Fake {
-            health_failures: Mutex::new(HEALTH_ATTEMPTS + 5),
-            ..Default::default()
-        };
-        let err = provision(&&unanswered, &test_manifest(), "acct", "pw-123456789012", |_| {})
+    async fn only_the_session_that_made_an_unfinished_worker_may_deploy_over_it() {
+        let manifest = test_manifest();
+        let mut created = CreatedResources::default();
+        let first = Fake { silent_answers: Mutex::new(u32::MAX), ..Default::default() };
+        provision_recording(&&first, &manifest, "acct", "code-one", &mut created, |_| {})
             .await
             .unwrap_err();
-        assert!(matches!(err, ProvisionError::HealthCheckFailed));
+
+        let after = Fake {
+            existing_subdomain: Some("acct".into()),
+            existing_workers: vec!["brainlocker".into()],
+            existing_d1: Some("d1-uuid-new".into()),
+            existing_kv: Some("kv-id-new".into()),
+            existing_vectorize: true,
+            script_bindings: vec![
+                serde_json::json!({ "type": "d1", "name": "DB", "database_id": "d1-uuid-new" }),
+                serde_json::json!({ "type": "vectorize", "name": "VECTORIZE", "index_name": "brainlocker-vectors" }),
+            ],
+            ..Default::default()
+        };
+        let indexes = test_brain_indexes();
         assert_eq!(
-            *unanswered.control_probes.lock().unwrap(),
-            0,
-            "nothing refused anything here, so there is no password question to ask"
+            preflight_account(&&after, &manifest, &indexes, &created).await.unwrap(),
+            ProvisionPreflight::Clear
+        );
+        assert_eq!(
+            preflight_account(&&after, &manifest, &indexes, &CreatedResources::default())
+                .await
+                .unwrap(),
+            ProvisionPreflight::ExistingBrain { url: "https://brainlocker.acct.workers.dev".into() }
         );
     }
 
@@ -1682,9 +1560,16 @@ mod tests {
         assert_eq!(find("vectorize")["index_name"], "brainlocker-vectors");
         assert_eq!(find("kv_namespace")["namespace_id"], "kv-id");
         assert_eq!(find("ai")["name"], "AI");
-        assert_eq!(find("secret_text")["text"], "secret-pw");
+        let secrets: Vec<_> = bindings.iter().filter(|b| b["type"] == "secret_text").collect();
+        assert_eq!(secrets.len(), 1, "a new install gets its setup code and no AUTH_TOKEN");
+        assert_eq!(secrets[0]["name"], "SETUP_CODE");
+        assert_eq!(secrets[0]["text"], "secret-pw");
         assert_eq!(find("plain_text")["name"], "VECTORIZE_GRACE_MS");
         assert_eq!(meta["assets"]["jwt"], "jwt-1");
+        // An address can hold a search, a tag or a project's name.
+        assert_eq!(meta["observability"]["redact_query_string"], true);
+        let update = build_update_metadata(&m, "d1-uuid", "kv-id", "jwt-1", "brainlocker-vectors");
+        assert_eq!(update["observability"], meta["observability"]);
     }
 
     #[tokio::test]
@@ -1705,7 +1590,7 @@ mod tests {
             &&fake,
             &test_manifest(),
             "https://brainlocker.acme.workers.dev",
-            "stored-token",
+            Some("stored-token"),
             VectorizeTarget::shipped(&test_manifest()),
             |_| {},
         )
@@ -1748,7 +1633,7 @@ mod tests {
             &&fake,
             &test_manifest(),
             "https://brainlocker.acme.workers.dev",
-            "stored-token",
+            Some("stored-token"),
             VectorizeTarget::shipped(&test_manifest()),
             |_| {},
         )
@@ -1780,7 +1665,7 @@ mod tests {
             &&fake,
             &test_manifest(),
             "https://brainlocker.acme.workers.dev",
-            "stored-token",
+            Some("stored-token"),
             VectorizeTarget::shipped(&test_manifest()),
             |_| {},
         )
@@ -1791,6 +1676,131 @@ mod tests {
         let bindings = meta["bindings"].as_array().unwrap();
         let vectorize = bindings.iter().find(|b| b["type"] == "vectorize").unwrap();
         assert_eq!(vectorize["index_name"], "brainlocker-vectors");
+    }
+
+    /// An install from before this search model is bound to the plain-named index.
+    /// An update leaves it there, still full, until the owner rebuilds. If that index
+    /// is gone, the new one is created at the new size, never the plain name again.
+    /// The first is a finished update that asks for a rebuild, not a failed one,
+    /// also when the version being replaced answers the poll.
+    #[tokio::test]
+    async fn an_update_leaves_an_older_install_on_its_own_index() {
+        let manifest = crate::worker_bundle::manifest();
+        let old = manifest.vectorize_base_name.clone();
+        let new = manifest.vectorize_name.clone();
+        for (gone, expected, stale, token) in [
+            (vec![new.clone()], &old, 0, Some("stored-token")),
+            (vec![new.clone()], &old, 1, Some("stored-token")),
+            (vec![new.clone()], &old, 0, None),
+            (vec![new.clone(), old.clone()], &new, 0, Some("stored-token")),
+            (vec![new.clone(), old.clone()], &new, 0, None),
+        ] {
+            let fake = Fake {
+                script_bindings: vec![
+                    serde_json::json!({ "type": "vectorize", "name": "VECTORIZE", "index_name": old }),
+                ],
+                existing_vectorize: true,
+                missing_vectorize: gone,
+                index_dimensions: vec![(old.clone(), 384)],
+                worker_dimensions: Some(manifest.vectorize_dimensions),
+                stale_polls: Mutex::new(stale),
+                other_answers: Mutex::new(u32::MAX),
+                other_version: Some(manifest.product_version.clone()),
+                ..Default::default()
+            };
+            let needs_rebuild = update_worker(
+                &&fake,
+                manifest,
+                "https://brainlocker.acme.workers.dev",
+                token,
+                VectorizeTarget::shipped(manifest),
+                |_| {},
+            )
+            .await
+            .unwrap();
+            let meta = fake.last_deploy_metadata.lock().unwrap().clone().unwrap();
+            let bindings = meta["bindings"].as_array().unwrap();
+            let vectorize = bindings.iter().find(|b| b["type"] == "vectorize").unwrap();
+            assert_eq!(vectorize["index_name"], **expected);
+            assert_eq!(needs_rebuild, expected == &old, "stale polls: {stale}, token: {token:?}");
+            let create = format!("create_vectorize:{new}:{}:cosine", manifest.vectorize_dimensions);
+            assert_eq!(fake.entries().contains(&create), expected == &new);
+        }
+    }
+
+    /// An index that is broken for another reason is still a failed update.
+    #[tokio::test]
+    async fn an_update_whose_index_stays_broken_still_fails() {
+        let manifest = crate::worker_bundle::manifest();
+        let fake = Fake { existing_vectorize: true, health_failures: Mutex::new(u32::MAX), ..Default::default() };
+        let result = update_worker(
+            &&fake,
+            manifest,
+            "https://brainlocker.acme.workers.dev",
+            Some("stored-token"),
+            VectorizeTarget::shipped(manifest),
+            |_| {},
+        )
+        .await;
+        assert!(matches!(result, Err(ProvisionError::HealthCheckFailed)));
+    }
+
+    /// A brain with an old size stored in its settings expects 384 until the
+    /// rebuild writes the new one, so the redeploy onto the new index must get
+    /// through its health check for that write to happen at all.
+    #[tokio::test]
+    async fn a_migration_deploy_gets_past_a_stored_old_size() {
+        let manifest = crate::worker_bundle::manifest();
+        let fake = Fake {
+            script_bindings: vec![
+                serde_json::json!({ "type": "vectorize", "name": "VECTORIZE", "index_name": manifest.vectorize_base_name }),
+            ],
+            index_dimensions: vec![(manifest.vectorize_base_name.clone(), 384)],
+            worker_dimensions: Some(384),
+            ..Default::default()
+        };
+        update_worker(
+            &&fake,
+            manifest,
+            "https://brainlocker.acme.workers.dev",
+            Some("stored-token"),
+            VectorizeTarget { name: &manifest.vectorize_name, dimensions: manifest.vectorize_dimensions, keep_live_index: false },
+            |_| {},
+        )
+        .await
+        .unwrap();
+    }
+
+    /// The usual rebuild starts from an updated install that already reports a wrong
+    /// size. An answer from before the redeploy must not pass for the new one, or the
+    /// first batches go into the old index.
+    #[tokio::test]
+    async fn a_migration_deploy_waits_out_the_version_still_on_the_old_index() {
+        let manifest = crate::worker_bundle::manifest();
+        for worker_dimensions in [manifest.vectorize_dimensions, 384] {
+            let fake = Fake {
+                script_bindings: vec![
+                    serde_json::json!({ "type": "vectorize", "name": "VECTORIZE", "index_name": manifest.vectorize_base_name }),
+                ],
+                index_dimensions: vec![(manifest.vectorize_base_name.clone(), 384)],
+                worker_dimensions: Some(worker_dimensions),
+                stale_polls: Mutex::new(2),
+                stale_wrong_size: Some(384),
+                ..Default::default()
+            };
+            update_worker(
+                &&fake,
+                manifest,
+                "https://brainlocker.acme.workers.dev",
+                Some("stored-token"),
+                VectorizeTarget { name: &manifest.vectorize_name, dimensions: manifest.vectorize_dimensions, keep_live_index: false },
+                |_| {},
+            )
+            .await
+            .unwrap();
+            assert_eq!(*fake.stale_polls.lock().unwrap(), 0, "both old answers were waited out");
+            assert_eq!(*fake.probe_calls.lock().unwrap(), 3);
+        }
     }
 
     /// A migration is the one deploy whose job is to change the binding.
@@ -1807,7 +1817,7 @@ mod tests {
             &&fake,
             &test_manifest(),
             "https://brainlocker.acme.workers.dev",
-            "stored-token",
+            Some("stored-token"),
             VectorizeTarget { name: "brainlocker-vectors-768", dimensions: 768, keep_live_index: false },
             |_| {},
         )
@@ -1829,7 +1839,7 @@ mod tests {
             &fake,
             &test_manifest(),
             "https://brainlocker.acme.workers.dev",
-            "stored-token",
+            Some("stored-token"),
             VectorizeTarget { name: "brainlocker-vectors", dimensions: 384, keep_live_index: false },
             |_| {},
         )
@@ -1886,6 +1896,50 @@ mod tests {
         assert!(fake.entries().contains(&"create_metadata_index:brainlocker-vectors:workspace_id:string".to_string()));
     }
 
+    /// Vectors written before the metadata index is ready are never found by a
+    /// filtered search, so nothing may be deployed until Cloudflare lists it.
+    #[tokio::test]
+    async fn setup_and_updates_deploy_only_once_the_metadata_index_is_listed() {
+        let listed_before_deploy = |fake: &Fake| {
+            let log = fake.entries();
+            let at = |what: &str| log.iter().position(|l| l.starts_with(what));
+            assert!(at("metadata_index_listed").unwrap() < at("deploy:").unwrap(), "{log:?}");
+        };
+        let fake = Fake { metadata_index_delay: Mutex::new(18), ..Default::default() };
+        provision(&&fake, &test_manifest(), "My Account", "pw-123456789012", |_| {}).await.unwrap();
+        listed_before_deploy(&fake);
+
+        // A retry, where Cloudflare refuses the second request for the same one.
+        let fake = Fake {
+            existing_vectorize: true,
+            metadata_index_delay: Mutex::new(18),
+            metadata_create_fails: true,
+            ..Default::default()
+        };
+        routine_update(&fake).await;
+        listed_before_deploy(&fake);
+    }
+
+    #[tokio::test]
+    async fn a_metadata_index_that_never_gets_ready_stops_before_the_deploy() {
+        for existing_vectorize in [false, true] {
+            let fake = Fake { existing_vectorize, metadata_index_delay: Mutex::new(u32::MAX), ..Default::default() };
+            let made = provision(&&fake, &test_manifest(), "My Account", "pw-123456789012", |_| {}).await;
+            assert!(matches!(made, Err(ProvisionError::SearchIndexNotReady)));
+            let updated = update_worker(
+                &&fake,
+                &test_manifest(),
+                "https://brainlocker.acme.workers.dev",
+                Some("stored-token"),
+                VectorizeTarget { name: "brainlocker-vectors-768", dimensions: 768, keep_live_index: false },
+                |_| {},
+            )
+            .await;
+            assert!(matches!(updated, Err(ProvisionError::SearchIndexNotReady)));
+            assert!(fake.last_deploy_metadata.lock().unwrap().is_none());
+        }
+    }
+
     /// The inversion guard's other half. An update polls with the password the
     /// app already had, so a refusal means the redeploy dropped the secret and
     /// waiting cannot help — it fails on the first refusal, and names the
@@ -1899,13 +1953,14 @@ mod tests {
                 serde_json::json!({ "type": "kv_namespace", "name": "OAUTH_KV", "namespace_id": "kv" }),
             ],
             health_unauthorized: Mutex::new(HEALTH_ATTEMPTS + 5),
+            tokens_on: true,
             ..Default::default()
         };
         let err = update_worker(
             &&fake,
             &test_manifest(),
             "https://brainlocker.acme.workers.dev",
-            "stored-token",
+            Some("stored-token"),
             VectorizeTarget::shipped(&test_manifest()),
             |_| {},
         )
@@ -1922,6 +1977,65 @@ mod tests {
             "terminal on the first refusal: retrying an update whose secret was \
              dropped only delays telling the user"
         );
+    }
+
+    /// With tokens off the update runs on the Cloudflare sign-in alone, whether
+    /// this computer holds no token or one that no longer opens anything.
+    #[tokio::test]
+    async fn an_update_needs_no_token_once_tokens_are_off() {
+        for (token, probes) in [(None, 0), (Some("stored-token"), 1)] {
+            let fake = Fake {
+                health_unauthorized: Mutex::new(HEALTH_ATTEMPTS + 5),
+                existing_vectorize: true,
+                ..Default::default()
+            };
+            update_worker(
+                &&fake,
+                &test_manifest(),
+                "https://brainlocker.acme.workers.dev",
+                token,
+                VectorizeTarget::shipped(&test_manifest()),
+                |_| {},
+            )
+            .await
+            .unwrap();
+            assert_eq!(*fake.probe_calls.lock().unwrap(), probes);
+            assert!(fake.last_deploy_metadata.lock().unwrap().is_some());
+        }
+    }
+
+    /// The version being replaced also answers, so only the one just uploaded
+    /// ends the wait, and one that never shows up is a failure.
+    #[tokio::test]
+    async fn an_update_without_a_token_waits_for_the_version_it_uploaded() {
+        for (token, other_version) in [(None, None), (Some("stored-token"), Some("0.0.9.2.0.0".to_string()))] {
+            for (other_answers, finishes) in [(3, true), (u32::MAX, false)] {
+                let fake = Fake {
+                    health_unauthorized: Mutex::new(HEALTH_ATTEMPTS + 5),
+                    existing_vectorize: true,
+                    other_answers: Mutex::new(other_answers),
+                    other_version: other_version.clone(),
+                    ..Default::default()
+                };
+                let result = update_worker(
+                    &&fake,
+                    &test_manifest(),
+                    "https://brainlocker.acme.workers.dev",
+                    token,
+                    VectorizeTarget::shipped(&test_manifest()),
+                    |_| {},
+                )
+                .await;
+                let asked = fake.entries().iter().filter(|e| *e == "tokens").count();
+                if finishes {
+                    result.unwrap();
+                    assert_eq!(asked, 4);
+                } else {
+                    assert!(matches!(result.unwrap_err(), ProvisionError::HealthCheckFailed));
+                    assert_eq!(asked, HEALTH_ATTEMPTS as usize);
+                }
+            }
+        }
     }
 
     /// #257 — the update deploys to the script named by the address it was
@@ -1946,7 +2060,7 @@ mod tests {
             &&fake,
             &test_manifest(),
             "https://my-brain.acme.workers.dev",
-            "tok",
+            Some("tok"),
             VectorizeTarget::shipped(&test_manifest()),
             |_| {},
         )
@@ -2007,7 +2121,7 @@ mod tests {
             &&fake,
             &test_manifest(),
             "https://brainlocker.acme.workers.dev",
-            "tok",
+            Some("tok"),
             VectorizeTarget { name: "brainlocker-vectors-768", dimensions: 768, keep_live_index: false },
             |_| {},
         )
@@ -2050,7 +2164,7 @@ mod tests {
             &&fake,
             &manifest,
             "https://brainlocker.acme.workers.dev",
-            "tok",
+            Some("tok"),
             VectorizeTarget::shipped(&manifest),
             |_| {},
         )
@@ -2072,7 +2186,7 @@ mod tests {
             &&fake,
             &test_manifest(),
             "https://brain.example.com",
-            "tok",
+            Some("tok"),
             VectorizeTarget::shipped(&test_manifest()),
             |_| {},
         )
@@ -2100,7 +2214,7 @@ mod tests {
             existing_vectorize: true,
             ..Default::default()
         };
-        update_worker(&&fake, &test_manifest(), "https://x.acme.workers.dev", "tok", VectorizeTarget::shipped(&test_manifest()),
+        update_worker(&&fake, &test_manifest(), "https://x.acme.workers.dev", Some("tok"), VectorizeTarget::shipped(&test_manifest()),
             |_| {})
             .await
             .unwrap();
@@ -2111,59 +2225,8 @@ mod tests {
         assert_eq!(find("kv_namespace")["namespace_id"], "found-kv");
     }
 
-    /// Counts the secret writes in a fake's log — a rotation is one PUT, and
-    /// several of the tests below are about how many times it happened.
-    fn secret_writes(fake: &Fake) -> Vec<String> {
-        fake.entries()
-            .into_iter()
-            .filter(|l| l.starts_with("put_secret:"))
-            .collect()
-    }
-
-    #[tokio::test]
-    async fn rotation_writes_the_password_and_confirms_it() {
-        let fake = Fake::default();
-        let events = Mutex::new(Vec::new());
-        rotate_secret(
-            &&fake,
-            "https://brainlocker.acme.workers.dev",
-            "new-pw-123456789",
-            |e| events.lock().unwrap().push((e.step, e.status)),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(
-            secret_writes(&fake),
-            vec!["put_secret:brainlocker:AUTH_TOKEN:new-pw-123456789".to_string()]
-        );
-        // Confirmed against the Worker, not just written. Success is the caller's
-        // signal that the new password is safe to store locally.
-        assert!(fake.entries().contains(&"auth_ok".to_string()));
-
-        // The two things that can fail, reported as two steps, in order. The
-        // rotation screen draws a row per step id and moves it on each status, so
-        // this sequence is the screen: collapsing it back to one event leaves the
-        // user watching static bullets for up to
-        // `HEALTH_ATTEMPTS × HEALTH_WAIT`.
-        let events = events.into_inner().unwrap();
-        assert_eq!(
-            events,
-            vec![
-                (Step::Secret, StepStatus::Running),
-                (Step::Secret, StepStatus::Done),
-                (Step::Confirm, StepStatus::Running),
-                (Step::Confirm, StepStatus::Done),
-            ]
-        );
-    }
-
     /// What actually crosses the IPC boundary. `installer/src/main.ts` keys the
-    /// rotation checklist by these exact strings, and until now nothing asserted
-    /// any of them — which is how a rotation shipped emitting `"finish"` at a
-    /// screen listening for `"secret"`, `"confirm"` and `"local"`, leaving every
-    /// row a static bullet for the whole run under copy reading "Leave this
-    /// window open".
+    /// progress checklist by these exact strings.
     ///
     /// Renaming a variant or dropping the `rename_all` is a silent break: Rust
     /// stays happy, the front end still compiles, and the only symptom is a
@@ -2172,11 +2235,11 @@ mod tests {
     fn the_step_ids_on_the_wire_are_the_ones_the_screens_key_on() {
         assert_eq!(
             serde_json::to_value(StepEvent {
-                step: Step::Secret,
+                step: Step::Space,
                 status: StepStatus::Running,
             })
             .unwrap(),
-            serde_json::json!({ "step": "secret", "status": "running" }),
+            serde_json::json!({ "step": "space", "status": "running" }),
             "the whole event shape, field names included"
         );
 
@@ -2185,12 +2248,6 @@ mod tests {
             (Step::Memory, "memory"),
             (Step::Recall, "recall"),
             (Step::Finish, "finish"),
-            (Step::Secret, "secret"),
-            (Step::Confirm, "confirm"),
-            // Emitted by `commands::rotate_password`, not by this module — the
-            // string still has to be right, and this is where the wire format is
-            // pinned.
-            (Step::Local, "local"),
         ] {
             let event = StepEvent { step, status: StepStatus::Done };
             assert_eq!(
@@ -2205,191 +2262,13 @@ mod tests {
             (StepStatus::Done, "done"),
             (StepStatus::Error, "error"),
         ] {
-            let event = StepEvent { step: Step::Secret, status };
+            let event = StepEvent { step: Step::Space, status };
             assert_eq!(
                 serde_json::to_value(&event).unwrap()["status"],
                 serde_json::json!(id),
                 "{status:?} must reach the front end as {id:?}"
             );
         }
-    }
-
-    /// A brain whose vector index is broken must still be rotatable.
-    ///
-    /// This is the unrecoverable one. `health_ok` requires `ok && vectorize.ok`,
-    /// so against a degraded index the confirmation can *never* go green: the
-    /// secret is written on the first attempt and accepted, the poll fails twelve
-    /// times, `persist` never runs, and the keychain keeps the old password while
-    /// the brain is already on the new one. Every "Try again" repeats exactly
-    /// that, and nothing in the app can tell the user their password did change.
-    ///
-    /// So the gate asks the only question it needs answered — does the new
-    /// password open the brain — and this fake answers the two questions
-    /// differently to prove which one it asked.
-    #[tokio::test]
-    async fn a_rotation_completes_against_a_brain_whose_vector_index_is_unhealthy() {
-        let fake = Fake {
-            degraded_vector_index: true,
-            ..Default::default()
-        };
-        rotate_secret(
-            &&fake,
-            "https://brainlocker.acme.workers.dev",
-            "new-pw-123456789",
-            |_| {},
-        )
-        .await
-        .expect("a broken vector index is not a wrong password");
-
-        assert_eq!(
-            *fake.probe_calls.lock().unwrap(),
-            1,
-            "the auth probe passed first time — there was nothing to retry"
-        );
-        assert!(
-            fake.entries().contains(&"auth_ok".to_string()),
-            "the gate must be the auth-only probe: {:?}",
-            fake.entries()
-        );
-        assert!(
-            !fake.entries().contains(&"health_ok".to_string()),
-            "the full health check would never go green here: {:?}",
-            fake.entries()
-        );
-    }
-
-    /// The inversion guard. In `update_worker` a 401 during the health poll means
-    /// the redeploy dropped the secret and is terminal; here it means the new
-    /// secret has not reached the edge yet, which is the *normal* answer for the
-    /// first seconds of a rotation.
-    ///
-    /// This test fails the moment someone "fixes" the two functions to agree.
-    #[tokio::test]
-    async fn rotation_retries_through_unauthorized_until_the_secret_propagates() {
-        let fake = Fake {
-            health_unauthorized: Mutex::new(3),
-            ..Default::default()
-        };
-        rotate_secret(
-            &&fake,
-            "https://brainlocker.acme.workers.dev",
-            "new-pw-123456789",
-            |_| {},
-        )
-        .await
-        .expect("a 401 while the secret propagates is not a failed rotation");
-
-        assert_eq!(*fake.probe_calls.lock().unwrap(), 4, "3 × 401, then green");
-        // Waiting is what fixes a 401 here — re-writing the secret would be a
-        // second write racing the first and would tell us nothing new.
-        assert_eq!(secret_writes(&fake).len(), 1);
-    }
-
-    /// A rotation that never confirms fails, rather than waiting forever — but it
-    /// still only ever wrote once, so the caller's "your new password may already
-    /// be live" message stays true.
-    #[tokio::test]
-    async fn rotation_gives_up_after_health_attempts_and_writes_only_once() {
-        let fake = Fake {
-            health_unauthorized: Mutex::new(HEALTH_ATTEMPTS + 5),
-            ..Default::default()
-        };
-        let events = Mutex::new(Vec::new());
-        let err = rotate_secret(
-            &&fake,
-            "https://brainlocker.acme.workers.dev",
-            "new-pw-123456789",
-            |e| events.lock().unwrap().push((e.step, e.status)),
-        )
-        .await
-        .unwrap_err();
-
-        assert!(
-            matches!(err, ProvisionError::HealthCheckFailed),
-            "expected HealthCheckFailed, got {err:?}"
-        );
-        assert_eq!(
-            *fake.probe_calls.lock().unwrap(),
-            HEALTH_ATTEMPTS,
-            "every attempt is used, and no more"
-        );
-        assert_eq!(secret_writes(&fake).len(), 1, "one PUT, not one per poll");
-
-        // The write succeeded and the confirmation did not, and the screen has to
-        // show exactly that: it is the difference between "nothing happened" and
-        // "your new password may already be live", which are opposite
-        // instructions to the person reading them.
-        let events = events.into_inner().unwrap();
-        assert!(
-            events.contains(&(Step::Secret, StepStatus::Done)),
-            "the change did go out: {events:?}"
-        );
-        assert!(
-            events.contains(&(Step::Confirm, StepStatus::Error)),
-            "the confirmation is what failed: {events:?}"
-        );
-    }
-
-    /// A brain on its own domain yields no script name, so there is nothing to
-    /// write the secret to. The refusal has to come *before* the write: guessing
-    /// at a name would set AUTH_TOKEN on some other Worker in the account.
-    ///
-    /// And before any progress is reported, which is the half the events are
-    /// captured for. The documented property is that this is refused "without a
-    /// half-started progress screen"; with the callback thrown away, moving the
-    /// first emit above the refusal left this test green while the user got a
-    /// checklist that starts, stops on a spinner and is then replaced by an error
-    /// screen — the flicker that makes people believe something was written.
-    #[tokio::test]
-    async fn rotation_refuses_a_custom_domain_before_touching_the_password() {
-        let fake = Fake::default();
-        let events = Mutex::new(Vec::new());
-        let err = rotate_secret(&&fake, "https://brain.example.com", "new-pw-123456789", |e| {
-            events.lock().unwrap().push((e.step, e.status))
-        })
-        .await
-        .unwrap_err();
-
-        assert!(
-            matches!(err, ProvisionError::NotAWorkersDevAddress),
-            "expected NotAWorkersDevAddress, got {err:?}"
-        );
-        assert!(
-            fake.entries().is_empty(),
-            "a refused rotation must not call Cloudflare at all: {:?}",
-            fake.entries()
-        );
-        let events = events.into_inner().unwrap();
-        assert!(
-            events.is_empty(),
-            "a refusal must not start a progress screen it cannot finish: {events:?}"
-        );
-    }
-
-    /// #257, applied to the password. The secret goes to the script named by the
-    /// address the user is connected to, never to the bundled manifest's name —
-    /// which here is `brainlocker` and would be a different Worker entirely.
-    ///
-    /// Getting this wrong is worse than the update bug it mirrors: the real brain
-    /// would keep the old password while the app reported a successful change,
-    /// and an unrelated script would quietly gain an AUTH_TOKEN.
-    #[tokio::test]
-    async fn rotation_writes_to_the_script_named_by_the_address() {
-        let fake = Fake::default();
-        rotate_secret(
-            &&fake,
-            "https://my-brain.acme.workers.dev",
-            "new-pw-123456789",
-            |_| {},
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(
-            secret_writes(&fake),
-            vec!["put_secret:my-brain:AUTH_TOKEN:new-pw-123456789".to_string()],
-            "the manifest's script name must never be reached for"
-        );
     }
 
     #[test]

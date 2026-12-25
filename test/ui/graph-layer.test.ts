@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import vm from "node:vm";
 import { describe, it, expect } from "vitest";
+import { COMPANY, lockersCode } from "./_lockers-stub";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 
@@ -15,6 +16,7 @@ const SRC = [
   "public/utils.js",
   "public/js/i18n.js",
   "public/js/state.js",
+  "public/js/teams.js",
   "public/js/graph-canvas.js",
 ]
   .map((rel) => readFileSync(resolve(ROOT, rel), "utf8"))
@@ -138,7 +140,8 @@ function setup(fetchImpl: (url: string, init?: any) => Promise<any>) {
   win.devicePixelRatio = 1;
   vm.createContext(ctx);
   vm.runInContext(SRC, ctx);
-  vm.runInContext(`WORKER_URL = "http://localhost"; AUTH_TOKEN = "tok"; var TEAM_MODE = true`, ctx);
+  vm.runInContext(`WORKER_URL = "http://localhost"; AUTH_TOKEN = "tok"; TEAM_MODE = true`, ctx);
+  vm.runInContext(lockersCode([COMPANY]), ctx);
   ctx.initI18n("en");
   return { ctx, els: elements, ctx2d, canvasEl };
 }

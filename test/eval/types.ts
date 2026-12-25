@@ -2,7 +2,7 @@ export const QUERY_CATEGORIES = [
   "identifier", "cjk", "rare-word", "common-word", "short-word", "paraphrase", "multi-hop", "long-context", "agent-framed",
 ] as const;
 /** Categories of the opt-in synthetic corpora (T-0089.1.8); the core categories above stay what the core gate and audits iterate. */
-export const SYNTHETIC_QUERY_CATEGORIES = ["temporal", "temporal-during", "knowledge-update", "noise", "injection", "standing"] as const;
+export const SYNTHETIC_QUERY_CATEGORIES = ["temporal", "temporal-during", "knowledge-update", "noise", "injection", "standing", "wording"] as const;
 export const ALL_QUERY_CATEGORIES = [...QUERY_CATEGORIES, ...SYNTHETIC_QUERY_CATEGORIES] as const;
 export type QueryCategory = (typeof ALL_QUERY_CATEGORIES)[number];
 export type ViewerId = "avery" | "blake" | "outsider";
@@ -94,18 +94,19 @@ export interface QueryResult {
 
 /** Who produced the embeddings a cache holds. Vectors from different producers are never comparable, even for the same model id. */
 export interface EmbeddingProducer {
-  kind: "local-transformers-js";
+  /** "workers-ai": recorded from the hosted model (workers-ai.ts); `revision` is then the recording date, since Cloudflare publishes no weights hash. */
+  kind: "local-transformers-js" | "workers-ai";
   library: string;
   libraryVersion: string;
   onnxRuntime: string;
   /** Hugging Face repo and exact commit the ONNX weights came from. */
   repo: string;
   revision: string;
-  dtype: "fp32";
+  dtype: "fp32" | "hosted";
 }
 
 /** Models a variant may add on top of the baseline's (a reranker); the gate does not read their one-sided presence as a provenance mismatch. */
-export const VARIANT_ADDED_MODELS: readonly string[] = ["@cf/baai/bge-reranker-base"];
+export const VARIANT_ADDED_MODELS: readonly string[] = ["@cf/baai/bge-reranker-base", "@cf/openai/gpt-oss-20b"];
 
 /** Canonical identity of a producer for equality checks; undefined (unknown or hash smoke) has its own key. */
 export const producerKey = (p: EmbeddingProducer | undefined): string =>

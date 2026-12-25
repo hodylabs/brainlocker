@@ -1,0 +1,86 @@
+<!doctype html>
+<!-- Made from docs/help/ai-limit-and-costs.md by npm run help:build. Do not edit it here. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="For one person or a small team, Brain Locker normally fits in what Cloudflare gives for free. Brain Locker itself is free for you and your family, so the only bill there can be is Cloudflare&#39;s. That goes for a company too while fewer than 5 people can sign in. From 5 on it also needs a license." />
+  <title>AI limit and costs · Brain Locker help</title>
+  <link rel="icon" href="/sb-mark-square.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/help/help.css" />
+  <script src="/help/help.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<header>
+  <a class="brand" href="/help/"><img class="light" src="/brand-lockup.png" alt="Brain Locker" width="864" height="86" /><img class="dark" src="/brand-lockup-reverse.png" alt="Brain Locker" width="864" height="86" /> <span>Help</span></a>
+  <a class="open" href="/">Open Brain Locker</a>
+</header>
+<div class="columns">
+<main id="main" tabindex="-1">
+<h1 id="ai-limit-and-costs">AI limit and costs</h1>
+<p>For one person or a small team, Brain Locker normally fits in what Cloudflare gives for free. Brain Locker itself is free for you and your family, so the only bill there can be is Cloudflare&#39;s. That goes for a company too while fewer than 5 people can sign in. From 5 on it also needs a <a href="/help/license">license</a>.</p>
+<p>The numbers on this page were read on Cloudflare&#39;s own pages on 2026-12-22. They can change, so check the links before you count on them.</p>
+<h2 id="ai-use">AI use</h2>
+<p>Finding by meaning, ranking, sorting and chat use Cloudflare&#39;s AI. It is counted in units, which Cloudflare calls neurons.</p>
+<ul>
+  <li>Every Cloudflare account gets <strong>10,000 units a day</strong> for free, shared by everything in that account. It starts again at 00:00 UTC.</li>
+  <li><strong>On the free plan</strong> nothing is charged. When the units are used up, AI stops until the next day.</li>
+  <li><strong>On the Workers Paid plan</strong> Cloudflare charges for the units above that (<a href="https://developers.cloudflare.com/workers-ai/platform/pricing/" rel="noopener noreferrer">Workers AI pricing</a>).</li>
+</ul>
+<h2 id="the-daily-limit">The daily limit</h2>
+<p>To stay on the safe side, Brain Locker holds back at <strong>8,000 units a day</strong>. An admin can change the number or switch the limit off in <strong>Settings &gt; Data and retention &gt; AI use</strong>. Everyone can see the use there.</p>
+<ul>
+  <li><strong>Saving and searching never wait.</strong></li>
+  <li>Near the limit, ranking waits first, then sorting and insights. Results still come, in a simpler order.</li>
+  <li>At the limit, chat waits too, and says when it can go on.</li>
+</ul>
+<p>The count is an estimate, and only of Brain Locker&#39;s own use. A few requests at the same moment can go slightly past the limit.</p>
+<p>If Cloudflare&#39;s own allowance is used up, your notes are still saved. Search then matches words only until the next day.</p>
+<h2 id="everything-else">Everything else</h2>
+<p>The free plan also has daily limits for the database. Most people do not reach them. When you do, a banner says so, and until 00:00 UTC notes cannot be saved, or not be read.</p>
+<ul>
+  <li><strong>Free plan:</strong> 100,000 requests, 5 million rows read and 100,000 rows written a day. The database can hold 500 MB.</li>
+  <li><strong>Workers Paid plan:</strong> a monthly price for the account, with much higher limits. Use above what is included costs extra.</li>
+</ul>
+<p>See <a href="https://developers.cloudflare.com/workers/platform/pricing/" rel="noopener noreferrer">Workers pricing</a> and <a href="https://developers.cloudflare.com/d1/platform/pricing/" rel="noopener noreferrer">D1 pricing</a>. Your AI apps have their own prices, which have nothing to do with this.</p>
+<h2 id="the-work-at-night">The work at night</h2>
+<p>Every night Brain Locker cleans up, indexes what still waits, and looks for links, dates and outdated notes. It also sums up topics by itself (digests).</p>
+<ul>
+  <li><strong>On the free plan</strong> Cloudflare allows <a href="https://developers.cloudflare.com/workers/platform/limits/#cpu-time" rel="noopener noreferrer">10 ms of computing</a> for each run, and can end a run that needs more (read on 2026-12-23). So the work is done in parts, the cleanup first. When a run is ended, the work goes on in the next hours, in smaller steps if needed. With a lot to do, it can take several nights. The automatic digests may not get done.</li>
+  <li><strong>On the Workers Paid plan</strong> all of it runs in one go. If you change to it later, install an update or deploy once more: Cloudflare gives the higher limit only to a version that is deployed after the change.</li>
+</ul>
+<p>We tried it with 5,000 notes on a paid account with the 10 ms limit switched on, not on a free account. Everyday use, an update and the nightly work finished. Under heavy use Cloudflare can end a search or a save: see <a href="/help/troubleshooting#cloudflare-ended-a-request">Cloudflare ended this request</a>. Automatic digests and insights may then not get done. For a busy team we recommend Workers Paid.</p>
+<h2 id="when-the-search-index-is-full">When the search index is full</h2>
+<p>Search by meaning keeps its own copy of your text, cut into pieces. The free plan has room for <strong>about 9,700 pieces</strong> in the whole Cloudflare account: Cloudflare stores 5 million numbers (<a href="https://developers.cloudflare.com/vectorize/platform/pricing/" rel="noopener noreferrer">Vectorize pricing</a>), and each piece takes 512. A note of up to 1,600 characters is one piece, a longer one is several. An old search index counts too until you delete it, and so does anything else in the account that uses Vectorize.</p>
+<p>Brain Locker does not warn you before that. When Cloudflare takes no more, <strong>nothing you write is lost</strong>: a new, changed or restored note is saved and found by its words, but not by meaning. Its old text is taken out of the index, so search does not answer with it. An admin sees how many notes wait in <strong>Settings &gt; Upkeep</strong> under <strong>Not indexed</strong>. Brain Locker tries them again every night.</p>
+<p>Cloudflare does not say in so many words that the index is full, so Brain Locker can only say that it may be.</p>
+<p>To make room, move notes you no longer need to the trash or delete an old index. Or change to the Workers Paid plan, which has more room and charges for what goes above it. Then press <strong>Index now</strong> in <strong>Settings &gt; Upkeep</strong>.</p>
+</main>
+<nav aria-labelledby="all-help">
+<h2 id="all-help">All help pages</h2>
+<ul>
+  <li><a href="/help/getting-started">Getting started</a></li>
+  <li><a href="/help/signing-in">Signing in</a></li>
+  <li><a href="/help/connect-ai-apps">Connecting your AI apps</a></li>
+  <li><a href="/help/saving-and-finding">Saving and finding</a></li>
+  <li><a href="/help/lockers">Lockers: who can see what</a></li>
+  <li><a href="/help/teams-and-approvals">People and approvals</a></li>
+  <li><a href="/help/skills">Skills</a></li>
+  <li><a href="/help/connected-apps">Connected apps</a></li>
+  <li><a href="/help/backup-and-restore">Backup and restore</a></li>
+  <li><a href="/help/git-backup">A daily copy in git</a></li>
+  <li><a href="/help/ai-limit-and-costs" aria-current="page">AI limit and costs</a></li>
+  <li><a href="/help/updating">Updating</a></li>
+  <li><a href="/help/privacy">Privacy</a></li>
+  <li><a href="/help/license">License for companies</a></li>
+  <li><a href="/help/logs">Logs</a></li>
+  <li><a href="/help/security">Security</a></li>
+  <li><a href="/help/script-keys">Script keys</a></li>
+  <li><a href="/help/troubleshooting">Troubleshooting</a></li>
+</ul>
+</nav>
+</div>
+</body>
+</html>

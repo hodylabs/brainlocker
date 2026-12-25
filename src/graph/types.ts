@@ -1,3 +1,4 @@
+import type { ActorFields } from "../lib/actors";
 import type { MemoryKind } from "../memory/kind";
 import type { MemoryStatus } from "../memory/status";
 
@@ -67,6 +68,9 @@ export interface GraphNode {
    * does not report authors".
    */
   actor_name: string | null;
+  /** Only on the caller's own (actorFields, src/lib/actors.ts). */
+  actor_is_you?: true;
+  actor_kind?: ActorFields["actor_kind"];
   /** T-0089.2.1: null means still current, a replaced fact keeps the date it stopped. */
   validUntil: number | null;
 }

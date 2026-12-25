@@ -22,18 +22,22 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
 import { makeMemoryKV } from "../helpers/make-env";
 import { chunkText } from "../../src/text/chunk";
-import { DEFAULTS } from "../../src/config";
+import { CONFIG_KEY, DEFAULTS, readOverrides } from "../../src/config";
+import { initializeDatabase, resetDatabaseInit } from "../../src/db/init";
 import {
   MIGRATION_KEY,
   clearMigration,
   estimate,
   looksLikeBudgetError,
   readMigration,
+  rebuildNeeded,
   runBatch,
 } from "../../src/migration/embedding";
+import { standingKvKey } from "../../src/standing/cache";
+import { encodeVector, parseStandingCache } from "../../src/standing/codec";
 import type { Env } from "../../src/env";
 
-const NEW_MODEL = "@cf/baai/bge-base-en-v1.5";
+const NEW_MODEL = "@cf/some/embedding-model";
 
 /**
  * An AI binding that records which model it was asked for and can be made to
@@ -53,7 +57,7 @@ function makeAI(opts: { failFrom?: number; error?: string } = {}) {
         if (opts.failFrom !== undefined && n >= opts.failFrom) {
           throw new Error(opts.error ?? "boom");
         }
-        return { data: [[0.1, 0.2, 0.3]] };
+        return { data: [new Array(DEFAULTS.EMBEDDING_DIM).fill(0.1)] };
       }),
     },
   };
@@ -234,6 +238,63 @@ describe("migration batches", () => {
     expect((await readMigration(env))?.finishedAt).toBeGreaterThan(0);
   });
 
+  /** An index that really holds what was written to it, right size, one per env. */
+  function withIndex(env: Env) {
+    const held = new Map<string, any>();
+    env.VECTORIZE = {
+      describe: async () => ({ dimensions: DEFAULTS.EMBEDDING_DIM, vectorCount: held.size }),
+      upsert: async (vectors: any[]) => { for (const v of vectors) held.set(v.id, v); return {}; },
+      getByIds: async (ids: string[]) => ids.flatMap((id) => held.get(id) ?? []),
+      deleteByIds: async (ids: string[]) => { for (const id of ids) held.delete(id); return {}; },
+    } as any;
+    return held;
+  }
+  const listed = async () => ((await d1.db.prepare(`SELECT vector_ids FROM entries`).all()).results as any[]).flatMap((r) => JSON.parse(r.vector_ids)).sort();
+
+  it("a repeat over the same index leaves no copy that no memory lists", async () => {
+    for (let i = 0; i < 4; i++) d1.seed({ id: `e${i}`, content: `body ${i}`, createdAt: i, vectorIds: [`old-${i}`] });
+    const { env } = makeEnv(d1, makeAI());
+    const held = withIndex(env);
+    await runBatch(env, cfg);
+    await clearMigration(env);
+    await runBatch(env, cfg);
+    expect(held.size).toBe(4);
+    expect([...held.keys()].sort()).toEqual(await listed());
+  });
+
+  it("is needed while the index lacks the oldest memories or a rebuild is unfinished, and not right after one", async () => {
+    const { env } = makeEnv(d1, makeAI());
+    const held = withIndex(env);
+    expect(await rebuildNeeded(env, cfg)).toBeNull(); // nothing to rebuild
+    for (let i = 0; i < 30; i++) d1.seed({ id: `e${i}`, content: `body ${i}`, createdAt: i, vectorIds: [`old-${i}`] });
+    expect(await rebuildNeeded(env, cfg)).toBe("rebuild");
+    expect((await runBatch(env, cfg, true)).done).toBe(false);
+    expect(await rebuildNeeded(env, cfg)).toBe("continue");
+    while (!(await runBatch(env, cfg)).done);
+    expect(await rebuildNeeded(env, cfg)).toBeNull();
+    held.clear(); // Vectorize shows a write only after a while, and that must not read as "needed".
+    expect(await rebuildNeeded(env, cfg)).toBeNull();
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 11 * 60_000);
+    expect(await rebuildNeeded(env, cfg)).toBe("rebuild");
+    env.VECTORIZE.describe = (async () => ({ dimensions: 384 })) as any;
+    expect(await rebuildNeeded(env, cfg)).toBeNull();
+    now.mockRestore();
+  });
+
+  it("a restart keeps duplicate limits when the same model is rebuilt, and drops them after a model change", async () => {
+    const limits = { DUPLICATE_BLOCK_THRESHOLD: 0.95, DUPLICATE_FLAG_THRESHOLD: 0.85 };
+    d1.seed({ id: "e", content: "body", createdAt: 1 });
+    const { env, kv } = makeEnv(d1, makeAI());
+    await kv.put(CONFIG_KEY, JSON.stringify(limits));
+    const ledger = { model: DEFAULTS.EMBEDDING_MODEL, startedAt: 1, finishedAt: 2, cursorCreatedAt: null, cursorId: null, processed: 1, failed: 0, totalAtStart: 1 };
+    await kv.put(MIGRATION_KEY, JSON.stringify(ledger));
+    expect((await runBatch(env, DEFAULTS, true)).processed).toBe(1);
+    expect(await readOverrides(env)).toEqual(limits);
+    await kv.put(MIGRATION_KEY, JSON.stringify({ ...ledger, model: "@cf/some/older-model" }));
+    await runBatch(env, DEFAULTS, true);
+    expect(await readOverrides(env)).toEqual({});
+  });
+
   it("never writes to entries.content", async () => {
     d1.seed({ id: "a", content: "the original text", createdAt: 1 });
     const { env } = makeEnv(d1, makeAI());
@@ -357,13 +418,13 @@ describe("migration under failure", () => {
     // model and half another.
     const ai2 = makeAI();
     const { env: env2 } = makeEnv(d1, ai2, kv);
-    await runBatch(env2, { ...DEFAULTS, EMBEDDING_MODEL: "@cf/baai/bge-large-en-v1.5" });
+    await runBatch(env2, { ...DEFAULTS, EMBEDDING_MODEL: "@cf/some/larger-embedding-model" });
 
     const state = await readMigration(env2);
-    expect(state?.model).toBe("@cf/baai/bge-large-en-v1.5");
+    expect(state?.model).toBe("@cf/some/larger-embedding-model");
     // Cursor restarted from the beginning of the table.
     expect(state?.processed).toBeLessThanOrEqual(2);
-    expect(ai2.calls[0]).toBe("@cf/baai/bge-large-en-v1.5");
+    expect(ai2.calls[0]).toBe("@cf/some/larger-embedding-model");
   });
 
   it("treats an unreadable ledger as absent rather than trusting its cursor", async () => {
@@ -408,5 +469,127 @@ describe("budget-error recognition", () => {
     for (const message of ["network unreachable", "invalid model", "boom"]) {
       expect(looksLikeBudgetError(new Error(message)), message).toBe(false);
     }
+  });
+});
+
+describe("standing memories after a model change", () => {
+  it("rebuilds the standing cache with the new vectors: a read never rebuilds one made with another model", async () => {
+    const d1 = makeSqliteD1();
+    d1.seed({ id: "rule", content: "always answer in short sentences", createdAt: 1, tags: ["standing:active"] });
+    d1.seed({ id: "plain", content: "an ordinary note", createdAt: 2 });
+    const kv = makeMemoryKV();
+    const old = { v: 1, model: "@cf/some/previous-model", dim: 4, builtAt: 1, items: [] };
+    await kv.put(standingKvKey(""), JSON.stringify(old));
+
+    const { env } = makeEnv(d1, makeAI(), kv);
+    resetDatabaseInit();
+    await initializeDatabase(env); // the cache query reads the validity columns, which init adds
+    expect((await runBatch(env, cfg)).processed).toBe(2);
+
+    const cache = parseStandingCache(await kv.get(standingKvKey(""), "json"), { model: NEW_MODEL, dim: DEFAULTS.EMBEDDING_DIM });
+    expect(cache?.items.map(i => i.id)).toEqual(["rule"]);
+  });
+
+  it("names the memory it cannot get past, and goes on once that one is in the trash", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const d1 = makeSqliteD1();
+    ["one", "bad", "three"].forEach((id, i) => d1.seed({ id, content: `text of ${id}`, createdAt: i + 1, tags: [] }));
+    const ai = makeAI();
+    ai.binding.run.mockImplementation((async (_model: string, input: unknown) => {
+      if (JSON.stringify(input).includes("text of bad")) throw new Error("model refused this input");
+      return { data: [new Array(DEFAULTS.EMBEDDING_DIM).fill(0.1)] };
+    }) as any);
+    const { env } = makeEnv(d1, ai, makeMemoryKV());
+    resetDatabaseInit();
+    await initializeDatabase(env);
+
+    expect(await runBatch(env, cfg)).toMatchObject({ processed: 1, stalled: false, failedId: "bad" });
+    expect(await runBatch(env, cfg)).toMatchObject({ processed: 0, stalled: true, stalledReason: "failing", failedId: "bad" });
+    await env.DB.prepare("DELETE FROM entries WHERE id = 'bad'").run(); // what the trash does: it is a table of its own
+    const last = await runBatch(env, cfg);
+    expect(last).toMatchObject({ processed: 1, done: true });
+    expect(last).not.toHaveProperty("failedId");
+  });
+
+  it("is not done until a failed standing cache rebuild has worked", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const d1 = makeSqliteD1();
+    d1.seed({ id: "rule", content: "always answer in short sentences", createdAt: 1, tags: ["standing:active"] });
+    const kv = makeMemoryKV();
+    const put = kv.put.bind(kv);
+    let refuse = true;
+    kv.put = (async (key: string, value: string, opts?: any) => {
+      if (refuse && key === standingKvKey("")) throw new Error("KV write limit");
+      return put(key, value, opts);
+    }) as typeof kv.put;
+
+    const { env } = makeEnv(d1, makeAI(), kv);
+    resetDatabaseInit();
+    await initializeDatabase(env);
+    expect(await runBatch(env, cfg)).toMatchObject({ processed: 1, remaining: 0, done: false, stalled: false });
+    // Nothing left but the cache, and it fails again: the run stops, and still does not call itself finished.
+    expect(await runBatch(env, cfg)).toMatchObject({ processed: 0, done: false, stalled: true, stalledReason: "failing" });
+    expect((await readMigration(env))?.finishedAt).toBeUndefined();
+
+    refuse = false;
+    env.VECTORIZE.getByIds = (async (ids: string[]) => ids.map(id => ({ id, values: new Array(DEFAULTS.EMBEDDING_DIM).fill(0.1) }))) as any;
+    expect(await runBatch(env, cfg)).toMatchObject({ processed: 0, done: true, stalled: false });
+    const cache = parseStandingCache(await kv.get(standingKvKey(""), "json"), { model: NEW_MODEL, dim: DEFAULTS.EMBEDDING_DIM });
+    expect(cache?.items.map(i => i.id)).toEqual(["rule"]);
+    expect((await readMigration(env))?.finishedAt).toBeDefined();
+  });
+
+  it("waits, in one batch, for a standing memory whose vector cannot be read yet, and not for ever", async () => {
+    vi.useFakeTimers({ now: 1_800_000_000_000 });
+    try {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const setup = async () => {
+        const d1 = makeSqliteD1();
+        d1.seed({ id: "rule", content: "always answer in short sentences", createdAt: 1, tags: ["standing:active"] });
+        const { env, kv } = makeEnv(d1, makeAI());
+        resetDatabaseInit();
+        await initializeDatabase(env);
+        const put = kv.put.bind(kv);
+        kv.put = (async (key: string, ...rest: [any]) => { if (key === standingKvKey("")) throw new Error("KV write limit"); return put(key, ...rest); }) as never;
+        const first = runBatch(env, cfg); // embeds it, and loses the vector it had in hand
+        await vi.runAllTimersAsync();
+        expect(await first).toMatchObject({ processed: 1, done: false });
+        kv.put = put as never;
+        env.VECTORIZE.getByIds = (async () => []) as never;
+        return { env, kv, batch: async () => { const running = runBatch(env, cfg); await vi.runAllTimersAsync(); return running; } };
+      };
+      const readable = (async (ids: string[]) => ids.map(id => ({ id, values: new Array(DEFAULTS.EMBEDDING_DIM).fill(0.1) }))) as never;
+      const shows = await setup();
+      setTimeout(() => { shows.env.VECTORIZE.getByIds = readable; }, 45_000);
+      expect(await shows.batch()).toMatchObject({ processed: 0, done: true, stalled: false });
+      const cache = parseStandingCache(await shows.kv.get(standingKvKey(""), "json"), { model: NEW_MODEL, dim: DEFAULTS.EMBEDDING_DIM });
+      expect(cache?.items.map(i => i.id)).toEqual(["rule"]);
+
+      const never = await setup();
+      const began = Date.now();
+      expect(await never.batch()).toMatchObject({ processed: 0, done: true, stalled: false });
+      expect(Date.now() - began).toBeLessThan(120_000); // the desktop app's timeout
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not keep the old text's vector when a standing memory is edited while the batch runs", async () => {
+    const d1 = makeSqliteD1();
+    d1.seed({ id: "rule", content: "always answer in short sentences", createdAt: 1, tags: ["standing:active"] });
+    const { env, kv } = makeEnv(d1, makeAI());
+    resetDatabaseInit();
+    await initializeDatabase(env);
+    // The edit lands after the batch embedded the row and before it builds the cache.
+    const edited = new Array(DEFAULTS.EMBEDDING_DIM).fill(0.7);
+    const prepare = env.DB.prepare.bind(env.DB);
+    env.DB.prepare = ((sql: string) => {
+      if (sql.includes("SELECT id, tags, vector_ids, created_at FROM entries")) void d1.db.exec(`UPDATE entries SET content = 'new text', vector_ids = '["rule-new"]' WHERE id = 'rule'`);
+      return prepare(sql);
+    }) as never;
+    env.VECTORIZE.getByIds = (async (ids: string[]) => ids.filter(id => id === "rule-new").map(id => ({ id, values: edited }))) as never;
+    await runBatch(env, cfg);
+    const cache = parseStandingCache(await kv.get(standingKvKey(""), "json"), { model: NEW_MODEL, dim: DEFAULTS.EMBEDDING_DIM });
+    expect(cache?.items[0].vecs).toEqual([encodeVector(edited)]);
   });
 });

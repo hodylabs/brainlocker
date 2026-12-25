@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { parseTimePhrase } from "../../src/text/temporal";
+import { afterAll, beforeAll, describe, it, expect } from "vitest";
+import { parseTimePhrase, statedAsOf } from "../../src/text/temporal";
 
 const NOW = new Date("2026-05-20T12:00:00.000Z").getTime();
 const DAY = 86400000;
@@ -43,6 +43,24 @@ describe("parseTimePhrase", () => {
     expect(r.after).toBeDefined();
     expect(r.before).toBeDefined();
     expect(r.before! - r.after!).toBe(DAY);
+  });
+
+  it.each([
+    "what is the state of the greenhouse today",
+    "who's on call today?",
+    "how do we ship parcels today",
+  ])("does not filter a question about how things stand: %s", query => {
+    expect(parseTimePhrase(query, NOW)).toEqual({ cleanQuery: query });
+  });
+
+  it.each([
+    "what did I save today",
+    "what are the notes from today",
+    "what is new today",
+    "what happened today",
+    "decisions today",
+  ])("keeps the filter for what was written today: %s", query => {
+    expect(parseTimePhrase(query, NOW).after).toBeDefined();
   });
 
   it("parses 'today'", () => {
@@ -356,5 +374,29 @@ describe("parseTimePhrase", () => {
       expect(implicit.after).toBe(Date.UTC(2026, 4, 19));
       expect(implicit.before).toBe(Date.UTC(2026, 4, 20));
     });
+  });
+});
+
+describe.each(["UTC", "America/Los_Angeles", "Pacific/Auckland"])("statedAsOf on a machine in %s", (zone) => {
+  const machine = process.env.TZ;
+  beforeAll(() => { process.env.TZ = zone; });
+  afterAll(() => {
+    if (machine === undefined) delete process.env.TZ;
+    else process.env.TZ = machine;
+  });
+
+  it.each([
+    ["As of September 3, 2026, the roof leaks.", "2026-09-03"],
+    ["Roof (as of 2026-09-03): leaks", "2026-09-03"],
+    ["as of 3rd Sep 2026 it leaks", "2026-09-03"],
+    ["As of September 3, 2026 dry. As of September 31, 2026 wet.", "2026-09-03"],
+    ["As of September 2026 dry", "2026-09-01"],
+    ["As of July 1, 2026 dry. As of September 3, 2026 wet.", "2026-09-03"],
+  ])("reads the date a text gives for itself: %s", (text, day) => {
+    expect(statedAsOf(text)).toBe(Date.parse(day));
+  });
+
+  it.each(["The roof leaks since September 3, 2026.", "as of now it leaks", "as of September 3", "as of 2026-99-99", "as of 2026-02-30", "As of February 30, 2026", "as of 31st Sep 2026"])("reads none in: %s", text => {
+    expect(statedAsOf(text)).toBeUndefined();
   });
 });

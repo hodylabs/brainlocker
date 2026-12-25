@@ -6,6 +6,6 @@
  * chat walkthroughs exercise the real MCP server in-process (buildMcpServer + InMemoryTransport,
  * the same pattern the test suite already uses), never through this HTTP endpoint.
  */
-export function createMcpHandler(): () => Response {
+export function createLegacyMcpHandler(): () => Response {
   return () => new Response("mcp");
 }

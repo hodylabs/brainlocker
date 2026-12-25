@@ -179,7 +179,7 @@ describe("POST /integrations/notion/layer", () => {
     const res = await call("POST", "/integrations/notion/layer", ADMIN, { workspace: "company" });
 
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ ok: false, error: "Notion is not connected" });
+    expect(await res.json()).toEqual({ ok: false, error: "Notion is not connected", code: "not_connected" });
     expect(await kv.get("integrations:notion")).toBeNull(); // nothing resurrected
   });
 
@@ -200,7 +200,7 @@ describe("POST /integrations/notion/layer", () => {
     // and disconnect's "<name> is not connected" shape, so a revert of the
     // dispatch regex or of this branch's own 404 cannot pass unnoticed.
     const data = await res.json() as any;
-    expect(data).toEqual({ ok: false, error: "Notion is not connected" });
+    expect(data).toEqual({ ok: false, error: "Notion is not connected", code: "not_connected" });
   });
 
   it("setting the layer to its current value is a no-op: no save happens", async () => {

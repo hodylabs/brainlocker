@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import vm from "node:vm";
+import { CSV_CASES, cellsThatRun } from "../helpers/csv-cases";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 const i18nCtx: any = {
@@ -25,6 +26,7 @@ i18nCtx.initI18n("en");
 (globalThis as any).formatNumberUI = i18nCtx.formatNumberUI;
 (globalThis as any).localeTag = i18nCtx.localeTag;
 (globalThis as any).getLocale = i18nCtx.getLocale;
+(globalThis as any).actorLabel = i18nCtx.actorLabel;
 
 const { parseRecallResult, escHtml, escAttr, toDateStr, vectorizeHealthBanner, vectorizeBannerHtml, syncVectorizeBanner, workspaceFilterChip, syncWorkspaceFilterChip, csvCell, csvDocument, layerChipHtml, providerName } = require("../../public/utils.js");
 
@@ -259,6 +261,13 @@ describe("escHtml", () => {
 });
 
 describe("escAttr", () => {
+  it("a page that reads the attribute gets the same text back, also when it holds entities", () => {
+    for (const text of ["&#39;", "&quot;x&quot;", "R&D &amp; more", "a'b\"c\\d", "&apos;) + (&apos;", "<b>&lt;b>"]) {
+      const read = escAttr(text).replace(/&(quot|lt|gt|#39|amp|apos);/g, (_: string, n: string) => ({ quot: '"', lt: "<", gt: ">", "#39": "'", amp: "&", apos: "'" })[n]!);
+      expect(new Function(`return '${read}'`)()).toBe(text);
+    }
+  });
+
   it("escapes single quotes", () => {
     expect(escAttr("it's")).toBe("it\\'s");
   });
@@ -312,7 +321,7 @@ describe("vectorizeHealthBanner", () => {
     expect(b).not.toBeNull();
     expect(b.title).toContain("brainlocker-vectors");
     expect(b.command).toBe(
-      "npx wrangler vectorize create brainlocker-vectors --dimensions=384 --metric=cosine\n\n"
+      "npx wrangler vectorize create brainlocker-vectors --dimensions=512 --metric=cosine\n\n"
       + "npx wrangler vectorize create-metadata-index brainlocker-vectors --propertyName=workspace_id --type=string",
     );
     expect(b.gui).toContain("Vectorize Edit");
@@ -321,6 +330,25 @@ describe("vectorizeHealthBanner", () => {
   it("falls back to the default index name when indexName is absent", () => {
     const b = vectorizeHealthBanner({ ok: false, vectorize: { ok: false } });
     expect(b.command).toContain("brainlocker-vectors");
+  });
+});
+
+describe("vectorizeHealthBanner for an index of the wrong size", () => {
+  it("says the index exists but does not fit, and creates a new one beside it", () => {
+    const b = vectorizeHealthBanner({ ok: false, vectorize: { ok: false, indexName: "brainlocker-vectors", dimensions: 384, expectedDimensions: 512, error: "x" } });
+    expect(b.title).toContain("384");
+    expect(b.title).toContain("512");
+    expect(b.title).not.toContain("not found");
+    expect(b.command).toContain("vectorize create brainlocker-vectors-gemma2-512 --dimensions=512 ");
+    expect(b.command).toContain("create-metadata-index brainlocker-vectors-gemma2-512 ");
+    expect(b.gui).toContain("brainlocker-vectors-gemma2-512");
+  });
+
+  it("names the button and no command when the index fits and an older model was left in the settings", () => {
+    const b = vectorizeHealthBanner({ ok: false, vectorize: { ok: false, indexName: "v2", dimensions: 512, expectedDimensions: 384, rebuildFixes: true, error: "x" } });
+    const html = vectorizeBannerHtml(b);
+    expect(html).toContain("press Rebuild search");
+    expect(html).not.toMatch(/wrangler|<pre/);
   });
 });
 
@@ -514,9 +542,18 @@ describe("csvCell", () => {
     // file the person with the most access opens.
     expect(csvCell(" =1+1")).toBe("\"' =1+1\"");
     expect(csvCell("  +1")).toBe("\"'  +1\"");
-    expect(csvCell("\n=1+1")).toBe("\"'\n=1+1\"");
-    expect(csvCell("\t @SUM(A1)")).toBe("\"'\t @SUM(A1)\"");
+    expect(csvCell("\n=1+1")).toBe("\"'\n'=1+1\"");
+    expect(csvCell("\t @SUM(A1)")).toBe("\"'\t' @SUM(A1)\"");
     expect(csvCell(" -1")).toBe("\"' -1\"");
+  });
+
+  it("keeps a value text in every cell, also where the list separator is a semicolon", () => {
+    // The check itself: it finds a formula in any cell, and none behind an apostrophe or a comma inside the quotes.
+    for (const bad of ["=1", "\uFF1D1", " @x"]) expect(cellsThatRun(`"1","${bad}"\r\n`)).toEqual([bad]);
+    expect(cellsThatRun(`"1","'=1+1","Anna,=1","a""b"\r\n`)).toEqual([]);
+    // Excel in Italian splits at ";" and not at ",", so there the quotes no longer hold a value together.
+    for (const value of CSV_CASES) expect([value, cellsThatRun(csvDocument(["a", "b"], [["1", value]]))]).toEqual([value, []]);
+    expect(csvCell("Anna; Marie")).toBe('"Anna; Marie"');
   });
 
   it("still leaves leading whitespace that leads nowhere alone", () => {
@@ -568,15 +605,27 @@ describe("layerChipHtml", () => {
   it("names the author on a shared row", () => {
     const html = layerChipHtml({ workspace: "company", actor_name: "Brain Locker" }, true);
     expect(html).toContain("tag-chip--shared");
-    expect(html).toContain("shared · Brain Locker");
+    expect(html).toContain("Another locker · Brain Locker");
     expect(html).toContain("ti-users-group");
-    expect(html).toContain("Visible to the whole team");
+    expect(html).toContain("In this locker: ");
+  });
+
+  it("says you in the page's language on the reader's own row, and leaves a person called You alone", () => {
+    const mine = { workspace: "company", actor_name: "You", actor_is_you: true };
+    expect(layerChipHtml(mine, true)).toContain("Another locker · You");
+    vm.runInContext("currentLocale = 'it'", i18nCtx);
+    try {
+      expect(layerChipHtml(mine, true)).toContain(" · Tu<");
+      expect(layerChipHtml({ workspace: "company", actor_name: "You" }, true)).toContain(" · You<");
+    } finally {
+      vm.runInContext("currentLocale = 'en'", i18nCtx);
+    }
   });
 
   it("renders the bare chip when there is no author, and never the word null", () => {
     const html = layerChipHtml({ workspace: "company", actor_name: null }, true);
     expect(html).toContain("tag-chip--shared");
-    expect(html).toContain("</i> shared</span>");
+    expect(html).toContain("</i> Another locker</span>");
     expect(html).not.toContain("null");
     expect(html).not.toContain("·");
   });
@@ -600,7 +649,7 @@ describe("layerChipHtml", () => {
     expect(html).not.toContain("<script>");
     expect(html).toContain("&lt;script&gt;");
     // And the title attribute is still a single well-formed attribute.
-    expect(html).toContain('title="Visible to the whole team');
+    expect(html).toContain('title="In this locker: Another locker.');
   });
 });
 

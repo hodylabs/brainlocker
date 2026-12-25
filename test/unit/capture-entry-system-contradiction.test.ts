@@ -12,6 +12,7 @@
  * UPDATEs by id only) -- a green test against the mock there would not be
  * coverage of the CAS itself.
  */
+import "../helpers/auto-rewrite-on";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
 import { makeMemoryKV, makeVectorizeMock } from "../helpers/make-env";
@@ -41,7 +42,7 @@ function makeSseStream(response: string) {
 function makeContradictionAI(response: string) {
   return {
     run: vi.fn().mockImplementation(async (model: string) => {
-      if (model === "@cf/baai/bge-small-en-v1.5") return { data: [new Array(384).fill(0.1)] };
+      if (model === "@cf/google/embeddinggemma-2") return { data: [new Array(512).fill(0.1)] };
       return makeSseStream(response);
     }),
   } as unknown as Ai;

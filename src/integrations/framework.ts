@@ -8,7 +8,7 @@
  * provider.
  *
  * Design notes:
- * - All integration state (token, account info, item↔entry map) lives in
+ * - All integration state but the token (app-secret.ts) lives in
  *   OAUTH_KV under `integrations:<provider>` — one JSON blob per provider. KV
  *   is deliberate: the namespace is already provisioned in every deployment,
  *   so shipping a provider is a pure code deploy with no schema migration, and
@@ -24,6 +24,10 @@
  *   the free plan). Outcomes report `remaining` so callers loop until it hits
  *   0 — same pattern as POST /vectorize-pending.
  */
+
+import type { Env } from "../env";
+import { dropAppSecret, retireAppSecrets } from "../settings/secrets";
+import { beforeWrite } from "./app-secret";
 
 export interface IntegrationEnv {
   OAUTH_KV: KVNamespace;
@@ -53,7 +57,9 @@ export interface IntegrationProvider {
 }
 
 export type SyncOutcome =
-  | { ok: true; created: number; updated: number; deleted: number; failed: number; remaining: number; total: number }
+  // `skipped`: items whose text held a credential (SECRET_CHECK), or a card number or the like for a shared locker (SENSITIVE_CHECK block).
+  // `savedSensitive`: the same kind of text saved in mode warn. Both present only when there were some.
+  | { ok: true; created: number; updated: number; deleted: number; failed: number; skipped?: number; savedSensitive?: number; remaining: number; total: number }
   | { ok: false; error: string };
 
 // ─── Integration record (the KV blob) ─────────────────────────────────────────
@@ -61,17 +67,23 @@ export type SyncOutcome =
 export interface ItemMapEntry {
   entryId: string; // the mirrored entry's id in D1
   version: string; // the item's change marker (e.g. Notion's last_edited_time) when mirrored
+  /** Set while the latest version of the item was refused for holding a credential: the entry keeps its last clean text. Cleared by the next version that syncs. */
+  skipped?: true;
 }
 
 export interface IntegrationRecord {
   provider: string;
   authKind: "token"; // "oauth2" reserved for future providers that require it
-  credentials: { token: string };
+  credentials: { token: string; secretId?: string }; // token is "" once it is sealed in D1 under secretId: read it with tokenOf (app-secret.ts)
   config: Record<string, unknown>; // escape hatch for future per-provider options
   status: "connected" | "error";
   workspaceName: string | null;
   lastSyncedAt: number | null;
   lastSyncError: string | null;
+  /** Items left out because their text holds a credential (SECRET_CHECK), as of the last sync. Written with the sync's own save. */
+  lastSkipped?: number;
+  /** How often a sync saved a text with a card number or the like into a shared locker (SENSITIVE_CHECK warn), since the connection was made. */
+  savedSensitive?: number;
   itemMap: Record<string, ItemMapEntry>;
   /**
    * Set while a disconnect purge is paging through the item map; syncs skip the record. Carries
@@ -81,6 +93,7 @@ export interface IntegrationRecord {
    * must return this same state rather than reprocessing and double-counting it.
    */
   disconnecting?: { purged: number; skipped: number; fromCursor?: string; nextCursor?: string };
+  /** Also says which connection this is: the same account connected again keeps it, another account gets a new one. */
   createdAt: number;
   updatedAt: number;
 }
@@ -91,6 +104,31 @@ export interface IntegrationRecord {
 // same ternary — the divergence the union type otherwise can't catch.
 export function narrowMirrorLayer(value: unknown): "company" | "personal" {
   return value === "company" ? "company" : "personal";
+}
+
+/**
+ * The named team a company-layer connection saves to, or null for "the owner's oldest team".
+ * A stored team under a personal layer is ignored, the same narrowing the layer itself gets.
+ */
+export function narrowMirrorTeam(config: Record<string, unknown> | undefined): string | null {
+  const team = config?.mirrorTeamId;
+  return narrowMirrorLayer(config?.mirrorWorkspace) === "company" && typeof team === "string" && team ? team : null;
+}
+
+/**
+ * A sync began for one target and the connection now saves to another. Thrown for the item in hand so it is
+ * retried; a provider that moves a checkpoint past its items must not move it when it sees this.
+ */
+export class MirrorTargetChangedError extends Error {
+  constructor() {
+    super("The connection's target changed during this sync; this item will be retried");
+    this.name = "MirrorTargetChangedError";
+  }
+}
+
+/** One string for where a connection saves, to tell whether it changed while a sync ran. */
+export function mirrorTargetKey(config: Record<string, unknown> | undefined): string {
+  return `${narrowMirrorLayer(config?.mirrorWorkspace)}:${narrowMirrorTeam(config) ?? ""}`;
 }
 
 // Prefixed so integration keys coexist with workers-oauth-provider's own
@@ -132,15 +170,41 @@ export async function saveIntegration(env: IntegrationEnv, record: IntegrationRe
 // save time shrinks the lost-update window from "the whole sync" to "the gap
 // between this read and this put"; KV has no compare-and-swap, so the gap
 // cannot be closed entirely, only made vanishingly small.
+// Writes nothing and returns null when the connection is gone, when KV still shows an old copy of it here, or when it
+// is no longer the one in `of`: a sync passes the record it began with, so its items never land in another account's.
+// The same when D1 cannot say whether it is an old copy, except at the end of a sync whose secret was read at its start
+// (`proved`) and is still the one named here: losing the item map then adds everything twice, and an old copy only names
+// a secret that is gone. Not for a plain record from before: an old copy of that still works, so writing it would bring
+// a disconnected account back.
 export async function updateIntegration(
   env: IntegrationEnv,
   provider: string,
   mutate: (record: IntegrationRecord) => void,
+  of?: IntegrationRecord,
+  proved = false,
 ): Promise<IntegrationRecord | null> {
-  const record = await loadIntegration(env, provider);
+  let record = await loadIntegration(env, provider);
   if (!record) return null;
+  let movedTo: string | undefined;
+  const db = (env as Partial<Env>).DB ? env as Env : null;
+  if (db) {
+    const { credentials, updatedAt } = record;
+    const before = await beforeWrite(db, provider, record);
+    // That took time, so read again. A secret of another revision is not the one that was moved.
+    record = before.state === "replaced" ? null : await loadIntegration(env, provider);
+    if (before.state === "unknown" && !(proved && !!of?.credentials.secretId && record?.credentials.secretId === of.credentials.secretId)) return null;
+    if (before.movedTo) {
+      if (record && record.credentials.token === credentials.token && record.updatedAt === updatedAt) {
+        record.credentials = { token: "", secretId: (movedTo = before.movedTo) };
+      } else {
+        await dropAppSecret(db, provider, before.movedTo).catch((e) => console.error(`An unused secret of ${provider} was not removed:`, e));
+      }
+    }
+  }
+  if (!record || (of && record.createdAt !== of.createdAt)) return null;
   mutate(record);
   await saveIntegration(env, record);
+  if (movedTo) await retireAppSecrets(db!, provider, { keep: movedTo }).catch((e) => console.error(`Old secrets of ${provider} were not removed:`, e));
   return record;
 }
 
@@ -150,6 +214,10 @@ export async function updateIntegration(
 // iterations need to see just as the old in-place writes let them — a repeated
 // key must update the mirror it just created, and a deleted one must not be
 // deleted twice. Record only successful operations.
+/** Items on a map left out because their text holds a credential: no entry at all, or an entry whose newest version was refused. */
+export const countSkippedItems = (itemMap: Record<string, ItemMapEntry>): number =>
+  Object.values(itemMap).filter((e) => !e.entryId || e.skipped).length;
+
 export class ItemMapDeltas {
   // Item ids are arbitrary upstream strings, so nothing here may treat a plain
   // object's inherited members ("constructor", "__proto__", ...) as entries:
@@ -205,7 +273,10 @@ export function integrationStatus(
     workspaceName: record?.workspaceName ?? null,
     lastSyncedAt: record?.lastSyncedAt ?? null,
     lastSyncError: record?.lastSyncError ?? null,
-    itemCount: record ? Object.keys(record.itemMap).length : 0,
+    ...(record?.lastSkipped ? { skippedCount: record.lastSkipped } : {}),
+    ...(record?.savedSensitive ? { savedSensitiveCount: record.savedSensitive } : {}),
+    // Memories mirrored: an item skipped for holding a credential is on the map with no entry, and is not one.
+    itemCount: record ? Object.values(record.itemMap).filter((e) => e.entryId).length : 0,
     // Connection provenance. `mirrorWorkspace` is NARROWED here rather than
     // passed through, exactly as mirrorWriteContext narrows it: `config` is a
     // Record<string, unknown> escape hatch, and anything that is not "company"
@@ -229,16 +300,28 @@ export function integrationStatus(
 // index.ts (which owns storeEntry/forgetEntry); injected so this module never
 // imports from index.ts (no circular dependency).
 
+/** What a store writes down about an item together with its note, so that a sync that ends halfway is not done again. */
+export interface SyncedItem {
+  key: string;
+  version: string;
+  /** What the calendar keeps about an event beside the map (calendarMeta). */
+  meta?: object;
+}
+
 export interface MirrorStore {
-  // Insert a new entry and return its id.
-  createEntry(content: string, tags: string[], source: string): Promise<string>;
+  // Insert a new entry and return its id. "" means the text held a credential and nothing was stored (SECRET_CHECK):
+  // the caller records the item as seen at this version, with no entry, so it is not retried until it changes.
+  createEntry(content: string, tags: string[], source: string, item?: SyncedItem): Promise<string>;
   // Replace an entry's content wholesale (re-embed): "updated" on success, "not_found" when the
   // entry is genuinely gone (the caller re-creates the mirror), "busy" when the row is still
   // there but every compare-and-set attempt lost the race (round 2 adversary, ADV-8 exhaustion:
   // a caller that read "busy" as "gone" and re-created the mirror duplicated the memory). The
   // caller must leave its item map untouched on "busy" so the next sync retries the same row
-  // rather than orphaning it under a second, freshly created copy.
-  updateEntry(entryId: string, content: string): Promise<"updated" | "not_found" | "busy">;
+  // rather than orphaning it under a second, freshly created copy. "skipped": the new text holds a credential,
+  // the mirror keeps its last clean text, and the caller marks this version seen like an update.
+  updateEntry(entryId: string, content: string, item?: SyncedItem): Promise<"updated" | "not_found" | "busy" | "skipped">;
   // Permanently delete an entry and its vectors.
-  deleteEntry(entryId: string): Promise<void>;
+  deleteEntry(entryId: string, key?: string): Promise<void>;
+  // How many texts with a card number or the like were saved (SENSITIVE_CHECK warn) since this was last asked.
+  takeSavedSensitive?(): number;
 }

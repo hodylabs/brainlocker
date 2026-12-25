@@ -2,8 +2,8 @@
 //!
 //! `BRAINLOCKER_DRY_RUN=1` used to point the app at
 //! `https://brainlocker.demo.workers.dev`, which does not resolve. Every
-//! Worker-backed screen therefore failed with "Couldn't reach your Second
-//! Brain" — the Advanced Settings window would not open at all, and the
+//! Worker-backed screen therefore failed with "Couldn't reach your Brain
+//! Locker": the Advanced Settings window would not open at all, and the
 //! embedding-migration pane could not be exercised even once.
 //!
 //! # Why a real server rather than a `dry_run` branch
@@ -66,29 +66,25 @@ const STALL_ENV: &str = "BRAINLOCKER_DEMO_STALL_AFTER";
 /// gate exists for would go untested. Off by default, because every other demo
 /// flow wants the rotation over with.
 ///
-/// **Rotation only** — see [`Demo::deployed_with`]. A password that arrives with
-/// a deploy propagates through [`DEPLOY_ENV`] instead.
 const ROTATE_ENV: &str = "BRAINLOCKER_DEMO_ROTATE_AFTER";
 
-/// Set to an attempt count to make a *deployed* password take that many
-/// refusals before it works.
+/// Set to a count to make a freshly deployed brain keep its old answer to
+/// `GET /sign-in/options` for that many questions.
 ///
-/// A real redeploy is not atomic at the edge: every node keeps serving the
-/// previous version, holding the previous `AUTH_TOKEN`, until the new upload
-/// reaches it. The installer's health poll can therefore hit a brain that
-/// genuinely refuses the password the upload metadata carried — the state
-/// behind discussion #315 — and what the poll does with that refusal is exactly
-/// what had to change. Off by default: a deploy really does carry the secret
-/// with it, and every other demo flow wants setup over with on the first ask.
+/// A real deploy is not atomic at the edge, and a new address takes a while to
+/// answer at all. Setup waits for that; without this the wait is never seen.
 const DEPLOY_ENV: &str = "BRAINLOCKER_DEMO_DEPLOY_AFTER";
 
-/// Shipped in `src/config.ts` DEFAULTS. All three must be values the pickers
-/// offer, or the settings window shows a model that is not in its own dropdown
-/// and the migration pane cannot read the current dimensions — asserted in
-/// tests.
+/// Shipped in `src/config.ts` DEFAULTS. Both language models must be ones the pickers
+/// offer, or the settings window shows a model that is not in its own dropdown:
+/// asserted in tests.
 const DEMO_LLM_MODEL: &str = "@cf/meta/llama-4-scout-17b-16e-instruct";
 const DEMO_INSIGHT_LLM_MODEL: &str = "@cf/openai/gpt-oss-120b";
-const DEMO_EMBEDDING_MODEL: &str = "@cf/baai/bge-small-en-v1.5";
+const DEMO_EMBEDDING_MODEL: &str = crate::migration::SEARCH_MODEL;
+
+/// The size of the index a demo brain starts on. It plays an install that was
+/// updated but not rebuilt, so the rebuild can be walked through.
+const DEMO_OLD_DIMENSIONS: u32 = 384;
 
 /// Returned when loopback cannot be bound at all. Port 1 refuses instantly, so
 /// the app reports "Couldn't reach your Brain Locker" — the truth — rather than
@@ -120,8 +116,8 @@ pub struct Options {
     /// Refuse a newly rotated password this many times before honouring it, so
     /// the health gate's retry loop has something to retry through.
     pub rotate_after: Option<u64>,
-    /// Refuse a freshly *deployed* password this many times, standing in for
-    /// edge nodes still serving the previous deployment — see [`DEPLOY_ENV`].
+    /// Give the old public answer this many times after a deploy: see
+    /// [`DEPLOY_ENV`].
     pub deploy_after: Option<u64>,
     /// How many AI tools this brain believes are connected through the browser
     /// OAuth flow, before anything disconnects them.
@@ -192,6 +188,7 @@ pub fn shipped_config() -> Map<String, Value> {
     out.insert("LLM_MODEL".into(), json!(DEMO_LLM_MODEL));
     out.insert("INSIGHT_LLM_MODEL".into(), json!(DEMO_INSIGHT_LLM_MODEL));
     out.insert("EMBEDDING_MODEL".into(), json!(DEMO_EMBEDDING_MODEL));
+    out.insert("EMBEDDING_DIM".into(), json!(DEMO_OLD_DIMENSIONS));
     out
 }
 
@@ -309,6 +306,9 @@ struct State {
     /// `None` until something rotates this brain — see [`is_authenticated`] for
     /// why the default is permissive.
     password: Option<Password>,
+    /// `Some` once a setup deployed this brain without a token: how many times
+    /// it still gives the old public answer. Tokens open nothing from then on.
+    tokens_off: Option<u64>,
 }
 
 struct Demo {
@@ -370,26 +370,20 @@ impl Demo {
         json!({ "ok": true, "revoked": live, "failed": 0 })
     }
 
-    /// `{ ok, version, vectorize }`, as `src/routes/admin.ts` returns it. The
-    /// index it names follows the model in force, so a demo migration changes
-    /// what health reports the way a real one does.
+    /// `{ ok, version, product_version, vectorize }`, as `src/routes/admin.ts`
+    /// returns it. Writing the model is the last step of a migration, so it is
+    /// what moves the demo onto the new index.
     fn health(&self) -> Value {
         let manifest = crate::worker_bundle::manifest();
-        let model = embedding_model(&self.state.lock().unwrap().overrides);
-        let dimensions =
-            crate::migration::dimensions_for(&model).unwrap_or(manifest.vectorize_dimensions);
+        let moved = self.state.lock().unwrap().overrides.contains_key("EMBEDDING_MODEL");
         json!({
             "ok": true,
             "version": manifest.worker_version,
+            "product_version": manifest.product_version,
             "vectorize": {
                 "ok": true,
-                "indexName": crate::migration::index_name_for(
-                    &manifest.vectorize_name,
-                    dimensions,
-                    manifest.vectorize_dimensions,
-                    Some(&model),
-                ),
-                "dimensions": dimensions,
+                "indexName": crate::migration::index_name_for(manifest, moved),
+                "dimensions": if moved { manifest.vectorize_dimensions } else { DEMO_OLD_DIMENSIONS },
                 "vectorCount": self.options.chunks_at_least,
             }
         })
@@ -556,6 +550,9 @@ impl Demo {
     /// new password land after N refusals rather than never.
     fn accepts(&self, token: &str) -> bool {
         let mut state = self.state.lock().unwrap();
+        if state.tokens_off.is_some() {
+            return false;
+        }
         let Some(password) = state.password.as_mut() else {
             return true;
         };
@@ -576,19 +573,21 @@ impl Demo {
         self.set_password(token, self.options.rotate_after.unwrap_or(0));
     }
 
-    /// Makes `token` the only password this brain accepts, **now**.
-    ///
-    /// A fresh deploy carries `AUTH_TOKEN` as a binding in its upload metadata,
-    /// so the Worker comes up already holding it: normally there is no
-    /// propagation window, because there was no separate secret write to
-    /// propagate. [`DEPLOY_ENV`] reintroduces one on purpose — real edge nodes
-    /// keep serving the previous deployment for a few seconds — so the health
-    /// poll's treatment of a refusal is exercised rather than assumed.
-    ///
-    /// Split from [`Self::rotate_to`] because each knob must reach one and not
-    /// the other.
-    fn deployed_with(&self, token: &str) {
-        self.set_password(token, self.options.deploy_after.unwrap_or(0));
+    /// A fresh deploy: a setup code and no token, so no token opens this brain.
+    fn deployed_without_token(&self) {
+        self.state.lock().unwrap().tokens_off = Some(self.options.deploy_after.unwrap_or(0));
+    }
+
+    /// `GET /sign-in/options`, which the real Worker answers to anybody. `None`
+    /// is its 404: nothing but a token opens this brain, as before a deploy.
+    fn sign_in_options(&self) -> Option<Value> {
+        match self.state.lock().unwrap().tokens_off.as_mut()? {
+            0 => Some(json!({ "tokens": false, "version": crate::worker_bundle::manifest().product_version })),
+            left => {
+                *left -= 1;
+                None
+            }
+        }
     }
 
     fn set_password(&self, token: &str, pending: u64) {
@@ -709,13 +708,21 @@ fn serve(server: &tiny_http::Server, demo: &Demo) {
         // check *spends* a propagation attempt while a rotation is in flight. A
         // dashboard window loading this page mid-rotation would land the new
         // password one refusal earlier than the demo was set up to require.
-        if method == "GET" && (path == "/" || path == "/index.html") {
+        if method == "GET" && (path == "/" || path == "/index.html" || path == "/setup") {
             let response = tiny_http::Response::from_string(PLACEHOLDER).with_header(
                 "Content-Type: text/html; charset=utf-8"
                     .parse::<tiny_http::Header>()
                     .expect("static header"),
             );
             let _ = req.respond(response);
+            continue;
+        }
+
+        if method == "GET" && path == "/sign-in/options" {
+            let _ = req.respond(match demo.sign_in_options() {
+                Some(options) => json_response(200, &options),
+                None => json_response(404, &json!({ "ok": false })),
+            });
             continue;
         }
 
@@ -794,7 +801,7 @@ fn with_current<T>(f: impl FnOnce(&Running) -> T) -> T {
 }
 
 /// Binds a demo brain for this test and points [`base_url`], [`auth_token`],
-/// [`rotate_to`] and [`deployed_with`] at it until the returned guard is
+/// [`rotate_to`] and [`deployed_without_token`] at it until the returned guard is
 /// dropped.
 ///
 /// For any test that changes a demo brain's password. The process-wide brain is
@@ -907,15 +914,12 @@ pub fn rotate_to(token: &str) {
     })
 }
 
-/// Makes `token` the demo brain's password with no propagation delay, because a
-/// deploy carries the secret with it — see [`Demo::deployed_with`].
-///
-/// Called by `DryRunBackend::deploy_worker` when the upload metadata carries an
-/// `AUTH_TOKEN` binding, which is every fresh setup.
-pub fn deployed_with(token: &str) {
+/// What a fresh setup leaves behind: a brain that no token opens. Called by
+/// `DryRunBackend::deploy_worker` when the upload carries a `SETUP_CODE`.
+pub fn deployed_without_token() {
     with_current(|running| match &running.demo {
-        Some(demo) => demo.deployed_with(token),
-        None => log::warn!("no demo brain is listening, so there is no password to set"),
+        Some(demo) => demo.deployed_without_token(),
+        None => log::warn!("no demo brain is listening, so there is nothing to deploy"),
     })
 }
 
@@ -1064,10 +1068,8 @@ mod tests {
         assert_eq!(view.insight_llm_model, DEMO_INSIGHT_LLM_MODEL);
     }
 
-    /// The three models must be ones the pickers offer. An LLM_MODEL or
-    /// INSIGHT_LLM_MODEL outside `LLM_MODELS` renders an empty dropdown
-    /// selection; an EMBEDDING_MODEL outside `EMBEDDING_MODELS` leaves
-    /// `oldDimensions` null, which makes the last migration step unreachable.
+    /// Both language models must be ones the pickers offer: one outside
+    /// `LLM_MODELS` renders an empty dropdown selection.
     #[test]
     fn all_demo_models_are_offered_by_the_pickers() {
         assert!(
@@ -1077,10 +1079,6 @@ mod tests {
         assert!(
             settings::LLM_MODELS.contains(&DEMO_INSIGHT_LLM_MODEL),
             "{DEMO_INSIGHT_LLM_MODEL} is not in the dropdown"
-        );
-        assert!(
-            crate::migration::dimensions_for(DEMO_EMBEDDING_MODEL).is_some(),
-            "{DEMO_EMBEDDING_MODEL} has no known dimensions"
         );
     }
 
@@ -1170,14 +1168,14 @@ mod tests {
             &[],
             &[],
             None,
-            Some("@cf/qwen/qwen2.5-coder-32b-instruct".into()),
+            Some("@cf/openai/gpt-oss-20b".into()),
             Locale::En,
         )
         .await
         .expect("save");
 
         let view = settings::fetch_settings(&url, "demo", Locale::En).await.expect("view");
-        assert_eq!(view.insight_llm_model, "@cf/qwen/qwen2.5-coder-32b-instruct");
+        assert_eq!(view.insight_llm_model, "@cf/openai/gpt-oss-20b");
 
         // ...and the general-purpose model must be untouched by an insight-only save.
         assert_eq!(view.llm_model, DEMO_LLM_MODEL);
@@ -1401,36 +1399,6 @@ mod tests {
         assert_eq!(demo.auth_token(), "new-password");
     }
 
-    /// The propagation delay belongs to a rotation and to nothing else.
-    ///
-    /// A fresh deploy carries `AUTH_TOKEN` in its upload metadata, so the Worker
-    /// comes up already holding it — there is nothing to propagate. Delaying it
-    /// anyway aims [`ROTATE_ENV`] at `provision`'s health poll, which treats a
-    /// 401 as terminal: with the variable exported, first-time demo setup died
-    /// with "Something went wrong" and the retry loop the variable exists to
-    /// exercise was never reached. A knob for demonstrating one screen must not
-    /// break the flow that leads to it.
-    #[tokio::test]
-    async fn a_password_that_arrives_with_a_deploy_is_live_at_once_even_with_the_delay_set() {
-        let (url, demo) = brain_and_handle(Some(3));
-
-        demo.deployed_with("deployed-password");
-        assert_eq!(
-            bearer_status(&url, "deployed-password").await,
-            200,
-            "a deployed password has nothing to propagate and must work at once"
-        );
-
-        // …and the knob still does its job on the path it is for.
-        demo.rotate_to("rotated-password");
-        assert_eq!(
-            bearer_status(&url, "rotated-password").await,
-            401,
-            "a rotation must still spend its refusals, or the retry loop the \
-             variable exists to exercise is never exercised"
-        );
-    }
-
     /// Loading the demo dashboard page must not spend a propagation attempt.
     ///
     /// `is_authenticated` is a *write* while a rotation is in flight — it spends
@@ -1547,8 +1515,13 @@ mod tests {
 
     #[tokio::test]
     async fn the_estimate_reports_a_plausible_brain_through_the_apps_own_parser() {
+        let manifest = crate::worker_bundle::manifest();
+        // Today's model uses the plain index name; this runs again the moment it gets one of its own.
+        if manifest.vectorize_name == manifest.vectorize_base_name {
+            return;
+        }
         let url = brain();
-        let est = crate::migration::fetch_estimate(&url, "demo", 384, Locale::En)
+        let est = crate::migration::fetch_estimate(&url, "demo", manifest.vectorize_dimensions, Locale::En)
             .await
             .expect("estimate");
         // Pinned as literals, not against the constants: comparing a constant to
@@ -1556,7 +1529,7 @@ mod tests {
         // whole point of these numbers is that they look like a real brain.
         assert_eq!(est.entries, 1620);
         assert_eq!(est.chunks_at_least, 2100);
-        assert_eq!(est.current_model, DEMO_EMBEDDING_MODEL);
+        assert!(!est.up_to_date, "the demo must have a rebuild to show");
     }
 
     #[tokio::test]
@@ -1680,7 +1653,7 @@ mod tests {
         let partway = crate::migration::run_batch(&url, "demo", Locale::En).await.expect("batch");
         assert!(partway.remaining < ENTRIES);
 
-        crate::migration::patch_embedding_model(&url, "demo", "@cf/baai/bge-base-en-v1.5", Locale::En)
+        crate::migration::patch_embedding_model(&url, "demo", "@cf/example/other-model", Locale::En)
             .await
             .expect("model write");
 
@@ -1692,20 +1665,20 @@ mod tests {
         );
 
         let status = crate::migration::fetch_status(&url, "demo", Locale::En).await.expect("status");
-        assert_eq!(status["state"]["model"], json!("@cf/baai/bge-base-en-v1.5"));
-        assert_eq!(status["model"], json!("@cf/baai/bge-base-en-v1.5"));
+        assert_eq!(status["state"]["model"], json!("@cf/example/other-model"));
+        assert_eq!(status["model"], json!("@cf/example/other-model"));
     }
 
-    /// The estimate follows the config, so the migration pane reflects a model
-    /// change instead of showing the old one forever.
+    /// The whole move, as the window sees it: due, then done.
     #[tokio::test]
-    async fn the_estimate_follows_the_model_in_force() {
+    async fn the_estimate_is_up_to_date_once_the_demo_has_moved() {
         let url = brain();
-        crate::migration::patch_embedding_model(&url, "demo", "@cf/baai/bge-large-en-v1.5", Locale::En)
+        crate::migration::patch_embedding_model(&url, "demo", crate::migration::SEARCH_MODEL, Locale::En)
             .await
             .expect("model write");
-        let est = crate::migration::fetch_estimate(&url, "demo", 384, Locale::En).await.expect("estimate");
-        assert_eq!(est.current_model, "@cf/baai/bge-large-en-v1.5");
+        let size = crate::worker_bundle::manifest().vectorize_dimensions;
+        let est = crate::migration::fetch_estimate(&url, "demo", size, Locale::En).await.expect("estimate");
+        assert!(est.up_to_date);
     }
 
     // ── Everything else that must not break ─────────────────────────────────
@@ -1716,29 +1689,28 @@ mod tests {
         let (status, body) = get(&url, "/health").await;
         assert_eq!(status, 200);
         assert_eq!(body["ok"], json!(true));
-        assert!(body["version"].is_string(), "the update check reads version");
+        let manifest = crate::worker_bundle::manifest();
+        assert_eq!(body["version"], json!(manifest.worker_version));
+        assert_eq!(body["product_version"], json!(manifest.product_version));
         assert_eq!(body["vectorize"]["ok"], json!(true));
         assert_eq!(
             body["vectorize"]["indexName"],
-            json!(crate::worker_bundle::manifest().vectorize_name)
+            json!(manifest.vectorize_base_name)
         );
     }
 
     /// Health names the index the brain is actually reading, so a demo migration
     /// changes it the way a real one does.
     #[tokio::test]
-    async fn health_names_the_index_the_current_model_implies() {
+    async fn health_names_the_new_index_after_a_migration() {
         let url = brain();
-        crate::migration::patch_embedding_model(&url, "demo", "@cf/baai/bge-base-en-v1.5", Locale::En)
+        crate::migration::patch_embedding_model(&url, "demo", crate::migration::SEARCH_MODEL, Locale::En)
             .await
             .expect("model write");
+        let manifest = crate::worker_bundle::manifest();
         let (_, body) = get(&url, "/health").await;
-        assert_eq!(body["vectorize"]["dimensions"], json!(768));
-        assert!(
-            body["vectorize"]["indexName"].as_str().expect("string").ends_with("-768"),
-            "got {}",
-            body["vectorize"]["indexName"]
-        );
+        assert_eq!(body["vectorize"]["dimensions"], json!(manifest.vectorize_dimensions));
+        assert_eq!(body["vectorize"]["indexName"], json!(manifest.vectorize_name));
     }
 
     #[tokio::test]

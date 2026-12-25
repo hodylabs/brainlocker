@@ -632,86 +632,6 @@ select.locale-select:focus {
   margin-bottom: var(--s-4);
 }
 
-/* A text input with a small action button tucked into its right edge. */
-.input-wrap {
-  position: relative;
-}
-
-.input-wrap input {
-  padding-right: 52px;
-}
-
-.input-action {
-  position: absolute;
-  right: var(--s-2);
-  top: 50%;
-  transform: translateY(-50%);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: none;
-  padding: 7px;
-  border-radius: var(--r-sm);
-  cursor: pointer;
-  color: var(--accent-btn);
-}
-
-.input-action:hover {
-  background: var(--accent-soft);
-}
-
-.input-action:active:not(:disabled) {
-  transform: translateY(-50%) scale(0.94);
-}
-
-.hint {
-  font-size: var(--fs-sm);
-  line-height: 1.45;
-  color: var(--text-secondary);
-}
-
-/* The hint is always in the DOM and usually says nothing; without this it
-   still spends a full field-stack gap saying it. */
-.hint:empty {
-  display: none;
-}
-
-.hint.error {
-  color: var(--danger);
-  font-weight: 500;
-}
-
-.strength {
-  display: flex;
-  align-items: center;
-  gap: var(--s-3);
-  margin: var(--s-1) 2px 0;
-}
-
-.strength-track {
-  flex: 1;
-  height: 6px;
-  border-radius: var(--r-pill);
-  background: var(--border);
-  overflow: hidden;
-}
-
-.strength-fill {
-  height: 100%;
-  width: 0;
-  border-radius: var(--r-pill);
-  background: var(--danger);
-  transition: width 0.25s var(--ease), background 0.25s;
-}
-
-.strength-label {
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  color: var(--text-secondary);
-  min-width: 76px;
-  text-align: right;
-}
-
 /* A tinted block with a coloured edge, left-aligned inside the task pane so
    a two-line warning does not read as ragged poetry. */
 .notice {
@@ -743,11 +663,6 @@ select.locale-select:focus {
 
 .notice.error > .icon {
   color: var(--danger);
-}
-
-/* The way out, set off from the reason inside the same notice. */
-.notice-escape {
-  margin-top: var(--s-2);
 }
 
 /* The single-line waiting state and the multi-step checklist are the same
@@ -903,17 +818,6 @@ li.error .check-icon {
   padding: var(--s-3) var(--s-1);
 }
 
-/* A row that asks a question: the text gets the full width and the answers
-   sit beneath it, instead of squeezing the text beside two buttons. */
-.row--ask {
-  flex-direction: column;
-  align-items: flex-start;
-}
-
-.row--ask .row-actions {
-  flex-wrap: wrap;
-}
-
 .row-sub-note {
   margin-top: var(--s-2);
 }
@@ -1023,6 +927,12 @@ li.error .check-icon {
   overflow-x: auto;
   white-space: nowrap;
   user-select: text;
+}
+
+/* A setup code is shown once and may be typed by hand, so all of it stays in
+   view: it breaks at its dashes. */
+.card--feature .url-value {
+  white-space: normal;
 }
 
 .actions-spread {
@@ -1497,10 +1407,6 @@ body.settings-page #app {
   font-weight: 600;
 }
 
-.settings-migration-pick {
-  margin-top: 0.9rem;
-}
-
 .settings-progress {
   height: 6px;
   margin: 0.45rem 0 0.2rem;
@@ -1539,17 +1445,8 @@ body.settings-page #app {
   line-height: 1.4;
 }
 
-/* What is being switched to, by its named level. Not monospace any more: it
-   held a model id when it was written, and now it holds a human label. */
-.settings-migration-target {
-  margin-top: 0.7rem;
-  font-size: 0.85rem;
-  color: var(--text-primary);
-}
-
 /* The raw model id, kept for auditability on the screen that commits and
-   nowhere else. Sized and coloured so it reads as a footnote to the line above
-   rather than as the thing being chosen. */
+   nowhere else. Sized and coloured so it reads as a footnote. */
 .settings-migration-model {
   margin-top: 0.2rem;
   font-family: var(--font-mono);
@@ -1935,18 +1832,14 @@ body.settings-page #app {
   --rail-w: 208px;
   --rail-gap: 36px;
   --ridge-gutter: 248px;
-  /* The editorial band's geometry (see the band's own section at the foot of
-     this file). It runs from the column's left edge to `--band-margin` off
-     the right of the window, so it is wider than the column it starts in and
-     is given that width outright rather than by margins.
-
-     `--task-inset` is the strip of that width Ridge can stand in: the gutter
-     less the margin the band stops at. Everything here is restated per
-     breakpoint rather than derived, because a custom property is substituted
-     where it is declared - a `calc()` written on `:root` would keep `:root`'s
-     margin no matter what the breakpoint below says. */
+  /* The facts row's geometry (see its own section at the foot of this file).
+     It runs from the column's left edge to `--band-margin` off the right of the
+     window, so it is wider than the column it starts in and is given that width
+     outright rather than by margins. Restated per breakpoint rather than
+     derived, because a custom property is substituted where it is declared - a
+     `calc()` written on `:root` would keep `:root`'s margin no matter what the
+     breakpoint below says. */
   --band-margin: 48px;
-  --task-inset: 200px;
   --band-w: min(1064px, calc(100vw - var(--rail-w) - var(--rail-gap) - var(--band-margin)));
   /* The reading measure the task keeps in a window wide enough to give it. */
   --task-max: 560px;
@@ -2178,7 +2071,6 @@ body.has-steprail .screen > *:not(.steprail) {
 @media (max-width: 899px) {
   body.has-steprail:has(.screen) {
     --band-margin: 24px;
-    --task-inset: 224px;
     --band-w: min(1064px, calc(100vw - 2 * var(--band-margin)));
   }
 
@@ -2265,134 +2157,20 @@ body.has-steprail .ridge-bubble {
   max-width: 220px;
 }
 
-/* The editorial band ────────────────────────────────────────────────────────
-   One testimonial, above the task, at the size of a headline (main.ts
-   valuePanel, valuePanel.ts).
-
-   It used to be a 340px card pinned to the bottom-right corner that faded out
-   whenever Ridge spoke. That is the quietest place a window has, and this is
-   the one piece of the screen written to convince somebody, so it now opens
-   the composition instead: a kicker, an oversized quotation mark, the words at
-   between 22 and 44px of Georgia, the author at a size that reads as a byline,
-   and a rule under all of it before the task starts.
-
-   Three things carry the responsive behaviour, and all three are the same
-   idea - the band is the first thing to give way when the window shrinks,
-   because it is the only thing on screen nobody has to act on:
-
-   1. `--value-quote` scales with the *smaller* of the window's width and its
-      height. Width alone would set 44px type in a 1440x600 window and push
-      the button the user came for off the bottom; the `vh` term is what makes
-      a short window a short band.
-   2. `--value-rhythm` collapses the padding and the margin around the rule on
-      the same clock, so the band loses its air before it loses its size.
-   3. `.is-long` drops the three testimonials that would otherwise take an
-      extra line down one step (`LONG_QUOTE_CHARS` in valuePanel.ts).
-
-   The band is `--band-w` wide inside a task column that is narrower than
-   that, so it deliberately overflows to the right. That is the whole trick:
-   `.screen` stays the column Ridge measures himself against, and only these
-   two elements reach across the canvas.
-
-   The rule that used to fade this out whenever Ridge spoke is gone: he stands
-   beside the task, under the band's rule, and the one window short enough for
-   his bubble to reach the band's own line is handled where the rest of the
-   short-window behaviour is, at the foot of this file. */
+/* The three facts, closing the composition (main.ts valueStats, valuePanel.ts).
+   `--band-w` is wider than the task column on purpose: `.screen` stays the
+   column Ridge measures himself against, and only this row reaches across the
+   canvas. A rule above it separates the answer to "what does this cost me" from
+   the task that raised the question. Hidden by default: outside the rail's
+   layout there is no composition for it to close. */
 body.has-steprail:has(.screen) {
-  --value-quote: clamp(22px, min(3.6vw, 5vh), 44px);
-  /* The hanging indent the quotation mark sits in. */
-  --value-indent: clamp(34px, 4.6vw, 56px);
   --value-rhythm: clamp(12px, 3vh, 32px);
 }
 
-/* Absent by default rather than shown by default: the band belongs to the
-   rail's layout, and outside it - a launch mode, the details screen - there
-   is no composition for it to open. `display: none` takes it out of the
-   layout and the accessibility tree together. */
-.value-panel,
 .value-stats {
   display: none;
 }
 
-body.has-steprail:has(.screen) .value-panel {
-  display: block;
-  width: var(--band-w);
-  margin: 0 0 var(--value-rhythm);
-  padding: var(--s-5);
-  background: var(--surface-muted);
-  border: 0;
-  border-radius: var(--r-card);
-}
-
-body.has-steprail:has(.screen) .value-panel.is-long {
-  --value-quote: clamp(20px, min(3.15vw, 4.4vh), 40px);
-}
-
-.value-quote-wrap {
-  position: relative;
-  padding-left: var(--value-indent);
-}
-
-/* The only piece of brand on the band, and it is punctuation. Absolutely
-   positioned so the quote's first line starts at the same left edge as its
-   second: a mark in the flow would indent one line and hang the rest. */
-.value-mark {
-  position: absolute;
-  top: 0;
-  left: 0;
-  color: var(--accent);
-  font-family: var(--font-serif);
-  font-size: calc(var(--value-quote) * 2.3);
-  line-height: 0.8;
-}
-
-.value-quote {
-  margin: 0;
-  /* A measure, not the window. Past this a line is long enough that the eye
-     loses the start of the next one, and the band is 1000px wide before it
-     gets there. */
-  max-width: 940px;
-  color: var(--text-primary);
-  font-family: var(--font-serif);
-  font-size: var(--value-quote);
-  font-weight: 400;
-  line-height: 1.14;
-  letter-spacing: -0.019em;
-  text-wrap: pretty;
-}
-
-.value-attrib {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--s-1) var(--s-3);
-  margin: clamp(8px, 1.8vh, 18px) 0 0 var(--value-indent);
-}
-
-/* Named at a size somebody would sign with. The quote is only worth its space
-   if a real person said it, so the name is the second-largest thing in the
-   band rather than a caption under it. */
-.value-author {
-  color: var(--text-primary);
-  font-size: clamp(15px, calc(var(--value-quote) * 0.53), 22px);
-  font-weight: 600;
-  line-height: 1.2;
-  letter-spacing: -0.014em;
-  /* Two of the eight are Reddit handles with no spaces in them. */
-  overflow-wrap: anywhere;
-}
-
-.value-source {
-  color: var(--text-secondary);
-  font-size: var(--fs-xs);
-}
-
-/* The three facts, closing the composition.
-   One row rather than the stack the 340px gutter forced them into: across the
-   full surface there is room for all three side by side, and a rule above
-   them separates the answer to "what does this cost me" from the task that
-   raised the question. Each fact carries its own mark, so the row reads as
-   three answers rather than as a sentence missing its commas. */
 body.has-steprail:has(.screen) .value-stats {
   display: flex;
   width: var(--band-w);
@@ -2419,17 +2197,13 @@ body.has-steprail:has(.screen) .value-stats {
 /* ── Short windows ───────────────────────────────────────────────────────────
    The app opens at 940x700 and its minimum is 760x560 (src-tauri/windows.rs),
    so on the two sizes that matter most the window is shorter than the content
-   would like. The band's own type and rhythm already scale with `vh`; this is
-   the rest of the composition doing the same thing, in two steps.
+   would like, and the composition gives way in two steps.
 
-   The order things give way in is the order they matter in. Air goes first -
-   the gaps between blocks, the padding inside the controls, the display size
-   of the heading. Then, below 620px, the two pieces of the band that are
-   furniture rather than testimony: the kicker line (the oversized quotation
-   mark already says what it says) and the three facts. The quote, the author,
-   the fields, the notice, the primary button and the way back are never
-   touched - a window at its minimum still shows a real person's words and
-   still shows every control that gets the user out of the screen. */
+   Air goes first - the gaps between blocks, the padding inside the controls,
+   the display size of the heading. Then, below 620px, the three facts. The
+   fields, the notice, the primary button and the way back are never touched: a
+   window at its minimum still shows every control that gets the user out of the
+   screen. */
 @media (max-height: 720px) {
   body.has-steprail:has(.screen) {
     --fs-display: 30px;
@@ -2481,29 +2255,7 @@ body.has-steprail:has(.screen) .value-stats {
 }
 
 @media (max-height: 620px) {
-  /* The one place the band gives up the full width, and it is Ridge's doing.
-     He stands beside the task and his bubble opens above his head; on a
-     window this short the task is high enough that the top of that bubble
-     reaches the band's last line. Everywhere else it clears it - at 940x700
-     the bubble passes under the attribution with room to spare, and only the
-     hairline runs behind it.
-
-     Padding rather than a narrower band: the rule still spans the whole
-     canvas, so the composition keeps its width, and only the words step out
-     of the column he can climb into. `--task-inset` is exactly that column,
-     which is why the two are the same number. */
-  body.has-steprail:has(.screen) .value-panel {
-    padding-right: var(--task-inset);
-  }
-
-  /* The kicker names what the oversized quotation mark and the byline under
-     it have already made obvious, and it costs a line of its own. */
-  body.has-steprail:has(.screen) .value-kicker {
-    display: none;
-  }
-
-  /* The three facts are ours rather than a user's, they repeat on every
-     screen, and they are the one block here that nothing depends on. At the
+  /* The three facts repeat on every screen, and they are the one block here that nothing depends on. At the
      window's minimum height that makes them the right thing to spend. */
   body.has-steprail:has(.screen) .value-stats {
     display: none;
@@ -2569,6 +2321,25 @@ body.has-steprail:has(.screen) .value-stats {
 
 .opt-in > .row-sub {
   margin-left: calc(16px + var(--s-2));
+}
+
+.key-row .url-line {
+  margin-top: var(--s-2);
+}
+
+.key-row .url-line input {
+  flex: 1;
+  min-width: 0;
+  padding: var(--s-2) var(--s-3);
+  font-size: var(--fs-label);
+}
+
+.key-row .row-actions {
+  margin-top: var(--s-2);
+}
+
+.key-row > .row-sub:empty {
+  display: none;
 }
 
 .row-sub.row-note {

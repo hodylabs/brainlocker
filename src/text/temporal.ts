@@ -1,5 +1,25 @@
 import { zonedDateParts, zonedMidnightMs } from "../when/timezone";
 
+/** "What is the plan today", but not "what did I save today" or "what are the notes from today", which ask for what was written. */
+const asksHowThingsStand = (query: string): boolean =>
+  /^\W*(?:who|what|where|which|how)(?:['\u2019]s\b|\b.*\b(?:is|are|do|does|exists?)\b)/i.test(query)
+  && !/\b(?:did|was|were|has|have|had|new|from|notes?|memor(?:y|ies)|entr(?:y|ies)|saved|added|written|captured)\b/i.test(query);
+
+const AS_OF_DATE = /\bas of\s+(\d{4}-\d{2}-\d{2}|(?:\d{1,2}(?:st|nd|rd|th)?\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(?:\d{1,2}(?:st|nd|rd|th)?,?\s+)?\d{4})\b/gi;
+
+/** A date without a time, read in UTC wherever this runs. NaN for one that does not exist, which Date.parse moves on: 30 February becomes 2 March. */
+function utcDay(text: string): number {
+  const at = Date.parse(`${text} UTC`);
+  const day = Number(/\b\d{1,2}\b(?!-)/.exec(text)?.[0] ?? 1);
+  return new Date(at).getUTCDate() === day ? at : NaN;
+}
+
+/** The latest date a text says it holds "as of", or undefined. shortcut: English and with a year; add Italian when notes use it. */
+export function statedAsOf(text: string): number | undefined {
+  const dates = [...text.matchAll(AS_OF_DATE)].map(m => utcDay(m[1].replace(/(\d)(?:st|nd|rd|th)\b/i, "$1"))).filter(Number.isFinite);
+  return dates.length ? Math.max(...dates) : undefined;
+}
+
 /**
  * Relative and explicit dates read in `timezone` (the brain's configured
  * TIMEZONE, "UTC" by default): "yesterday" at 11pm in a Pacific brain is
@@ -62,7 +82,8 @@ export function parseTimePhrase(query: string, now: number, timezone: string = "
       after: dayMs(nowParts.year, nowParts.month0, nowParts.day - 1),
       before: dayMs(nowParts.year, nowParts.month0, nowParts.day),
     })],
-    [/\btoday\b/i, () => ({ after: startOfDay() })],
+    // How things stand today may be in yesterday's note: no filter, and the word stays to say the question is about now.
+    [/\btoday\b/i, () => (asksHowThingsStand(query) ? undefined : { after: startOfDay() })],
     // The only relative-phrase-array handler that matches month-day text, so the only one here
     // guarded: "around May 5th Cafe" must not become a six-day filter (T-0105.4).
     [new RegExp(`\\baround\\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\s+(\\d{1,2})${ORDINAL_SUFFIX}\\b`, "i"), guarded(m => {

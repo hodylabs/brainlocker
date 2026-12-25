@@ -2,7 +2,7 @@
 //! and a dry-run stand-in (BRAINLOCKER_DRY_RUN=1) that exercises the whole
 //! UI without an account, network, or side effects.
 
-use super::api::{self, CfClient};
+use super::api::{self, CfClient, SignInAnswer};
 use super::provision::Backend;
 use super::types::CfApiError;
 use crate::worker_bundle;
@@ -37,6 +37,9 @@ impl Backend for LiveBackend {
     }
     async fn vectorize_exists(&self, name: &str) -> Result<bool, CfApiError> {
         self.client.vectorize_exists(name).await
+    }
+    async fn vectorize_dimensions(&self, name: &str) -> Result<u32, CfApiError> {
+        Ok(self.client.vectorize_config(name).await?.dimensions)
     }
     async fn delete_vectorize(&self, name: &str) -> Result<(), CfApiError> {
         self.client.delete_vectorize(name).await
@@ -88,14 +91,11 @@ impl Backend for LiveBackend {
     async fn health_ok(&self, worker_url: &str, auth_token: &str) -> Result<bool, CfApiError> {
         api::worker_health_ok(worker_url, auth_token).await
     }
-    async fn auth_ok(&self, worker_url: &str, auth_token: &str) -> Result<bool, CfApiError> {
-        api::worker_auth_ok(worker_url, auth_token).await
+    async fn wrong_index_size(&self, worker_url: &str, auth_token: &str) -> Result<Option<u32>, CfApiError> {
+        api::worker_wrong_index_size(worker_url, auth_token).await
     }
-    async fn requires_auth(&self, worker_url: &str) -> Result<bool, CfApiError> {
-        api::worker_requires_auth(worker_url).await
-    }
-    async fn capture_ok(&self, worker_url: &str, auth_token: &str) -> Result<bool, CfApiError> {
-        api::worker_capture_ok(worker_url, auth_token).await
+    async fn sign_in_answer(&self, worker_url: &str) -> Option<SignInAnswer> {
+        api::sign_in_answer(worker_url).await
     }
     async fn get_script_bindings(
         &self,
@@ -164,19 +164,19 @@ impl DryRunBackend {
 ///   `http://127.0.0.1:PORT` in dry-run, because that is where the demo brain is
 ///   and a screen pointed anywhere else has nothing to read.
 /// * **`*.demo.workers.dev`.** The stand-in address, used wherever a real
-///   workers.dev *shape* is required. `rotate_secret` (and `update_worker`)
-///   derive the Worker's script name from the address it is given — #257, and
+///   workers.dev *shape* is required. `update_worker`
+///   derives the Worker's script name from the address it is given, #257, and
 ///   non-negotiable — and loopback has no script label at all, so a dry-run
-///   rotation has no choice but to pass the stand-in. `DryRunBackend::get_account_subdomain`
+///   update has no choice but to pass the stand-in. `DryRunBackend::get_account_subdomain`
 ///   answers `"demo"`, so this is exactly the set of addresses a dry run invents.
 ///
 /// Anything else has no server behind it and gets the unconditional pass below.
 ///
-/// Do not simplify this back to `Ok(true)`. A rotation's entire safety property
-/// is that nothing local is written until the Worker authenticates the *new*
-/// password; against a backend that reports health without asking anyone, that
-/// gate passes trivially and demo mode proves the opposite of what it is run to
-/// prove — which is how the last arc shipped five bugs past 170 unit tests.
+/// Do not simplify this back to `Ok(true)`. A setup or an update is only done
+/// once the Worker answers; against a backend that says yes without asking
+/// anyone, that gate passes trivially and demo mode proves the opposite of what
+/// it is run to prove, which is how the last arc shipped five bugs past 170 unit
+/// tests.
 fn demo_health_target(worker_url: &str) -> Option<String> {
     let parsed = url::Url::parse(worker_url).ok()?;
     let host = parsed.host_str()?.to_ascii_lowercase();
@@ -229,6 +229,9 @@ impl Backend for DryRunBackend {
         self.pause().await;
         Ok(())
     }
+    async fn vectorize_dimensions(&self, _name: &str) -> Result<u32, CfApiError> {
+        Ok(worker_bundle::manifest().vectorize_dimensions)
+    }
     async fn delete_vectorize(&self, _name: &str) -> Result<(), CfApiError> {
         self.pause().await;
         Ok(())
@@ -237,7 +240,7 @@ impl Backend for DryRunBackend {
         Ok(Some(0))
     }
     async fn vectorize_metadata_indexes(&self, _name: &str) -> Result<Vec<String>, CfApiError> {
-        Ok(Vec::new())
+        Ok(vec!["workspace_id".into()])
     }
     async fn create_vectorize_metadata_index(
         &self,
@@ -252,38 +255,20 @@ impl Backend for DryRunBackend {
         self.pause().await;
         Ok("dryrun-jwt".into())
     }
-    /// A fresh deploy carries the password as a `secret_text` binding, so the
-    /// demo brain has to take it the same way a real Worker would.
-    ///
-    /// Without this, running setup again after a demo rotation fails: the health
-    /// poll genuinely asks the demo brain, which is still enforcing the rotated
-    /// password, and the new deploy's password would stay refused for the whole
-    /// ladder before setup reported the refusal honestly (#315). An *update* is
-    /// unaffected and must be — its metadata carries `keep_bindings` and no
-    /// secret, exactly because the app does not know the password then.
+    /// A fresh deploy carries a `SETUP_CODE` and no `AUTH_TOKEN`, so the demo
+    /// brain stops taking tokens the way a real new Worker never starts to. An
+    /// *update* carries no secret and changes nothing.
     async fn deploy_worker(
         &self,
         _script: &str,
         metadata: &serde_json::Value,
     ) -> Result<(), CfApiError> {
         self.pause().await;
-        if let Some(token) = metadata
-            .get("bindings")
-            .and_then(|b| b.as_array())
-            .and_then(|bindings| {
-                bindings.iter().find(|b| {
-                    b.get("type").and_then(|t| t.as_str()) == Some("secret_text")
-                        && b.get("name").and_then(|n| n.as_str()) == Some("AUTH_TOKEN")
-                })
-            })
-            .and_then(|b| b.get("text"))
-            .and_then(|t| t.as_str())
-        {
-            // `deployed_with`, not `rotate_to`: the secret rides along with this
-            // upload, so the Worker comes up already holding it and normally
-            // there is no propagation window to model — `DEPLOY_ENV`
-            // reintroduces one on purpose for the tests that need it.
-            crate::demo_brain::deployed_with(token);
+        let fresh = metadata["bindings"].as_array().is_some_and(|bindings| {
+            bindings.iter().any(|b| b["type"] == "secret_text" && b["name"] == "SETUP_CODE")
+        });
+        if fresh {
+            crate::demo_brain::deployed_without_token();
         }
         Ok(())
     }
@@ -298,13 +283,10 @@ impl Backend for DryRunBackend {
     ///
     /// This backend stands in for Cloudflare's control plane and the demo brain
     /// stands in for the Worker, so when the fake control plane sets `AUTH_TOKEN`
-    /// the fake Worker has to start honouring it — otherwise `rotate_secret`'s
-    /// health gate polls a server that accepts anything, passes on the first
-    /// attempt, and a demo rotation flips nothing while reporting success. The
-    /// old password would go on working for the rest of the run.
+    /// the fake Worker has to start honouring it, exactly as a real one would.
     ///
-    /// Only `AUTH_TOKEN`. A future secret under another name is not the brain's
-    /// password and must not retire it.
+    /// Only `AUTH_TOKEN`. A secret under another name (`SETUP_CODE`, the one the
+    /// app writes) is not the brain's password and must not retire it.
     async fn put_secret(&self, script: &str, name: &str, text: &str) -> Result<(), CfApiError> {
         self.pause().await;
         DRY_RUN_SECRET_PUTS
@@ -322,52 +304,27 @@ impl Backend for DryRunBackend {
     async fn health_ok(&self, worker_url: &str, auth_token: &str) -> Result<bool, CfApiError> {
         self.pause().await;
         match demo_health_target(worker_url) {
-            // `worker_health_ok` already maps a 401 to `WorkerAuthRejected`,
-            // which `rotate_secret`'s loop reads as "the new secret has not
-            // propagated yet" and retries — the same shape the live path has.
+            // `worker_health_ok` already maps a 401 to `WorkerAuthRejected`, the
+            // same shape the live path has.
             Some(url) => api::worker_health_ok(&url, auth_token).await,
             None => Ok(true),
         }
     }
-    /// The rotation gate's probe, resolved through exactly the same addresses as
-    /// [`Self::health_ok`] — see [`demo_health_target`]. A dry run that waved
-    /// this one through unconditionally would put the demo back to proving the
-    /// opposite of what it is run to prove, and this is the check a rotation
-    /// actually turns on.
-    async fn auth_ok(&self, worker_url: &str, auth_token: &str) -> Result<bool, CfApiError> {
-        self.pause().await;
+    async fn wrong_index_size(&self, worker_url: &str, auth_token: &str) -> Result<Option<u32>, CfApiError> {
         match demo_health_target(worker_url) {
-            // `worker_auth_ok` maps a 401 — and only a 401 — to
-            // `WorkerAuthRejected`, which `rotate_secret`'s loop reads as "the
-            // new secret has not propagated yet" and retries.
-            Some(url) => api::worker_auth_ok(&url, auth_token).await,
-            None => Ok(true),
+            Some(url) => api::worker_wrong_index_size(&url, auth_token).await,
+            None => Ok(None),
         }
     }
-    /// The control arm, asked of the demo brain through the same addresses as
-    /// [`Self::auth_ok`] — see [`demo_health_target`]. The demo brain refuses
-    /// unauthenticated `/health` requests exactly like the real `requireAuth`,
-    /// so a dry run's diagnosis runs against a real answer.
-    async fn requires_auth(&self, worker_url: &str) -> Result<bool, CfApiError> {
+    /// Asked of the demo brain, like [`Self::health_ok`].
+    async fn sign_in_answer(&self, worker_url: &str) -> Option<SignInAnswer> {
         self.pause().await;
         match demo_health_target(worker_url) {
-            Some(url) => api::worker_requires_auth(&url).await,
-            None => Ok(true),
-        }
-    }
-    /// The end-to-end write test, resolved through the demo brain exactly like
-    /// [`Self::health_ok`] — see [`demo_health_target`]. It used to answer
-    /// `Ok(true)` from a constant, which made provision's capture smoke test the
-    /// one step in the whole flow a dry run faked; against a brain refusing its
-    /// freshly deployed password ([`DEPLOY_ENV`] — discussion #315) that step is
-    /// precisely where the interesting failure lives.
-    async fn capture_ok(&self, worker_url: &str, auth_token: &str) -> Result<bool, CfApiError> {
-        self.pause().await;
-        match demo_health_target(worker_url) {
-            // `worker_capture_ok` maps a 401 to `WorkerAuthRejected`, which
-            // provision's capture ladder reads as "not landed yet" and retries.
-            Some(url) => api::worker_capture_ok(&url, auth_token).await,
-            None => Ok(true),
+            Some(url) => api::sign_in_answer(&url).await,
+            None => Some(SignInAnswer {
+                tokens: false,
+                version: Some(worker_bundle::manifest().product_version.clone()),
+            }),
         }
     }
     async fn get_script_bindings(
@@ -393,15 +350,13 @@ mod tests {
 
     use crate::demo_brain;
 
-    /// A dry run must not quietly skip the password write. Demo mode exists to
-    /// walk the real flow, so a rotation that never reached the backend has to
-    /// look different from one that did — otherwise the demo proves nothing about
-    /// the thing it is demonstrating.
+    /// A dry run must not quietly skip a secret write. Demo mode exists to walk
+    /// the real flow, so a write that never reached the backend has to look
+    /// different from one that did.
     ///
-    /// The second half is the wiring that makes the demo real: setting the secret
-    /// has to retire the old password on the brain that serves `/health`, or the
-    /// gate `rotate_secret` exists for passes against a server that accepts
-    /// anything.
+    /// The second half is the wiring that makes the demo real: `AUTH_TOKEN`
+    /// retires the old password on the brain that serves `/health`, and a secret
+    /// under any other name does not.
     ///
     /// **The brain is bound for this test alone.** It used to rotate the
     /// process-wide one and hand the password straight back, on the grounds that
@@ -424,10 +379,7 @@ mod tests {
         assert_eq!(
             demo_brain::auth_token(),
             "a-password-only-this-test-sets",
-            "setting AUTH_TOKEN must move the demo brain onto it. Without that, \
-             `rotate_secret`'s gate polls a server that accepts anything, passes \
-             on the first attempt, and a demo rotation flips nothing while \
-             reporting success"
+            "setting AUTH_TOKEN must move the demo brain onto it"
         );
         // `contains`, not equality. The record is a process-global static and the
         // suite runs in parallel, so pinning the whole vector makes this test
@@ -451,130 +403,50 @@ mod tests {
             "a secret under another name is not the brain's password"
         );
 
-        // Both probes: `auth_ok` is what a rotation is gated on, `health_ok` is
-        // what every other flow asks, and a dry run has to route them both at the
-        // demo brain rather than answer either from a constant.
+        // A dry run has to route the probe at the demo brain rather than answer
+        // it from a constant.
         let set = "a-password-only-this-test-sets";
         let url = brain.base_url();
-        for (name, accepted, refused) in [
-            (
-                "auth_ok",
-                DryRunBackend.auth_ok(url, set).await,
-                DryRunBackend.auth_ok(url, "not-the-demo-password").await,
-            ),
-            (
-                "health_ok",
-                DryRunBackend.health_ok(url, set).await,
-                DryRunBackend.health_ok(url, "not-the-demo-password").await,
-            ),
-        ] {
-            assert!(
-                matches!(accepted, Ok(true)),
-                "{name}: the password that was set must open the demo brain, got {accepted:?}"
-            );
-            assert!(
-                matches!(refused, Err(CfApiError::WorkerAuthRejected)),
-                "{name}: setting the secret must retire every other password, or \
-                 a demo rotation flips nothing and the gate proves nothing. Got \
-                 {refused:?}"
-            );
+        let accepted = DryRunBackend.health_ok(url, set).await;
+        assert!(matches!(accepted, Ok(true)), "the password that was set must open it, got {accepted:?}");
+        let refused = DryRunBackend.health_ok(url, "not-the-demo-password").await;
+        assert!(
+            matches!(refused, Err(CfApiError::WorkerAuthRejected)),
+            "setting the secret must retire every other password, got {refused:?}"
+        );
+    }
+
+    /// Demo setup, end to end against the demo brain: it waits for an address
+    /// that is slow to answer, gives up on one that never does, and leaves a
+    /// brain no token opens. A scoped brain, so the rest of the suite keeps its own.
+    #[tokio::test]
+    async fn a_dry_run_setup_waits_for_the_new_brain_and_leaves_tokens_off() {
+        for (deploy_after, works) in [(None, true), (Some(5), true), (Some(u64::MAX), false)] {
+            let brain = demo_brain::scoped_brain_with(demo_brain::Options {
+                deploy_after,
+                ..demo_brain::test_options()
+            });
+            let result = crate::cf::provision::provision(
+                &DryRunBackend,
+                crate::worker_bundle::manifest(),
+                "Demo Space",
+                "a-code-only-this-test-sets",
+                |_| {},
+            )
+            .await;
+            assert_eq!(result.is_ok(), works, "{deploy_after:?}: {result:?}");
+            if works {
+                let refused = DryRunBackend.health_ok(brain.base_url(), "demo").await;
+                assert!(matches!(refused, Err(CfApiError::WorkerAuthRejected)), "{refused:?}");
+            }
         }
-    }
-
-    /// Demo setup, end to end against the demo brain, with the rotation delay
-    /// exported.
-    ///
-    /// The knob is for rotation's retry loop. It used to reach the deploy as
-    /// well, and `provision`'s health poll treats a 401 as terminal — so with
-    /// `BRAINLOCKER_DEMO_ROTATE_AFTER` set, the very first thing a demo user
-    /// does died on "Something went wrong", with no way to reach the screen the
-    /// variable was exported to see.
-    ///
-    /// A scoped brain, so the fresh password this provisions with cannot 401 the
-    /// rest of the suite.
-    #[tokio::test]
-    async fn a_dry_run_setup_completes_even_with_the_rotation_delay_exported() {
-        let _brain = demo_brain::scoped_brain_with(demo_brain::Options {
-            rotate_after: Some(3),
-            ..demo_brain::test_options()
-        });
-
-        crate::cf::provision::provision(
-            &DryRunBackend,
-            &crate::worker_bundle::manifest(),
-            "Demo Space",
-            "a-password-only-this-test-sets",
-            |_| {},
-        )
-        .await
-        .expect("a demo setup must not be broken by a knob meant for rotation");
-    }
-
-    /// End to end against a brain whose freshly deployed password refuses for a
-    /// few probes — the state real edge nodes produce for a few seconds after
-    /// every redeploy, and the state discussion #315 turned into "your
-    /// Cloudflare sign-in expired". Setup must simply take longer.
-    #[tokio::test]
-    async fn a_dry_run_setup_rides_out_a_stale_edge() {
-        let _brain = demo_brain::scoped_brain_with(demo_brain::Options {
-            deploy_after: Some(5),
-            ..demo_brain::test_options()
-        });
-
-        crate::cf::provision::provision(
-            &DryRunBackend,
-            &crate::worker_bundle::manifest(),
-            "Demo Space",
-            "a-password-only-this-test-sets",
-            |_| {},
-        )
-        .await
-        .expect("refusals inside the propagation window are not a failed setup");
-    }
-
-    /// …and when the window never closes, setup fails saying *that*: the brain
-    /// refused the password, not Cloudflare, and not its own health check. This
-    /// is the exact assertion the old code could not pass — it aborted on the
-    /// first refusal with an error that reached the user as "Cloudflare sign-in
-    /// expired".
-    #[tokio::test]
-    async fn a_dry_run_setup_names_the_password_when_it_never_lands() {
-        let _brain = demo_brain::scoped_brain_with(demo_brain::Options {
-            // More refusals than any ladder can spend.
-            deploy_after: Some(u64::MAX),
-            ..demo_brain::test_options()
-        });
-
-        let err = crate::cf::provision::provision(
-            &DryRunBackend,
-            &crate::worker_bundle::manifest(),
-            "Demo Space",
-            "a-password-only-this-test-sets",
-            |_| {},
-        )
-        .await
-        .unwrap_err();
-
-        assert!(
-            matches!(
-                err,
-                crate::cf::provision::ProvisionError::WorkerAuthRejected
-            ),
-            "expected WorkerAuthRejected, got {err:?}"
-        );
-        assert!(
-            !err.to_string().to_lowercase().contains("cloudflare"),
-            "the brain's refusal must not be dressed up as a sign-in problem: {err}"
-        );
     }
 
     /// The dry-run health check has to be capable of saying no.
     ///
     /// Port 1 has nothing listening, and it is loopback, so this is the shortest
     /// proof that the check makes a real request instead of answering from a
-    /// constant. If this ever reports `Ok(true)`, `rotate_secret`'s gate is
-    /// vacuous in demo mode and a demo rotation "succeeds" against a brain that
-    /// never received it.
+    /// constant.
     #[tokio::test]
     async fn the_dry_run_health_check_fails_when_nothing_is_listening() {
         let result = DryRunBackend.health_ok("http://127.0.0.1:1", "demo").await;
@@ -598,56 +470,5 @@ mod tests {
         assert!(demo_health_target("https://brainlocker.acme.workers.dev").is_none());
         assert!(demo_health_target("https://brainlocker.demo.workers.dev").is_some());
         assert!(demo_health_target("http://127.0.0.1:8787").is_some());
-    }
-
-    /// A freshly *deployed* password can be made to propagate slowly, which is
-    /// the state a real redeploy produces for a few seconds at the edge and the
-    /// state behind discussion #315. The deploy lands, the brain refuses the
-    /// password it was deployed with for exactly as long as [`DEPLOY_ENV`]
-    /// (here, the knob set by hand) says — while anything else still opens it,
-    /// because what is live until then is the *previous* deployment's secret.
-    ///
-    /// This is the harness every provision-ladder test below drives: without it
-    /// those tests can only prove how the ladder behaves against a brain that
-    /// never refuses anyone.
-    #[tokio::test]
-    async fn a_deployed_password_can_be_made_to_propagate_slowly() {
-        let _brain = demo_brain::scoped_brain_with(demo_brain::Options {
-            deploy_after: Some(2),
-            ..demo_brain::test_options()
-        });
-        let address = "https://brainlocker.demo.workers.dev";
-        DryRunBackend
-            .deploy_worker(
-                "brainlocker",
-                &serde_json::json!({
-                    "bindings": [
-                        { "type": "secret_text", "name": "AUTH_TOKEN", "text": "pw-deployed-here" }
-                    ]
-                }),
-            )
-            .await
-            .unwrap();
-
-        // The new password, refused twice — one refusal spent per authed probe.
-        assert!(
-            matches!(
-                DryRunBackend.auth_ok(address, "pw-deployed-here").await,
-                Err(CfApiError::WorkerAuthRejected)
-            ),
-            "a deployed password must be refusable while the edge catches up"
-        );
-        assert!(
-            matches!(
-                DryRunBackend.auth_ok(address, "pw-deployed-here").await,
-                Err(CfApiError::WorkerAuthRejected)
-            ),
-            "the second attempt must still be inside the propagation window"
-        );
-        // …and land on the third, exactly as configured.
-        assert!(
-            matches!(DryRunBackend.auth_ok(address, "pw-deployed-here").await, Ok(true)),
-            "the window must close after exactly the configured number of refusals"
-        );
     }
 }

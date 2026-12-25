@@ -3,7 +3,7 @@
  * The levels must be what the Worker used to compute by scanning the text, on both routes.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { FTS_READY_KV_KEY } from "../../src/constants";
+import { FTS_READY_KV_KEY, LEAD_CHARS } from "../../src/constants";
 import { initializeDatabase, resetDatabaseInit } from "../../src/db/init";
 import type { Env } from "../../src/env";
 import { resetFtsReadyMemo } from "../../src/recall/fts";
@@ -11,16 +11,18 @@ import { keywordSearch } from "../../src/recall/search";
 import { mulberry32 } from "../eval/stats";
 import { makeMemoryKV, makeTestEnv } from "../helpers/make-env";
 import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
+import { makeIdentity } from "../helpers/make-identity";
 
 let sqlite: SqliteD1;
 afterEach(() => sqlite?.close());
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-/** What fusion used to compute over the whole text: 0 absent, 1 only inside longer words, 2 at a word boundary. */
-function reference(content: string, term: string): 0 | 1 | 2 {
+/** What fusion used to compute over the whole text: 0 absent, 1 only inside longer words, 2 at a word boundary, 3 at one in the opening. */
+function reference(content: string, term: string): 0 | 1 | 2 | 3 {
   const lc = content.toLowerCase(), needle = term.toLowerCase();
   if (!lc.includes(needle)) return 0;
-  return new RegExp(`(?<![\\w])${escapeRegExp(needle)}(?![\\w])`).test(lc) ? 2 : 1;
+  const at = lc.search(new RegExp(`(?<![\\w])${escapeRegExp(needle)}(?![\\w])`));
+  return at < 0 ? 1 : Array.from(lc.slice(0, at)).length < LEAD_CHARS ? 3 : 2;
 }
 
 async function boot(ftsReady: boolean): Promise<Env> {
@@ -68,13 +70,25 @@ describe("keyword rows are ids first, text last", () => {
         for (const t of TERMS.map(x => x.toLowerCase())) {
           const want = reference(byId.get(row.id)!, t);
           expect(row.hits!.get(t), `${row.id} / ${t}: ${JSON.stringify(byId.get(row.id))}`).toBe(want);
-          if (want === 2) boundary++; else if (want === 1) inside++;
+          if (want >= 2) boundary++; else if (want === 1) inside++;
         }
       }
       expect(boundary).toBeGreaterThan(20); // the corpus really exercises both levels
       expect(inside).toBeGreaterThan(20);
     });
   }
+
+  it("marks a word in the opening only up to LEAD_CHARS, on a second occurrence too", async () => {
+    const env = await boot(true);
+    const pad = (n: number) => "é".repeat(n - 1) + " ";
+    sqlite.seed({ id: "in", content: `${pad(LEAD_CHARS - 1)}needle`, createdAt: 1 });
+    sqlite.seed({ id: "out", content: `${pad(LEAD_CHARS)}needle`, createdAt: 2 });
+    sqlite.seed({ id: "second", content: "needles and a needle", createdAt: 3 });
+    const { rows } = await keywordSearch(["needle"], env, 500);
+    expect(Object.fromEntries(rows.map(r => [r.id, r.hits!.get("needle")]))).toEqual({ in: 3, out: 2, second: 3 });
+    expect(reference(`${pad(LEAD_CHARS - 1)}needle`, "needle")).toBe(3);
+    expect(reference(`${pad(LEAD_CHARS)}needle`, "needle")).toBe(2);
+  });
 
   it("returns a small row for a huge note", async () => {
     const env = await boot(true);
@@ -107,6 +121,7 @@ describe("keyword rows are ids first, text last", () => {
     ["mixed case inside the word", "cAFÉ au lait", "café"],
     ["mixed case, inside a longer word", "xcAFÉ au lait", "café"],
     ["mixed case second occurrence", "xcafé cAFÉ", "café"],
+    ["opening in another case, a later one as typed", `CAFÉ${" ".repeat(LEAD_CHARS + 10)}café`, "café"],
   ];
   for (const [name, content, term] of FOLDS) {
     it(`folds non-ASCII case as the text scan did: ${name} (FTS route)`, async () => {
@@ -163,7 +178,7 @@ describe("keyword rows are ids first, text last", () => {
     const { rows } = await keywordSearch(terms, env, 500);
     expect(rows.map(r => r.id)).toEqual(["n"]);
     for (const t of terms) expect(rows[0].hits!.get(t)).toBe(reference(content, t));
-    expect(rows[0].hits!.get("αθηνα")).toBe(2);
+    expect(rows[0].hits!.get("αθηνα")).toBe(3);
   });
 
   it("reads note text only for a non-ASCII term, and only for the rows still undecided", async () => {
@@ -181,14 +196,14 @@ describe("keyword rows are ids first, text last", () => {
     const reads = sqls.filter(s => /^SELECT id, content FROM entries WHERE id IN/.test(s));
     expect(reads.length).toBeLessThanOrEqual(1);
     for (const r of rows) expect(r.hits!.get("café")).toBe(reference({ decided: "café society", open: "xCAFÉ CAFÉ", none: "tea only, cafeteria" }[r.id]!, "café"));
-    expect(rows.find(r => r.id === "open")!.hits!.get("café")).toBe(2);
+    expect(rows.find(r => r.id === "open")!.hits!.get("café")).toBe(3);
   });
 
   it("decides on the first two occurrences of a term: a boundary occurrence only after two inside-word ones reads as inside", async () => {
     const env = await boot(false);
     sqlite.seed({ id: "late", content: "concat concats and finally cat", createdAt: 1 });
     const { rows } = await keywordSearch(["cat"], env, 500);
-    expect(reference("concat concats and finally cat", "cat")).toBe(2);
+    expect(reference("concat concats and finally cat", "cat")).toBe(3);
     expect(rows[0].hits!.get("cat")).toBe(1);
   });
 
@@ -200,7 +215,7 @@ describe("keyword rows are ids first, text last", () => {
     const db = env.DB as any;
     const prepare = db.prepare.bind(db);
     db.prepare = (sql: string) => { const st = prepare(sql); const bind = st.bind.bind(st); st.bind = (...b: unknown[]) => { issued.push(b); return bind(...b); }; return st; };
-    await keywordSearch(terms, env, 500, {}, { userId: "u", role: "member", personalWorkspaceId: "p", companyWorkspaceIds: ["c1", "c2"], defaultShare: "" as const });
+    await keywordSearch(terms, env, 500, {}, makeIdentity({ userId: "u", role: "member", personalWorkspaceId: "p", companyWorkspaceIds: ["c1", "c2"], defaultShare: "" as const }));
     const max = Math.max(...issued.map(b => b.length));
     expect(max).toBeGreaterThan(30);
     expect(max).toBeLessThan(60);

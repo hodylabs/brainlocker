@@ -5,8 +5,10 @@ export default defineConfig({
     environment: "node",
     globals: true,
     // 5 s (the default) is too tight for tests that boot a sqlite-backed corpus or the eval CLI on a CI runner under coverage:
-    // two of them timed out there at 5 s though each takes about a second locally.
-    testTimeout: 30_000,
+    // two of them timed out there at 5 s though each takes about a second locally. It only finds a test that hangs: what has to
+    // be quick has a check of its own (test/helpers/quick.ts), so it is far above what the slowest test takes on a busy machine.
+    testTimeout: 120_000,
+    hookTimeout: 120_000,
     globalSetup: ["./vitest.global-setup.ts"],
     setupFiles: ["./vitest.setup.ts"],
     // .worktrees/ is where this repo's .gitignore expects git worktrees to live.

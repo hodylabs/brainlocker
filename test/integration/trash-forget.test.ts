@@ -3,7 +3,7 @@ import worker from "../../src/index";
 import { makeTrashEnv, type TrashEnv } from "../helpers/trash-env";
 import { makeVectorizeMock } from "../helpers/make-env";
 import { forgetEntry } from "../../src/capture/lifecycle";
-import { chooseTrashTier, planTrash } from "../../src/memory/trash";
+import { chooseTrashTier, planTrash, readTrashCandidates } from "../../src/memory/trash";
 import { resolveConfig } from "../../src/config";
 import { TRASH_ROW_BUDGET_BYTES } from "../../src/constants";
 
@@ -20,6 +20,12 @@ const change = { actorId: "u", channel: "rest" as const };
 async function forget(id: string, budget?: number) {
   return forgetEntry(id, t.env, change, { reason: "forget", config: await resolveConfig(t.env), purge: false, budget }, t.roots.ownerPersonalWorkspaceId);
 }
+
+/** `count` edges into a note, of more than 600 bytes each. */
+const link = (id: string, count: number) => t.sqlite.db.prepare(`
+  WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${count})
+  INSERT INTO edges (id, source_id, target_id, type, weight, provenance, metadata, created_at, updated_at, workspace_id)
+  SELECT 'e' || i, 's' || i, '${id}', 'relates_to', 0.5, 'explicit', json_object('pad', replace(hex(zeroblob(300)), '00', 'ab')), 1, 1, '${t.roots.ownerPersonalWorkspaceId}' FROM n`).run();
 
 describe("chooseTrashTier", () => {
   it("picks full, no-edges or hard delete from the SELECT's byte sizes", () => {
@@ -165,21 +171,20 @@ describe("size fallbacks", () => {
   it("the size SELECT's byte counts equal the bytes of the row actually inserted", async () => {
     t = await makeTrashEnv();
     t.seed("a", { content: "héllo wörld 😀 ".repeat(50) }); t.seed("o"); t.edge("e1", "o", "a"); t.edge("e2", "a", "o");
-    const { readTrashCandidates } = await import("../../src/memory/trash");
     const [sizes] = await readTrashCandidates(t.env, ["a"]);
     await forget("a");
     const row = await t.one<any>(`SELECT length(CAST(content AS BLOB)) AS c, length(CAST(row_json AS BLOB)) AS r, length(CAST(edges_json AS BLOB)) AS g FROM entries_trash WHERE id = 'a'`);
     expect([sizes.content_bytes, sizes.row_json_bytes, sizes.edges_json_bytes]).toEqual([row!.c, row!.r, row!.g]);
   });
 
-  it("5,000 incoming edges select tier 2 through the route, and the deleted audit says edgesDropped", async () => {
+  it("a note whose edges alone pass the budget selects tier 2 through the route, and the deleted audit says edgesDropped", async () => {
     t = await makeTrashEnv();
     t.seed("hub");
-    // 4,000 edges of about 700 bytes each: past the 1.8 MB budget without touching content.
-    await t.sqlite.db.exec(`
-      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 4000)
-      INSERT INTO edges (id, source_id, target_id, type, weight, provenance, metadata, created_at, updated_at, workspace_id)
-      SELECT 'e' || i, 's' || i, 'hub', 'relates_to', 0.5, 'explicit', json_object('pad', replace(hex(zeroblob(300)), '00', 'ab')), 1, 1, '${t.roots.ownerPersonalWorkspaceId}' FROM n`);
+    await link("hub", 2230);
+    // Past the budget, and still under the 2 MB that D1 lets one value have.
+    const [{ edges_json_bytes: bytes }] = await readTrashCandidates(t.env, ["hub"]);
+    expect(bytes).toBeGreaterThan(TRASH_ROW_BUDGET_BYTES);
+    expect(bytes).toBeLessThan(2_000_000);
     const res = await post("/forget", { id: "hub" });
     const data = await res.json() as any;
     expect(res.status).toBe(200);
@@ -188,6 +193,18 @@ describe("size fallbacks", () => {
     const ev = await t.one<any>(`SELECT payload FROM entry_events WHERE entry_id = 'hub' AND event = 'deleted'`);
     expect(JSON.parse(ev!.payload)).toMatchObject({ trash: true, reason: "forget", channel: "rest", edgesDropped: true });
     expect((await t.one<any>(`SELECT edges_json FROM entries_trash WHERE id = 'hub'`))!.edges_json).toBe("[]");
+  });
+
+  // node:sqlite can only refuse a value over 2 MB, as D1 does, from Node 24 on.
+  it.runIf(Number(process.versions.node.split(".")[0]) >= 24)("a note with more edges than D1 can put in one value is deleted for good, and says so", async () => {
+    t = await makeTrashEnv();
+    t.seed("hub");
+    await link("hub", 4000);
+    const res = await post("/forget", { id: "hub" });
+    expect(res.status).toBe(200);
+    expect((await res.json() as any).trash).toBe(false);
+    expect(await t.one(`SELECT id FROM entries_trash WHERE id = 'hub'`)).toBeNull();
+    expect(await t.all(`SELECT id FROM edges`)).toHaveLength(0);
   });
 });
 

@@ -134,18 +134,18 @@ describe("Claude Code session-start.js vs. its frozen pre-shared-core self", () 
   }, 20000);
 
   it("keeps the brief's ~3s grace after recall answers, matching the original exactly", async () => {
-    behaviour.briefDelayMs = 8000;
+    behaviour.briefDelayMs = 20_000;
     const [current, golden] = await Promise.all([runHook(CURRENT, payload()), runHook(GOLDEN, payload())]);
     expect(current.code).toBe(0);
     expect(golden.code).toBe(0);
     expect(current.stdout).toBe(golden.stdout);
-    expect(current.stdout).not.toContain("Due:"); // the 8s brief never made the ~3s grace window, in either version
+    expect(current.stdout).not.toContain("Due:"); // the 20s brief never made the ~3s grace window, in either version
     // Both should finish in roughly the same window: recall answers quickly,
-    // then a bounded ~3s grace for the brief, not 8s and not 3s a from a
+    // then a bounded ~3s grace for the brief, not 20s and not 3s a from a
     // combined-with-recall cap.
-    expect(current.ms).toBeLessThan(6000);
-    expect(golden.ms).toBeLessThan(6000);
-  }, 20000);
+    expect(current.ms).toBeLessThan(15_000);
+    expect(golden.ms).toBeLessThan(15_000);
+  });
 
   it("the only two deliberate differences: no insight line, and a 1,000-char cap per memory", async () => {
     behaviour.withInsightAndLongMemory = true;

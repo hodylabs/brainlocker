@@ -113,8 +113,8 @@ describe("schema probe limits", () => {
     expect(probes).toHaveLength(1);
     const placeholders = countPlaceholders(probes[0].sql);
     expect(probes[0].binds.length).toBeLessThanOrEqual(MAX_BINDS);
-    expect(probes[0].binds).toHaveLength(12);
-    expect(placeholders).toBe(12);
+    expect(probes[0].binds).toHaveLength(26);
+    expect(placeholders).toBe(26);
   });
 
   it("[CP2-T03] the guard really saw the probe", async () => {

@@ -21,10 +21,9 @@ mod mcp_config;
 mod migration;
 mod node_launcher;
 mod node_runtime;
-mod password_check;
-mod rotate;
 mod secure_store;
 mod settings;
+mod setup_code;
 mod version;
 mod windows;
 mod worker_bundle;
@@ -85,18 +84,17 @@ fn not_connected_yet(dry_run: bool, load: impl FnOnce() -> Option<SetupInfo>) ->
 /// Menu-bar "Sync Notion now": runs the sync in the background and reports the
 /// outcome with a native dialog. Silent no-op target when not set up.
 fn sync_notion_from_menu(app: &AppHandle) {
-    let Some(info) = secure_store::load_setup() else {
+    if secure_store::load_setup().is_none() {
         let _ = windows::open_setup_window(app);
         return;
-    };
+    }
     let locale = app
         .try_state::<AppLocale>()
         .map(|l| l.get())
         .unwrap_or(i18n::Locale::En);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let message = match commands::notion_sync(&info.worker_url, &info.auth_token, locale).await
-        {
+        let message = match commands::sync_notion(app.clone()).await {
             Ok(msg) => msg,
             Err(e) => e,
         };
@@ -197,9 +195,6 @@ pub fn run() {
         .manage(SetupSession::new(dry_run))
         .invoke_handler(tauri::generate_handler![
             commands::get_app_state,
-            commands::check_password,
-            commands::generate_password,
-            commands::submit_password,
             commands::connect_cloudflare,
             commands::connect_existing,
             commands::discover_brains,
@@ -216,7 +211,8 @@ pub fn run() {
             commands::detect_tools,
             commands::connect_tool,
             commands::detect_cli,
-            commands::connect_cli,
+            commands::has_script_key,
+            commands::save_script_key,
             commands::install_cli,
             commands::detect_obsidian,
             commands::integration_status,
@@ -235,13 +231,11 @@ pub fn run() {
             commands::get_brain_settings,
             commands::save_brain_settings,
             commands::open_settings_window,
-            // Changing the brain's password (#235). A command that is written,
-            // tested, and left unregistered is invisible to the UI.
-            commands::begin_password_change,
-            commands::rotation_blocked,
-            commands::rotate_password,
-            commands::recheck_password,
-            commands::validate_brain_address,
+            // "Lost access?". A command that is written, tested, and left
+            // unregistered is invisible to the UI.
+            commands::begin_lost_access,
+            commands::new_setup_code,
+            commands::open_setup_page,
             commands::disconnect_ai_tools,
             // Who is holding this machine's token. The Connection details
             // window has no token of its own — it stays in this process — so
@@ -316,8 +310,11 @@ pub fn run() {
             // Mode selection. Dry-run always shows setup so the flow can be
             // demoed even on a machine that already has a Brain Locker.
             match load_setup_unless_dry_run(dry_run, secure_store::load_setup) {
-                Some(info) => {
-                    windows::open_wrapper_window(&handle, &info.worker_url, &info.auth_token)?;
+                Some(SetupInfo { worker_url, auth_token: None }) => {
+                    commands::show_in_browser_instead(&handle, &worker_url);
+                }
+                Some(SetupInfo { worker_url, auth_token: Some(token) }) => {
+                    windows::open_wrapper_window(&handle, &worker_url, &token)?;
                     // In wrapper mode, quietly ask the brain how it is: whether
                     // the deployed Worker is behind what this app bundles, and
                     // whether the password stored here still opens it at all.
@@ -343,7 +340,7 @@ mod tests {
     use std::cell::Cell;
 
     fn info() -> SetupInfo {
-        SetupInfo { worker_url: "https://example.workers.dev".into(), auth_token: "t".into() }
+        SetupInfo { worker_url: "https://example.workers.dev".into(), auth_token: Some("t".into()) }
     }
 
     #[test]
@@ -411,10 +408,9 @@ mod tests {
     /// this crate notices, because every test here calls the Rust function
     /// directly and never goes through the bridge.
     ///
-    /// #235 added six, which is more than anyone keeps in their head. Scans only
-    /// the handler list, so the names written here cannot satisfy it.
+    /// Scans only the handler list, so the names written here cannot satisfy it.
     #[test]
-    fn every_command_the_password_change_needs_is_reachable_from_the_webview() {
+    fn every_command_lost_access_needs_is_reachable_from_the_webview() {
         let src = include_str!("lib.rs");
         let start = src
             .find("tauri::generate_handler![")
@@ -425,17 +421,15 @@ mod tests {
             .expect("the handler list closes with `])`")];
 
         for command in [
-            "begin_password_change",
-            "rotation_blocked",
-            "rotate_password",
-            "recheck_password",
-            "validate_brain_address",
+            "begin_lost_access",
+            "new_setup_code",
+            "open_setup_page",
             "disconnect_ai_tools",
-            // Not #235's, but the same failure mode: the Connection details
+            // Not that flow's, but the same failure mode: the Connection details
             // window cannot ask who is holding the token without it, and an
             // unregistered command fails at runtime with "command not found"
             // — which `details.ts` catches and reads as "member", so an owner
-            // would silently lose their password card with nothing red.
+            // would silently lose their "Lost access?" card with nothing red.
             "connection_role",
         ] {
             assert!(

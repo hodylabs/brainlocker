@@ -26,9 +26,10 @@ const SRC = [
   "public/js/state.js",
   "public/js/toast.js",
   "public/js/confirm-sheet.js",
+  "public/js/teams.js",
   "public/js/recent.js",
   "public/js/memory-crud.js",
-  "public/js/team.js",
+  "public/js/team.js", "public/js/people.js",
 ];
 
 function makeEl(id = "") {

@@ -39,8 +39,8 @@ function staticFileFor(pathname: string): string | null {
   const rel = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
   const full = normalize(join(PUBLIC_DIR, rel));
   if (!full.startsWith(PUBLIC_DIR)) return null;
-  if (!existsSync(full) || !statSync(full).isFile()) return null;
-  return full;
+  // Workers assets' default: /help/ is help/index.html and /help/signing-in is help/signing-in.html.
+  return [full, `${full}.html`, join(full, "index.html")].find((f) => existsSync(f) && statSync(f).isFile()) ?? null;
 }
 
 export interface DevServerHandle { port: number; url: string; close(): Promise<void> }
@@ -68,10 +68,12 @@ export async function startDevServer(opts: { brain: string; port?: number } = { 
         if (typeof v === "string") headers.set(k, v);
         else if (Array.isArray(v)) headers.set(k, v.join(", "));
       }
-      const request = new Request(`http://localhost${req.url}`, { method: req.method, headers, body });
+      const request = new Request(`http://${req.headers.host ?? "localhost"}${req.url}`, { method: req.method, headers, body });
       const ctx = { waitUntil: (p: Promise<unknown>) => { p.catch((e) => console.error("ux-harness: waitUntil task failed:", e)); }, passThroughOnException: () => {} };
       const response = await (worker as { fetch: (r: Request, e: unknown, c: unknown) => Promise<Response> }).fetch(request, env, ctx);
-      res.writeHead(response.status, Object.fromEntries(response.headers.entries()));
+      // Several cookies in one answer are several headers, which entries() would join.
+      const cookies = response.headers.getSetCookie();
+      res.writeHead(response.status, { ...Object.fromEntries(response.headers.entries()), ...(cookies.length && { "set-cookie": cookies }) });
       res.end(response.body ? Buffer.from(await response.arrayBuffer()) : undefined);
     } catch (e) {
       console.error("ux-harness dev server error:", e);

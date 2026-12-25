@@ -10,8 +10,8 @@ describe("ChangeContext", () => {
     expectTypeOf<"web">().not.toExtend<AuditChannel>();
   });
 
-  it("requires both an actor and a channel, and allows an optional client label", () => {
-    expectTypeOf<ChangeContext>().toEqualTypeOf<{ actorId: string; channel: AuditChannel; client?: string }>();
+  it("requires both an actor and a channel, and allows an optional client label, the script-key mark and the answer to a sensitive data warning", () => {
+    expectTypeOf<ChangeContext>().toEqualTypeOf<{ actorId: string; channel: AuditChannel; client?: string; byKey?: boolean; confirmSensitive?: false | "background" | { locker: string } }>();
     expectTypeOf<{ actorId: string }>().not.toExtend<ChangeContext>();
     expectTypeOf<{ actorId: string; channel: AuditChannel }>().toExtend<ChangeContext>();
   });

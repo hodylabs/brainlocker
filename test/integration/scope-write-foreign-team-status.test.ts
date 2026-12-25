@@ -14,7 +14,7 @@ import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
 import { makeTestEnv, makeMemoryKV } from "../helpers/make-env";
 import { resetDatabaseInit, initializeDatabase } from "../../src/db/init";
 import { ensureTenantBootstrap } from "../../src/lib/tenancy";
-import { createMember } from "../../src/lib/team-admin";
+import { createMember, setMemberDefaultTeam } from "../../src/lib/team-admin";
 import { resolveIdentityFromToken, type Identity } from "../../src/lib/identity";
 import type { Env } from "../../src/env";
 
@@ -25,7 +25,7 @@ vi.mock("agents/mcp", async () => {
   if (!file) throw new Error("agents/dist/handler-stateless-*.js not found");
   const real = await import(/* @vite-ignore */ resolve(dir, file));
   const make = real.createStatelessMcpHandler ?? real.t;
-  return { createMcpHandler: (server: unknown, opts?: unknown) => make(() => server, opts) };
+  return { createLegacyMcpHandler: (server: unknown, opts?: unknown) => make(() => server, opts) };
 });
 
 const mode = vi.hoisted(() => ({ guard: "real" as "real" | "bypass" | "boom" | "limit" }));
@@ -91,7 +91,7 @@ const callTool = async (name: string, args: Record<string, unknown>) => {
 };
 
 function expectActionable(text: string) {
-  expect(text).toContain("team must be one of your teams");
+  expect(text).toContain("team must be the ID of a locker you are in");
   expect(text).toContain("list_teams");
   expect(text).toContain("GET /team/workspaces");
 }
@@ -164,6 +164,7 @@ describe("REST foreign-team writes", () => {
 
   it("[CP2-T09] valid writes still succeed (personal, default team, named own team)", async () => {
     await join(dana.userId, TEAM_B);
+    await setMemberDefaultTeam(env, dana.userId, roots.companyWorkspaceId);
     let res = await share({ id: "e1", workspace: "company" });
     expect(res.status).toBe(200);
     expect(await wsOf("e1")).toBe(roots.companyWorkspaceId);

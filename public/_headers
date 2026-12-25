@@ -1,0 +1,6 @@
+# For the files in this folder. Pages the Worker makes itself (sign-in, setup, consent) set their own.
+/*
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: same-origin
+  Strict-Transport-Security: max-age=31536000

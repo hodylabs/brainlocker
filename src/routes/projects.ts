@@ -1,8 +1,9 @@
 import type { Env } from "../env";
 import { json, readTeamQueryParam, readWorkspaceParam } from "../lib/http";
 import { requireIdentity, type Identity } from "../lib/identity";
+import { assertTeamWrite } from "../lib/team-policy";
 import { adminAuditEvent } from "../lib/admin-audit";
-import { layerOf, readScopeWorkspaces, scopeWhereForRead } from "../lib/scope";
+import { fellBackNote, layerOf, readScopeWorkspaces, scopeWhereForRead, scopeWorkspaces } from "../lib/scope";
 import {
   InvalidProjectInputError,
   ProjectNotFoundError,
@@ -17,7 +18,10 @@ import {
   type ProjectRow,
 } from "../projects/registry";
 import { PROJECT_TAG_PREFIX } from "../tags/system";
-import { writeContextFor } from "./capture";
+import { fellBackFields, writeContextFor } from "./capture";
+import { resolveConfig } from "../config";
+import { refuseSecrets } from "../secrets/guard";
+import { confirmation, findSensitive, recordSavedAnyway, refuseSensitive, slugForLog } from "../secrets/sensitive";
 
 const PROJECT_PATH = /^\/projects\/([^/]+)$/;
 /** Rows the counts scan may read; past it the tally is flagged approximate. */
@@ -44,9 +48,9 @@ function view(identity: Identity, row: ProjectRow, count?: number) {
 
 /** Domain validation failures map to the status the contract names; anything else is a real fault. */
 function failure(e: unknown): Response {
-  if (e instanceof InvalidProjectInputError) return json({ ok: false, error: e.message }, 400);
-  if (e instanceof SlugTakenError) return json({ ok: false, error: e.message }, 409);
-  if (e instanceof ProjectNotFoundError) return json({ ok: false, error: e.message }, 404);
+  if (e instanceof InvalidProjectInputError) return json({ ok: false, error: e.message, ...(e.code && { code: e.code }) }, 400);
+  if (e instanceof SlugTakenError) return json({ ok: false, error: e.message, code: "slug_taken" }, 409);
+  if (e instanceof ProjectNotFoundError) return json({ ok: false, error: e.message, code: "project_gone" }, 404);
   throw e;
 }
 
@@ -101,13 +105,23 @@ async function targetWorkspace(env: Env, identity: Identity, url: URL, slug: str
   if (workspace !== undefined && workspace !== "personal" && workspace !== "company") {
     return json({ ok: false, error: 'workspace must be "personal" or "company"' }, 400);
   }
+  // The dashboard names only the layer when it edits a project that already exists, and a default team
+  // must not decide which one: look the slug up among their teams. One team needs no lookup.
+  if (workspace === "company" && team === undefined && identity.companyWorkspaceIds.length > 1) {
+    const rows = await getProject(env.DB, scopeWorkspaces(identity, "company"), slug);
+    if (rows.length === 0) return json({ ok: false, error: `unknown project "${slug}"`, code: "project_gone" }, 404);
+    if (rows.length > 1) {
+      return json({ ok: false, error: `project "${slug}" exists in more than one workspace; pass workspace (and team)` }, 400);
+    }
+    return rows[0].workspace_id;
+  }
   if (workspace !== undefined || team !== undefined) {
     // A bare team implies the company layer.
     const writeCtx = await writeContextFor(env, identity, workspace ?? "company", team);
     return writeCtx instanceof Response ? writeCtx : writeCtx.workspaceId;
   }
   const rows = await getProject(env.DB, readScopeWorkspaces(identity), slug);
-  if (rows.length === 0) return json({ ok: false, error: `unknown project "${slug}"` }, 404);
+  if (rows.length === 0) return json({ ok: false, error: `unknown project "${slug}"`, code: "project_gone" }, 404);
   if (rows.length > 1) {
     return json({ ok: false, error: `project "${slug}" exists in more than one workspace; pass workspace (and team)` }, 400);
   }
@@ -160,7 +174,7 @@ export async function handleProjectsRoutes(
   if (isCollection && request.method === "POST") {
     const auth = await requireIdentity(request, env);
     if (auth instanceof Response) return auth;
-    let body: { id?: unknown; name?: unknown; description?: unknown; aliases?: unknown; workspace?: unknown; team?: unknown };
+    let body: { id?: unknown; name?: unknown; description?: unknown; aliases?: unknown; workspace?: unknown; team?: unknown; confirm_sensitive?: unknown };
     try { body = await request.json(); } catch { return json({ ok: false, error: "Invalid JSON" }, 400); }
     if (body === null || typeof body !== "object" || Array.isArray(body)) return json({ ok: false, error: "Invalid JSON" }, 400);
     if (body.workspace !== undefined && body.workspace !== "personal" && body.workspace !== "company") {
@@ -168,6 +182,9 @@ export async function handleProjectsRoutes(
     }
     const writeCtx = await writeContextFor(env, auth, body.workspace, body.team);
     if (writeCtx instanceof Response) return writeCtx;
+    // Project text is shown to everyone who can see the project; a key in a name or note is refused like one in a memory.
+    refuseSecrets(await resolveConfig(env), body.name, body.description, body.aliases);
+    const confirmed = await refuseSensitive(env, writeCtx.workspaceId, findSensitive(body.id, body.name, body.description, body.aliases), confirmation(body.confirm_sensitive));
 
     try {
       const row = await createProject(env.DB, writeCtx.workspaceId, {
@@ -176,8 +193,9 @@ export async function handleProjectsRoutes(
         description: body.description as string | undefined,
         aliases: body.aliases as string[] | undefined,
       });
-      adminAuditEvent(env, ctx, { actorId: auth.userId, workspaceId: row.workspace_id, event: "project_created", payload: { slug: row.id } });
-      return json({ ok: true, project: view(auth, row) }, 201);
+      await recordSavedAnyway(env, ctx, auth.userId, row.workspace_id, confirmed);
+      adminAuditEvent(env, ctx, { actorId: auth.userId, workspaceId: row.workspace_id, event: "project_created", payload: { slug: slugForLog(row.id) } });
+      return json({ ok: true, project: view(auth, row), ...fellBackFields(writeCtx.fellBack), ...(writeCtx.fellBack && { message: fellBackNote(writeCtx.fellBack) }) }, 201);
     } catch (e) {
       return failure(e);
     }
@@ -189,20 +207,24 @@ export async function handleProjectsRoutes(
     if (auth instanceof Response) return auth;
     const slug = decodeSlug(item[1]);
     if (slug instanceof Response) return slug;
-    let body: ProjectPatch;
+    let body: ProjectPatch & { confirm_sensitive?: unknown };
     try { body = await request.json(); } catch { return json({ ok: false, error: "Invalid JSON" }, 400); }
     if (body === null || typeof body !== "object" || Array.isArray(body)) return json({ ok: false, error: "Invalid JSON" }, 400);
     const target = await targetWorkspace(env, auth, url, slug);
     if (target instanceof Response) return target;
+    assertTeamWrite(auth, target, "edit");
 
     // Only the four editable fields count; anything else in the body is ignored.
     const patch: ProjectPatch = {};
     for (const key of ["name", "description", "aliases", "status"] as const) {
       if (body[key] !== undefined) (patch as Record<string, unknown>)[key] = body[key];
     }
+    refuseSecrets(await resolveConfig(env), patch.name, patch.description, patch.aliases);
+    const confirmed = await refuseSensitive(env, target, findSensitive(patch.name, patch.description, patch.aliases), confirmation(body.confirm_sensitive));
     try {
       const row = await updateProject(env.DB, target, slug, patch);
-      adminAuditEvent(env, ctx, { actorId: auth.userId, workspaceId: row.workspace_id, event: "project_updated", payload: { slug, fields: Object.keys(patch) } });
+      await recordSavedAnyway(env, ctx, auth.userId, row.workspace_id, confirmed);
+      adminAuditEvent(env, ctx, { actorId: auth.userId, workspaceId: row.workspace_id, event: "project_updated", payload: { slug: slugForLog(slug), fields: Object.keys(patch) } });
       return json({ ok: true, project: view(auth, row) });
     } catch (e) {
       return failure(e);
@@ -217,9 +239,11 @@ export async function handleProjectsRoutes(
     if (slug instanceof Response) return slug;
     const target = await targetWorkspace(env, auth, url, slug);
     if (target instanceof Response) return target;
+    // "edit": a project belongs to the team, unlike a memory its author may always delete.
+    assertTeamWrite(auth, target, "edit");
 
-    if (!(await deleteProject(env.DB, target, slug))) return json({ ok: false, error: `unknown project "${slug}"` }, 404);
-    adminAuditEvent(env, ctx, { actorId: auth.userId, workspaceId: target, event: "project_deleted", payload: { slug } });
+    if (!(await deleteProject(env.DB, target, slug))) return json({ ok: false, error: `unknown project "${slug}"`, code: "project_gone" }, 404);
+    adminAuditEvent(env, ctx, { actorId: auth.userId, workspaceId: target, event: "project_deleted", payload: { slug: slugForLog(slug) } });
     return json({ ok: true, deleted: true });
   }
 

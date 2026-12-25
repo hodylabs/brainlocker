@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# Files a command makes are left out of the review: what they are made from is reviewed instead.
+reviews:
+  path_filters:
+    # From docs/help and integrations/, by npm run help:build. help.css and help.js there are written by hand: reviewed.
+    - "!public/help/*.html"
+    - "!public/help/files/**"
+    - "!public/help/sw.js"
+    - "!public/css/tabler-icons.min.css"
+    - "!**/*.webp"
+    - "!**/*.png"
+    - "!**/*.woff2"
+    - "!package-lock.json"

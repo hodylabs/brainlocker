@@ -1,29 +1,26 @@
 # Gemini CLI hooks
 
 One hook that connects a Gemini CLI session to your Brain Locker: it recalls
-project context when a session opens. There is no capture (session-end)
-half - this adapter's scope is `SessionStart` injection only, per the
-director's 4.0 scope decision ("SessionStart injection only; no capture").
+project context when a session opens. It does not save sessions.
 
 It is independent of the MCP server. Use either, or both.
+
+> **Not tested in a live session yet.** The hook follows Gemini CLI's documentation and passes our own tests,
+> but nobody has confirmed it in a running Gemini CLI. See
+> [what is not confirmed](#not-tested-in-a-live-session-yet).
 
 ## What the hook does
 
 | Event | Runs on | Action | Cost |
 |---|---|---|---|
-| `SessionStart` | `startup`, `clear` (`resume` is skipped) | `GET /recall` and `GET /brief` for this project, returns memories and a compact attention brief as `additionalContext` | two parallel reads, capped at 3s total |
+| `SessionStart` | `startup`, `clear` (`resume` is skipped) | `POST /recall` and `GET /brief` for this project, returns memories and a compact attention brief as `additionalContext` | two parallel reads, capped at 3s total |
 
 `resume` is skipped: that transcript already holds the earlier injection, the
 same reasoning every adapter in this repo uses for a resumed session.
 `startup` and `clear` always run a fresh recall.
 
-Gemini CLI's own docs do not describe a `compact` (or equivalent)
-rerun-after-compaction `SessionStart` source the way Codex's docs do for
-Codex. This adapter does **not** assume one exists - nothing here treats any
-source as "the session was just compacted," so there is no cache-and-replay
-path wired to a guessed source string. If a real Gemini CLI session turns out
-to rerun `SessionStart` after compaction under some other source value, wire
-it into `cacheableSources`/a new skip entry then, not before.
+[Gemini CLI's documentation](https://geminicli.com/docs/hooks/reference/) says `SessionStart` does not run
+when it compresses a long conversation, so the recalled notes are not added again after that.
 
 Output on stdout, only when there is something to say - Gemini CLI's docs are
 explicit that only JSON belongs on stdout for this hook, so unlike the Codex
@@ -34,40 +31,32 @@ adapter there is no plain-text fallback:
 ```
 
 Nothing is printed, and the process exits 0, when there is nothing worth
-recalling. A hard failure (bad token, Worker down, timeout) is reported on
+recalling. A hard failure (refused key, Worker down, timeout) is reported on
 stderr prefixed `[Brain Locker]` and the process exits 1 - that is the only
 error channel, matching every other adapter in this repo.
 
 ## Why the 3-second cap is load-bearing here
 
-Gemini's hooks run synchronously and the CLI waits on this process. The
-vendor docs describe no timeout ceiling of their own for `SessionStart`.
-unlike some other hosts, there is no documented outer limit that would save
-you if this adapter hung. That makes `session-start.js`'s own `capMs: 3000`
-the *only* thing standing between a Worker outage and an indefinitely hung
-terminal.
+Gemini CLI waits for this hook. Without a `timeout` it would wait up to 60
+seconds, so the hook keeps its own limit of 3 seconds (`capMs: 3000` in
+`session-start.js`).
 
-This is not an assumption taken on faith: `session-start.js` has a comment
-block re-deriving, line by line against `integrations/agent-hooks-core/core.js`'s
-`performRecall`, why passing `capMs` makes 3000ms a hard ceiling on the
+A comment in `session-start.js` explains why passing `capMs` makes 3000ms a hard ceiling on the
 network portion of the hook (one shared deadline computed up front, an
 `AbortController` tied to it, a `settle()` that races the brief against that
 same deadline, and no retry loop that could push past it). The one thing the
 cap does **not** cover is the local, synchronous git-remote lookup used to
 name the project (`execFileSync`, its own 2000ms timeout in `core.js`) - that
 runs before the deadline is computed, is identical for every adapter in this
-repo, and is out of scope to change here since `core.js` is shared. The true
-worst case is therefore bounded by that 2s plus the 3s cap, not by 3s alone.
+repo.
 
-`install.sh`/`install.ps1` additionally set the hook's own `timeout: 4000` in
-settings.json as a belt-and-suspenders margin on top of the 3s internal cap.
-not the real limit, since the vendor docs do not specify a default timeout for
-this event at all.
+`install.sh` and `install.ps1` also set `timeout: 3000` for the hook in
+`settings.json`, so Gemini CLI itself stops waiting after 3 seconds.
 
 ## Install, upgrade, check, uninstall
 
 ```bash
-bash install.sh https://your-worker.workers.dev your-token   # install or upgrade
+bash install.sh https://your-worker.workers.dev your-key     # install or upgrade
 bash install.sh                                              # reuse existing credentials, or prompt
 bash install.sh --check                                      # prove the hook reaches the Worker
 bash install.sh --uninstall                                  # remove only our entry
@@ -76,7 +65,7 @@ bash install.sh --uninstall                                  # remove only our e
 PowerShell, for Windows:
 
 ```powershell
-.\install.ps1 -WorkerUrl https://your-worker.workers.dev -Token your-token
+.\install.ps1 -WorkerUrl https://your-worker.workers.dev -Token your-key
 .\install.ps1            # reuse existing credentials, or prompt
 .\install.ps1 -Check
 .\install.ps1 -Uninstall
@@ -90,12 +79,8 @@ up the file before writing (`<file>.bak-<timestamp>`).
 **Restart any session that is already open.** Gemini CLI reads hook
 configuration at startup, so a running session keeps the old wiring.
 
-**Windows is explicitly unverified for Gemini CLI specifically.** Unlike the
-Codex, Cursor and Copilot adapters in this repo, Gemini CLI's own Windows hook
-behavior was not documented anywhere this was checked. `install.ps1` is
-shipped for parity with the other installers (same credentials file, same
-reconcile-in-place guarantees, same refusal on malformed JSON) - but it has
-not been proven against a real Gemini CLI session on Windows.
+**Windows:** `install.ps1` does the same as `install.sh`, but it has not been tried
+with Gemini CLI on Windows.
 
 ## Where the hook is registered
 
@@ -112,7 +97,7 @@ install covers every project you open in Gemini CLI:
     "SessionStart": [
       {
         "hooks": [
-          { "type": "command", "command": "node \"/absolute/path/to/gemini-cli-hooks/session-start.js\"", "timeout": 4000 }
+          { "type": "command", "command": "node \"/absolute/path/to/gemini-cli-hooks/session-start.js\"", "timeout": 3000 }
         ]
       }
     ]
@@ -141,8 +126,8 @@ know it is a place Gemini CLI itself might look.
 
 ## Where credentials live
 
-`~/.config/brainlocker/config.json` (mode 600) - the same file the CLI, the
-desktop app and every other Brain Locker hook adapter already use:
+`~/.config/brainlocker/config.json` (mode 600), the same file every Brain Locker
+hook uses:
 
 ```json
 { "workerUrl": "https://your-worker.workers.dev", "authToken": "…" }
@@ -153,19 +138,38 @@ command line, so the token never appears in Gemini CLI's settings or in `ps`.
 `BRAINLOCKER_URL` and `BRAINLOCKER_TOKEN` in the environment take precedence
 when set.
 
+### The key
+
+`authToken` holds a key for scripts, not your sign-in. Make one in the Brain Locker dashboard under
+**Settings, Backup, Keys for scripts**, and tick:
+
+- **Read notes** (`read`) for recall
+
+Every Brain Locker hook on this computer reads the same file, and an installer that is given a key
+replaces the one there. So tick what all of them need: `read`, and `write` too if any of them saves
+sessions.
+
+A key for **My Locker** reaches only your own notes. To recall from shared lockers instead
+(`BRAINLOCKER_WORKSPACE=company`), make the key for **Everything I can see**. Recall then reads every
+shared locker you are in. With a key for one shared locker and without that setting, this hook finds nothing.
+
+A key ends after 90 days unless you choose another time. When it ends, make a new one and run the
+installer with it.
+
 ## What is sent
 
 ```
-GET /recall?query=<project>+decisions+and+context&topK=5&workspace=personal&project=<project>
+POST /recall { "query": "<project> decisions and context", "topK": "5", "workspace": "personal", "project": "<project>", "synthesize": "0" }
 GET /brief?lean=1&preview=1&workspace=personal&project=<project>
 ```
 
 with a project-less second recall attempt if the first returns nothing. With
 no project (a session opened in `$HOME`), one generic query limited to the
 last 14 days is sent instead. This is the shared `performRecall` plan every
-hook adapter in this repo uses - see `integrations/agent-hooks-core/core.js`.
-run here with `capMs: 3000` instead of the 15s/3s default other, non-blocking
-hosts get.
+hook adapter in this repo uses (see `integrations/agent-hooks-core/core.js`),
+run here with a 3 second limit.
+
+The search is sent in the body, so that its words are in no log of addresses. A Brain Locker from before 0.6.0 cannot read that and refuses it: only then the hook asks again with `GET /recall?query=...`. A key for scripts that has ended never causes that. One that still works but may not read notes does, once at each start, so give the key **Read notes**.
 
 ## Opt out
 
@@ -177,68 +181,33 @@ BRAINLOCKER_HOOK_RECALL=0    # no recall on session start
 
 | Line | Meaning |
 |---|---|
-| `[Brain Locker] recall failed: HTTP 401 unauthorized …` | the token is wrong or was rotated - re-run `install.sh` |
+| `[Brain Locker] recall failed: HTTP 401 … key refused…` | the key is wrong, switched off, past its end date, or without `read`; make a new one and run the installer with it |
 | `[Brain Locker] recall failed: HTTP 404 …` | the URL points at something that is not the Worker root |
 | `[Brain Locker] recall failed: no reply within 3.0s` | the Worker did not answer within this adapter's cap |
 
 Nothing here blocks the session. A failed hook costs you the recall, not the
 conversation.
 
-## Unverified - needs a real Gemini CLI smoke test
+## Not tested in a live session yet
 
-Everything below was derived from the vendor docs available when this adapter
-was written plus deliberate parity choices with the Claude Code / Codex /
-Copilot family. None of it has been exercised against a real Gemini CLI
-session:
+The hook follows [Gemini CLI's documentation](https://geminicli.com/docs/hooks/reference/), read on
+2026-12-22. Not confirmed in a running Gemini CLI:
 
-- **Stdin field names.** The exact shape of what Gemini CLI writes to a
-  `SessionStart` hook's stdin was not pinned down letter-perfect in the docs
-  fetched for this work. This adapter reads defensively - `session_id` then
-  `sessionId` for the id, `cwd` as-is, `source` then `reason` for why the
-  session started, defaulting to `startup` when neither is present - but the
-  real field names may differ.
-- **Compaction / resume rerun behavior.** No documented `compact` (or
-  equivalent) `SessionStart` source was found for Gemini CLI, unlike Codex.
-  This adapter treats that as genuinely unknown rather than copying Codex's
-  assumption that `SessionStart` reruns after compaction; it neither special-
-  cases nor caches for a compaction rerun. `resume` is skipped on the same
-  reasoning every adapter here uses (the transcript already holds the earlier
-  injection) - also unconfirmed against a real session.
-- **Output size limits.** No documented ceiling was found on how much text
-  Gemini CLI will accept in `additionalContext`. This adapter still applies
-  the shared 6,000-character frame cap from `agent-hooks-core/core.js`, the
-  same cap every other adapter uses, as a sane default rather than a
-  vendor-confirmed limit.
-- **Windows behavior**, specifically for Gemini CLI - see the Windows note
-  above.
+- **A resumed session.** `resume` is skipped because that conversation should still hold the notes from its
+  start.
+- **How much text it accepts.** The documentation gives no limit for `additionalContext`. The hook sends at
+  most 6,000 characters, like every other hook here.
+- **Windows.**
 
-If you run this against a real Gemini CLI session, please correct this
-section with what you actually observed on stdin, in `additionalContext`
-handling, and around compaction/resume.
+## Try it yourself
 
-## Smoke test (do this by hand against a real Gemini CLI)
-
-1. `bash integrations/gemini-cli-hooks/install.sh https://your-worker.workers.dev your-token`
-   and confirm it prints `Wrote …/config.json` and `Updated …/.gemini/settings.json`.
-2. `bash integrations/gemini-cli-hooks/install.sh --check` and confirm it prints
-   `Worker <version> at <url> - recall: on (SessionStart only, no capture)`,
-   followed by a `— session-start against this brain —` block that either
-   shows recalled context or exits cleanly with nothing to recall.
-3. Open a **new** Gemini CLI session inside a project that has memories stored
-   for it, and confirm the first turn's context includes a
-   `[Brain Locker] Context recalled …` block you did not type yourself.
-4. Open a new session in an empty scratch directory with no prior memories,
-   and confirm the session opens normally with no visible Brain Locker block
-   and no error surfaced to you (a failure would show as `[Brain Locker]
-   recall failed: …` wherever Gemini CLI surfaces hook stderr).
-5. Temporarily point `BRAINLOCKER_URL` at an unreachable host (or stop the
-   Worker) and open a session; confirm the terminal still becomes usable
-   within a few seconds rather than hanging - this is the exact scenario the
-   3-second cap exists for.
-6. `bash integrations/gemini-cli-hooks/install.sh --uninstall` and confirm the
-   hook entry is gone from `~/.gemini/settings.json` while your credentials
-   file is untouched.
-
-Report back what you actually saw on stdin (if Gemini CLI exposes it) and
-whether `SessionStart` ever reran mid-session (e.g. after a context-compaction
-event) - both would resolve items in the Unverified list above.
+1. Run `bash install.sh https://your-worker.workers.dev your-key`. It prints `Wrote .../config.json` and
+   `Updated .../.gemini/settings.json`.
+2. Run `bash install.sh --check`. It shows the notes a session would get, or nothing when there are none.
+3. Open a **new** Gemini CLI session in a project that has notes. The recalled notes should be there before your
+   first prompt.
+4. Open a session in an empty folder. It should start normally, with no error.
+5. Set `BRAINLOCKER_URL` to an address that does not answer and open a session. It should be usable
+   within a few seconds.
+6. Run `bash install.sh --uninstall`. The entry is gone from `~/.gemini/settings.json`, and your credentials
+   file is still there.

@@ -37,7 +37,10 @@ describe("runNightlyCleanup: non-fatal failures", () => {
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const result = await runNightlyCleanup(t.env);
     expect(result.removalResumed).toBe(true);
-    expect(errSpy).toHaveBeenCalledWith(expect.stringContaining("Vectorize deleteByIds failed"), expect.any(Error));
+    expect(errSpy).toHaveBeenCalledWith(expect.stringContaining("Vectorize delete failed"), expect.any(Error));
+    // Not dropped: the ids wait for the next night's drain.
+    const { keys } = await t.env.OAUTH_KV.list({ prefix: "vectorize:pending-deletes:" });
+    expect(await Promise.all(keys.map(async (k) => JSON.parse((await t.env.OAUTH_KV.get(k.name))!)))).toEqual([[{ entryId: "only", vectorIds: ["v1"] }]]);
     // The removal itself still completed and was audited, despite the vector delete failing.
     expect(await t.one(`SELECT id FROM entries WHERE id = 'only'`)).toBeNull();
     expect(await t.one(`SELECT id FROM admin_events WHERE event = 'member_removed'`)).not.toBeNull();
@@ -56,5 +59,44 @@ describe("runNightlyCleanup: non-fatal failures", () => {
     expect(result.purged).toBe(2);
     expect(result.removalResumed).toBe(false);
     expect(errSpy).toHaveBeenCalledWith(expect.stringContaining("Member removal resume failed"), expect.any(Error));
+  });
+
+  it.each([["deleting"], ["retention_days"], ["DELETE FROM share_requests"]])("what is read with the removal fails (%s): the removal is done all the same, and the failure is reported", async (part) => {
+    t = await makeTrashEnv();
+    const { member } = await createMember(t.env, { name: "Ada" });
+    t.seed("only", { workspace_id: member.personalWorkspaceId, actor_id: member.userId });
+    await t.sqlite.db.prepare(`UPDATE users SET removed_at = 5 WHERE id = ?`).bind(member.userId).run();
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const db = t.sqlite.db as any;
+    const batch = db.batch.bind(db);
+    let failed = 0;
+    db.batch = async (statements: { sourceSql?(): string }[]) => {
+      const sql = statements.map((s) => s.sourceSql?.() ?? "");
+      if (sql.some((s) => s.includes("FROM memberships m")) && sql.some((s) => s.includes(part))) { failed++; throw new Error("one of them failed"); }
+      return batch(statements);
+    };
+    const result = await runNightlyCleanup(t.env);
+    expect(failed).toBeGreaterThan(0);
+    expect(result.removalResumed).toBe(true);
+    expect(await t.one(`SELECT id FROM entries WHERE id = 'only'`)).toBeNull();
+    expect(errSpy).toHaveBeenCalledWith(expect.stringContaining("What is read with the pending removal failed"), expect.any(Error));
+  });
+
+  it("and the locker being deleted goes on the same night", async () => {
+    t = await makeTrashEnv();
+    await t.sqlite.db.prepare(`INSERT INTO workspaces (id, kind, name, created_at, deleting) VALUES ('ws-gone', 'company', 'Gone', 9999999999999, ?)`)
+      .bind(JSON.stringify({ to: "authors", target: "", by: t.roots.ownerUserId, at: 1, nonce: "n" })).run();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const db = t.sqlite.db as any;
+    const batch = db.batch.bind(db);
+    let failed = 0;
+    db.batch = async (statements: { sourceSql?(): string }[]) => {
+      const sql = statements.map((s) => s.sourceSql?.() ?? "").join(";");
+      if (sql.includes("FROM memberships m") && sql.includes("retention_days")) { failed++; throw new Error("one of them failed"); }
+      return batch(statements);
+    };
+    await runNightlyCleanup(t.env);
+    expect(failed).toBeGreaterThan(0);
+    expect(await t.one(`SELECT id FROM workspaces WHERE id = 'ws-gone'`)).toBeNull();
   });
 });

@@ -1,16 +1,20 @@
+import { lockerClosedSql } from "../lib/lockers";
+import { ANY_KEPT_SQL, keptNoteSql, keptRowSql, noteKept } from "../hold/condition";
 import type { Env } from "../env";
 import type { ChangeContext } from "../lib/audit";
+import { findSecret, writableLabel } from "../secrets/guard";
+import { SecretRefusedError } from "../secrets/detect";
+import { findSensitive, labelIsSensitive, recordSavedAnyway, refuseSensitive } from "../secrets/sensitive";
 import {
-  TRASH_ROW_BUDGET_BYTES, VERSION_DELETE_CHUNK, DISCONNECT_PURGE_CHUNK, MIRRORED_SOURCES,
+  MERGE_UNDO_DAYS, TRASH_ROW_BUDGET_BYTES, VERSION_DELETE_CHUNK, DISCONNECT_PURGE_CHUNK, MIRRORED_SOURCES,
 } from "../constants";
 import type { Identity } from "../lib/identity";
 import { scopeWhere } from "../lib/scope";
 import { assertCanMutateEntry } from "../lib/entry-access";
-import { writeAuditEvents, type AuditEventInput } from "../lib/audit";
-import { deleteEntryVectors } from "../vectorize/batch";
+import { deleteEntryVectors, deleteOrQueueEntryVectors, queueVectorsAhead, vectorIdsOf } from "../vectorize/batch";
 import { edgeEndpointsReadableSql } from "../graph/edges";
 import { EDGE_ROW_COLUMNS, edgesJsonSql, restoreColumnsSql, rowJsonSql } from "./entry-columns";
-import { upsertEntryVectors, deleteStaleVectors, discardUpload } from "../capture/store";
+import { upsertEntryVectors, deleteStaleVectors, discardUpload, savedForLater } from "../capture/store";
 import { isVectorizeUnavailable } from "../vectorize/health";
 import { resolveConfig, type Config } from "../config";
 import { getStatus } from "./status";
@@ -20,8 +24,10 @@ import { Params } from "./params";
 import { chunkText } from "../text/chunk";
 import { auditValidity, outcomeOf, retractionHook, unretractionHook, type ValidityOutcome } from "./validity";
 import { standingTouched } from "../standing/cache";
+import { isChildSql } from "../family/sql";
 
-export type TrashReason = "forget" | "mirror" | "disconnect";
+/** merged: a locker merge found the same note in the other locker (src/moves/drain.ts). */
+export type TrashReason = "forget" | "mirror" | "disconnect" | "retention" | "merged";
 
 /** Exact bytes a trash insert would write for one entry, read in the same statement as its vector ids. */
 export interface TrashSizes {
@@ -163,6 +169,17 @@ async function readTrashCandidateForcedTier3(
   return { ...row, content_bytes: SIZE_UNMEASURABLE, row_json_bytes: 0, edges_json_bytes: 0, vector_ids_bytes: 0 };
 }
 
+/**
+ * The IDs of a JSON list that may go. The full trash form (tier 1) loses nothing, so it always may. The others lose the
+ * links or the whole note, so a note under a hold stays where it is: every statement of the batch leaves it out.
+ */
+const goingSql = (list: string, loses: string) =>
+  `(SELECT i.value FROM json_each(${list}) i WHERE i.value NOT IN (SELECT value FROM json_each(${loses})) OR NOT ${keptNoteSql("i.value")})`;
+const losing = (plan: TrashPlan) => JSON.stringify([...plan.tier2, ...plan.tier3]);
+/** The same for the retraction hook of the batch: `x` is a row that is going (validity.ts LandedGuard). */
+export const goingGuard = (plan: TrashPlan) => (p: Pick<Params, "add">): string =>
+  plan.tier2.length + plan.tier3.length ? `(x.id NOT IN (SELECT value FROM json_each(${p.add(losing(plan))})) OR NOT ${keptRowSql("x")})` : "1";
+
 const TRASH_COLUMNS = "id, workspace_id, actor_id, content, row_json, edges_json, vector_ids, deleted_at, deleted_by, channel, reason, nonce";
 
 /**
@@ -192,17 +209,29 @@ export function trashManyStatements(
      * it keeps the pre-existing by-id-only behavior.
      */
     workspacePairs?: readonly { id: string; workspaceId: string }[];
+    /**
+     * Whether a note (`e`) may still go, asked by the trash insert (retention/run.ts). The deletes take what that put in
+     * the trash, so the batch gives one answer whatever it changes itself. For a plan of tier 1 only.
+     */
+    onlyIf?: (p: Params) => string;
   },
 ): D1PreparedStatement[] {
   const all = [...plan.tier1, ...plan.tier2, ...plan.tier3];
   if (!all.length) return [];
+  /** The IDs of a list in a statement of its own. A plan of tier 1 only never asks about holds. */
+  const going = (p: Params, ids: string[], loses = plan.tier2.length + plan.tier3.length > 0) => {
+    const list = p.add(JSON.stringify(ids));
+    // scope-exempt: by-id: the notes this batch has just put in the trash, never an old copy that was there already
+    if (meta.onlyIf) return `(SELECT t.id FROM entries_trash t WHERE t.deleted_at = ${p.add(meta.now)} AND t.reason = ${p.add(meta.reason)} AND t.id IN (SELECT value FROM json_each(${list})))`;
+    return loses ? goingSql(list, p.add(losing(plan))) : `(SELECT value FROM json_each(${list}))`;
+  };
   const stmts: D1PreparedStatement[] = [];
   const pairsJson = meta.workspacePairs ? JSON.stringify(meta.workspacePairs.map(x => [x.id, x.workspaceId])) : undefined;
   /** For a statement directly on `entries` (aliased `alias`): its own row must be one of the
    * authorized pairs. */
   const entriesGuardSql = (p: Params, alias: string) =>
     pairsJson
-      ? ` AND EXISTS (SELECT 1 FROM json_each(${p.add(pairsJson)}) k WHERE json_extract(k.value, '$[0]') = ${alias}.id AND json_extract(k.value, '$[1]') = ${alias}.workspace_id)`
+      ? ` AND EXISTS (SELECT 1 FROM json_each(${p.add(pairsJson)}) k WHERE json_extract(k.value, '$[0]') = ${alias}.id AND json_extract(k.value, '$[1]') = ${alias}.workspace_id) AND NOT ${lockerClosedSql(`${alias}.workspace_id`)}`
       : "";
   /** For a statement on another table that references an entry via `idCols` (`entry_versions`,
    * `edges`): the LIVE `entries` row for whichever id matches must still be at the pair's
@@ -217,14 +246,14 @@ export function trashManyStatements(
     // pairs to check).
     pairsJson
       ? ` AND EXISTS (SELECT 1 FROM entries en, json_each(${p.add(pairsJson)}) k
-            WHERE (${idCols.map(c => `en.id = ${c}`).join(" OR ")}) AND json_extract(k.value, '$[0]') = en.id AND json_extract(k.value, '$[1]') = en.workspace_id)`
+            WHERE (${idCols.map(c => `en.id = ${c}`).join(" OR ")}) AND json_extract(k.value, '$[0]') = en.id AND json_extract(k.value, '$[1]') = en.workspace_id AND NOT ${lockerClosedSql("en.workspace_id")})`
       : "";
   // nonce (last column, TRASH_COLUMNS): a fresh per-row identity (adv-final MAJOR 1), the same
   // randomblob-per-row pattern entry_events uses for its own id below — evaluated once per row
   // of the INSERT...SELECT, never the same value across a multi-row tier1/tier2 batch.
   const insert = (ids: string[], withEdges: boolean) => {
     const p = new Params();
-    const idList = p.add(JSON.stringify(ids));
+    const idList = meta.onlyIf ? `(SELECT value FROM json_each(${p.add(JSON.stringify(ids))}))` : going(p, ids, !withEdges);
     const nowIdx = p.add(meta.now);
     const actorIdx = p.add(meta.change.actorId);
     const channelIdx = p.add(meta.change.channel);
@@ -239,7 +268,7 @@ export function trashManyStatements(
       `INSERT INTO entries_trash (${TRASH_COLUMNS})
        SELECT e.id, e.workspace_id, e.actor_id, e.content, ${rowJsonSql("e")}, ${withEdges ? edgesJsonSql("e") : "'[]'"}, e.vector_ids,
               ${nowIdx}, ${actorIdx}, ${channelIdx}, ${reasonIdx}, lower(hex(randomblob(16)))
-         FROM entries e WHERE e.id IN (SELECT value FROM json_each(${idList}))${entriesGuardSql(p, "e")}`,
+         FROM entries e WHERE e.id IN ${idList}${entriesGuardSql(p, "e")}${meta.onlyIf ? ` AND ${meta.onlyIf(p)}` : ""}`,
     ).bind(...p.values()));
   };
   if (plan.tier1.length) insert(plan.tier1, true);
@@ -257,7 +286,8 @@ export function trashManyStatements(
       // own scope-checked EXISTS below); an oversized entry leaves no history behind. Guarded on the
       // id not already being trashed: a losing tier-3 forget (its stale size read predates a shrink
       // that let a racing forget trash the row normally) must not wipe the winner's trashed history.
-      `DELETE FROM entry_versions WHERE entry_id IN (SELECT value FROM json_each(${p.add(JSON.stringify(plan.tier3))}))
+      // hold: asks
+      `DELETE FROM entry_versions WHERE entry_id IN ${going(p, plan.tier3)}
          AND NOT EXISTS (SELECT 1 FROM entries_trash t WHERE t.id = entry_versions.entry_id)${referencedEntryGuardSql(p, ["entry_versions.entry_id"])}`,
     ).bind(...p.values()));
     // A life-end marker, in the SAME batch as the entries DELETE below and under the SAME guard
@@ -267,7 +297,7 @@ export function trashManyStatements(
     // this case to avoid writing two.
     {
       const tp = new Params();
-      const tierIds = tp.add(JSON.stringify(plan.tier3));
+      const tierIds = going(tp, plan.tier3);
       const tierNow = tp.add(meta.now);
       const tierActor = tp.add(meta.change.actorId);
       const tierChannel = tp.add(meta.change.channel);
@@ -278,31 +308,31 @@ export function trashManyStatements(
            SELECT lower(hex(randomblob(16))), e.id, ${tierActor}, 'deleted',
                   json_object('reason', ${tierReason}, 'trash', json('false'), 'channel', ${tierChannel}), ${tierNow}
              FROM entries e
-             WHERE e.id IN (SELECT value FROM json_each(${tierIds}))${entriesGuardSql(tp, "e")}
+             WHERE e.id IN ${tierIds}${entriesGuardSql(tp, "e")}
                AND NOT EXISTS (SELECT 1 FROM entries_trash t WHERE t.id = e.id)`,
       ).bind(...tp.values()));
     }
   }
-  const ids = JSON.stringify(all);
   {
     const p = new Params();
-    const list = p.add(ids);
+    const list = going(p, all);
     stmts.push(env.DB.prepare(
       // scope-exempt: by-id cascade: edge endpoints of the rows being trashed
       // Codex review, T-0102, director follow-up MAJOR: same workspace guard as the rest of this batch,
       // for the same reason as the version DELETE above -- an unguarded edges DELETE could not half-apply
       // on its own, but running it while the entries DELETE was refused still orphaned a live row's edges.
-      `DELETE FROM edges WHERE (source_id IN (SELECT value FROM json_each(${list})) OR target_id IN (SELECT value FROM json_each(${list})))${referencedEntryGuardSql(p, ["edges.source_id", "edges.target_id"])}`,
+      // hold: asks (list)
+      `DELETE FROM edges WHERE (source_id IN ${list} OR target_id IN ${list})${referencedEntryGuardSql(p, ["edges.source_id", "edges.target_id"])}`,
     ).bind(...p.values()));
   }
   {
     const p = new Params();
-    const idIdx = p.add(ids);
+    const list = going(p, all);
     stmts.push(env.DB.prepare(
       // validity: retraction-hooked (forget and the disconnect purge pass meta.hook, D-RET)
       // versioning: trash
-      // scope-exempt: by-id delete: callers authorize the entries before building the batch
-      `DELETE FROM entries WHERE id IN (SELECT value FROM json_each(${idIdx}))${entriesGuardSql(p, "entries")}`,
+      // scope-exempt: by-id delete: callers authorize the entries before building the batch. hold: asks (list)
+      `DELETE FROM entries WHERE id IN ${list}${entriesGuardSql(p, "entries")}`,
     ).bind(...p.values()));
   }
   return stmts;
@@ -318,7 +348,29 @@ export function changedRows(res: { meta?: { changes?: number; rows_written?: num
   return res?.meta?.changes ?? res?.meta?.rows_written ?? 0;
 }
 
+/**
+ * Before a batch that deletes notes too large for the trash: nothing lists their vectors afterwards, so they are queued first.
+ * Returns the key, to delete once the vectors are.
+ */
+export const queueTooLarge = (env: Env, plan: TrashPlan, rows: readonly Pick<TrashCandidate, "id" | "vector_ids">[]): Promise<string | undefined> =>
+  queueVectorsAhead(env, rows.filter((r) => plan.tier3.includes(r.id)).map((r) => ({ entryId: r.id, vectorIds: vectorIdsOf(r.vector_ids) })));
+
 // ── Disconnect purge ─────────────────────────────────────────────────────────
+
+/**
+ * The log event of each note a batch has just put in the trash, for the end of that batch: a run that ends right after it has
+ * the notes and their events, or neither. A note too large for the trash has its own event from trashManyStatements.
+ */
+export function trashedEventsStatement(env: Env, ids: string[], reason: TrashReason, now: number, payload: Record<string, unknown>, tier2: string[] = []): D1PreparedStatement {
+  return env.DB.prepare(
+    // scope-exempt: by-id: the notes of this batch
+    `INSERT INTO entry_events (id, entry_id, actor_id, event, payload, created_at)
+      SELECT lower(hex(randomblob(16))), t.id, t.deleted_by, 'deleted', json_patch(json_set(?4, '$.reason', t.reason,
+        '$.deletedVectors', CASE WHEN json_valid(t.vector_ids) THEN json_array_length(t.vector_ids) ELSE 0 END, '$.trash', json('true'), '$.channel', t.channel),
+        CASE WHEN t.id IN (SELECT value FROM json_each(?5)) THEN '{"edgesDropped":true}' ELSE '{}' END), ?1
+      FROM entries_trash t WHERE t.reason = ?2 AND t.deleted_at = ?1 AND t.id IN (SELECT value FROM json_each(?3))`,
+  ).bind(now, reason, JSON.stringify(ids), JSON.stringify(payload), JSON.stringify(tier2));
+}
 
 /**
  * Trash mirrored entries for the disconnect purge, in chunks of DISCONNECT_PURGE_CHUNK: per chunk one
@@ -361,8 +413,12 @@ export async function trashMirroredEntries(
     // D-RET restore rule only (P10): what a purged mirror row had replaced is current again.
     cfg ??= await resolveConfig(env);
     const workspacePairs = allowed.map((r) => ({ id: r.id, workspaceId: r.workspace_id ?? "" }));
-    const hook = retractionHook(env, workspacePairs, () => "1", change, cfg, now);
-    const batchResults = await env.DB.batch(trashManyStatements(env, plan, { reason: "disconnect", change, now, hook: hook.statements, workspacePairs }));
+    const hook = retractionHook(env, workspacePairs, goingGuard(plan), change, cfg, now);
+    const queued = await queueTooLarge(env, plan, allowed);
+    const batchResults = await env.DB.batch([
+      ...trashManyStatements(env, plan, { reason: "disconnect", change, now, hook: hook.statements, workspacePairs }),
+      trashedEventsStatement(env, allowed.map((r) => r.id), "disconnect", now, { provider: opts.provider }, plan.tier2),
+    ]);
     await auditValidity(env, change, hook.read(batchResults, trashHookOffset(plan)));
     // `changes` on a DELETE FROM entries is not a reliable count here: real D1 folds in every
     // FTS/entry_counts trigger row it fired alongside the entries row (a single delete reported
@@ -371,18 +427,18 @@ export async function trashMirroredEntries(
     const { results: landed } = await env.DB.prepare(
       // scope-exempt: by-id: the trash rows this batch just wrote, to tell them from a racer's deletes
       `SELECT id FROM entries_trash WHERE reason = 'disconnect' AND deleted_at = ${p.add(now)} AND deleted_by = ${p.add(auth.userId)}
-          AND id IN (SELECT value FROM json_each(${p.add(JSON.stringify(allowed.map((r) => r.id)))}))`,
+          AND id IN (SELECT value FROM json_each(${p.add(JSON.stringify(allowed.map((r) => r.id)))}))${
+        // scope-exempt: by-id: a hard-deleted (tier 3) row leaves no trash row, so it went when it is not live any more: a hold keeps it
+        plan.tier3.length ? ` UNION ALL SELECT i.value FROM json_each(${p.add(JSON.stringify(plan.tier3))}) i WHERE NOT EXISTS (SELECT 1 FROM entries l WHERE l.id = i.value)` : ""}`,
     ).bind(...p.values()).all<{ id: string }>();
     const landedIds = new Set((landed ?? []).map((r) => r.id));
-    // A hard-deleted (tier 3) row leaves no trash row to find, so it is taken as removed.
-    const hard = new Set(plan.tier3);
-    const done = allowed.filter((r) => landedIds.has(r.id) || hard.has(r.id));
+    const done = allowed.filter((r) => landedIds.has(r.id));
     purged += done.length;
     skipped += allowed.length - done.length;
 
-    const owned = done.map((r) => { try { return { entryId: r.id, vectorIds: JSON.parse(r.vector_ids ?? "[]") as string[] }; } catch { return { entryId: r.id, vectorIds: [] }; } });
     try {
-      await deleteEntryVectors(env, owned);
+      await deleteEntryVectors(env, done.map((r) => ({ entryId: r.id, vectorIds: vectorIdsOf(r.vector_ids) })));
+      if (queued) await env.OAUTH_KV.delete(queued);
     } catch (e) {
       console.error("Vectorize delete failed during disconnect purge (non-fatal):", e);
     }
@@ -395,23 +451,6 @@ export async function trashMirroredEntries(
       )];
       if (touchedWorkspaces.length) standingTouched(env, ctx, cfg ?? await resolveConfig(env), touchedWorkspaces);
     }
-
-    const tier3 = new Set(plan.tier3);
-    const tier2 = new Set(plan.tier2);
-    // A tier-3 row already got its own reliable life-end marker in trashManyStatements' batch
-    // above; skip it here so it is not written twice (same as routes/entries.ts, mcp/server.ts).
-    const events: AuditEventInput[] = done.filter((r) => !tier3.has(r.id)).map((r) => ({
-      entryId: r.id,
-      actorId: auth.userId,
-      event: "deleted",
-      payload: {
-        reason: "disconnect", provider: opts.provider,
-        deletedVectors: (() => { try { return (JSON.parse(r.vector_ids ?? "[]") as string[]).length; } catch { return 0; } })(),
-        trash: !tier3.has(r.id), channel: "rest",
-        ...(tier2.has(r.id) ? { edgesDropped: true } : {}),
-      },
-    }));
-    await writeAuditEvents(env, events);
   }
   return { purged, skipped };
 }
@@ -443,6 +482,8 @@ export interface PurgeResult {
    * keep going on a budget cut — stopping here, as it once did, halved the spec's purge pacing.
    */
   budgetCut: boolean;
+  /** deleted_at of the first row read, where the next batch of the same night starts. */
+  from?: number;
 }
 
 /**
@@ -455,7 +496,13 @@ export interface PurgeResult {
 export async function purgeTrash(
   env: Env,
   cfg: Readonly<Config> | (() => Promise<Readonly<Config>>),
-  opts: { ceiling: number; rowTarget: number; rowsLeft?: number; now?: number },
+  opts: {
+    ceiling: number; rowTarget: number; rowsLeft?: number; now?: number;
+    /** Starts at this deleted_at: a night's next batch does not read again the rows a hold keeps. */
+    from?: number;
+    /** Nothing while there is any hold: a single delete leaves reading past what is kept to the nightly run. */
+    skipWhenKept?: boolean;
+  },
 ): Promise<PurgeResult> {
   const now = opts.now ?? Date.now();
   // The shortest retention the config allows: nothing younger can be expired, so a night with an
@@ -469,7 +516,9 @@ export async function purgeTrash(
   const { results } = await env.DB.prepare(
     // scope-exempt: retention purge: global by design, bounded by the LIMIT and the row budget
     `SELECT t.id, t.deleted_at, t.vector_ids, (SELECT COUNT(*) FROM entry_versions v WHERE v.entry_id = t.id) AS n
-       FROM entries_trash t WHERE t.deleted_at < ${rp.add(earliest)}
+       FROM entries_trash t WHERE t.deleted_at < ${rp.add(earliest)}${opts.from === undefined ? "" : ` AND t.deleted_at >= ${rp.add(opts.from)}`}
+        AND NOT ${opts.skipWhenKept ? ANY_KEPT_SQL : keptNoteSql("t.id")}
+        AND (t.reason <> 'merged' OR t.deleted_at < ${rp.add(now - MERGE_UNDO_DAYS * DAY_MS)})
       ORDER BY t.deleted_at, t.id LIMIT ${rp.add(opts.ceiling)}`,
   ).bind(...rp.values()).all<{ id: string; deleted_at: number; vector_ids: string; n: number }>();
   let candidates = results ?? [];
@@ -479,6 +528,7 @@ export async function purgeTrash(
   const cutoff = now - days * DAY_MS;
   candidates = candidates.filter((c) => c.deleted_at < cutoff);
   if (!candidates.length) return none;
+  const from = candidates[0].deleted_at;
 
   const chosen: string[] = [];
   let cost = 0;
@@ -493,7 +543,7 @@ export async function purgeTrash(
     // Even the first row does not fit. If it is the row itself that is oversized, trim its oldest versions.
     const first = candidates[0];
     const chunk = Math.min(VERSION_DELETE_CHUNK, Math.floor(budget / 2));
-    if (chunk < 1) return { ...none, read: candidates.length, budgetCut: true };
+    if (chunk < 1) return { ...none, read: candidates.length, budgetCut: true, from };
     const tp = new Params();
     const trimId = tp.add(first.id);
     const trimCutoff = tp.add(cutoff);
@@ -501,19 +551,21 @@ export async function purgeTrash(
       // scope-exempt: retention purge of one trashed entry's versions, oldest first, only while the id is not live
       // and its trash row is still genuinely expired: a restore plus a re-forget between the candidate
       // read and this statement gives the same id a fresh, unexpired trash row (round 2 adversary).
+      // hold: asks
       `DELETE FROM entry_versions WHERE id IN (
-         SELECT v.id FROM entry_versions v WHERE v.entry_id = ${trimId} AND NOT EXISTS (SELECT 1 FROM entries x WHERE x.id = v.entry_id)
+         SELECT v.id FROM entry_versions v WHERE v.entry_id = ${trimId} AND NOT ${keptNoteSql("v.entry_id")} AND NOT EXISTS (SELECT 1 FROM entries x WHERE x.id = v.entry_id)
            AND EXISTS (SELECT 1 FROM entries_trash t WHERE t.id = v.entry_id AND t.deleted_at < ${trimCutoff})
           ORDER BY v.seq LIMIT ${tp.add(chunk)})`,
     ).bind(...tp.values()).run();
     const trimmed = changedRows(res);
-    return { read: candidates.length, purged: 0, trimmed, rowsWritten: rowsWrittenOf([res], 2 * trimmed), budgetCut: true };
+    return { read: candidates.length, purged: 0, trimmed, rowsWritten: rowsWrittenOf([res], 2 * trimmed), budgetCut: true, from };
   }
 
   // Each statement gets its own dense Params: D1 rejects a bound value with no matching placeholder.
   // Every statement also re-checks deleted_at < cutoff (not just id IN (...)): a restore plus a
   // re-forget can land between the candidate read above and this batch, giving the same id a
   // fresh, unexpired trash row that must not be swept up just because it matched the id list.
+  // And each asks about holds again: one can have started since that read.
   const idsJson = JSON.stringify(chosen);
   const auditP = new Params();
   const auditIds = auditP.add(idsJson);
@@ -525,51 +577,43 @@ export async function purgeTrash(
   const trashP = new Params();
   const trashIds = trashP.add(idsJson);
   const trashCutoff = trashP.add(cutoff);
+  const goingNow = new Set(chosen);
+  const owned = candidates.filter(c => goingNow.has(c.id)).map(c => ({ entryId: c.id, vectorIds: vectorIdsOf(c.vector_ids) }));
+  const queued = await queueVectorsAhead(env, owned);
   const results3 = await env.DB.batch([
     env.DB.prepare(
       // scope-exempt: retention purge: the audit row of each expired trash row, in the batch that removes it
       `INSERT INTO entry_events (id, entry_id, actor_id, event, payload, created_at)
        SELECT lower(hex(randomblob(16))), t.id, '', 'purged',
               json_object('channel', 'system:purge', 'reason', t.reason, 'deleted_at', t.deleted_at), ${auditNow}
-         FROM entries_trash t WHERE t.id IN (SELECT value FROM json_each(${auditIds})) AND t.deleted_at < ${auditCutoff}`,
+         FROM entries_trash t WHERE t.id IN (SELECT value FROM json_each(${auditIds})) AND t.deleted_at < ${auditCutoff} AND NOT ${keptNoteSql("t.id")}`,
     ).bind(...auditP.values()),
     env.DB.prepare(
       // scope-exempt: retention purge: versions of expired trash rows, never of a live entry, and only while that trash row is still expired
-      `DELETE FROM entry_versions WHERE entry_id IN (SELECT value FROM json_each(${versionsIds}))
+      // hold: asks
+      `DELETE FROM entry_versions WHERE entry_id IN (SELECT value FROM json_each(${versionsIds})) AND NOT ${keptNoteSql("entry_versions.entry_id")}
          AND NOT EXISTS (SELECT 1 FROM entries x WHERE x.id = entry_versions.entry_id)
          AND EXISTS (SELECT 1 FROM entries_trash t WHERE t.id = entry_versions.entry_id AND t.deleted_at < ${versionsCutoff})`,
     ).bind(...versionsP.values()),
     env.DB.prepare(
-      // scope-exempt: retention purge: expired trash rows
-      `DELETE FROM entries_trash WHERE id IN (SELECT value FROM json_each(${trashIds})) AND deleted_at < ${trashCutoff}`,
+      // scope-exempt: retention purge: expired trash rows. hold: asks
+      `DELETE FROM entries_trash WHERE id IN (SELECT value FROM json_each(${trashIds})) AND deleted_at < ${trashCutoff} AND NOT ${keptNoteSql("entries_trash.id")} RETURNING id`,
     ).bind(...trashP.values()),
   ]);
   const purged = changedRows(results3[2]);
   // 6 per purged event (R23: idx_entry_events_life_end also indexes it), 2 per version, 3 per trash row.
   const estimate = 6 * changedRows(results3[0]) + 2 * changedRows(results3[1]) + 3 * purged;
-  // Codex review, T-0102 F1: the DELETE above only ever removed entries_trash's own row -- the
-  // vectors a forgotten note still carried (Vectorize keeps its own copy independent of D1) were
-  // never told the row was gone, so a purge orphaned them permanently. Only the rows that
-  // actually purged (chosen can outrun the batch's own re-checked cutoff on a race), keyed off
-  // the same candidate read the batch itself trusts. Best-effort, after the batch commits, the
-  // same "the caller deletes the vectors after commit" contract every other purge path here uses.
-  if (purged > 0) {
-    const chosenSet = new Set(chosen);
-    const owned = candidates
-      .filter(c => chosenSet.has(c.id))
-      .map(c => {
-        let vectorIds: string[] = [];
-        try { vectorIds = JSON.parse(c.vector_ids ?? "[]"); } catch { /* malformed column, nothing to delete */ }
-        return { entryId: c.id, vectorIds };
-      })
-      .filter(o => o.vectorIds.length);
-    if (owned.length) {
-      try { await deleteEntryVectors(env, owned); } catch (e) { console.error("Purge vector cleanup failed (non-fatal):", e); }
-    }
+  // Only of the rows that went: one can have been restored, or put under a hold, since they were read.
+  const gone = new Set((results3[2].results as { id: string }[] ?? []).map(r => r.id));
+  try {
+    await deleteEntryVectors(env, owned.filter(o => gone.has(o.entryId)));
+    if (queued) await env.OAUTH_KV.delete(queued);
+  } catch (e) {
+    console.error("Purge vector cleanup failed; the nightly run tries again (non-fatal):", e);
   }
   return {
     read: candidates.length, purged, trimmed: 0, rowsWritten: rowsWrittenOf(results3, estimate),
-    budgetCut: chosen.length < candidates.length,
+    budgetCut: chosen.length < candidates.length, from,
   };
 }
 
@@ -679,6 +723,15 @@ export async function restoreEntry(
 
   const source = String(row.source ?? "api");
   const cfg = config ?? await resolveConfig(env);
+  // Bringing a memory back with a key in it puts the key into a live memory again, so it is refused, before the embed
+  // and the batch. Except into a personal workspace: only its owner sees it, so a false positive can come back
+  // (nobody gains access to the value).
+  const heldKind = findSecret(cfg, trashed.content, tags, source);
+  if (heldKind) {
+    const ws = await env.DB.prepare(`SELECT kind FROM workspaces WHERE id = ?`).bind(trashed.workspace_id).first<{ kind: string }>();
+    if (ws?.kind === "company") throw new SecretRefusedError(heldKind, "restore");
+  }
+  const confirmed = await refuseSensitive(env, trashed.workspace_id, findSensitive(trashed.content, tags, source), change.confirmSensitive, "restore");
   const writeCtx = { workspaceId: trashed.workspace_id, actorId: trashed.actor_id };
   let vectorIds: string[] = [];
   if (!deprecated && !heldRow) {
@@ -688,8 +741,8 @@ export async function restoreEntry(
       const stored = await upsertEntryVectors(env, trashed.id, trashed.content, tags, source, Date.now(), cfg, writeCtx, { batchEmbeds: true });
       vectorIds = stored.vectorIds;
     } catch (e) {
-      if (!(await isVectorizeUnavailable(env))) return { status: "reembed_failed" };
-      console.error("Vectorize unavailable — restoring keyword-only:", e);
+      if (!(await savedForLater(e, env, cfg)) && !(await isVectorizeUnavailable(env, cfg))) return { status: "reembed_failed" };
+      console.error("Restoring keyword-only, to be indexed later:", e);
       vectorIds = [];
     }
   }
@@ -697,7 +750,7 @@ export async function restoreEntry(
   // restoring it is not a release, and the next nightly rescan (or an explicit undo) still owns
   // that decision.
 
-  const { names, exprs } = restoreColumnsSql("t");
+  const { names, exprs } = restoreColumnsSql("t", writableLabel(cfg, row.when_label) === null || await labelIsSensitive(env, trashed.workspace_id, row.when_label) ? ["when_label"] : []);
   // workspace_id comes from the restored entry, not the trashed edge's own snapshot (spec: "taken from the source entry").
   const edgeCols = EDGE_ROW_COLUMNS.map((c) => c === "workspace_id" ? "t.workspace_id" : `json_extract(j.value, '$.${c}')`).join(", ");
   // Each statement gets its own dense Params: D1 rejects a bound value with no matching placeholder in that statement.
@@ -710,13 +763,17 @@ export async function restoreEntry(
   const insertP = new Params();
   const insertId = insertP.add(trashed.id);
   const insertNonce = insertP.add(trashed.nonce);
+  // Its locker too: a merge may have taken the trash row along since, and the checks above were for the one it was in.
+  const insertWs = insertP.add(trashed.workspace_id);
   const vecJson = insertP.add(JSON.stringify(vectorIds));
   const edgeP = new Params();
   const edgeId = edgeP.add(trashed.id);
   const edgeNonce = edgeP.add(trashed.nonce);
+  const edgeWs = edgeP.add(trashed.workspace_id);
   const deleteP = new Params();
   const deleteId = deleteP.add(trashed.id);
   const deleteNonce = deleteP.add(trashed.nonce);
+  const deleteWs = deleteP.add(trashed.workspace_id);
   // D-RET undone: a restored memory that is not wrong closes again what its removal reopened. Lands
   // only with this restore: the row is live, not deprecated, and this exact trash row is gone.
   const hook = unretractionHook(env, [{ id: trashed.id, workspaceId: trashed.workspace_id }], (p) =>
@@ -732,19 +789,20 @@ export async function restoreEntry(
         // scope-exempt: by-id: the caller authorized the trash row before building this batch
         `INSERT INTO entries (id, ${names}, content, vector_ids)
          SELECT t.id, ${exprs}, t.content, ${vecJson} FROM entries_trash t
-          WHERE t.id = ${insertId} AND t.nonce = ${insertNonce}`,
+          WHERE t.id = ${insertId} AND t.nonce = ${insertNonce} AND t.workspace_id = ${insertWs} AND NOT ${lockerClosedSql("t.workspace_id")}`,
       ).bind(...insertP.values()),
       env.DB.prepare(
         // scope-exempt: by-id: edges of the trash row the caller authorized, restored only where both endpoints are live in its workspace
         `INSERT OR IGNORE INTO edges (id, source_id, target_id, type, weight, provenance, metadata, created_at, updated_at, workspace_id)
          SELECT ${edgeCols}
            FROM entries_trash t, json_each(t.edges_json) j
-          WHERE t.id = ${edgeId} AND t.nonce = ${edgeNonce}
+          WHERE t.id = ${edgeId} AND t.nonce = ${edgeNonce} AND t.workspace_id = ${edgeWs}
             AND ${edgeEndpointsReadableSql("json_extract(j.value, '$.source_id')", "json_extract(j.value, '$.target_id')", "json_array(t.workspace_id)")}`,
       ).bind(...edgeP.values()),
       // scope-exempt: by-id: the trash row the caller authorized before building this batch
+      // hold: not asked: the note goes back to its locker, nothing of it is lost
       env.DB.prepare(
-        `DELETE FROM entries_trash WHERE id = ${deleteId} AND nonce = ${deleteNonce}`,
+        `DELETE FROM entries_trash WHERE id = ${deleteId} AND nonce = ${deleteNonce} AND workspace_id = ${deleteWs} AND NOT ${lockerClosedSql("workspace_id")}`,
       ).bind(...deleteP.values()),
       ...hook.statements,
     ]);
@@ -781,6 +839,7 @@ export async function restoreEntry(
     console.error("Stale trash vector cleanup failed (non-fatal):", e);
   }
 
+  await recordSavedAnyway(env, ctx, change.actorId, trashed.workspace_id, confirmed);
   const done = hook.read(results, 3);
   await auditValidity(env, change, done);
   if (ctx && tags.includes("standing:active")) standingTouched(env, ctx, cfg, [trashed.workspace_id]);
@@ -797,6 +856,9 @@ export async function restoreEntry(
 
 export type DeleteForeverResult =
   | { status: "not_found" }
+  | { status: "on_hold" }
+  /** The person is a child (src/family/), who cannot delete for good. */
+  | { status: "not_allowed" }
   | { status: "deleted"; deletedVectors: number };
 
 /**
@@ -836,7 +898,9 @@ export async function deleteForever(
   if (typeof nonce !== "string" || nonce === "") return { status: "not_found" };
   const now = Date.now();
   const trashRow = (p: Params, bid: string) =>
-    `EXISTS (SELECT 1 FROM entries_trash h WHERE h.id = ${bid} AND h.workspace_id = ${p.add(authorizedWorkspaceId)} AND h.nonce = ${p.add(nonce)})`;
+    `EXISTS (SELECT 1 FROM entries_trash h WHERE h.id = ${bid} AND h.workspace_id = ${p.add(authorizedWorkspaceId)} AND h.nonce = ${p.add(nonce)}) AND ${mayDelete(p)} AND NOT ${keptNoteSql(bid)}`;
+  // Family Controls: a child cannot delete for good. Every statement below holds it.
+  const mayDelete = (p: Params) => `NOT ${isChildSql(p.add(change.actorId))}`;
   const noLiveRow = (bid: string) =>
     // scope-exempt: existence probe only, any workspace: a live row with this id owns its history and vectors
     `NOT EXISTS (SELECT 1 FROM entries l WHERE l.id = ${bid})`;
@@ -846,36 +910,31 @@ export async function deleteForever(
     return env.DB.prepare(sql(bid, p)).bind(...p.values());
   };
 
+  // The vectors first: after the batch no row knows them any more, and a request can end in between. If the batch then deletes
+  // nothing, the trash has lost nothing, because a restore uploads new ones. Content and source are for a row from before the
+  // trash kept the IDs. 3.7's derived ids are the entry id's own: if a live row somehow holds this id, they are left to it.
+  // scope-exempt: by-id, pinned to the authorized trash row's nonce
+  const row = await byId((bid, p) => `SELECT content, json_extract(row_json, '$.source') AS source, vector_ids FROM entries_trash
+      WHERE id = ${bid} AND ${trashRow(p, bid)} AND ${noLiveRow(bid)}`).first<{ content: string; source: string | null; vector_ids: string }>();
+  const vectorIds = row ? [...new Set([...vectorIdsOf(row.vector_ids), ...deterministicVectorIds(id, row.content, row.source ?? "api")])] : [];
+  await deleteOrQueueEntryVectors(env, [{ entryId: id, vectorIds }]);
+
   const results = await env.DB.batch([
     // scope-exempt: by-id, pinned to the authorized trash row's nonce
     byId((bid, p) => `INSERT INTO entry_events (id, entry_id, actor_id, event, payload, created_at)
        SELECT lower(hex(randomblob(16))), ${bid}, ${p.add(change.actorId)}, 'purged',
               json_object('reason', 'permanent', 'channel', ${p.add(change.channel)}, 'from', 'trash'), ${p.add(now)}
         WHERE ${trashRow(p, bid)}`),
-    // scope-exempt: by-id, pinned to the authorized trash row's nonce
+    // scope-exempt: by-id, pinned to the authorized trash row's nonce. hold: asks (trashRow)
     byId((bid, p) => `DELETE FROM edges WHERE (source_id = ${bid} OR target_id = ${bid}) AND ${trashRow(p, bid)} AND ${noLiveRow(bid)}`),
-    // scope-exempt: by-id, pinned to the authorized trash row's nonce
+    // scope-exempt: by-id, pinned to the authorized trash row's nonce. hold: asks (trashRow)
     byId((bid, p) => `DELETE FROM entry_versions WHERE entry_id = ${bid} AND ${trashRow(p, bid)} AND ${noLiveRow(bid)}`),
-    // RETURNING the stored vector ids (they cover a short append's id-update-<ts> chunk) plus content
-    // and source to rederive the rest for a row stored before that column existed.
-    // scope-exempt: by-id, pinned to the authorized trash row's nonce
-    byId((bid, p) => `DELETE FROM entries_trash WHERE id = ${bid} AND workspace_id = ${p.add(authorizedWorkspaceId)} AND nonce = ${p.add(nonce)}
-       RETURNING content, json_extract(row_json, '$.source') AS source, vector_ids, ${noLiveRow(bid)} AS vectors_free`),
+    // scope-exempt: by-id, pinned to the authorized trash row's nonce. hold: asks
+    byId((bid, p) => `DELETE FROM entries_trash WHERE id = ${bid} AND workspace_id = ${p.add(authorizedWorkspaceId)} AND nonce = ${p.add(nonce)} AND ${mayDelete(p)} AND NOT ${keptNoteSql(bid)}`),
   ]);
-  if (changedRows(results[3]) === 0) return { status: "not_found" };
-
-  const row = results[3].results?.[0] as { content?: string; source?: string; vector_ids?: string; vectors_free?: number } | undefined;
-  let vectorIds: string[] = [];
-  // 3.7's derived ids are the entry id's own: if a live row somehow holds this id, leave them to it.
-  if (row?.content !== undefined && row.vectors_free) {
-    let stored: string[] = [];
-    try { stored = JSON.parse(row.vector_ids ?? "[]"); } catch { stored = []; }
-    vectorIds = [...new Set([...stored, ...deterministicVectorIds(id, row.content, row.source ?? "api")])];
-  }
-  try {
-    if (vectorIds.length) await deleteEntryVectors(env, [{ entryId: id, vectorIds }]);
-  } catch (e) {
-    console.error("Vectorize delete failed during Delete forever (non-fatal):", e);
+  if (changedRows(results[3]) === 0) {
+    const child = await env.DB.prepare(`SELECT ${isChildSql("?1")} AS child`).bind(change.actorId).first<{ child: number }>();
+    return { status: child?.child ? "not_allowed" : (await noteKept(env.DB, id)) ? "on_hold" : "not_found" };
   }
   return { status: "deleted", deletedVectors: vectorIds.length };
 }

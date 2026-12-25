@@ -41,6 +41,7 @@ const SESSION_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 // short cap, not this one.
 const DEFAULT_RECALL_TIMEOUT_MS = 15000;
 const DEFAULT_BRIEF_GRACE_MS = 3000;
+const HEALTH_TIMEOUT_MS = 5000;
 const MAX_OUTPUT_CHARS = 6000;
 // 4.0 decision: one long memory must not crowd out the other 4 of topK 5
 // before the shared 6,000-character budget even gets a chance to ration them.
@@ -56,13 +57,20 @@ const FOURTEEN_DAYS_MS = 14 * 24 * 60 * 60 * 1000;
 function loadCredentials(env = process.env, configPath = CONFIG_PATH) {
   const url = (env.BRAINLOCKER_URL || '').trim();
   const token = (env.BRAINLOCKER_TOKEN || '').trim();
-  if (url && token) return { baseUrl: stripSlash(url), token };
+  if (url && token) return encrypted({ baseUrl: stripSlash(url), token });
   try {
     const cfg = JSON.parse(fs.readFileSync(configPath, 'utf8'));
     if (cfg && typeof cfg.workerUrl === 'string' && typeof cfg.authToken === 'string' && cfg.workerUrl && cfg.authToken) {
-      return { baseUrl: stripSlash(cfg.workerUrl), token: cfg.authToken };
+      return encrypted({ baseUrl: stripSlash(cfg.workerUrl), token: cfg.authToken });
     }
   } catch { /* absent or malformed: the hook has nothing to do */ }
+  return null;
+}
+
+/** The key is never sent in the clear: https, or http to this computer. */
+function encrypted(creds) {
+  if (/^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$))/i.test(creds.baseUrl)) return creds;
+  fail('the address of your Brain Locker must start with https:// (BRAINLOCKER_URL, or workerUrl in ~/.config/brainlocker/config.json). Nothing was sent.');
   return null;
 }
 
@@ -171,8 +179,9 @@ function fail(message) {
   process.exitCode = 1;
 }
 
-function hintFor(status) {
-  if (status === 401 || status === 403) return ' — token rejected; re-run this adapter\'s install script';
+function hintFor(status, code) {
+  if (code === 'team_restricted') return ''; // the key is fine: the server's own message says what to do
+  if (status === 401 || status === 403) return ': key refused: it may be wrong, switched off, past its end date, or missing a scope (recall needs read, saving needs write). Check it under Settings, Backup, Keys for scripts, then run this adapter\'s install script with a working key';
   if (status === 404) return ' — is BRAINLOCKER_URL / workerUrl the Worker origin?';
   return '';
 }
@@ -206,7 +215,7 @@ async function workerMajorVersion({ baseUrl, token }, now = Date.now(), dir) {
     if (cached && now - cached.checkedAt < HEALTH_TTL_MS && Number.isInteger(cached.major)) return cached.major;
   } catch { /* no cache yet */ }
   try {
-    const res = await fetchWithTimeout(`${baseUrl}/health`, { headers: { Authorization: `Bearer ${token}` } }, 5000);
+    const res = await fetchWithTimeout(`${baseUrl}/health`, { headers: { Authorization: `Bearer ${token}` } }, HEALTH_TIMEOUT_MS);
     if (!res.ok) return null;
     const body = await res.json();
     const major = parseInt(String(body?.version ?? '').split('.')[0], 10);
@@ -281,13 +290,10 @@ function buildRecallPlan(project, workspace, now = Date.now()) {
   return [{ query: 'recent decisions and context', topK: 5, workspace, after: now - FOURTEEN_DAYS_MS }];
 }
 
-function buildRecallUrl(baseUrl, step) {
-  const p = new URLSearchParams();
-  p.set('query', step.query);
-  p.set('topK', String(step.topK));
-  p.set('workspace', step.workspace);
-  if (step.project) p.set('project', step.project);
-  if (step.after) p.set('after', String(step.after));
+function recallParams(step) {
+  const p = { query: step.query, topK: String(step.topK), workspace: step.workspace };
+  if (step.project) p.project = step.project;
+  if (step.after) p.after = String(step.after);
   // 4.0 decision (director + UX advisor): no hook-initiated recall pays for
   // LLM insight synthesis. The Claude Code hook used at most 200 characters
   // of that synthesized text (see frameOutput's own insight line, now
@@ -297,8 +303,25 @@ function buildRecallUrl(baseUrl, step) {
   // src/routes/recall.ts does not read this parameter yet (a separate BE
   // lane is adding it on v4/ux-be-2), so the Worker ignores it harmlessly
   // until that merges; sending it now is forward compatible and safe.
-  p.set('synthesize', '0');
-  return `${baseUrl}/recall?${p.toString()}`;
+  p.synthesize = '0';
+  return p;
+}
+
+/** The search in the address, where logs can keep it. Only for a server from before 0.6.0. */
+function buildRecallUrl(baseUrl, step) {
+  return `${baseUrl}/recall?${new URLSearchParams(recallParams(step))}`;
+}
+
+/** Whether this is how a server from before 0.6.0 answers POST /recall: it has no such route. An unknown project is a 404 in JSON. */
+async function lacksSearchInBody(res, { baseUrl, token }, timeoutMs) {
+  if (res.status === 404) return !/json/i.test(res.headers.get('content-type') ?? '');
+  // It answers a script key on any route it does not list as every server answers a key that has ended. GET /health takes any key that
+  // still works. A newer server says the same to a working key that may not read: that one is asked the old way too, and refuses again.
+  if (res.status !== 401 || !token.startsWith('sbk_')) return false;
+  try {
+    if ((await res.clone().json())?.code !== 'invalid_token') return false;
+    return (await fetchWithTimeout(`${baseUrl}/health`, { headers: { Authorization: `Bearer ${token}` } }, timeoutMs())).status === 200;
+  } catch { return false; }
 }
 
 function buildBriefUrl(baseUrl, project, workspace) {
@@ -618,13 +641,25 @@ async function performRecall({
     deadline !== null ? remaining : briefGraceMs,
   );
 
+  let inBody = true;
   for (const step of plan) {
     let res;
-    const stepTimeoutMs = deadline !== null ? remaining() : recallTimeoutMs;
+    let stepTimeoutMs = deadline !== null ? remaining() : recallTimeoutMs;
     try {
-      res = await fetchWithTimeout(buildRecallUrl(creds.baseUrl, step), {
-        headers: { Authorization: `Bearer ${creds.token}` },
-      }, stepTimeoutMs);
+      if (inBody) {
+        res = await fetchWithTimeout(`${creds.baseUrl}/recall`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${creds.token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify(recallParams(step)),
+        }, stepTimeoutMs);
+        inBody = !(await lacksSearchInBody(res, creds, () => (deadline !== null ? Math.min(remaining(), HEALTH_TIMEOUT_MS) : HEALTH_TIMEOUT_MS)));
+      }
+      if (!inBody) {
+        if (deadline !== null) stepTimeoutMs = remaining();
+        res = await fetchWithTimeout(buildRecallUrl(creds.baseUrl, step), {
+          headers: { Authorization: `Bearer ${creds.token}` },
+        }, stepTimeoutMs);
+      }
     } catch (e) {
       fail(`recall failed: ${e?.name === 'TimeoutError' ? `no reply within ${(stepTimeoutMs / 1000).toFixed(1)}s` : e?.message ?? 'network error'}`);
       return null;
@@ -672,22 +707,64 @@ const CAPTURE_TIMEOUT_MS = 20000;
  * proving this exact behavior against the exact copy Claude Code ships;
  * the two are re-synchronized by hand if either ever changes.
  */
+/**
+ * Private key blocks (PEM, PGP), whole: the key is the payload, not the marker line. With an END line the block
+ * runs to it, unless another header comes first. With none (cut off, or quoted in part) it is only a key if 40+
+ * base64 characters follow the header within 400, and then it ends with the last piece of key, however the lines
+ * were pasted (escaped line breaks, indents, quotes), so prose around a header that was only mentioned survives.
+ */
+const PRIVATE_KEY_HEADER = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/g;
+const PRIVATE_KEY_END = /-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/g;
+const KEY_RUN = /[A-Za-z0-9+/=]{40,}/g;
+// What joins key lines, then a key line: a PEM or PGP field, a long base64 run, or a short one that ends its line.
+const KEY_PIECE =
+  /(?:\\+[nrt]|[\s>"'`,#*])*(?:(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset|MessageID): [^\n\\]*|[A-Za-z0-9+/=]{16,}|[A-Za-z0-9+/=]{1,15}(?=[ \t]*(?:["'`\r\n]|\\+[nr]|$)))/y;
+function redactPrivateKeys(text) {
+  const headers = [...text.matchAll(PRIVATE_KEY_HEADER)];
+  const ends = [...text.matchAll(PRIVATE_KEY_END)];
+  let out = '';
+  let at = 0;
+  let e = 0;
+  headers.forEach((h, i) => {
+    if (h.index < at) return;
+    const from = h.index + h[0].length;
+    const next = i + 1 < headers.length ? headers[i + 1].index : text.length;
+    while (e < ends.length && ends[e].index < from) e++;
+    let stop = from;
+    if (e < ends.length && ends[e].index < next) {
+      stop = ends[e].index + ends[e][0].length;
+    } else {
+      const near = text.slice(from, Math.min(from + 400, next)).split('-----')[0];
+      // Only hex is a hash and only slashes a path, not a key.
+      const run = [...near.matchAll(KEY_RUN)].find((r) => !/^(?:[0-9a-fA-F]+|[/=]+)$/.test(r[0]));
+      if (!run) return;
+      const eat = () => { KEY_PIECE.lastIndex = stop; while (stop < text.length && KEY_PIECE.test(text)) stop = KEY_PIECE.lastIndex; };
+      eat();
+      if (stop <= from + run.index) { stop = from + run.index; eat(); }
+    }
+    out += text.slice(at, h.index) + REDACTED_TOKEN;
+    at = stop;
+  });
+  return out + text.slice(at);
+}
+
 const SECRET_PATTERNS = [
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-  /\bsk-[A-Za-z0-9_-]{16,}/g,
-  /\bgh[posur]_[A-Za-z0-9]{20,}/g,
-  /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
-  /\bxox[baprs]-[A-Za-z0-9-]{10,}/g,
-  /\bAKIA[0-9A-Z]{16}\b/g,
-  /\bAIza[0-9A-Za-z_-]{35,}/g,
-  /\b[rs]k_(?:live|test)_[A-Za-z0-9]{16,}/g,
+  // An escaped line break (\n, \r, \t) or a %XX escape just before a token is a separator, not part of the word.
+  /(?:\b|(?<=\\[nrt]|%[0-9A-Fa-f]{2}))sk-[A-Za-z0-9_-]{16,}/g,
+  /(?:\b|(?<=\\[nrt]|%[0-9A-Fa-f]{2}))gh[posur]_[A-Za-z0-9]{20,}/g,
+  /(?:\b|(?<=\\[nrt]|%[0-9A-Fa-f]{2}))github_pat_[A-Za-z0-9_]{20,}/g,
+  /(?:\b|(?<=\\[nrt]|%[0-9A-Fa-f]{2}))glpat-[A-Za-z0-9_-]{20,}/g,
+  /(?:\b|(?<=\\[nrt]|%[0-9A-Fa-f]{2}))xox[baprs]-[A-Za-z0-9-]{10,}/g,
+  /(?:\b|(?<=\\[nrt]|%[0-9A-Fa-f]{2}))(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
+  /(?:\b|(?<=\\[nrt]|%[0-9A-Fa-f]{2}))AIza[0-9A-Za-z_-]{35,}/g,
+  /(?:\b|(?<=\\[nrt]|%[0-9A-Fa-f]{2}))[rs]k_(?:live|test)_[A-Za-z0-9]{16,}/g,
   /\bnpm_[A-Za-z0-9]{30,}/g,
   /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
   /\b(?=[A-Za-z0-9_-]*[0-9])(?=[A-Za-z0-9_-]*[A-Z])(?=[A-Za-z0-9_-]*[a-z])[A-Za-z0-9_-]{32,}/g,
 ];
 const BEARER_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/g;
 // `scheme://user:password@host` keeps the user and host.
-const URL_CREDENTIALS = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:@/]+:)[^\s@/]{3,}@/gi;
+const URL_CREDENTIALS = /(?:\b|(?<=%[0-9A-Fa-f]{2}))([a-z][a-z0-9+.-]*:\/\/[^\s:@/]*:)[^\s@/]+@/gi;
 const ASSIGNMENT_PATTERN =
   /\b([A-Za-z0-9_.-]*(?:auth[_-]?token|access[_-]?token|api[_-]?key|apikey|token|secret|password|passwd|passphrase|credentials?|private[_-]?key|[_-]key))(\s*[:=]\s*)(["'`]?)([^\s"'`,;]{8,})\3/gi;
 const CODE_REFERENCE = /^(?:process\.env\b|os\.environ\b|import\.meta\.env\b|env\.|Deno\.env\b|\$|<|\{)/;
@@ -700,6 +777,7 @@ function redactSecrets(text, token) {
   if (typeof token === 'string' && token.trim().length >= 8) {
     out = out.split(token.trim()).join(REDACTED_TOKEN);
   }
+  out = redactPrivateKeys(out);
   for (const re of SECRET_PATTERNS) out = out.replace(re, REDACTED_TOKEN);
   out = out.replace(BEARER_PATTERN, `Bearer ${REDACTED_TOKEN}`);
   out = out.replace(URL_CREDENTIALS, `$1${REDACTED_TOKEN}@`);
@@ -1002,6 +1080,14 @@ async function flushCaptureSpool({
       flushed++;
       continue;
     }
+    // A team that limits who can add refuses the same save again, but not necessarily the next one.
+    const refusal = res.status === 403 ? await res.json().catch(() => null) : null;
+    if (refusal?.code === 'team_restricted') {
+      // Not fail(): recall is already printed, and no host is confirmed to keep it after a non-zero exit.
+      try { fs.unlinkSync(claimed); } catch { /* already gone */ }
+      process.stderr.write(`Brain Locker: a kept capture was refused and removed. ${refusal.error}\n`);
+      continue;
+    }
     if (CAPTURE_PERMANENT_STATUSES.has(res.status)) {
       try { fs.unlinkSync(claimed); } catch { /* already gone */ }
       process.stderr.write(`Brain Locker: a kept capture was refused (HTTP ${res.status}) and removed.\n`);
@@ -1150,7 +1236,8 @@ async function performCapture({
   }
   if (!res.ok) {
     let errorCode = '';
-    try { errorCode = String((await res.json())?.error ?? ''); } catch { /* not JSON */ }
+    let code;
+    try { const j = await res.json(); errorCode = String(j?.error ?? ''); code = j?.code; } catch { /* not JSON */ }
     // 429 (the Worker's answer to a spent daily D1 cap, per the budget audit's
     // addendum) and any 5xx are transient — spool and retry next session
     // start. Any other 4xx (bad/expired token, a malformed request) will
@@ -1159,7 +1246,7 @@ async function performCapture({
     if (res.status === 429 || res.status >= 500) {
       return keepOrLose(namespace, body, cacheDir, res.status === 429 && errorCode === 'daily_limit', creds.baseUrl);
     }
-    fail(`session capture failed: HTTP ${res.status}${errorCode ? ` ${errorCode}` : ''}${hintFor(res.status)}`);
+    fail(`session capture failed: HTTP ${res.status}${errorCode ? ` ${errorCode}` : ''}${hintFor(res.status, code)}`);
     return { sent: false, reason: 'http-error' };
   }
   recordLastCaptureTime(namespace, cacheDir);
@@ -1173,7 +1260,7 @@ module.exports = {
   parseProjectLabel, projectSlug, parseProjectName, gitRemoteUrl,
   fetchWithTimeout, fail, hintFor, cachePath, workerMajorVersion, noticeOncePerDay,
   sessionCacheFile, writeSessionCache, readSessionCache, hasMarker, setMarker,
-  buildRecallPlan, buildRecallUrl, buildBriefUrl, fetchBrief, startBrief,
+  buildRecallPlan, recallParams, buildRecallUrl, buildBriefUrl, fetchBrief, startBrief,
   cleanSnippet, compactBriefLines, frameOutput,
   performRecall,
   redactSecrets, stripInjectedContext, buildSessionCaptureBody, shouldCaptureSession, performCapture,

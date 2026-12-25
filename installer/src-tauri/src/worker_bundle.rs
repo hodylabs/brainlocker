@@ -18,8 +18,10 @@ static WORKER_DIST: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/worker-dist");
 #[serde(rename_all = "camelCase")]
 pub struct WorkerManifest {
     pub script_name: String,
-    /// Version of the bundled Worker (its `SB_VERSION`), for update detection.
+    /// Upstream's part of the bundled Worker's version (its `SB_VERSION`).
     pub worker_version: String,
+    /// The whole version, ours then upstream's (`0.1.0.4.2.4`), for update detection.
+    pub product_version: String,
     pub compatibility_date: String,
     pub compatibility_flags: Vec<String>,
     pub vars: BTreeMap<String, String>,
@@ -27,7 +29,10 @@ pub struct WorkerManifest {
     pub d1_binding: String,
     pub d1_name: String,
     pub vectorize_binding: String,
+    /// The index this build creates and rebuilds into. Its size is `vectorize_dimensions`.
     pub vectorize_name: String,
+    /// The plain name from wrangler.jsonc: the index of installs made before this one.
+    pub vectorize_base_name: String,
     pub vectorize_dimensions: u32,
     pub vectorize_metric: String,
     pub kv_binding: String,
@@ -147,8 +152,10 @@ mod tests {
         );
         assert_eq!(m.d1_binding, "DB");
         assert_eq!(m.vectorize_binding, "VECTORIZE");
-        assert_eq!(m.vectorize_name, "brainlocker-vectors");
-        assert_eq!(m.vectorize_dimensions, 384);
+        assert_eq!(m.product_version.split('.').count(), 6, "got {:?}", m.product_version);
+        assert!(m.product_version.ends_with(&format!(".{}", m.worker_version)));
+        assert_eq!(m.vectorize_base_name, "brainlocker-vectors");
+        assert_eq!(m.vectorize_name, format!("brainlocker-vectors-gemma2-{}", m.vectorize_dimensions));
         assert_eq!(m.vectorize_metric, "cosine");
         assert_eq!(m.kv_binding, "OAUTH_KV");
         assert_eq!(m.ai_binding, "AI");
@@ -214,5 +221,14 @@ mod tests {
                 "unexpected unbundled import: {line}"
             );
         }
+    }
+
+    /// A new index is created at the manifest's size and the Worker writes vectors
+    /// of `EMBEDDING_DIM`. If they differ, a fresh install rejects every memory.
+    #[test]
+    fn the_index_size_is_the_size_the_worker_writes() {
+        let config = include_str!("../../../src/config.ts");
+        let wanted = format!("EMBEDDING_DIM: {},", manifest().vectorize_dimensions);
+        assert!(config.contains(&wanted), "src/config.ts does not say {wanted}");
     }
 }

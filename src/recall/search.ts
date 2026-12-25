@@ -1,7 +1,9 @@
 import type { Env } from "../env";
+import { noteRead } from "../access-log/log";
 import {
   D1_MAX_BOUND_PARAMS,
   KEYWORD_MAX_TOKENS,
+  LEAD_MATCH_WEIGHT,
   QUERY_SATURATION_FRACTION,
   VECTORIZE_GET_BY_IDS_BATCH,
   RECALL_BLOCK,
@@ -9,18 +11,21 @@ import {
   RECALL_POOL_SIZE,
   STANDING_MAX_FIRES,
   VECTORIZE_WORKSPACE_FILTER_UNSUPPORTED_KV_KEY,
+  likeSql,
 } from "../constants";
 import { isRerankMode, resolveConfig, type Config, type RerankMode } from "../config";
 import { embed, embedMany } from "../lib/ai";
+import { AiPausedError, aiPauseFrom, type AiPause } from "../lib/ai-budget";
 import type { Identity } from "../lib/identity";
-import { lookupActorLabels, resolveActorLabel } from "../lib/actors";
+import { actorFields, lookupActorLabels } from "../lib/actors";
 import { layerOf, readScopeWorkspaces, scopeWhereForIdRead, scopeWhereForRead } from "../lib/scope";
 import { expandGraph } from "../graph/traverse";
 import type { GraphNeighbor } from "../graph/types";
+import { textAtSql, textAtThenSql } from "../memory/entry-columns";
 import { KIND_VALUES, type MemoryKind } from "../memory/kind";
-import { parseTimePhrase } from "../text/temporal";
-import { CONTENT_LIKE_ESCAPE, contentLikePattern } from "../text/like";
-import { distillToRareTerms, inferQueryTagSignals, scopedEntryTotal, type DistilledQuery, type TimeBounds } from "./distill";
+import { parseTimePhrase, statedAsOf } from "../text/temporal";
+import { contentLikePattern } from "../text/like";
+import { distillToRareTerms, isStateWord, inferQueryTagSignals, scopedEntryTotal, type DistilledQuery, type TimeBounds } from "./distill";
 import { synthesizeInsight } from "./insight";
 import { hasStaleAsOf } from "../memory/stale";
 import { cosineSim, mmrRerank, queryTagOverlap, rerankWithTimeDecay, rerankWithTimeDecayTraced, type RankMultipliers, type VectorizeMatch } from "./math";
@@ -28,12 +33,13 @@ import { rrfFuse } from "./rrf";
 import { computeCompoundStale } from "./compound-stale";
 import { exactQueryMatchCount, GRAPH_SLOT_INDEX, GRAPH_SLOT_INDICES, graphSeedLimit, lexicalSeedLimit, RECALL_SEED_TOPK, scoreLinkedEvidence } from "./neighborhood";
 import { queryCoverage } from "./neighborhood";
-import { buildQueryProfile, DEFAULT_EMBEDDING_QUERY_MODE, embeddingInput } from "./query-profile";
+import { buildQueryProfile, DEFAULT_EMBEDDING_QUERY_MODE, embeddingInput, subjectMentions, withoutNowWords } from "./query-profile";
 import { localEvidenceOf } from "./root-candidate";
 import { blendRerankerScores, rerankDirectCap, rerankStep } from "./model-reranker";
 import { evidenceScoreOf, selectGraphRoots, type RootCandidate } from "./root-selector";
 import type { KeywordRow, KeywordTermTrace, RecallDiagnostics, RecallInternalOptions, RecallMatch, RecallSearchResult, RecallStage, StandingFire, WhySlot, WhyTrace } from "./types";
-import { TAG_LIKE_ESCAPE, tagLikePattern } from "../memory/tag-sql";
+import { getStatus } from "../memory/status";
+import { tagLikePattern, tagLikeSql } from "../memory/tag-sql";
 import { projectFilterSql, projectMemberTags } from "../projects/filter";
 import type { ProjectRow } from "../projects/registry";
 import { workspaceFilter, queryVectorizeScoped } from "../vectorize/scope";
@@ -42,10 +48,10 @@ import { parseSupersededBy, validitySummary } from "./validity-view";
 import { chooseEvidenceSlot, type EvidenceSlotCandidate } from "./evidence-rescue";
 import { queryRelevantWindow } from "./snippet";
 import { FTS_LIVENESS_SQL, ftsEligibleToken, ftsReady, ftsShortToken, isFtsLiveRows, planFtsMatch } from "./fts";
-import { levelInLower, rowWithLevels, settleLevels, withMatchLevels } from "./keyword-rows";
+import { levelInLower, rowWithLevels, settleLevels, withMatchLevels, type MatchLevel } from "./keyword-rows";
 import { vectorSortKey } from "../vectorize/ids";
 import { isHeld, NOT_HELD_SQL } from "../quarantine/tags";
-import { applyOccupancyCap, CAP_LOOKAHEAD, collapseLift, collapseNearDuplicates, liftFor } from "./source-trust";
+import { applyOccupancyCap, CAP_LOOKAHEAD, collapseLift, collapseNearDuplicates, liftFor, sourceClass } from "./source-trust";
 import { enrichWithAsOf, asOfPredicateSql, asOfPredicateBindings } from "./as-of";
 import { getVersionsSince } from "../memory/versions";
 import { currentValidityAt, supersededBySql } from "../memory/validity";
@@ -111,16 +117,16 @@ async function keywordSearchLike(
   // The rows come back without their text: each carries, for every term, how the note holds it (see keyword-rows.ts).
   const validityBindings = asOf === undefined ? [now] : asOfPredicateBindings(asOf);
   const windowFor = (subset: string[], max: number, not: string[] = []) => {
-    const where = subset.map(() => `content LIKE ? ${CONTENT_LIKE_ESCAPE}`).join(" OR ");
-    const exclude = not.length ? ` AND NOT (${not.map(() => `content LIKE ? ${CONTENT_LIKE_ESCAPE}`).join(" OR ")})` : "";
+    const where = subset.map(t => likeSql("content", t)).join(" OR ");
+    const exclude = not.length ? ` AND NOT (${not.map(t => likeSql("content", t)).join(" OR ")})` : "";
     // Keep the alternatives as one predicate whenever an AND filter follows.
     // Without grouping, SQLite applies that filter only to the final LIKE term
     // because AND binds more tightly than OR. Leave the unfiltered SQL unchanged.
     const tokenWhere = subset.length > 1 && (timeWhere || scopeSql || exclude) ? `(${where})` : where;
     // scope-checked: the caller's clause IS applied — scopeSql is built as ` AND ${scope.clause}` above and appended here; the lexer sees only the fragment name
     // validity: current: a superseded or ended row must not take a keyword pool slot from one that is still true (5.5); as-of (5.7 item 2) also lets through a belief the OR's second arm names, confirmed later by as-of.ts's belief batch
-    const inner = `SELECT id, created_at, tags, source, lower(content) AS lc FROM entries WHERE ${tokenWhere}${timeWhere}${scopeSql} AND ${asOf === undefined ? "(valid_until IS NULL OR valid_until > ?)" : asOfPredicateSql()}${exclude} AND ${NOT_HELD_SQL} ORDER BY created_at DESC LIMIT ?`;
-    const levels = withMatchLevels(inner, ["id", "created_at", "tags", "source"], terms, "created_at DESC");
+    const inner = `SELECT id, created_at, ${textAtThenSql(asOf)} AS text_at, tags, source, lower(content) AS lc FROM entries WHERE ${tokenWhere}${timeWhere}${scopeSql} AND ${asOf === undefined ? "(valid_until IS NULL OR valid_until > ?)" : asOfPredicateSql()}${exclude} AND ${NOT_HELD_SQL} ORDER BY created_at DESC LIMIT ?`;
+    const levels = withMatchLevels(inner, ["id", "created_at", "text_at", "tags", "source"], terms, "created_at DESC");
     return env.DB.prepare(levels.sql)
       .bind(...subset.map(contentLikePattern), ...timeBindings, ...(scope?.bindings ?? []), ...validityBindings, ...not.map(contentLikePattern), max, ...levels.binds);
   };
@@ -176,25 +182,25 @@ async function keywordSearchFts(
   // workspace_id exists only on entries, not on entries_fts's id/content
   // columns, so the clause below resolves unambiguously though unqualified.
   const scopeSql = scope ? ` AND ${scope.clause}` : "";
-  const shortHits = shortTerms.map(() => `(e.content LIKE ? ${CONTENT_LIKE_ESCAPE})`).join(" + ");
+  const shortHits = shortTerms.map(t => `(${likeSql("e.content", t)})`).join(" + ");
   const shortBindings = shortTerms.map(contentLikePattern);
   const validityBindings = asOf === undefined ? [now] : asOfPredicateBindings(asOf);
   // Rows come back without their text, with per-term match levels instead (keyword-rows.ts). `sh` and `rk` carry the ranking
   // (short-token hits, then bm25) so the outer SELECT keeps the order the LIMIT chose.
   // scope-checked: the caller's clause IS applied — scopeSql is built as ` AND ${scope.clause}` above and appended here; the lexer sees only the fragment name, and an allowlist on predicate position cannot see the leading AND inside it. Empty for an identity-less caller (pre-tenancy and unit fixtures), which is the pre-v3 whole-corpus keyword scan
   // validity: current: a superseded or ended row must not take a keyword pool slot from one that is still true (5.5); as-of (5.7 item 2) also lets through a belief the OR's second arm names, confirmed later by as-of.ts's belief batch
-  const rankedInner = `SELECT e.id, e.created_at, e.tags, e.source, lower(e.content) AS lc, ${shortHits || "0"} AS sh, bm25(entries_fts) AS rk, entries_fts.rowid AS ord
+  const rankedInner = `SELECT e.id, e.created_at, ${textAtThenSql(asOf, "e")} AS text_at, e.tags, e.source, lower(e.content) AS lc, ${shortHits || "0"} AS sh, bm25(entries_fts) AS rk, entries_fts.rowid AS ord
        FROM entries_fts JOIN entries e ON e.rowid = entries_fts.rowid AND e.id = entries_fts.id
        WHERE entries_fts MATCH ?${timeWhere}${scopeSql} AND ${asOf === undefined ? "(e.valid_until IS NULL OR e.valid_until > ?)" : asOfPredicateSql("e")} AND ${NOT_HELD_SQL}
        ORDER BY sh DESC, rk, ord LIMIT ?`;
   // scope-checked: same clause, same reason as above
   // validity: current: same predicate as rankedInner above (5.5/5.7 item 2)
-  const andTierInner = `SELECT e.id, e.created_at, e.tags, e.source, lower(e.content) AS lc, entries_fts.rowid AS ord
+  const andTierInner = `SELECT e.id, e.created_at, ${textAtThenSql(asOf, "e")} AS text_at, e.tags, e.source, lower(e.content) AS lc, entries_fts.rowid AS ord
        FROM entries_fts JOIN entries e ON e.rowid = entries_fts.rowid AND e.id = entries_fts.id
        WHERE entries_fts MATCH ?${timeWhere}${scopeSql} AND ${asOf === undefined ? "(e.valid_until IS NULL OR e.valid_until > ?)" : asOfPredicateSql("e")} AND ${NOT_HELD_SQL}
        ORDER BY entries_fts.rowid DESC LIMIT ?`;
-  const rankedLevels = withMatchLevels(rankedInner, ["id", "created_at", "tags", "source", "sh", "rk", "ord"], terms, "sh DESC, rk, ord", ["id", "created_at", "tags", "source"]);
-  const andTierLevels = withMatchLevels(andTierInner, ["id", "created_at", "tags", "source", "ord"], terms, "ord DESC", ["id", "created_at", "tags", "source"]);
+  const rankedLevels = withMatchLevels(rankedInner, ["id", "created_at", "text_at", "tags", "source", "sh", "rk", "ord"], terms, "sh DESC, rk, ord", ["id", "created_at", "text_at", "tags", "source"]);
+  const andTierLevels = withMatchLevels(andTierInner, ["id", "created_at", "text_at", "tags", "source", "ord"], terms, "ord DESC", ["id", "created_at", "text_at", "tags", "source"]);
   // Join on rowid as well as id: rowids are unique, so a stale duplicate FTS
   // row for one id cannot fill two LIMIT slots, and a drifted row (an FTS id
   // at a rowid whose entries.id differs) maps to nothing instead of a wrong entry.
@@ -334,7 +340,7 @@ function mergeTiers(tiers: KeywordRow[][], limit: number): KeywordRow[] {
 
 // A keyword row read by the tag path carries its text; one read by the keyword arm carries per-term match levels instead
 // (keyword-rows.ts). Either way `termLevel` answers how a note holds a term: 0 not at all, 1 only inside longer words, 2 as a word
-// of its own (a token found at a word boundary earns full IDF; found only inside a longer word, "cat" in "concatenate", a fraction).
+// of its own, 3 as one in the note's opening (a token found at a word boundary earns full IDF; found only inside a longer word, "cat" in "concatenate", a fraction).
 // Lookarounds rather than \b so identifier-shaped tokens ("#149", "v1.9") keep matching, \b treats their punctuation as the boundary.
 // Text is lowercased once per row, not once per view and per term: notes can be tens of KB.
 const lowerCache = new WeakMap<object, string>();
@@ -343,7 +349,7 @@ const lowerContent = (row: { content?: string }): string => {
   if (lc === undefined) lowerCache.set(row, lc = (row.content ?? "").toLowerCase());
   return lc;
 };
-function termLevel(row: KeywordRow, term: string): 0 | 1 | 2 {
+function termLevel(row: KeywordRow, term: string): MatchLevel {
   const known = row.hits?.get(term);
   if (known !== undefined) return known;
   return levelInLower(lowerContent(row), term.toLowerCase());
@@ -361,11 +367,16 @@ export function fuseDenseAndKeyword(
   idfWindow = 0,
   // Explain only: filled with each matched row's per-term level and idf, computed here already.
   keywordTrace?: Map<string, KeywordTermTrace[]>,
+  // For a question how things stand: notes that match equally well stand newest text first.
+  newestFirst = false,
 ): VectorizeMatch[] {
   const denseByParent = new Map<string, VectorizeMatch>();
-  for (const m of [...denseMatches].sort((a, b) => b.score - a.score)) {
+  // Only a search inside a tag or project is longer than the deep pool: it reads every vector there, also of texts nobody asked for.
+  for (const [rank, m] of [...denseMatches].sort((a, b) => b.score - a.score).entries()) {
     const pid = ((m.metadata as any)?.parentId ?? m.id) as string;
-    if (!denseByParent.has(pid)) denseByParent.set(pid, m);
+    const best = denseByParent.get(pid);
+    if (!best) denseByParent.set(pid, m);
+    else if (rank < RECALL_DEEP_POOL_SIZE && best.metadata?.isUpdate === true && m.metadata?.isUpdate !== true) denseByParent.set(pid, { ...best, metadata: { ...best.metadata, ownTextFound: true } });
   }
   const denseRanked = [...denseByParent.keys()];
 
@@ -385,13 +396,17 @@ export function fuseDenseAndKeyword(
     idf = t => Math.log(1 + kwN / ((kwDf.get(t) ?? 0) + 1));
   }
 
+  const subjectIdf = Math.max(0, ...tokens.filter(t => !isStateWord(t)).map(idf));
   const tokenWeight = (row: KeywordRow, t: string) => {
     const level = termLevel(row, t);
-    return level === 0 ? 0 : level === 2 ? idf(t) : idf(t) * substringWeight;
+    if (level > 1 && subjectIdf && isStateWord(t)) return Math.min(idf(t), subjectIdf);
+    return level === 0 ? 0 : level === 1 ? idf(t) * substringWeight : level === 2 ? idf(t) : idf(t) * LEAD_MATCH_WEIGHT;
   };
 
+  // Copied text (a synced page) stands behind the person's own notes here: its sync decides when it last changed.
+  const at = (row: KeywordRow) => newestFirst && sourceClass(row.source, JSON.parse(row.tags ?? "[]")) === "direct" ? row.text_at ?? 0 : 0;
   const keywordScored = keywordRows
-    .map(row => ({ row, weight: tokens.reduce((s, t) => s + tokenWeight(row, t), 0) }))
+    .map(row => ({ row, weight: tokens.reduce((s, t) => s + tokenWeight(row, t), 0), at: at(row) }))
     .filter(x => x.weight > 0 && (allowKeywordOnly || denseByParent.has(x.row.id)));
   // Combined review of Tasks 4-6 (FIX 3): the JS boundary/coverage weight is
   // the PRIMARY sort key in both paths. In the pre-ranked (FTS) path the
@@ -401,7 +416,7 @@ export function fuseDenseAndKeyword(
   // still rides along as the RRF contribution weight — boundary and
   // coverage quality, which trigram bm25 cannot see.
   const keywordRanked = keywordPreRanked
-    ? keywordScored.sort((a, b) => b.weight - a.weight)
+    ? keywordScored.sort((a, b) => b.weight - a.weight || b.at - a.at)
     : keywordScored.sort((a, b) => b.weight - a.weight || b.row.created_at - a.row.created_at || (a.row.id < b.row.id ? -1 : 1));
 
   if (keywordTrace) {
@@ -475,6 +490,8 @@ export async function recallEntries(
   const hops = Math.max(0, Math.min(cfg.GRAPH_MAX_HOPS, params.hops ?? cfg.DEFAULT_HOPS));
   const now = Date.now();
   let semanticUnavailable = false;
+  let membersMissing = false;
+  let semanticPause: AiPause | undefined;
   // One clause, computed once: every entries read below ANDs it in when an
   // Identity rides along, and appends nothing — byte for byte — when one does
   // not. workspaceFilter and teamId narrow the same clause further.
@@ -498,6 +515,12 @@ export async function recallEntries(
     ? readStandingCaches(env, ctx, cfg, standingWorkspaceIds, now)
     : Promise.resolve([]);
 
+  const answered = (result: RecallSearchResult): RecallSearchResult => {
+    noteRead(identity, [...result.matches, ...(result.standing ?? [])].map(m => ({ id: m.id, workspace_id: m.workspaceId })),
+      { action: "searched", covered: standingWorkspaceIds, words: query });
+    return result;
+  };
+
   let semanticQuery = query;
   if (after === undefined && before === undefined && asOf === undefined) {
     const parsed = parseTimePhrase(query, now, cfg.TIMEZONE);
@@ -506,7 +529,7 @@ export async function recallEntries(
     semanticQuery = parsed.cleanQuery;
   }
   const bounds = { after, before };
-  const distilled = await distillToRareTerms(semanticQuery, env, cfg, bounds, identity, internal.workspaceFilter, internal.teamId);
+  const distilled = await distillToRareTerms(withoutNowWords(semanticQuery), env, cfg, bounds, identity, internal.workspaceFilter, internal.teamId);
   const profile = buildQueryProfile(semanticQuery, distilled);
   const embeddingQueryMode = internal.embeddingQueryMode ?? DEFAULT_EMBEDDING_QUERY_MODE;
   const embedQuery = embeddingInput(profile, embeddingQueryMode);
@@ -533,10 +556,18 @@ export async function recallEntries(
   const embedStep: Promise<{ values: number[]; standingVector?: number[] }> = arms === "keyword-only"
     ? Promise.resolve({ values: [] })
     : needsStandingEmbed
-      ? embedMany([embedQuery, profile.semanticQuery], env, cfg).then(([a, b]) => ({ values: a, standingVector: b }))
-      : embed(embedQuery, env, cfg).then(v => ({ values: v, standingVector: standingHasItems ? v : undefined }));
+      ? embedMany([embedQuery, profile.semanticQuery], "query", env, cfg).then(([a, b]) => ({ values: a, standingVector: b }))
+      : embed(embedQuery, "query", env, cfg).then(v => ({ values: v, standingVector: standingHasItems ? v : undefined }));
   const [{ values, standingVector }, { tags: queryTags, typed: typedHashtags }] = await Promise.all([
-    embedStep,
+    // No vector for the query (the daily AI allowance is used up, or the model failed) is the same
+    // to recall as no vector index: words still match, and the answer says so.
+    embedStep.catch((e: unknown): Awaited<typeof embedStep> => {
+      console.error("Embedding the query failed (degrading to keyword-only):", e);
+      semanticUnavailable = true;
+      semanticPause = aiPauseFrom(e, env) ?? undefined;
+      if (internal.diagnostics) internal.diagnostics.embeddingError = e instanceof Error ? e.message : String(e);
+      return { values: [] };
+    }),
     inferQueryTagSignals(lexicalQuery, env, ctx, identity),
   ]);
   markStage("querySignals");
@@ -561,14 +592,14 @@ export async function recallEntries(
       .map(r => {
         const tags = JSON.parse(r.tags ?? "[]") as string[];
         const projectTag = tags.find(t => t.startsWith("project:"));
+        const author = r.actor_id && r.actor_id !== identity?.userId ? actorFields(r.actor_id as string, labelMap) : undefined;
         return {
           id: r.id as string,
           content: r.content as string,
           createdAt: r.created_at as number,
-          workspace: layerOf(identity, r.workspace_id),
-          actorName: r.actor_id && r.actor_id !== identity?.userId
-            ? resolveActorLabel(r.actor_id as string, labelMap, { viewerId: identity?.userId })
-            : undefined,
+          workspace: layerOf(identity, r.workspace_id), workspaceId: r.workspace_id as string,
+          actorName: author?.actor_name,
+          actorKind: author?.actor_kind,
           project: projectTag ? projectTag.slice("project:".length) : null,
           score: scoreById.get(r.id as string) ?? 0,
           ...(explain ? { why: `standing: similarity ${(scoreById.get(r.id as string) ?? 0).toFixed(2)} >= ${cfg.STANDING_THRESHOLD.toFixed(2)}` } : {}),
@@ -597,7 +628,7 @@ export async function recallEntries(
     const standing = await fetchStandingFires();
     // No recall_log row is written on this path (maybeLogRecall never runs here), so the
     // receipt is always the hash, whatever RECALL_LOG is set to (Part C, 05-proof.md).
-    return { matches: [], insight: "", semanticUnavailable, receipt: receiptHash(query, now), ...(standing.length ? { standing } : {}) };
+    return answered({ matches: [], insight: "", semanticUnavailable, ...(semanticPause ? { semanticPause } : {}), receipt: receiptHash(query, now), ...(standing.length ? { standing } : {}) });
   }
 
   let keywordRows: KeywordRow[] = [];
@@ -624,7 +655,7 @@ export async function recallEntries(
     const tagScopeSql = scope ? ` AND ${scope.clause}` : "";
     const memberConds: string[] = [];
     const memberBindings: string[] = [];
-    if (tag) { memberConds.push(`tags LIKE ? ${TAG_LIKE_ESCAPE}`); memberBindings.push(tagLikePattern(tag)); }
+    if (tag) { memberConds.push(tagLikeSql(tag)); memberBindings.push(tagLikePattern(tag)); }
     if (projectFilter) { memberConds.push(projectFilter.clause); memberBindings.push(...projectFilter.bindings); }
     // validity: current: these ids feed the same final hydration below, whose d1Filters is the authoritative current-only predicate (5.5); no separate pool-slot argument applies to a tag/project scan
     // scope-checked: the caller's clause IS applied — tagScopeSql is built as ` AND ${scope.clause}` above and appended here; the lexer sees only the fragment name, and an allowlist on predicate position cannot see the leading AND inside it. Empty for an identity-less caller (pre-tenancy and unit fixtures), which is the pre-v3 whole-corpus tag scan
@@ -639,7 +670,7 @@ export async function recallEntries(
     )];
 
     const vectors: VectorizeVector[] = [];
-    if (!vectorIds.length) {
+    if (semanticUnavailable || !vectorIds.length) {
       // No member row carries a vector yet. Mirror the non-memberFirst
       // path's Vectorize-unavailable degrade (FIX 2, final review): continue
       // with empty dense results and allow keyword-only fusion below,
@@ -649,8 +680,13 @@ export async function recallEntries(
     } else {
       try {
         for (let i = 0; i < vectorIds.length; i += VECTORIZE_GET_BY_IDS_BATCH) {
-          vectors.push(...await env.VECTORIZE.getByIds(vectorIds.slice(i, i + VECTORIZE_GET_BY_IDS_BATCH)));
+          const batch = await env.VECTORIZE.getByIds(vectorIds.slice(i, i + VECTORIZE_GET_BY_IDS_BATCH));
+          // An index made for another model still answers by id, with vectors this query cannot be compared to.
+          if (batch.some(v => v.values.length !== values.length)) throw new Error(`stored vectors are not ${values.length} long`);
+          vectors.push(...batch);
         }
+        // Part-way through a rebuild a member may list vectors this index does not hold yet: its words must still find it.
+        membersMissing = vectors.length < vectorIds.length;
       } catch (e) {
         console.error("Vectorize getByIds failed (degrading to keyword-only):", e);
         semanticUnavailable = true;
@@ -691,7 +727,7 @@ export async function recallEntries(
       return await env.VECTORIZE.query(values, { topK: k, returnMetadata: "all", returnValues: true });
     };
     const denseQuery = async (): Promise<{ matches: VectorizeMatch[] }> => {
-      if (arms === "keyword-only") return { matches: [] as VectorizeMatch[] };
+      if (arms === "keyword-only" || semanticUnavailable) return { matches: [] as VectorizeMatch[] };
       try {
         return await denseAt(vectorizeTopK);
       } catch (e) {
@@ -736,14 +772,6 @@ export async function recallEntries(
   }
   markStage("candidateGeneration");
 
-  const semanticRankByParent = new Map<string, number>();
-  [...results.matches]
-    .sort((a, b) => b.score - a.score || vectorSortKey(a.id).localeCompare(vectorSortKey(b.id)))
-    .forEach(match => {
-      const parentId = ((match.metadata as any)?.parentId ?? match.id) as string;
-      if (!semanticRankByParent.has(parentId)) semanticRankByParent.set(parentId, semanticRankByParent.size + 1);
-    });
-
   const keywordPreRanked = internal.keywordPreRankedOverride ?? ftsServedKeywords;
   // A one-word query skips distillation's frequency scan, and fusion then prices each word against the rows it fetched: a word
   // held only by its own matches then weighs about the same whether it is a name or "the". When the fetch holds every match,
@@ -756,24 +784,30 @@ export async function recallEntries(
       corpus = { df, total };
     }
   }
-  const rootKeywordTrace = explain ? new Map<string, KeywordTermTrace[]>() : undefined;
-  const lexicalKeywordTrace = explain ? new Map<string, KeywordTermTrace[]>() : undefined;
-  const rootFusedMatches = fuseDenseAndKeyword(results.matches as VectorizeMatch[], keywordRows, profile.retrievalTokens, !memberFirst || semanticUnavailable, corpus, cfg.SUBSTRING_MATCH_WEIGHT, keywordPreRanked, keywordIdfWindow, rootKeywordTrace);
-  const lexicalFusedMatches = fuseDenseAndKeyword(results.matches as VectorizeMatch[], keywordRows, tokens, !memberFirst || semanticUnavailable, corpus, cfg.SUBSTRING_MATCH_WEIGHT, keywordPreRanked, keywordIdfWindow, lexicalKeywordTrace);
-  const fusedMatches = lexicalFusedMatches.length ? lexicalFusedMatches : rootFusedMatches;
-  const keywordTrace = lexicalFusedMatches.length ? lexicalKeywordTrace : rootKeywordTrace;
+  const fuse = (dense: VectorizeMatch[]) => {
+    const rootKeywordTrace = explain ? new Map<string, KeywordTermTrace[]>() : undefined;
+    const lexicalKeywordTrace = explain ? new Map<string, KeywordTermTrace[]>() : undefined;
+    const rootFusedMatches = fuseDenseAndKeyword(dense, keywordRows, profile.retrievalTokens, !memberFirst || semanticUnavailable || membersMissing, corpus, cfg.SUBSTRING_MATCH_WEIGHT, keywordPreRanked, keywordIdfWindow, rootKeywordTrace, profile.newest);
+    const lexicalFusedMatches = fuseDenseAndKeyword(dense, keywordRows, tokens, !memberFirst || semanticUnavailable || membersMissing, corpus, cfg.SUBSTRING_MATCH_WEIGHT, keywordPreRanked, keywordIdfWindow, lexicalKeywordTrace, profile.newest);
+    return {
+      rootFusedMatches,
+      fusedMatches: lexicalFusedMatches.length ? lexicalFusedMatches : rootFusedMatches,
+      keywordTrace: lexicalFusedMatches.length ? lexicalKeywordTrace : rootKeywordTrace,
+    };
+  };
+  let { rootFusedMatches, fusedMatches, keywordTrace } = fuse(results.matches as VectorizeMatch[]);
   if (!rootFusedMatches.length && !fusedMatches.length) return await noResultsWithStanding();
 
   const candidateIds = [...new Set([...fusedMatches, ...rootFusedMatches].map(m => (m.metadata as any)?.parentId ?? m.id))] as string[];
   internal.diagnostics && (internal.diagnostics.fusedIds = [...new Set(rootFusedMatches.map(m => (m.metadata as any)?.parentId ?? m.id))] as string[]);
-  type CandidateSignalRow = { id: string; content?: string; source?: string; created_at?: number; last_updated?: number; recall_count: number; importance_score: number; contradiction_wins: number; contradiction_losses: number; tags: string; valid_until?: number | null };
+  type CandidateSignalRow = { id: string; content?: string; opening?: string; source?: string; created_at?: number; last_updated?: number; text_at?: number; recall_count: number; importance_score: number; contradiction_wins: number; contradiction_losses: number; tags: string; valid_until?: number | null };
   const rcRows: CandidateSignalRow[] = [];
   // valid_until rides along so the evidence-slot re-check below (which reads
   // this row when a candidate never reached d1Map) can still enforce current
   // validity, not just deprecated status.
   const candidateSignalProjection = hops > 0
-    ? `id, content, source, created_at, COALESCE(updated_at, created_at) AS last_updated, recall_count, importance_score, contradiction_wins, contradiction_losses, tags, workspace_id, actor_id, valid_until`
-    : "id, source, recall_count, importance_score, contradiction_wins, contradiction_losses, tags, workspace_id, actor_id, valid_until";
+    ? `id, content, source, created_at, COALESCE(updated_at, created_at) AS last_updated, ${textAtThenSql(asOf)} AS text_at, recall_count, importance_score, contradiction_wins, contradiction_losses, tags, workspace_id, actor_id, valid_until, substr(content, 1, 400) AS opening`
+    : `id, source, recall_count, importance_score, contradiction_wins, contradiction_losses, tags, workspace_id, actor_id, valid_until, created_at, ${textAtThenSql(asOf)} AS text_at, substr(content, 1, 400) AS opening`;
   // Scoped too: this is the leak-catcher for unscoped Vectorize hits — until
   // namespaces land (P3) the dense arm can surface a stranger's id, and the
   // scope clause here is what stops that id from hydrating into signals. The
@@ -796,7 +830,28 @@ export async function recallEntries(
   const contradictionWins = new Map(rcRows.map(r => [r.id, r.contradiction_wins ?? 0]));
   const contradictionLosses = new Map(rcRows.map(r => [r.id, r.contradiction_losses ?? 0]));
   const d1Tags = new Map(rcRows.map(r => [r.id, JSON.parse(r.tags ?? "[]") as string[]]));
+  // A vector without a row here is not this caller's (the unfiltered fallback) or its note is gone, and one of a held note
+  // is about to be deleted. Taken along it would hold a rank, so the two arms are joined again without it.
+  const dense = (results.matches as VectorizeMatch[]).filter(m => {
+    const tags = d1Tags.get(((m.metadata as any)?.parentId ?? m.id) as string);
+    return tags !== undefined && !isHeld(tags);
+  });
+  if (dense.length < results.matches.length) {
+    ({ rootFusedMatches, fusedMatches, keywordTrace } = fuse(dense));
+    if (!rootFusedMatches.length && !fusedMatches.length) return await noResultsWithStanding();
+  }
+  const semanticRankByParent = new Map<string, number>();
+  [...dense]
+    .sort((a, b) => b.score - a.score || vectorSortKey(a.id).localeCompare(vectorSortKey(b.id)))
+    .forEach(match => {
+      const parentId = ((match.metadata as any)?.parentId ?? match.id) as string;
+      if (!semanticRankByParent.has(parentId)) semanticRankByParent.set(parentId, semanticRankByParent.size + 1);
+    });
   const d1Sources = new Map(rcRows.filter(r => r.source !== undefined).map(r => [r.id, r.source as string]));
+  const own = (id: string) => sourceClass(d1Sources.get(id), d1Tags.get(id) ?? []) === "direct";
+  // Own notes only: a synced page is touched by its sync, and that must not make it newer than what the person wrote.
+  const textAt = new Map(rcRows.flatMap(r => typeof r.text_at === "number" && own(r.id) ? [[r.id, r.text_at] as const] : []));
+  const statedAt = new Map(rcRows.flatMap(r => { const at = statedAsOf(r.opening ?? ""); return at === undefined ? [] : [[r.id, at] as const]; }));
   // Held rows: dropped here, before rerank, rather than only at hydration. A
   // held row briefly still carrying vectors (the race window between its hold
   // commit and its vector delete) would otherwise take a dense or keyword
@@ -811,11 +866,17 @@ export async function recallEntries(
   // The traced variant is for explain only: off, recall runs the plain reranker it always ran.
   // intent (5.8/B6): stale_penalty applies only under "current" — profile.intent is the same
   // classification authorityAlignment already reads above, not a second guess.
-  const directOptions = { d1Sources, intent: profile.intent, typedHashtags };
+  const texts = new Map(rcRows.filter(r => !isHeld(d1Tags.get(r.id)!)).map(r => [r.id, r.opening ?? ""]));
+  for (const m of [...fusedForRerank, ...rootFusedForRerank]) {
+    const id = ((m.metadata as any)?.parentId ?? m.id) as string;
+    if (texts.has(id) && typeof m.metadata?.content === "string") texts.set(id, `${texts.get(id)}\n${m.metadata.content}`);
+  }
+  const mentions = subjectMentions(semanticQuery, texts, own);
+  const directOptions = { d1Sources, intent: profile.intent, newest: profile.newest, mentions, textAt, statedAt, typedHashtags };
   const directTraced = explain ? rerankWithTimeDecayTraced(fusedForRerank, recallCounts, importanceScores, queryTags, contradictionWins, contradictionLosses, d1Tags, cfg, directOptions) : undefined;
   let directReranked = directTraced ? directTraced.map(t => t.match) : rerankWithTimeDecay(fusedForRerank, recallCounts, importanceScores, queryTags, contradictionWins, contradictionLosses, d1Tags, cfg, directOptions);
   // The root view is computed here, beside the direct one, so a single model batch can cover both.
-  const rootOptions = { useRecallFrequency: false, d1Sources, intent: profile.intent, typedHashtags };
+  const rootOptions = { useRecallFrequency: false, d1Sources, intent: profile.intent, newest: profile.newest, mentions, textAt, statedAt, typedHashtags };
   const rootTraced = explain && hops > 0 ? rerankWithTimeDecayTraced(rootFusedForRerank, recallCounts, importanceScores, queryTags, contradictionWins, contradictionLosses, d1Tags, cfg, rootOptions) : [];
   let rootReranked = rootTraced.length ? rootTraced.map(t => t.match)
     : hops > 0 ? rerankWithTimeDecay(rootFusedForRerank, recallCounts, importanceScores, queryTags, contradictionWins, contradictionLosses, d1Tags, cfg, rootOptions) : [];
@@ -830,13 +891,6 @@ export async function recallEntries(
     for (const m of list) if (inScope(m) && !order.has(parentOfMatch(m))) order.set(parentOfMatch(m), order.size);
     return order;
   };
-  const displayedDenseRank = new Map<string, number>();
-  if (explain) {
-    [...results.matches].sort((a, b) => b.score - a.score || vectorSortKey(a.id).localeCompare(vectorSortKey(b.id))).forEach(match => {
-      const id = parentOfMatch(match as VectorizeMatch);
-      if (scopedParents.has(id) && !displayedDenseRank.has(id)) displayedDenseRank.set(id, displayedDenseRank.size + 1);
-    });
-  }
   const beforeBlend = explain ? { direct: scopedOrder(directReranked), root: scopedOrder(rootReranked) } : undefined;
   // Keyword evidence: rows the keyword arm returned that hold every distilled query term, in fused order. Scoped like
   // everything else here (inScope), and used only to choose ids: the model reads D1 text.
@@ -858,7 +912,7 @@ export async function recallEntries(
     return holding.map(r => r.id).sort((a, b) => (fusedOrder.get(a) ?? Infinity) - (fusedOrder.get(b) ?? Infinity));
   };
   const rerank = await rerankStep({
-    mode: rerankMode, forced: internal.variant?.rerank === true, tuning: internal.variant?.rerankTuning, keywordEvidence, env, ctx, query: semanticQuery,
+    mode: rerankMode, forced: internal.variant?.rerank === true, tuning: internal.variant?.rerankTuning, keywordEvidence, env, ctx, config: cfg, query: semanticQuery,
     queryTokens: profile.evidenceTokens, evidenceTokens: profile.evidenceTokens, direct: directReranked.filter(inScope), root: rootReranked.filter(inScope),
     loadContent: async ids => {
       const known = new Map(rcRows.filter(r => r.content !== undefined).map(r => [r.id, r.content as string]));
@@ -914,7 +968,34 @@ export async function recallEntries(
   // MMR is greedy, so its first n picks do not depend on how many are asked for. Rounding the depth up to whole
   // blocks (each ordered by score below) keeps every block a topK cuts the same block a larger topK sees, and a
   // default topK 5 call diversifies and hydrates exactly the five it always did.
-  const directCandidates = mmrRerank(dedupedAll, cfg.MMR_LAMBDA, Math.ceil(topK / RECALL_BLOCK) * RECALL_BLOCK + (lookaheadActive ? CAP_LOOKAHEAD : 0));
+  let directCandidates = mmrRerank(dedupedAll, cfg.MMR_LAMBDA, Math.ceil(topK / RECALL_BLOCK) * RECALL_BLOCK + (lookaheadActive ? CAP_LOOKAHEAD : 0));
+  // The fifth place belongs to the note closest in meaning. A question in other words than its note shares only ordinary
+  // words with a crowd of unrelated notes, and that crowd, or plain age, otherwise pushes the one strong vector match off
+  // the page. The first four places stay as ranked. A note the ranking model read keeps the place it was given, and a note
+  // the ranking sets back on purpose (deprecated, contradicted, rolled up, or by a STALE or SOURCE_WEIGHT setting) is passed over.
+  // So is a copied source (mail, calendar, transcript): text others wrote can be made to sit close to a question, so it has to
+  // earn a place by ranking; when it has, the closest note is already shown and nothing is reserved. A ranking
+  // safeguard, not a security boundary: whoever saves a note declares its source.
+  let seatedId: string | undefined;
+  const unseated = directCandidates;
+  if (directCandidates.length > GRAPH_SLOT_INDEX) {
+    const closest = dedupedAll
+      .filter(m => semanticRankByParent.has(parentOfMatch(m)) && scopedParents.has(parentOfMatch(m)))
+      .sort((a, b) => semanticRankByParent.get(parentOfMatch(a))! - semanticRankByParent.get(parentOfMatch(b))!)
+      .find(m => {
+        const id = parentOfMatch(m);
+        if (getStatus(d1Tags.get(id) ?? []) === "deprecated" || (contradictionLosses.get(id) ?? 0) > (contradictionWins.get(id) ?? 0)) return false;
+        if (["mirror", "transcript"].includes(sourceClass(d1Sources.get(id), d1Tags.get(id) ?? [])) && !unseated.slice(0, RECALL_BLOCK).includes(m)) return false;
+        const [{ multipliers }] = rerankWithTimeDecayTraced([m], recallCounts, importanceScores, queryTags, contradictionWins, contradictionLosses, d1Tags, cfg, directOptions);
+        return Math.min(multipliers.append_penalty, multipliers.rolled_up_penalty, multipliers.source_weight, multipliers.stale_penalty) >= 1;
+      });
+    if (closest && !rerank.percentiles?.has(parentOfMatch(closest)) && !unseated.slice(0, RECALL_BLOCK).includes(closest)) {
+      seatedId = parentOfMatch(closest);
+      const first = unseated.slice(0, RECALL_BLOCK).sort((a, b) => b.score - a.score); // as shown: the lowest of the five gives way
+      const rest = [...first, ...unseated.slice(RECALL_BLOCK).filter(m => m !== closest)].slice(0, unseated.length - 1);
+      directCandidates = [...rest.slice(0, GRAPH_SLOT_INDEX), closest, ...rest.slice(GRAPH_SLOT_INDEX)];
+    }
+  }
   // A topK larger than the diversified list draws the rest from a deeper dense list, after everything above. The
   // fetch happens only then, but what it adds is the same whatever topK is, and it only ever follows the list, so the
   // head of a smaller topK is a prefix of it.
@@ -932,7 +1013,7 @@ export async function recallEntries(
 
   if (!directCandidates.length) return await noResultsWithStanding();
 
-  const directParentIds = directCandidates.map((m) => (m.metadata as any)?.parentId ?? m.id);
+  let directParentIds = directCandidates.map((m) => (m.metadata as any)?.parentId ?? m.id);
   let selectedRoots: ReturnType<typeof selectGraphRoots> = [];
   let rootCandidates: RootCandidate[] = [];
   if (hops > 0) {
@@ -1003,6 +1084,7 @@ export async function recallEntries(
   // filters consume bindings in every statement.
   const allParentIds = [...new Set([
     ...directParentIds,
+    ...unseated.map(parentOf),
     ...fillCandidates.map(parentOf),
     ...graphSeedIds,
     ...expanded.map(e => e.id),
@@ -1013,7 +1095,7 @@ export async function recallEntries(
     : ` AND tags NOT LIKE '%"auto-pattern"%' AND tags NOT LIKE '%"auto-insight"%' AND ${asOfPredicateSql()} AND ${NOT_HELD_SQL}`;
   const filterBindings: (string | number)[] = asOf === undefined ? [now] : asOfPredicateBindings(asOf);
   if (tag) {
-    d1Filters += ` AND tags LIKE ? ${TAG_LIKE_ESCAPE}`;
+    d1Filters += ` AND ${tagLikeSql(tag)}`;
     filterBindings.push(tagLikePattern(tag));
   }
   if (projectFilter) {
@@ -1032,17 +1114,19 @@ export async function recallEntries(
     d1Filters += ` AND ${scopeWhereForIdRead(scope).clause}`;
     filterBindings.push(...scope.bindings);
   }
-  // Standing (spec 15 2.8 step 4): appended to the FIRST hydration statement only, as an OR arm that
-  // ignores the caller's tag/project/kind/time filters on purpose — a standing instruction fires on
-  // topic, not on the caller's result filters. A row this arm returns is never added to allParentIds,
-  // so it can only ever leave d1Map unread (below) or be pulled out explicitly for `standing`; it can
-  // never enter `matches`.
-  const standingArmActive = !semanticUnavailable && standingCandidates.length > 0;
+  // Standing (spec 15 2.8 step 4): appended to the FIRST hydration statement only, as a UNION ALL arm that
+  // ignores the caller's tag/project/kind/time filters on purpose: a standing instruction fires on
+  // topic, not on the caller's result filters. Its rows carry standing_arm = 1 and only feed `standing`; a
+  // row that also passed the filters comes back a second time from the first arm, and only that copy can
+  // enter `matches`. Neither arm vouches for the other: a stopped instruction can still be a result.
+  // On its own instead when it would take the last bound parameter (many lockers and a project of many names): a batch of no ids never ends.
+  const standingArmActive = !semanticUnavailable && standingCandidates.length > 0
+    && filterBindings.length + standingCandidates.length + 1 + (scope?.bindings.length ?? 0) < D1_MAX_BOUND_PARAMS;
   const standingIds = standingCandidates.map(c => c.id);
   // validity: current: currentValidityAt re-checks what the cache build already filtered, because the cache can be up to 24h stale (spec 15 2.4/2.6)
   // scope-checked: the standing arm carries its own scopeWhereForIdRead(scope) copy, a second predicate group inside the same statement, not inside d1Filters
   const standingClause = standingArmActive
-    ? ` OR (id IN (${standingIds.map(() => "?").join(", ")}) AND tags LIKE '%"standing:active"%' AND tags NOT LIKE '%"status:deprecated"%' AND ${NOT_HELD_SQL} AND ${currentValidityAt("", "?")}${scope ? ` AND ${scopeWhereForIdRead(scope).clause}` : ""})`
+    ? `id IN (${standingIds.map(() => "?").join(", ")}) AND tags LIKE '%"standing:active"%' AND tags NOT LIKE '%"status:deprecated"%' AND ${NOT_HELD_SQL} AND ${currentValidityAt("", "?")}${scope ? ` AND ${scopeWhereForIdRead(scope).clause}` : ""}`
     : "";
   const standingBindings: (string | number)[] = standingArmActive
     ? [...standingIds, now, ...(scope?.bindings ?? [])]
@@ -1063,37 +1147,46 @@ export async function recallEntries(
         // scope-checked: d1Filters applies scopeWhereForIdRead(scope) above; the standing arm carries its own scopeWhereForIdRead(scope) copy above in standingClause; the lexer cannot see the leading AND inside either JS fragment
         // scope-checked: the superseded_by subquery pins its closer `s` to entries.workspace_id — the outer row's own, already scoped by d1Filters above — so it can never cross a workspace boundary
         // validity: current: d1Filters carries the predicate, and the standing arm carries currentValidityAt separately (5.5)
-        ? `SELECT id, content, tags, source, created_at, updated_at, workspace_id, actor_id, valid_from, valid_until,
-                  ${supersededBySql("entries")} AS superseded_by_json
-             FROM entries WHERE (id IN (${placeholders})${d1Filters})${standingClause}`
+        ? `SELECT id, content, tags, source, created_at, updated_at, workspace_id, actor_id, valid_from, valid_until, ${textAtSql()} AS text_at,
+                  ${supersededBySql("entries")} AS superseded_by_json, 0 AS standing_arm
+             FROM entries WHERE id IN (${placeholders})${d1Filters}
+           UNION ALL
+           SELECT id, content, tags, source, created_at, updated_at, workspace_id, actor_id, valid_from, valid_until, ${textAtSql()} AS text_at, NULL, 1
+             FROM entries WHERE ${standingClause}`
         // scope-checked: d1Filters applies scopeWhereForIdRead(scope) above; the lexer cannot see the leading AND inside that JS fragment
         // scope-checked: the superseded_by subquery pins its closer `s` to entries.workspace_id — the outer row's own, already scoped by d1Filters above — so it can never cross a workspace boundary
         // validity: current: d1Filters carries the predicate (5.5)
-        : `SELECT id, content, tags, source, created_at, updated_at, workspace_id, actor_id, valid_from, valid_until,
+        : `SELECT id, content, tags, source, created_at, updated_at, workspace_id, actor_id, valid_from, valid_until, ${textAtSql()} AS text_at,
               ${supersededBySql("entries")} AS superseded_by_json
          FROM entries WHERE id IN (${placeholders})${d1Filters}`
     ).bind(...batch, ...filterBindings, ...(withStanding ? standingBindings : [])).all() as { results: Record<string, any>[] };
     d1Rows.push(...results);
   }
 
-  const d1Map = new Map(d1Rows.map((r) => [r.id as string, r]));
+  const d1Map = new Map(d1Rows.filter(r => !r.standing_arm).map((r) => [r.id as string, r]));
   // Which layer a memory lives in, resolved against the caller's own workspace
   // ids: personal and company map to themselves, anything else ('' legacy rows,
   // system insights) reads as "system". Clients use this to offer share/unshare
   // and to badge results.
   const candidateSignalById = new Map(rcRows.map(row => [row.id, row]));
-  // Pulled out by id membership, never by iterating d1Rows/d1Map wholesale (spec 15 2.8 step 4): a
-  // row that is both a fire and a direct/graph result is looked up separately by each side below, so
+  // A filter (tag, date, validity) that drops the seated note gives its place back, so a seat never costs a result.
+  if (seatedId && !d1Map.has(seatedId)) {
+    seatedId = undefined;
+    directCandidates = unseated;
+    directParentIds = unseated.map(parentOf);
+  }
+  // A row that is both a fire and a direct/graph result came back once from each arm (spec 15 2.8 step 4), so
   // the result keeps its place in `matches` and the fire still appears in `standing`.
   const standing = standingArmActive
-    ? await standingFiresFrom(d1Rows.filter(r => standingIds.includes(r.id as string)))
-    : [];
+    ? await standingFiresFrom(d1Rows.filter(r => r.standing_arm))
+    : await fetchStandingFires();
   markStage("finalHydration");
 
   // Blocks of five in MMR order, each ordered by score: the first block is what a topK 5 call always returned, and a
-  // later block only depends on the picks before it, so no topK can reorder a block it does not cut.
+  // later block only depends on the picks before it, so no topK can reorder a block it does not cut. The seated note
+  // stays behind the four it joined, whatever its score.
   const pickBlocks = Array.from({ length: Math.ceil(directCandidates.length / RECALL_BLOCK) }, (_, b) =>
-    directCandidates.slice(b * RECALL_BLOCK, (b + 1) * RECALL_BLOCK).sort((a, c) => c.score - a.score));
+    directCandidates.slice(b * RECALL_BLOCK, (b + 1) * RECALL_BLOCK).sort((a, c) => Number(parentOf(a) === seatedId) - Number(parentOf(c) === seatedId) || c.score - a.score));
   const directMatchOf = (m: VectorizeMatch, score: number): RecallMatch[] => {
     const meta = m.metadata as Record<string, any>;
     const parentId = (meta?.parentId ?? m.id) as string;
@@ -1113,11 +1206,12 @@ export async function recallEntries(
       score,
       createdAt: row.created_at as number,
       updatedAt: (row.updated_at as number | null) ?? (row.created_at as number),
+      textAt: row.text_at as number,
       tags,
       source: row.source as string,
       isUpdate: !!meta?.isUpdate,
       hop: 0,
-      workspace: layerOf(identity, row.workspace_id),
+      workspace: layerOf(identity, row.workspace_id), workspaceId: row.workspace_id as string,
       staleAsOf: hasStaleAsOf(tags),
       ...validity,
     }];
@@ -1195,11 +1289,12 @@ export async function recallEntries(
         score: evidence.score,
         createdAt: row.created_at as number,
         updatedAt: (row.updated_at as number | null) ?? (row.created_at as number),
+        textAt: row.text_at as number,
         tags,
         source: row.source as string,
         isUpdate: false,
         hop: e.hop,
-        workspace: layerOf(identity, row.workspace_id),
+        workspace: layerOf(identity, row.workspace_id), workspaceId: row.workspace_id as string,
         staleAsOf: hasStaleAsOf(tags),
         viaProvenance: e.viaProvenance,
         viaType: e.viaType,
@@ -1260,7 +1355,8 @@ export async function recallEntries(
       ...(omittedChallenger ? [{ root: omittedChallenger, semanticEligible: true }] : []),
     ];
 
-    for (const { root, semanticEligible } of rootsForEvidence) {
+    // The seated note is already the closest in meaning, so only a linked memory may take its place, not another root.
+    for (const { root, semanticEligible } of replacementMatch.id === seatedId ? [] : rootsForEvidence) {
       if (headParentIds.includes(root.parentId) || protectedIds.has(root.parentId)) continue;
       const row = d1Map.get(root.parentId) ?? candidateSignalById.get(root.parentId);
       if (!row) continue;
@@ -1285,11 +1381,12 @@ export async function recallEntries(
         updatedAt: "last_updated" in row
           ? row.last_updated as number
           : ((row as Record<string, any>).updated_at as number | null) ?? (row.created_at as number),
+        textAt: row.text_at as number,
         tags: rowTags,
         source: row.source as string,
         isUpdate: false,
         hop: 0,
-        workspace: layerOf(identity, (row as Record<string, unknown>).workspace_id),
+        workspace: layerOf(identity, (row as Record<string, unknown>).workspace_id), workspaceId: (row as Record<string, unknown>).workspace_id as string,
         staleAsOf: hasStaleAsOf(rowTags),
         // candidateSignalById's narrower projection carries no valid_from or
         // superseded_by_json; a row that fell back to it degrades to "ended"
@@ -1396,7 +1493,7 @@ export async function recallEntries(
       const percentile = rerank.percentiles?.get(m.id);
       const slot: WhySlot = m.id === evidenceSlotId ? "evidence" : m.hop > 0 ? "linked" : fillIds.has(m.id) ? "deeper" : "direct";
       const why: WhyTrace = {
-        dense_rank: displayedDenseRank.get(m.id) ?? null,
+        dense_rank: semanticRankByParent.get(m.id) ?? null,
         keyword_terms: (keywordTrace?.get(m.id) ?? []).map(t => ({ term: t.term, level: t.level, idf: r3(t.idf) })),
         multipliers: applied ? Object.fromEntries(Object.entries(applied.multipliers).map(([k, v]) => [k, r3(v)])) as unknown as RankMultipliers : null,
         rerank_percentile: percentile === undefined ? null : r3(percentile),
@@ -1457,7 +1554,10 @@ export async function recallEntries(
     const companyMatches = matches.filter((m) => m.workspace === "company");
     const labelMap = await lookupActorLabels(env, companyMatches.map((m) => actorIdFor(m.id)));
     for (const m of companyMatches) {
-      m.actorName = resolveActorLabel(actorIdFor(m.id), labelMap, { viewerId: identity.userId, source: m.source });
+      const author = actorFields(actorIdFor(m.id), labelMap, { viewerId: identity.userId, source: m.source });
+      m.actorName = author.actor_name;
+      m.actorIsYou = author.actor_is_you;
+      m.actorKind = author.actor_kind;
     }
   }
 
@@ -1478,8 +1578,13 @@ export async function recallEntries(
   // prompt -- drop it here rather than pass an empty-content row through, so the model never even
   // sees a marker that something was hidden.
   const synthesizable = matches.filter(m => !m.asOfHeld);
+  let insightPause: AiPause | undefined;
   const insight = synthesize && synthesizable.length > 1
-    ? await synthesizeInsight(lexicalQuery, synthesizable.map(m => ({ id: m.id, content: m.content })), env, cfg)
+    ? await synthesizeInsight(lexicalQuery, synthesizable.map(m => ({ id: m.id, content: m.content })), env, cfg).catch((e: unknown) => {
+        if (!(e instanceof AiPausedError)) throw e;
+        insightPause = e.pause;
+        return "";
+      })
     : "";
 
   markStage("synthesis");
@@ -1488,5 +1593,5 @@ export async function recallEntries(
     internal.diagnostics.stageMs.total = performance.now() - totalStartedAt;
   }
 
-  return { matches, insight, semanticUnavailable, queryUsed: lexicalQuery, queryTokens: tokens, compoundStale, receipt, ...(asOfHeader ? { asOf: asOfHeader } : {}), ...(standing.length ? { standing } : {}) };
+  return answered({ matches, insight, semanticUnavailable, ...(semanticPause ? { semanticPause } : {}), ...(insightPause ? { insightPause } : {}), queryUsed: lexicalQuery, queryTokens: tokens, compoundStale, receipt, ...(asOfHeader ? { asOf: asOfHeader } : {}), ...(standing.length ? { standing } : {}) });
 }

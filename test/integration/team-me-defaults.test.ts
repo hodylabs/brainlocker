@@ -173,7 +173,7 @@ describe("GET /team/me reports where the next capture lands", () => {
     // reads `owner` from here and a rename would be silent on the app's side —
     // it would simply stop finding it and answer "member" forever.
     expect(Object.keys(profile).sort()).toEqual(
-      ["defaultShare", "effectiveDefault", "email", "name", "orgDefault", "owner", "role", "userId"],
+      ["can", "defaultShare", "defaultTeamId", "effectiveDefault", "email", "emailConfirmed", "name", "orgDefault", "owner", "role", "settingsOwner", "userId"],
     );
   });
 
@@ -219,7 +219,7 @@ describe("GET /team/me reports where the next capture lands", () => {
  */
 describe("GET /team/me says who owns the deployment", () => {
   it("is true for the token the deployment itself is guarded with", async () => {
-    const { profile } = await jsonOf(await call("GET", "/team/me", env.AUTH_TOKEN));
+    const { profile } = await jsonOf(await call("GET", "/team/me", env.AUTH_TOKEN!));
     expect(profile.userId).toBe(roots.ownerUserId);
     expect(profile.owner).toBe(true);
   });
@@ -235,7 +235,7 @@ describe("GET /team/me says who owns the deployment", () => {
     // holds the Cloudflare account the Worker is deployed into.
     const promoted = await createMember(env, { name: "Ada", role: "admin" });
     const mine = await jsonOf(await call("GET", "/team/me", promoted.token));
-    const theirs = await jsonOf(await call("GET", "/team/me", env.AUTH_TOKEN));
+    const theirs = await jsonOf(await call("GET", "/team/me", env.AUTH_TOKEN!));
     expect(mine.profile.role).toBe("admin");
     expect(theirs.profile.role).toBe("admin");
     expect(mine.profile.owner).toBe(false);
@@ -243,7 +243,7 @@ describe("GET /team/me says who owns the deployment", () => {
   });
 
   it("is a boolean, never absent — an app that reads `undefined` as false must not have to guess", async () => {
-    for (const token of [env.AUTH_TOKEN, bob.token]) {
+    for (const token of [env.AUTH_TOKEN!, bob.token]) {
       const { profile } = await jsonOf(await call("GET", "/team/me", token));
       expect(typeof profile.owner).toBe("boolean");
     }

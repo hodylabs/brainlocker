@@ -17,7 +17,7 @@ const corpusId = (flag("--corpus") ?? "core-1k") as CoreCorpusId;
 const metric = (flag("--metric") ?? "recall10") as MetricName;
 const MODEL = DEFAULTS.EMBEDDING_MODEL;
 
-registerVariant({ name: "sabotage", description: "KEYWORD_CANDIDATE_LIMIT 1 and MMR_LAMBDA 0.", config: { KEYWORD_CANDIDATE_LIMIT: 1, MMR_LAMBDA: 0 } });
+registerVariant({ name: "sabotage", description: "KEYWORD_CANDIDATE_LIMIT 1, MMR_LAMBDA 0 and no recency floors.", config: { KEYWORD_CANDIDATE_LIMIT: 1, MMR_LAMBDA: 0, RECENCY_FLOOR: 0, RECENCY_FLOOR_DURABLE: 0, RECENCY_FLOOR_VOLATILE: 0 } });
 registerVariant({ name: "mild-mmr", description: "MMR_LAMBDA 0.6 (a little more diversity).", config: { MMR_LAMBDA: 0.6 } });
 registerVariant({ name: "mild-graph", description: "GRAPH_HOP_DECAY 0.45 (weaker neighbour scores).", config: { GRAPH_HOP_DECAY: 0.45 } });
 registerVariant({ name: "mild-recency", description: "RECENCY_FLOOR 0.5 (older notes lose a little more).", config: { RECENCY_FLOOR: 0.5 } });

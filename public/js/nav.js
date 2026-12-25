@@ -31,6 +31,7 @@ async function loadTags() {
 
 function onTagChange(tag) {
   selectedTag = tag
+  if (typeof dropSummary === 'function') dropSummary()
   ;['tag-filter-recent', 'tag-filter-recall'].forEach((id) => {
     const el = document.getElementById(id)
     if (el) el.value = tag
@@ -83,6 +84,7 @@ function applyRecentFilters() {
 function switchTab(tab) {
   const previousTab = currentTab
   currentTab = tab
+  if (previousTab === 'home' && tab !== 'home' && typeof dropSummary === 'function') dropSummary()
   document.querySelectorAll('.screen').forEach((s) => s.classList.remove('active'))
   document.querySelectorAll('.nav-tab, .sb-tab').forEach((t) => t.classList.remove('active'))
   document.getElementById('screen-' + tab).classList.add('active')
@@ -99,6 +101,8 @@ function switchTab(tab) {
     if (previousTab === 'projects' && typeof backToProjects === 'function') backToProjects()
     else loadProjects()
   }
+  // Pressing it again goes back to the list, as for projects.
+  if (tab === 'skills') previousTab === 'skills' && skillView !== 'list' ? showSkillList() : openSkillsTab()
   // Home shows counts and a brief that were fetched at startup, so arriving
   // back at it is exactly when they are most likely to be out of date. Rate
   // limited, so tab-flicking does not re-run the brief's queries each time.
@@ -109,23 +113,11 @@ function switchTab(tab) {
   }
   // Suspensions and rotations can happen while the window sits open, so the
   // roster refetches on every visit rather than trusting the last one.
-  //
-  // The activity feed reveals itself here rather than from renderTeam(), so the
-  // decision that the Team screen is being looked at stays in the one place
-  // that already makes it. Both branches live in maybeRevealActivity: a solo
-  // brain gets the section hidden and no request.
-  //
-  // It waits for loadTeam because loadTeam IS the admin probe. Fired alongside
-  // it, the feed's own request goes out before anyone knows whether this member
-  // is allowed to make it, and a member pays for a 403 on every Team-tab visit.
+  // Others decide meanwhile, so the queue is read again on every visit.
+  if (tab === 'review') loadReview()
   if (tab === 'team') {
-    const probe = typeof loadTeam === 'function' ? loadTeam() : null
-    if (typeof maybeRevealActivity === 'function') {
-      Promise.resolve(probe).then(
-        () => maybeRevealActivity(),
-        () => maybeRevealActivity(),
-      )
-    }
+    if (typeof showPeopleList === 'function') showPeopleList()
+    if (typeof loadTeam === 'function') loadTeam()
   }
 }
 
@@ -205,10 +197,21 @@ async function updateStatus() {
   } catch {}
 }
 
-async function checkVectorize() {
+/** The first answer about this person: js/team.js and js/board.js wait for it before they ask for what only an admin gets. */
+let healthRead = null
+
+function checkVectorize() {
+  return (healthRead = readHealth())
+}
+
+async function readHealth() {
+  const same = orgSamePerson()
   try {
     const res = await fetch(`${WORKER_URL}/health`, { headers: { Authorization: `Bearer ${AUTH_TOKEN}` } })
     const data = await res.json()
+    if (!same()) return
+    // An older Worker does not say.
+    if (typeof data.admin === 'boolean') teamIsAdmin = data.admin
     const bannerEl = renderVectorizeBanner(vectorizeHealthBanner(data))
     // Stacked directly under the vectorize banner (0 when it is absent) so
     // the two never overlap — see syncWorkspaceFilterChip in utils.js.
@@ -249,4 +252,11 @@ document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return
   document.querySelectorAll('.card-overflow-menu').forEach((m) => (m.hidden = true))
   document.querySelectorAll('.card--menu-open').forEach((c) => c.classList.remove('card--menu-open'))
+})
+
+// The sheets opened from a page: Escape closes the one on top, and Tab stays in it. The memory comes first: it opens over the others.
+document.addEventListener('keydown', (e) => {
+  for (const [id, close] of [['append-sheet', leaveAppend], ['edit-sheet', leaveEdit], ['view-sheet', closeView], ['due-sheet', closeDueSheet], ['stale-sheet', closeStaleSheet], ['loops-sheet', closeLoopsSheet], ['ledger-sheet', closeLedgerSheet]]) {
+    sheetKeydown(e, document.getElementById(id), close)
+  }
 })

@@ -10,11 +10,14 @@ connect the MCP server and let the model call its `recall` tool** (see
 [Devin Instructions](../../AI_Instructions/DEVIN_INSTRUCTIONS.md)).
 The session-start hook is a head start, not a guarantee.
 
+> **Not tested in a live session yet.** The hooks follow Devin's documentation and pass our own tests, but
+> nobody has confirmed them in a running Devin. See [what is not confirmed](#not-tested-in-a-live-session-yet).
+
 ## What the hooks do
 
 | Event | Runs on | Action | Cost |
 |---|---|---|---|
-| `SessionStart` | every new local session | `GET /recall` and `GET /brief` for this project, prints `hookSpecificOutput.additionalContext`, then retries up to 2 kept captures in what is left of the 3 s cap | one recall + one brief, capped at 3 s |
+| `SessionStart` | every new local session | `POST /recall` and `GET /brief` for this project, prints `hookSpecificOutput.additionalContext`, then retries up to 2 kept captures in what is left of the 3 s cap | one recall + one brief, capped at 3 s |
 | `UserPromptSubmit` | every user prompt | stores a sanitized copy of the prompt in a bounded local directory, on this computer only | no request, no output |
 | `SessionEnd` | the local session ends | `POST /capture` with the last few stored user turns, then deletes the local prompt store | one capture per session |
 
@@ -82,7 +85,7 @@ The store is deliberately small and self-cleaning:
 ## Install, upgrade, check, uninstall
 
 ```bash
-bash install.sh https://your-worker.workers.dev your-token   # install or upgrade
+bash install.sh https://your-worker.workers.dev your-key     # install or upgrade
 bash install.sh                                              # reuse existing credentials, or prompt
 bash install.sh --check                                      # prove the hooks reach the Worker
 bash install.sh --uninstall                                  # remove only our entries
@@ -91,7 +94,7 @@ bash install.sh --uninstall                                  # remove only our e
 PowerShell, for Windows:
 
 ```powershell
-.\install.ps1 -WorkerUrl https://your-worker.workers.dev -Token your-token
+.\install.ps1 -WorkerUrl https://your-worker.workers.dev -Token your-key
 .\install.ps1            # reuse existing credentials, or prompt
 .\install.ps1 -Check
 .\install.ps1 -Uninstall
@@ -111,8 +114,7 @@ round trip. A fresh or strict-JSON config is merged normally.
 **Restart open Devin sessions after installing** so they load the new hooks.
 
 On Windows, `BRAINLOCKER_NODE` is registered without quotes when it is a plain
-absolute path (the desktop app's `sb-node.exe` launcher in
-`%LOCALAPPDATA%\BrainLocker\bin`), because a quoted program path at the start
+absolute path with no spaces, because a quoted program path at the start
 of a command is a syntax error in PowerShell and a bare one runs the same in Git
 Bash, `cmd` and PowerShell. Any other path stays quoted. See
 [`claude-code-hooks`](../claude-code-hooks/README.md#brainlocker_node-on-windows)
@@ -153,8 +155,8 @@ project-scoped hooks instead.
 
 ## Where credentials live
 
-`~/.config/brainlocker/config.json` (mode 600): the same file every other
-Brain Locker hook adapter and the CLI already use:
+`~/.config/brainlocker/config.json` (mode 600), the same file every Brain Locker
+hook uses:
 
 ```json
 { "workerUrl": "https://your-worker.workers.dev", "authToken": "…" }
@@ -163,6 +165,30 @@ Brain Locker hook adapter and the CLI already use:
 Nothing is written into Devin's config and nothing is passed on the hook
 command line, so the token never appears there or in `ps`. `BRAINLOCKER_URL`
 and `BRAINLOCKER_TOKEN` in the environment take precedence when set.
+
+### The key
+
+`authToken` holds a key for scripts, not your sign-in. Make one in the Brain Locker dashboard under
+**Settings, Backup, Keys for scripts**, and tick:
+
+- **Read notes** (`read`) for recall
+- **Add and change notes** (`write`) for saving sessions; leave it out if you turn capture off
+
+Every Brain Locker hook on this computer reads the same file, and an installer that is given a key
+replaces the one there. So tick what all of them need: `read`, and `write` too if any of them saves
+sessions.
+
+A key for **My Locker** reaches only your own notes. To use shared lockers
+(`BRAINLOCKER_WORKSPACE=company`), make the key for **Everything I can see**. Recall then reads every
+shared locker you are in, and a session is saved to your usual shared locker, or to the only one you are in.
+If you are in several and none of them is your usual one, choose it first in **Settings, Lockers, New memories
+go to**: until then the save is refused and nothing is kept. The same happens with a key for My Locker.
+
+With a key for one shared locker, hooks left on personal find nothing and cannot save.
+
+A key ends after 90 days unless you choose another time. When it ends, make a new one and run the
+installer with it. `--check` does not test saving (it only sends captures that are still waiting), so a key without `write` may show
+up at the first save.
 
 ## The MCP server, for model-driven recall
 
@@ -178,20 +204,21 @@ devin mcp login brainlocker
 `devin mcp login` runs the OAuth flow against the Worker's MCP endpoint. The
 dedicated `mcp_config.json` file exists since Devin `v3000.3` (Devin Local
 3.6); on older versions `mcpServers` lived inside the main config and is
-migrated on startup. The desktop installer app in this repository writes the
-same `{ "url": … }` entry for you, into the platform paths above.
+migrated on startup.
 
 ## What is sent
 
 Recall (`SessionStart`, once per session):
 
 ```
-GET /recall?query=<project>+decisions+and+context&topK=5&workspace=personal&project=<project>&synthesize=0
+POST /recall { "query": "<project> decisions and context", "topK": "5", "workspace": "personal", "project": "<project>", "synthesize": "0" }
 GET /brief?lean=1&preview=1&workspace=personal&project=<project>
 ```
 
 with a project-less second recall attempt if the first returns nothing, all
 inside one 3 second cap.
+
+The search is sent in the body, so that its words are in no log of addresses. A Brain Locker from before 0.6.0 cannot read that and refuses it: only then the hook asks again with `GET /recall?query=...`. A key for scripts that has ended never causes that. One that still works but may not read notes does, once at each start, so give the key **Read notes**.
 
 Capture (`SessionEnd`, once per session):
 
@@ -215,22 +242,14 @@ any other 32+ character token mixing digits with upper and lower case, and
 assignments, including quoted values with spaces. A UUID, a commit SHA and a
 file path are left as they were. The body is capped at 2000 characters.
 
-Set `BRAINLOCKER_WORKSPACE=company` to write to the shared layer instead. Set
+Set `BRAINLOCKER_WORKSPACE=company` to write to a shared locker instead. Set
 `BRAINLOCKER_DRY_RUN=1` to print the capture body instead of sending it.
 
-## The gate, and the Worker version
+## What is worth keeping
 
 A session is captured only when it contains at least one user turn of 40+
 characters and 200+ characters of user text overall: a two-word prompt is
 not a session worth keeping.
-
-Capture also requires **Worker 3.0 or newer** (`GET /health` reports the
-version, cached for 24 h). Against an older brain, recall still works and the
-capture is skipped with one notice per day. One more distinction matters here:
-3.0 is when the `/capture` endpoint appeared, but the `devin-session` source
-and its transcript treatment on the dashboard arrive with the Worker release
-that ships this integration — until your brain is redeployed to it, a capture
-is still stored but without the Devin transcript semantics.
 
 ## Opt out
 
@@ -252,11 +271,10 @@ reliable channel, matching every other adapter in this repo.
 
 | Line | Meaning |
 |---|---|
-| `[Brain Locker] recall failed: HTTP 401 unauthorized …` | the token is wrong or was rotated, re-run the installer |
+| `[Brain Locker] recall failed: HTTP 401 … key refused…` | the key is wrong, switched off, past its end date, or without `read`; make a new one and run the installer with it |
 | `[Brain Locker] recall failed: HTTP 404 …` | the URL points at something that is not the Worker root |
 | `[Brain Locker] recall failed: no reply within 3.0s` | the Worker did not answer within the 3 s cap |
-| `[Brain Locker] session capture failed: HTTP 401 …` | a bad or expired token; re-run the installer |
-| `[Brain Locker] session capture needs Worker 3.0+ …` | the brain has not been redeployed to v3; shown once a day |
+| `[Brain Locker] session capture failed: HTTP 401 …` | the same, or the key is without `write` |
 | `Brain Locker: daily database limit reached (resets 00:00 UTC). Capture kept on this computer to retry.` | the free plan's daily D1 cap is spent; capture spooled, not lost |
 | `Brain Locker: could not save this session right now. Capture kept on this computer to retry.` | a network error or a 5xx; also spooled |
 | `Brain Locker: could not save this session, and could not keep it on this computer to retry. This capture is lost.` | the upload failed and the local spool could not be written safely |
@@ -276,9 +294,13 @@ inside what is left of its 3 second cap, stopping at the first failure. Each
 file is deleted only after its own upload succeeds, so an interrupted retry
 never loses or duplicates one. A 400/413/422 drops that file, since a retry
 would be refused the same way. A 401/403 is not kept at all; that needs a
-fixed token. `install.sh --check` reports how many are waiting.
+working key. `install.sh --check` reports how many are waiting.
+A save refused because a locker limits who can add to it is not kept, and one
+that was already waiting is dropped. A drop usually happens at session start, after
+recall is printed, and its message goes to stderr with exit 0, so you may not
+see it: a non-zero exit there could cost you the recalled context.
 
-## Unverified: needs a real Devin smoke test
+## Not tested in a live session yet
 
 Checked against https://docs.devin.ai/cli/extensibility/hooks on 2026-10:
 the nested `hookSpecificOutput.additionalContext` stdout contract for
@@ -303,20 +325,17 @@ Still assumed, not exercised in a live Devin session:
 - **Hook stderr surfacing.** Whether a failing hook's stderr is shown to the
   user, logged, or swallowed.
 
-If you run this against a real Devin session, please correct this section
-with what you actually observed.
+## Try it yourself
 
-## Smoke test
-
-1. `bash install.sh https://your-worker.workers.dev your-token` (or the
+1. `bash install.sh https://your-worker.workers.dev your-key` (or the
    PowerShell equivalent on Windows).
 2. `bash install.sh --check`: confirms the Worker is reachable, prints
    recall/capture status, the last capture time and waiting captures, and
-   runs a live `session-start.js` against your brain.
+   runs a live `session-start.js` against your Brain Locker.
 3. Open a project that has at least one memory stored for it and start a new
    Devin session. The first turn should reflect recalled context; if not,
    ask the model to use the MCP `recall` tool.
-3a. Confirm recall was scoped to THIS project: check your Worker's logs for
+   Confirm recall was scoped to THIS project: check your Worker's logs for
    the `project=` parameter on `/recall`.
 4. Have a short back-and-forth (at least one substantial message) and end
    the session cleanly. Confirm exactly one new memory tagged with this

@@ -22,7 +22,8 @@ export async function handleBriefRoutes(request: Request, url: URL, env: Env, ct
   if (auth instanceof Response) return auth;
   // ?lean=1 is the session-start hook's read: due and open commitments only, no resurface, topics
   // or activity, so it touches only the rows those queues hold. It honours ?workspace= and ?team=.
-  if (url.searchParams.get("lean") === "1") {
+  // A script key always gets this one: the full brief is the dashboard's, and keeps a place for the person reading it.
+  if (url.searchParams.get("lean") === "1" || auth.auth.via === "key") {
     const layer = readWorkspaceParam(url);
     if (layer instanceof Response) return layer;
     const teamId = readTeamQueryParam(url, auth, layer);

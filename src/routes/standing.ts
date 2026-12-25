@@ -5,12 +5,13 @@
  * is the REST twin of resolve(id, "stop_standing").
  */
 import type { Env } from "../env";
+import { noteRead } from "../access-log/log";
 import { json, readWorkspaceParam, readTeamQueryParam } from "../lib/http";
 import { requireIdentity } from "../lib/identity";
 import { resolveEntryAction } from "../memory/actions";
 import { resolveConfig } from "../config";
 import { layerOf, readScopeWorkspaces, scopeWhereForRead } from "../lib/scope";
-import { lookupActorLabels, resolveActorLabel } from "../lib/actors";
+import { lookupActorLabels, actorFields } from "../lib/actors";
 import { isHeld } from "../quarantine/tags";
 import { readStandingCaches, type StandingCacheConfig } from "../standing/cache";
 import { currentValidityAt } from "../memory/validity";
@@ -46,6 +47,8 @@ export async function handleStandingRoutes(
         ORDER BY created_at ASC, id ASC LIMIT ?`,
     ).bind(Date.now(), ...scope.bindings, cfg.STANDING_MAX * 2).all();
     const rows = results as { id: string; content: string; tags: string; created_at: number; workspace_id: string; actor_id: string; vector_ids: string }[];
+
+    noteRead(identity, rows);
 
     const workspaceIds = readScopeWorkspaces(identity, readScope);
     const caches = await readStandingCaches(env, ctx, cfg as StandingCacheConfig, workspaceIds);
@@ -91,9 +94,9 @@ export async function handleStandingRoutes(
           created_at: row.created_at,
           project: tags.find(t => t.startsWith("project:"))?.slice("project:".length) ?? null,
           workspace: layerOf(identity, row.workspace_id),
-          actor_name: layerOf(identity, row.workspace_id) === "company"
-            ? resolveActorLabel(row.actor_id ?? "", labelMap, { viewerId: identity.userId })
-            : null,
+          ...(layerOf(identity, row.workspace_id) === "company"
+            ? actorFields(row.actor_id ?? "", labelMap, { viewerId: identity.userId })
+            : { actor_name: null }),
           firing,
           ...(reason ? { reason } : {}),
         };
@@ -111,7 +114,7 @@ export async function handleStandingRoutes(
     if (!body.id?.trim()) return json({ ok: false, error: "id is required" }, 400);
 
     const result = await resolveEntryAction(env, ctx, auth, body.id.trim(), "stop_standing", undefined, { actorId: auth.userId, channel: "rest" });
-    if (!result.ok) return json({ ok: false, error: result.error }, result.status);
+    if (!result.ok) return json({ ok: false, error: result.error, code: result.code }, result.status);
     return json({ ok: true, id: result.id });
   }
 

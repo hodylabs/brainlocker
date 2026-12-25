@@ -118,7 +118,7 @@ describe("POST /undo maps every revertEntry result to its status and body", () =
     await updateEntryContent(env, "cf1", "after", DEFAULTS, undefined, undefined, { workspaceId: roots.companyWorkspaceId, actorId: owner.userId }, { actorId: owner.userId, channel: "rest" }, roots.companyWorkspaceId);
     const res = await restUndo("cf1", undefined, bobToken);
     expect(res.status).toBe(403);
-    expect(await res.json()).toMatchObject({ ok: false, error: "Only the entry's author or an admin can modify a shared company memory" });
+    expect(await res.json()).toMatchObject({ ok: false, error: "Only the entry's author or an admin can change a memory in a shared locker" });
     expect(row("cf1").content).toBe("after");
     void bob;
   });
@@ -203,7 +203,7 @@ describe("MCP undo returns the specified sentence for every result", () => {
     const bob = (await resolveIdentityByUserId(env, bobMember.userId))!;
     seed("cf2", { content: "before", workspaceId: roots.companyWorkspaceId, actorId: owner.userId });
     await updateEntryContent(env, "cf2", "after", DEFAULTS, undefined, undefined, { workspaceId: roots.companyWorkspaceId, actorId: owner.userId }, { actorId: owner.userId, channel: "mcp" }, roots.companyWorkspaceId);
-    expect(await mcpUndo(bob, "cf2")).toBe("Only the entry's author or an admin can modify a shared company memory");
+    expect(await mcpUndo(bob, "cf2")).toBe("Only the entry's author or an admin can change a memory in a shared locker");
   });
 
   it("stale", async () => {
@@ -346,10 +346,10 @@ describe("reply text for a merge/redo, plus the redo hint on every reverted resu
 });
 
 describe("pruned vs unreadable: only the entry's own author is told a version was pruned", () => {
-  const seed21 = (id: string, workspaceId: string) => sqlite.db.exec(`
+  const seed21 = (id: string, workspaceId: string) => sqlite.db.prepare(`
     WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 21)
     INSERT INTO entry_versions (entry_id, workspace_id, seq, content, prior_length, tags, state, actor_id, channel, reason, meta, valid_from, created_at)
-    SELECT '${id}', '${workspaceId}', i, 'v' || i, NULL, '[]', '{}', '${owner.userId}', 'rest', 'update', '{}', i * 100, i * 100 FROM n`);
+    SELECT '${id}', '${workspaceId}', i, 'v' || i, NULL, '[]', '{}', '${owner.userId}', 'rest', 'update', '{}', i * 100, i * 100 FROM n`).run();
 
   it("the author asking for a version older than VERSION_KEEP is offered the oldest one still kept", async () => {
     seed("pruned-a", { content: "v22" });

@@ -2,7 +2,9 @@
 import { describe, expect, it } from "vitest";
 import { probeReranker } from "../../src/recall/model-reranker";
 import { makeMemoryKV, makeTestEnv } from "../helpers/make-env";
+import { RERANK_READY_KV_KEY } from "../../src/constants";
 import { makeLocalAi } from "./local-ai";
+import { makeWorkersAi } from "./workers-ai";
 
 const cos = (a: number[], b: number[]) => a.reduce((s, x, i) => s + x * b[i], 0);
 const norm = (a: number[]) => Math.hypot(...a);
@@ -39,13 +41,13 @@ describe.skipIf(!process.env.EVAL_LOCAL_MODELS)("real local models", () => {
     expect(res.response[0].score).toBeGreaterThan(res.response[1].score);
     expect(res.response[0].score - res.response[1].score).toBeGreaterThan(2); // raw logits: the margin is the signal
   }, 600_000);
-
-  it("the production reranker probe passes against the real local model and latches ready", async () => {
-    const kv = makeMemoryKV();
-    await ai.run("@cf/baai/bge-reranker-base", { query: "warm", contexts: [{ text: "up" }] }); // load the weights first: the probe's own timeout is for a warm model
-    const res = await probeReranker(makeTestEnv(undefined, { AI: ai as unknown as Ai, OAUTH_KV: kv }));
-    console.log(`reranker probe: ${JSON.stringify(res)}`);
-    expect(res.ok).toBe(true);
-    expect(await kv.get("reranker:ready:bge-base-v1")).toBe("1");
-  }, 600_000);
 });
+
+// Opt-in: the hosted ranking model through the recorder Worker (docs/FORK.md, "Recording the search benchmark"); spends about 20 neurons.
+it.skipIf(!process.env.EVAL_AI_URL)("the production reranker probe passes against the real hosted model and latches ready", async () => {
+  const kv = makeMemoryKV();
+  const res = await probeReranker(makeTestEnv(undefined, { AI: makeWorkersAi() as unknown as Ai, OAUTH_KV: kv }));
+  console.log(`reranker probe: ${JSON.stringify(res)}`);
+  expect(res.ok).toBe(true);
+  expect(await kv.get(RERANK_READY_KV_KEY)).toBe("1");
+}, 60_000);

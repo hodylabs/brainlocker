@@ -17,7 +17,7 @@ function match(over: Record<string, any> = {}) {
   const { metadata: metaOver, ...rest } = over;
   return {
     id: "vec-old-1",
-    score: 0.87,
+    score: 0.935,
     ...rest,
     metadata: {
       parentId: "old-1",
@@ -56,7 +56,7 @@ function makeEnv(sqlite: SqliteD1, matches: any[], kv = makeMemoryKV()): Env {
     // only ever coincidentally matched single-seed tests; any scenario with
     // more than one seed needs each seed's own head vector to resolve.
     getByIds: vi.fn().mockImplementation(async (ids: string[]) =>
-      ids.map(id => ({ id, values: new Array(384).fill(0.1) }))),
+      ids.map(id => ({ id, values: new Array(512).fill(0.1) }))),
     query: vi.fn().mockResolvedValue({ matches }),
   });
   return makeTestEnv(undefined, { DB: sqlite.db as any, VECTORIZE: vectorize, OAUTH_KV: kv });
@@ -103,7 +103,7 @@ describe("runInsightAccrual()", () => {
   it("ignores a neighbour written days rather than months apart", async () => {
     seedNeighbour(sqlite, { id: "recent-1", createdAt: NOW - 2 * DAY });
     await runInsightAccrual(makeEnv(sqlite, [
-      match({ score: 0.95, metadata: { parentId: "recent-1" } }),
+      match({ score: 0.995, metadata: { parentId: "recent-1" } }),
     ]), ctx);
     expect(await candidateCount(sqlite)).toBe(0);
   });
@@ -111,13 +111,13 @@ describe("runInsightAccrual()", () => {
   it("ignores a neighbour below the similarity floor", async () => {
     // No D1 row needed: the score check is a cheap pre-filter on Vectorize's
     // own similarity score, decided before any neighbour is ever hydrated.
-    await runInsightAccrual(makeEnv(sqlite, [match({ score: 0.6 })]), ctx);
+    await runInsightAccrual(makeEnv(sqlite, [match({ score: 0.765 })]), ctx);
     expect(await candidateCount(sqlite)).toBe(0);
   });
 
   it("ignores another chunk of the entry itself, and never pays to hydrate it", async () => {
     await runInsightAccrual(makeEnv(sqlite, [
-      match({ id: "vec-seed-1-chunk-2", score: 0.99, metadata: { parentId: "seed-1" } }),
+      match({ id: "vec-seed-1-chunk-2", score: 0.999, metadata: { parentId: "seed-1" } }),
     ]), ctx);
     expect(await candidateCount(sqlite)).toBe(0);
     // Once neighbour dates come from D1, a same-parent chunk always hydrates
@@ -158,7 +158,7 @@ describe("runInsightAccrual()", () => {
     // scoreCandidate rather than the hardcoded 0 it used to get.
     const seedScorable: ScorableEntry = { id: "seed-1", tags: ["pricing"], importance: 3, createdAt: NOW };
     const neighbourScorable: ScorableEntry = { id: "old-1", tags: ["pricing"], importance: 5, createdAt: NOW - 90 * DAY };
-    const expected = scoreCandidate(seedScorable, neighbourScorable, 0.87);
+    const expected = scoreCandidate(seedScorable, neighbourScorable, 0.935);
     expect(row.score).toBeCloseTo(expected, 10);
   });
 
@@ -309,6 +309,21 @@ describe("runInsightAccrual()", () => {
       `SELECT signal FROM insight_candidates`,
     ).first() as { signal: string };
     expect(row.signal).toBe("supersedes");
+  });
+
+  it("asks for the supersedes edges before the last seeds count as looked at", async () => {
+    const kv = makeMemoryKV();
+    const env = makeEnv(sqlite, [], kv);
+    const prepare = env.DB.prepare.bind(env.DB);
+    let cursorThen: string | null | undefined;
+    (env.DB as any).prepare = (sql: string) => {
+      if (!sql.includes("e.type = 'supersedes'")) return prepare(sql);
+      const statement = prepare(sql) as any;
+      return { bind: (...args: unknown[]) => ({ all: async () => { cursorThen = await kv.get(ACCRUAL_CURSOR_KEY); return statement.bind(...args).all(); } }) };
+    };
+    await runInsightAccrual(env, ctx);
+    expect(cursorThen).toBeNull();
+    expect(await kv.get(ACCRUAL_CURSOR_KEY)).not.toBeNull();
   });
 
   it("ignores a supersedes edge between entries written days apart", async () => {

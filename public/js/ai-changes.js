@@ -242,9 +242,12 @@ function aiChangeGroupAction(group, kind, total, until) {
     tone: isRelease ? 'primary' : 'danger',
     onConfirm: async (_checked, done, progress) => {
       let doneCount = 0
-      let skipped = 0
+      // By ID: one that stays as it is can come back on every page.
+      const left = { skipped: new Set(), sensitive: new Set() }
+      let refusal = ''
       let remaining = 1
       let pages = 0
+      const same = orgSamePerson()
       try {
         while (remaining > 0 && pages < AI_CHANGE_GROUP_MAX_PAGES) {
           pages++
@@ -254,23 +257,31 @@ function aiChangeGroupAction(group, kind, total, until) {
             body: JSON.stringify({ group }),
           })
           const data = await res.json()
+          if (!same()) return // Nor is the next page asked for in the name of whoever is here now.
           if (!res.ok || !data.ok) {
             showToast(data.error || t('team.actionFailed'))
             break
           }
           for (const r of data.results || []) {
-            if (r.result === 'reverted' || r.result === 'released') doneCount++
-            else skipped++
+            if (r.result === 'reverted' || r.result === 'released' || r.result === 'restored') doneCount++
+            else if (r.result === 'team_restricted') refusal = refusedWords('team_restricted', r.message)
+            else left[r.result === 'sensitive' ? 'sensitive' : 'skipped'].add(r.id)
           }
           remaining = Number(data.remaining) || 0
           if (remaining > 0 && typeof progress === 'function') progress(confirmLabel)
         }
+        const [skipped, sensitive] = [left.skipped.size, left.sensitive.size]
         // DRAFT: the copywriter's aiChanges.partial reads "Undid", which is
         // the right verb for undo-all but not for release-all's own partial
         // outcome - no distinct release-partial key exists yet, flagged.
         // `remaining > 0` here covers the page cap same as a real skip: some
         // members were never attempted, so this is a partial result too.
-        if (skipped > 0 || remaining > 0) {
+        if (sensitive) refusal = [refusal, tPlural('aiChanges.sensitive', sensitive, { n: sensitive })].filter(Boolean).join(' · ')
+        if (refusal) {
+          // Refused by its team or the sensitive data check, not changed since: that reason replaces the sentence.
+          const partial = skipped > 0 ? tPlural('aiChanges.partial', skipped, { done: doneCount, n: total, skipped }) : t('undo.bulkSummary', { n: doneCount, total })
+          showToast(`${partial} · ${refusal}`)
+        } else if (skipped > 0 || remaining > 0) {
           showToast(tPlural('aiChanges.partial', skipped, { done: doneCount, n: total, skipped }))
         } else if (isRelease) {
           showToast(t('held.released'))

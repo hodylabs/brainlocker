@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it, expect } from "vitest";
 import { PROJECT_ROWS, PROJECT_SCRIPTS, drain, setupProjects } from "./_projects-harness";
+import { COMPANY, lockersCode } from "./_lockers-stub";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 const HTML = readFileSync(resolve(ROOT, "public/index.html"), "utf8");
@@ -104,12 +105,12 @@ describe("projects list", () => {
     expect(html).not.toContain("Second line.");
   });
 
-  it("opens the detail view from a row, keyed by slug and layer", async () => {
+  it("opens the detail view from a row, keyed by slug, layer and shared locker", async () => {
     const { ctx, els } = setupProjects({ routes: listRoutes() });
     await ctx.loadProjects();
     const html = els.get("projects-list").innerHTML as string;
     expect(html).toContain("openProject('website', 'personal')");
-    expect(html).toContain("openProject('trip-rome', 'company')");
+    expect(html).toContain("openProject('trip-rome', 'company', 'company')");
   });
 
   it("says so when a project has no memories yet", async () => {
@@ -150,20 +151,22 @@ describe("projects list", () => {
 
   it("badges the workspace on a team brain only", async () => {
     const team = setupProjects({ routes: listRoutes(), teamMode: true });
+    team.run(lockersCode([{ ...COMPANY, id: "company" }]));
     await team.ctx.loadProjects();
     const teamHtml = team.els.get("projects-list").innerHTML as string;
-    expect(teamHtml).toContain("Shared");
-    expect(teamHtml).toContain("Personal");
+    expect(teamHtml).toContain("Company Locker");
+    expect(teamHtml).toContain("My Locker");
 
     const solo = setupProjects({ routes: listRoutes(), teamMode: false });
     await solo.ctx.loadProjects();
     const soloHtml = solo.els.get("projects-list").innerHTML as string;
-    expect(soloHtml).not.toContain("Shared");
-    expect(soloHtml).not.toContain("Personal");
+    expect(soloHtml).not.toContain("Company Locker");
+    expect(soloHtml).not.toContain("My Locker");
   });
 
   it("reveals the layer picker on a team brain and hides it on a solo one", async () => {
     const team = setupProjects({ routes: listRoutes(), teamMode: true });
+    team.run(lockersCode([{ ...COMPANY, id: "company" }]));
     await team.ctx.loadProjects();
     expect(team.els.get("project-layer-wrap").style.display).toBe("");
     const solo = setupProjects({ routes: listRoutes(), teamMode: false });
@@ -269,6 +272,7 @@ describe("empty state", () => {
 describe("create form", () => {
   async function ready(routes: Record<string, any> = listRoutes(), teamMode = false) {
     const h = setupProjects({ routes, teamMode });
+    if (teamMode) h.run(lockersCode([{ ...COMPANY, id: "company" }]));
     await h.ctx.loadProjects();
     return h;
   }
@@ -320,12 +324,23 @@ describe("create form", () => {
     expect(h.calls.find((c) => c.method === "POST")!.body).toEqual({ id: "solo", name: "Solo" });
   });
 
+  it("with one locker to save to, a project in another locker does not take the name", async () => {
+    // Trip to Rome is in a shared locker, and there is none this person may add to.
+    const h = await ready({ ...listRoutes(), "POST /projects": { status: 201, body: {} } }, false);
+    type(h, "Trip Rome");
+    expect(h.els.get("project-create-btn").disabled).toBe(false);
+    await h.ctx.submitProject();
+    expect(h.calls.some((c) => c.method === "POST")).toBe(true);
+    type(h, "Website");
+    expect(h.els.get("project-create-btn").disabled).toBe(true);
+  });
+
   it("sends the chosen layer on a team brain and nothing on a solo one", async () => {
     const team = await ready({ ...listRoutes(), "POST /projects": { status: 201, body: {} } }, true);
     type(team, "Shared thing");
-    team.els.get("project-layer").value = "company";
+    team.els.get("project-layer").value = "team:company";
     await team.ctx.submitProject();
-    expect(team.calls.find((c) => c.method === "POST")!.body.workspace).toBe("company");
+    expect(team.calls.find((c) => c.method === "POST")!.body).toMatchObject({ workspace: "company", team: "company" });
 
     const solo = await ready({ ...listRoutes(), "POST /projects": { status: 201, body: {} } }, false);
     type(solo, "Solo thing");

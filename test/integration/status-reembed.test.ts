@@ -48,7 +48,7 @@ describe("applyStatus() leaving deprecated", () => {
   });
 
   it("re-embed failure leaves status and vectors unchanged", async () => {
-    upsertMock.mockRejectedValue(new Error("transient Vectorize error"));
+    (env.AI as any).run = vi.fn().mockRejectedValue(new Error("transient AI error"));
     const result = await applyStatus("entry-1", "canonical", env, { actorId: "u1", channel: "rest" }, DEFAULTS, "");
     expect(result).toEqual({ status: "reembed_failed" });
 

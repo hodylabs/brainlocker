@@ -7,8 +7,9 @@
  * returns exactly that set.
  */
 
+import { JUST_CHANGED, tokenOf } from "./app-secret";
 import type { IntegrationEnv, IntegrationProvider, ItemMapEntry, MirrorStore, SyncOutcome } from "./framework";
-import { ItemMapDeltas, loadIntegration, updateIntegration } from "./framework";
+import { countSkippedItems, ItemMapDeltas, loadIntegration, updateIntegration } from "./framework";
 
 // ─── API client ───────────────────────────────────────────────────────────────
 
@@ -233,15 +234,17 @@ async function runNotionSync(env: IntegrationEnv, store: MirrorStore): Promise<S
 
   let pages: NotionPageMeta[];
   let complete: boolean;
+  let token: string;
   try {
-    ({ pages, complete } = await notionListPages(record.credentials.token));
+    token = await tokenOf(env, notionProvider.id, record);
+    ({ pages, complete } = await notionListPages(token));
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);
     await updateIntegration(env, notionProvider.id, (r) => {
       r.status = "error";
       r.lastSyncError = error;
       r.updatedAt = Date.now();
-    });
+    }, record);
     return { ok: false, error };
   }
 
@@ -253,25 +256,28 @@ async function runNotionSync(env: IntegrationEnv, store: MirrorStore): Promise<S
   // lookups go through the deltas so they see this run's earlier work.
   const delta = new ItemMapDeltas(record.itemMap);
 
-  let created = 0, updated = 0, failed = 0;
+  let created = 0, updated = 0, failed = 0, skipped = 0;
   for (const page of batch) {
+    const item = { key: page.id, version: page.lastEdited };
     try {
-      const text = await notionFetchPageText(record.credentials.token, page.id);
+      const text = await notionFetchPageText(token, page.id);
       const content = buildPageContent(page.title, page.url, text);
       const existing = delta.get(page.id);
-      const result = existing ? await store.updateEntry(existing.entryId, content) : "not_found";
-      if (result === "updated") {
-        delta.put(page.id, { entryId: existing!.entryId, version: page.lastEdited });
-        updated++;
+      const result = existing ? await store.updateEntry(existing.entryId, content, item) : "not_found";
+      if (result === "updated" || result === "skipped") {
+        // "skipped": the new text holds a credential. The version is recorded all the same, so it is not retried every sync.
+        delta.put(page.id, { entryId: existing!.entryId, version: page.lastEdited, ...(result === "skipped" ? { skipped: true as const } : {}) });
+        if (result === "updated") updated++; else skipped++;
       } else if (result === "busy") {
         // Still live, just lost every compare-and-set: leave the item map untouched so the
         // next sync retries this same page rather than duplicating it (round 2 adversary).
         failed++;
       } else {
         // New page — or its mirror was deleted out-of-band; (re-)create it.
-        const entryId = await store.createEntry(content, [notionProvider.id], notionProvider.id);
+        const entryId = await store.createEntry(content, [notionProvider.id], notionProvider.id, item);
+        // "" is a page whose text holds a credential: recorded with no entry, so it waits for an edit.
         delta.put(page.id, { entryId, version: page.lastEdited });
-        created++;
+        if (entryId) created++; else skipped++;
       }
     } catch (e) {
       // Per-page failure is non-fatal: the itemMap doesn't advance for this
@@ -286,7 +292,7 @@ async function runNotionSync(env: IntegrationEnv, store: MirrorStore): Promise<S
     const mapped = delta.get(pageId);
     if (!mapped) continue;
     try {
-      await store.deleteEntry(mapped.entryId);
+      await store.deleteEntry(mapped.entryId, pageId);
       delta.delete(pageId);
       deleted++;
     } catch (e) {
@@ -294,14 +300,18 @@ async function runNotionSync(env: IntegrationEnv, store: MirrorStore): Promise<S
     }
   }
 
-  // null (disconnected mid-sync) needs no handling: nothing left to record against.
-  await updateIntegration(env, notionProvider.id, (r) => {
+  const savedSensitive = store.takeSavedSensitive?.() ?? 0;
+  const saved = await updateIntegration(env, notionProvider.id, (r) => {
     delta.applyTo(r.itemMap);
+    r.lastSkipped = countSkippedItems(r.itemMap);
+    if (savedSensitive) r.savedSensitive = (r.savedSensitive ?? 0) + savedSensitive;
     r.status = "connected";
     r.lastSyncedAt = Date.now();
     r.lastSyncError = null;
     r.updatedAt = Date.now();
-  });
+  }, record, true);
+  // Disconnected or replaced in the meantime: the notes stay, but nothing remembers them.
+  if (!saved) return { ok: false, error: JUST_CHANGED };
 
   return {
     ok: true,
@@ -309,6 +319,8 @@ async function runNotionSync(env: IntegrationEnv, store: MirrorStore): Promise<S
     updated,
     deleted,
     failed,
+    ...(skipped ? { skipped } : {}),
+    ...(savedSensitive ? { savedSensitive } : {}),
     remaining: plan.changed.length - batch.length,
     total: pages.filter(p => !p.archived).length,
   };

@@ -1,0 +1,73 @@
+<!doctype html>
+<!-- Made from docs/help/connected-apps.md by npm run help:build. Do not edit it here. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="Brain Locker can keep copies of what is in Notion, a calendar or a mailbox, so you find it next to your own notes." />
+  <title>Connected apps · Brain Locker help</title>
+  <link rel="icon" href="/sb-mark-square.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/help/help.css" />
+  <script src="/help/help.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<header>
+  <a class="brand" href="/help/"><img class="light" src="/brand-lockup.png" alt="Brain Locker" width="864" height="86" /><img class="dark" src="/brand-lockup-reverse.png" alt="Brain Locker" width="864" height="86" /> <span>Help</span></a>
+  <a class="open" href="/">Open Brain Locker</a>
+</header>
+<div class="columns">
+<main id="main" tabindex="-1">
+<h1 id="connected-apps">Connected apps</h1>
+<p>Brain Locker can keep copies of what is in Notion, a calendar or a mailbox, so you find it next to your own notes.</p>
+<p>An admin connects them in <strong>Settings &gt; Integrations</strong>. Each app can be connected once for the whole Brain Locker. Choose where its notes go before the first sync: a shared locker shows them to everyone who can open it. While that locker is off, the app pauses.</p>
+<h2 id="notion">Notion</h2>
+<ol>
+  <li>Create an internal connection at <a href="https://app.notion.com/developers/connections" rel="noopener noreferrer">app.notion.com/developers/connections</a>.</li>
+  <li>In Notion, share the pages you want with that connection. Nothing else is read.</li>
+  <li>Paste its secret in Brain Locker.</li>
+</ol>
+<h2 id="calendars">Calendars</h2>
+<p>Paste the private link of the calendar. Anyone with that link can read the calendar, so treat it like a password.</p>
+<ul>
+  <li><strong>Google:</strong> calendar settings, <strong>Integrate calendar</strong>, &quot;Secret address in iCal format&quot;.</li>
+  <li><strong>Outlook.com:</strong> Settings, Calendar, <strong>Shared calendars</strong>, publish it, and copy the ICS link. A work or school account may not allow this.</li>
+  <li><strong>iCloud:</strong> share the calendar, turn on <strong>Public Calendar</strong>, and copy the link.</li>
+</ul>
+<h2 id="gmail-and-icloud-mail">Gmail and iCloud Mail</h2>
+<p>Use an app password, not your normal one. You make it in your Google or Apple account, and for Gmail you need 2-Step Verification first. Enter it with your email address.</p>
+<h2 id="what-happens-then">What happens then</h2>
+<ul>
+  <li>Brain Locker looks for changes by itself, taking turns between the connected apps, about once an hour. <strong>Sync now</strong> does it at once.</li>
+  <li>What you delete at the source is removed here too. Nothing is ever written back to the app.</li>
+  <li>An item with a password or key in it is left out, and the card says how many. Such an email is not looked at again.</li>
+  <li><strong>Disconnect</strong> stops the sync. You choose whether the copies go to the trash or stay.</li>
+</ul>
+</main>
+<nav aria-labelledby="all-help">
+<h2 id="all-help">All help pages</h2>
+<ul>
+  <li><a href="/help/getting-started">Getting started</a></li>
+  <li><a href="/help/signing-in">Signing in</a></li>
+  <li><a href="/help/connect-ai-apps">Connecting your AI apps</a></li>
+  <li><a href="/help/saving-and-finding">Saving and finding</a></li>
+  <li><a href="/help/lockers">Lockers: who can see what</a></li>
+  <li><a href="/help/teams-and-approvals">People and approvals</a></li>
+  <li><a href="/help/skills">Skills</a></li>
+  <li><a href="/help/connected-apps" aria-current="page">Connected apps</a></li>
+  <li><a href="/help/backup-and-restore">Backup and restore</a></li>
+  <li><a href="/help/git-backup">A daily copy in git</a></li>
+  <li><a href="/help/ai-limit-and-costs">AI limit and costs</a></li>
+  <li><a href="/help/updating">Updating</a></li>
+  <li><a href="/help/privacy">Privacy</a></li>
+  <li><a href="/help/license">License for companies</a></li>
+  <li><a href="/help/logs">Logs</a></li>
+  <li><a href="/help/security">Security</a></li>
+  <li><a href="/help/script-keys">Script keys</a></li>
+  <li><a href="/help/troubleshooting">Troubleshooting</a></li>
+</ul>
+</nav>
+</div>
+</body>
+</html>

@@ -203,12 +203,12 @@ describe("nightly cleanup", () => {
     void cfgv;
   });
 
-  it("an ordinary night with nothing expired costs two executions: the purge read and the removal probe", async () => {
+  it("an ordinary night with nothing expired costs three executions: the purge read, the removal probe and the saved-settings read", async () => {
     t = await makeTrashEnv();
     t.sqlite.issued.length = 0;
     await runNightlyCleanup(t.env);
-    // The config read is a KV call, not D1.
-    expect(t.sqlite.issued).toHaveLength(2);
+    // The config read is a KV call, not D1. MOVED 2 -> 3: the sign-in cleanup reads the saved settings to learn single sign-on is off (src/settings/secrets.ts).
+    expect(t.sqlite.issued).toHaveLength(3);
   });
 
   it("stops the purge at its 10,000-row share", async () => {
@@ -226,15 +226,15 @@ describe("a night with a bulk purge and a pending removal", () => {
     const { createMember } = await import("../../src/lib/team-admin");
     const { member } = await createMember(t.env, { name: "Ada" });
     const P = member.personalWorkspaceId;
-    await t.sqlite.db.exec(`
+    await t.sqlite.db.prepare(`
       WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${entries})
       INSERT INTO entries (id, content, tags, source, created_at, vector_ids, workspace_id, actor_id)
-      SELECT 'm' || i, 'c', '[]', 'api', 1, '[]', '${P}', '${member.userId}' FROM n`);
+      SELECT 'm' || i, 'c', '[]', 'api', 1, '[]', '${P}', '${member.userId}' FROM n`).run();
     if (versionsEach) {
-      await t.sqlite.db.exec(`
+      await t.sqlite.db.prepare(`
         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${versionsEach})
         INSERT INTO entry_versions (entry_id, workspace_id, seq, content, prior_length, tags, actor_id, channel, reason, created_at)
-        SELECT 'm1', '${P}', i, 'v', NULL, '[]', '', 'rest', 'update', i FROM n`);
+        SELECT 'm1', '${P}', i, 'v', NULL, '[]', '', 'rest', 'update', i FROM n`).run();
     }
     // Claim the removal without running its cleanup.
     await t.sqlite.db.prepare(`UPDATE users SET removed_at = 5 WHERE id = ?`).bind(member.userId).run();
@@ -289,10 +289,10 @@ describe("adversary (MINOR): the nightly purge must not run at half the spec's p
   it("a bulk trash of mirrored rows (3 versions each) purges at ~666 a night, not one batch cut short by the budget", async () => {
     t = await makeTrashEnv();
     await seedTrashRows(t, 1000, { prefix: "m", deletedAt: 1, reason: "disconnect" });
-    await t.sqlite.db.exec(`
+    await t.sqlite.db.prepare(`
       INSERT INTO entry_versions (entry_id, workspace_id, seq, content, prior_length, tags, actor_id, channel, reason, created_at)
       SELECT t.id, '', s.seq, 'v', NULL, '[]', '', 'system:mirror', 'mirror', 1
-        FROM entries_trash t, (SELECT 1 AS seq UNION ALL SELECT 2 UNION ALL SELECT 3) s`);
+        FROM entries_trash t, (SELECT 1 AS seq UNION ALL SELECT 2 UNION ALL SELECT 3) s`).run();
 
     const night = await runNightlyCleanup(t.env);
     // Mirror rows (15 rows each: PURGE_ROW_COST 9 + 2*3 versions) purge at about 666 a night

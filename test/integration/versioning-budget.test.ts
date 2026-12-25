@@ -19,22 +19,23 @@ import { restoreEntry, deleteForever, getTrashedEntry, trashMirroredEntries } fr
 import { trashNonce } from "../helpers/trash-env";
 import { revertEntry } from "../../src/memory/undo";
 import { moveEntry } from "../../src/capture/share";
-import { markSourcesRolledUp } from "../../src/compression/digest";
+import { rolledUpStatements } from "../../src/compression/digest";
 import { createMember, cleanupMemberData } from "../../src/lib/team-admin";
 import { runNightlyCleanup } from "../../src/memory/cleanup";
 import { resolveConfig, DEFAULTS } from "../../src/config";
 import { WRITE_CAS_ATTEMPTS } from "../../src/constants";
 import type { Identity } from "../../src/lib/identity";
 import type { Env } from "../../src/env";
+import { makeIdentity } from "../helpers/make-identity";
 
 let t: TrashEnv;
 afterEach(() => t?.close());
 
 const change = () => ({ actorId: t.roots.ownerUserId, channel: "rest" as const });
-const identity = (): Identity => ({
+const identity = (): Identity => (makeIdentity({
   userId: t.roots.ownerUserId, role: "admin", personalWorkspaceId: t.roots.ownerPersonalWorkspaceId,
   companyWorkspaceIds: [t.roots.companyWorkspaceId], defaultShare: "",
-});
+}));
 const writeCtx = () => ({ workspaceId: t.roots.ownerPersonalWorkspaceId, actorId: t.roots.ownerUserId });
 
 /** Wraps an env's KV so a get/put bills into the same execution ledger D1 statements do
@@ -179,7 +180,7 @@ describe("forget: baseline, POST /forget", () => {
     expect(t.sqlite.issued.filter((s) => s === "BATCH")).toHaveLength(2);
   });
 
-  it("POST /forget permanent (deleteForever) is one batch: four statements, via RETURNING, not a separate guard/vectors read", async () => {
+  it("POST /forget permanent (deleteForever) is the read of its vectors and one batch", async () => {
     t = await makeTrashEnv();
     t.seed("e1");
     await forgetEntry("e1", t.env, change(), { reason: "forget", config: DEFAULTS, purge: false }, t.roots.ownerPersonalWorkspaceId);
@@ -187,10 +188,9 @@ describe("forget: baseline, POST /forget", () => {
     t.sqlite.issued.length = 0;
     const r = await deleteForever(t.env, "e1", change(), t.roots.ownerPersonalWorkspaceId, nonce);
     expect(r).toMatchObject({ status: "deleted" });
-    // Spec said "guard + vectors read + 1 batch + audit"; the current code folds the guard, the
-    // vectors read AND the audit insert into ONE batch via RETURNING clauses (trash.ts:591-614).
-    // Measured: 1 execution, not 4.
-    expect(t.sqlite.issued).toEqual(["BATCH"]);
+    // MOVED 1 -> 2: the vectors are read and deleted before the row that lists them goes, because a request can end in
+    // between (ended-vectors.test.ts). The guard and the audit insert stay in the one batch.
+    expect(t.sqlite.issued.map(s => s === "BATCH" ? s : s.slice(0, 14))).toEqual(["SELECT content", "BATCH"]);
   });
 });
 
@@ -257,27 +257,47 @@ describe("share, unshare, integration move: baseline, unchanged", () => {
   });
 });
 
-describe("digest rollup: B's markSourcesRolledUp", () => {
-  it("is one batch of exactly 3 statements regardless of source count, per digest.ts:74 and the workerd pin", async () => {
+describe("digest rollup: B's rolledUpStatements", () => {
+  it("is exactly 3 statements regardless of source count, per the workerd pin", async () => {
     t = await makeTrashEnv();
     const sources = Array.from({ length: 12 }, (_, i) => ({ id: `s${i}`, content: `content ${i}`, rowVersion: 1000 }));
     for (const s of sources) t.seed(s.id, { content: s.content, updated_at: null, created_at: 1000 });
-    let batchSize = -1;
-    const realBatch = t.sqlite.db.batch.bind(t.sqlite.db);
-    (t.sqlite.db as any).batch = (stmts: any[]) => { batchSize = stmts.length; return realBatch(stmts); };
-    t.sqlite.issued.length = 0;
-    await markSourcesRolledUp(t.env, sources, "digest-1", t.roots.ownerPersonalWorkspaceId, DEFAULTS);
-    // 1 execution (the batch), 3 statements inside it — the shape
-    // test/integration/digest-rollup-batch-size.workerd.test.ts:97 pins on real workerd D1
-    // (`expect(statementCount).toBe(3)`); this confirms it here too, against real SQLite, for any
-    // source count, not only the size that test measures.
-    expect(t.sqlite.issued).toEqual(["BATCH"]);
-    expect(batchSize).toBe(3);
+    t.seed("digest-1", { content: "All of it", tags: '["synthesized","work"]' });
+    const digest = { id: "digest-1", content: "All of it", tag: "work" };
+    const statements = rolledUpStatements(t.env, sources, digest, t.roots.ownerPersonalWorkspaceId, DEFAULTS);
+    // The shape test/integration/digest-rollup-batch-size.workerd.test.ts pins on real workerd D1; this confirms it here too,
+    // against real SQLite, for any source count, not only the size that test measures.
+    expect(statements).toHaveLength(3);
+    await t.env.DB.batch(statements);
+    expect(await t.one(`SELECT COUNT(*) AS n FROM entries WHERE tags LIKE '%"rolled-up"%'`)).toEqual({ n: 12 });
+  });
+
+  it("marks nothing when the digest is not there with its text and topic, or its condition does not hold", async () => {
+    t = await makeTrashEnv();
+    t.seed("s", { content: "content", updated_at: null, created_at: 1000 });
+    t.seed("digest-1", { content: "All of it", tags: '["synthesized","work"]' });
+    const digest = { id: "digest-1", content: "All of it", tag: "work" };
+    for (const other of [{ id: "digest-2" }, { content: "Other text" }, { tag: "home" }, { onlyIf: () => "0" }]) {
+      await t.env.DB.batch(rolledUpStatements(t.env, [{ id: "s", content: "content", rowVersion: 1000 }], { ...digest, ...other }, t.roots.ownerPersonalWorkspaceId, DEFAULTS));
+      expect(await t.one(`SELECT content, tags FROM entries WHERE id = 's'`), JSON.stringify(other)).toEqual({ content: "content", tags: "[]" });
+      expect(await t.one(`SELECT 1 FROM entry_versions WHERE entry_id = 's'`)).toBeNull();
+    }
+  });
+
+  it("leaves a source that is too large for the mark, instead of failing for all of them", async () => {
+    t = await makeTrashEnv();
+    const big = "x".repeat(1_900_000);
+    t.seed("big", { content: big, updated_at: null, created_at: 1000 });
+    t.seed("s", { content: "content", updated_at: null, created_at: 1000 });
+    t.seed("digest-1", { content: "All of it", tags: '["synthesized","work"]' });
+    await t.env.DB.batch(rolledUpStatements(t.env, [{ id: "big", content: big, rowVersion: 1000 }, { id: "s", content: "content", rowVersion: 1000 }],
+      { id: "digest-1", content: "All of it", tag: "work" }, t.roots.ownerPersonalWorkspaceId, DEFAULTS));
+    expect(await t.all(`SELECT id FROM entries WHERE tags LIKE '%"rolled-up"%'`)).toEqual([{ id: "s" }]);
   });
 });
 
 describe("disconnect purge: B's trashMirroredEntries", () => {
-  it("trashMirroredEntries alone costs 4 D1 per chunk of 50: 16 for 200 memories", async () => {
+  it("trashMirroredEntries alone costs 3 D1 per chunk of 50: 12 for 200 memories", async () => {
     t = await makeTrashEnv();
     for (let i = 0; i < 200; i++) t.seed(`p${i}`, { tags: '["notion"]', source: "notion" });
     t.sqlite.issued.length = 0;
@@ -285,17 +305,16 @@ describe("disconnect purge: B's trashMirroredEntries", () => {
     expect(r).toEqual({ purged: 200, skipped: 0 });
     // 4 chunks of 50 (DISCONNECT_PURGE_CHUNK): each is a scoped candidate read, the trash+edges+
     // entries batch, a landed-ids read-back (D1's `changes` on the entries DELETE folds in every
-    // FTS/entry_counts trigger row, so what landed is read back rather than trusted) and one audit
-    // batch. 4 executions x 4 chunks = 16.
+    // FTS/entry_counts trigger row, so what landed is read back rather than trusted).
+    // MOVED 16 -> 12: the log events are in the trash batch. 3 executions x 4 chunks = 12.
     //
-    // The full route (POST /integrations/<provider>/disconnect) costs 19: this function's 16, plus
+    // The full route (POST /integrations/<provider>/disconnect) costs more: this function's 12, plus
     // identity resolution (2 D1, requireIdentity) and one page-level already-trashed pre-filter
     // read (ADV-trash-9) the route adds before calling here — already measured against a real
-    // Notion-mocked route in test/integration/purge-budget.test.ts:53-55
-    // (`expect(d1Calls).toBe(19)`). The spec's original estimate was ~18; this call's own +1 is the
+    // Notion-mocked route in test/integration/purge-budget.test.ts. The spec's original estimate was ~18; this call's own +1 is the
     // route's ADV-trash-9 pre-filter read, added after that estimate was written.
-    expect(t.sqlite.issued).toHaveLength(16);
-    expect(t.sqlite.issued.filter((s) => s === "BATCH")).toHaveLength(8); // trash batch + audit batch, per chunk
+    expect(t.sqlite.issued).toHaveLength(12);
+    expect(t.sqlite.issued.filter((s) => s === "BATCH")).toHaveLength(4); // the trash batch, per chunk
   });
 });
 
@@ -368,12 +387,13 @@ describe("member removal: cleanupMemberData", () => {
 });
 
 describe("nightly cron: ordinary and worst night", () => {
-  it("an ordinary night's purge-and-removal-probe alone costs 2 executions, matching test/integration/trash-purge.test.ts:187-193", async () => {
+  it("an ordinary night's purge-and-removal-probe plus the saved-settings read costs 3 executions, matching test/integration/trash-purge.test.ts", async () => {
     t = await makeTrashEnv();
     t.sqlite.issued.length = 0;
     const night = await runNightlyCleanup(t.env);
     expect(night.purged).toBe(0);
-    expect(t.sqlite.issued).toHaveLength(2); // the purge candidate read, the pending-removal probe
+    // MOVED 2 -> 3: the sign-in cleanup reads the saved settings to learn single sign-on is off (src/settings/secrets.ts).
+    expect(t.sqlite.issued).toHaveLength(3); // the purge candidate read, the pending-removal probe, the saved settings
   });
 
   // The whole nightly cron (all four jobs, not just versioning/trash) is pinned at
@@ -392,14 +412,14 @@ describe("nightly cron: ordinary and worst night", () => {
     await seedTrashRows(t, 3000);
     const { member } = await createMember(t.env, { name: "Ada" });
     const P = member.personalWorkspaceId;
-    await t.sqlite.db.exec(`
+    await t.sqlite.db.prepare(`
       WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)
       INSERT INTO entries (id, content, tags, source, created_at, vector_ids, workspace_id, actor_id)
-      SELECT 'm' || i, 'c', '[]', 'api', 1, '[]', '${P}', '${member.userId}' FROM n`);
-    await t.sqlite.db.exec(`
+      SELECT 'm' || i, 'c', '[]', 'api', 1, '[]', '${P}', '${member.userId}' FROM n`).run();
+    await t.sqlite.db.prepare(`
       WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)
       INSERT INTO entry_versions (entry_id, workspace_id, seq, content, prior_length, tags, actor_id, channel, reason, created_at)
-      SELECT 'm1', '${P}', i, 'v', NULL, '[]', '', 'rest', 'update', i FROM n`);
+      SELECT 'm1', '${P}', i, 'v', NULL, '[]', '', 'rest', 'update', i FROM n`).run();
     await t.sqlite.db.prepare(`UPDATE users SET removed_at = 5 WHERE id = ?`).bind(member.userId).run();
     t.sqlite.issued.length = 0;
     const night = await runNightlyCleanup(t.env);

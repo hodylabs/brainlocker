@@ -1,21 +1,109 @@
-MIT License
+# Brain Locker License 1.0
 
-Copyright (c) 2026 Rahil Pirani
+Copyright (C) 2026 HodyLabs LLC
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+Date of this text: 2026-12-25
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+This text is for Brain Locker 0.6.0 and every later version that comes with it.  A later version can come with another text.  That text then counts for that version and the ones after it, and changes nothing for the versions before.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+**In short, and not part of the terms:** anyone may read the code. Personal and family use is free. A company is free while fewer than 5 people use Brain Locker there. From 5 people on it needs a Business license.
+
+## Acceptance
+
+In order to get any license under these terms, you must agree to them as both strict obligations and conditions to all your licenses.
+
+## Copyright License
+
+The licensor grants you a copyright license for the software to do everything you might do with the software that would otherwise infringe the licensor's copyright in it for any permitted purpose.  However, you may only distribute the software according to [Distribution License](#distribution-license) and make changes or new works based on the software according to [Changes and New Works License](#changes-and-new-works-license), and never in a way that [Limits](#limits) forbids.
+
+## Distribution License
+
+The licensor grants you an additional copyright license to distribute copies of the software, free of charge and under these terms only.  Your license to distribute covers distributing the software with changes and new works permitted by [Changes and New Works License](#changes-and-new-works-license).  It also covers keeping copies in your own account at a service that stores code, such as GitHub or GitLab, whether others can see them or not.
+
+## Notices
+
+You must ensure that anyone who gets a copy of any part of the software from you also gets a copy of these terms, and of the files `NOTICE` and `LICENSE-UPSTREAM`.  You may not remove or change a notice about copyright or licenses.  If you pass on a changed copy, you must say clearly in it that you changed it.
+
+## Changes and New Works License
+
+The licensor grants you an additional copyright license to make changes and new works based on the software for any permitted purpose.
+
+## Patent License
+
+The licensor grants you a patent license for the software that covers patent claims the licensor can license, or becomes able to license, that you would infringe by using the software.
+
+## Personal and Family Use
+
+Private use by you, and by your family and friends together with you, is use for a permitted purpose, for any number of people.  Use for the benefit of your company is not private use.
+
+## Small Companies
+
+Use of the software for the benefit of your company is use for a permitted purpose while fewer than 5 people can sign in to the deployments of your company, all of them counted together.  A person who is in several deployments counts once.  A person who is invited counts.  A person who is suspended or removed, an AI app and a key for a program do not count.
+
+## Companies with a Business License
+
+Use of a deployment for the benefit of your company is use for a permitted purpose while a valid Business license covers that deployment, for any number of people.
+
+## The First 30 Days
+
+If a deployment of your company has no Business license and comes to need one, use of it for the benefit of your company is still use for a permitted purpose for 30 consecutive calendar days, so that you can try the software and decide.  Each deployment gets these 30 days once.  They run from the first day on which it needed a Business license and had none, and do not start again when the number of people falls and rises.  When a Business license for a deployment ends, that deployment gets 30 days more from that day.
+
+## Copies for Testing
+
+Use of a separate copy only to test the software, or to try whether a backup can be restored, is use for a permitted purpose for up to 30 consecutive calendar days, without a Business license of its own.  The people in such a copy do not count under [Small Companies](#small-companies) during that time.  A second deployment that stays longer, or that is used for daily work, is a deployment like any other.
+
+## Reading, Contributing and Taking Your Data Out
+
+These are permitted purposes for everyone, also for a company of any size and without a Business license:
+
+- reading and studying the software, and keeping copies to do so;
+- running and changing it only to prepare or test a change that you offer to the licensor;
+- running a deployment only to read, export or delete what is stored in it, or to end it.
+
+## Limits
+
+These limits apply to every purpose, also to a permitted one:
+
+- **The license check.**  You may not remove, turn off, change or get around the part of the software that finds out whether a Business license is needed and checks it, or pass on a copy in which that was done.  You may not give it wrong information, for example that a family uses the software when a company does.  You may change that part only to offer the change to the licensor.
+- **No service for others.**  You may not offer the software to others as a hosted or managed service, whether they pay or not, if that service gives them a substantial part of what the software does.  It is not such a service when the people who use your deployment are your family and friends, or work for or with your company.
+- **No selling.**  You may not sell or rent out the software, a copy of it or access to it, or include it in something you sell.  You may be paid for installing or looking after a deployment that belongs to somebody else, if that person or company has the right to use it under these terms.
+
+## Fair Use
+
+You may have "fair use" rights for the software under the law. These terms do not limit them.
+
+## Parts Under Other Licenses
+
+The software was developed from second-brain-cloudflare by Rahil Pirani.  The parts that come from there are under the MIT License in the file `LICENSE-UPSTREAM`, and stay under it.  Libraries, fonts and icons by others stay under their own licenses.  These terms, with their limits, do not apply to any of those parts taken by themselves, and take away no right that you have under those licenses.
+
+## No Other Rights
+
+These terms do not allow you to sublicense or transfer any of your licenses to anyone else, or prevent the licensor from granting licenses to anyone else.  These terms do not imply any other licenses.  They give you no right to the name "Brain Locker" or its logo, except to say truthfully where the software comes from.
+
+## Patent Defense
+
+If you make any written claim that the software infringes or contributes to infringement of any patent, your patent license for the software granted under these terms ends immediately. If your company makes such a claim, your patent license ends immediately for work on behalf of your company.
+
+## Violations
+
+The first time you are notified in writing that you have violated any of these terms, or done anything with the software not covered by your licenses, your licenses can nonetheless continue if you come into full compliance with these terms, and take practical steps to correct past violations, within 32 days of receiving notice.  Otherwise, all your licenses end immediately.
+
+## No Liability
+
+***As far as the law allows, the software comes as is, without any warranty or condition, and the licensor will not be liable to you for any damages arising out of these terms or the use or nature of the software, under any kind of legal claim.***
+
+## Definitions
+
+The **licensor** is HodyLabs LLC, and the **software** is Brain Locker, from version 0.6.0 on, as the licensor makes it available under these terms.
+
+**You** refers to the individual or entity agreeing to these terms.
+
+**Your company** is any legal entity, sole proprietorship, or other kind of organization that you work for, plus all organizations that have control over, are under the control of, or are under common control with that organization.  **Control** means ownership of substantially all the assets of an entity, or the power to direct its management and policies by vote, contract, or otherwise.  Control can be direct or indirect.
+
+A **deployment** is one running installation of the software with its own database.
+
+A **Business license** is a license for one deployment that the licensor has issued to your company, on the terms in the file `COMMERCIAL-LICENSE.md` that came with it.  It is valid from the day it is issued until it ends under those terms.
+
+**Your licenses** are all the licenses granted to you for the software under these terms.
+
+**Use** means anything you do with the software requiring one of your licenses.

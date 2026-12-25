@@ -14,6 +14,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import vm from "node:vm";
 import { describe, it, expect } from "vitest";
+import { COMPANY, lockersCode } from "./_lockers-stub";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 
@@ -21,6 +22,7 @@ const SRC = [
   "public/utils.js",
   "public/js/i18n.js",
   "public/js/state.js",
+  "public/js/teams.js",
   "public/js/api.js",
   "public/js/coach.js",
   "public/js/recent.js",
@@ -144,6 +146,7 @@ function setup(opts: Opts = {}) {
   vm.createContext(ctx);
   vm.runInContext(SRC, ctx);
   vm.runInContext(`WORKER_URL = "http://localhost"; AUTH_TOKEN = "tok"; TEAM_MODE = true`, ctx);
+  vm.runInContext(lockersCode([COMPANY]), ctx);
   ctx.initI18n("en");
 
   const el = (id: string) => ctx.document.getElementById(id);
@@ -377,7 +380,7 @@ describe("memories author-lock coach mark", () => {
     const { ctx, el } = setup({ entries: [row(), row({ id: "m2", workspace: "company" })] });
     await ctx.loadRecent();
     expect(el("coach-memories").hidden).toBe(false);
-    expect(el("coach-memories").innerHTML).toContain("Only the author can change a shared memory");
+    expect(el("coach-memories").innerHTML).toContain("Only the author can change a memory");
   });
 
   it("stays away while every memory is personal", async () => {
@@ -427,7 +430,7 @@ describe("memories author-lock coach mark", () => {
     const { ctx, el } = setup({ entries: [row({ workspace: "company" })] });
     ctx.initI18n("it");
     await ctx.loadRecent();
-    expect(el("coach-memories").innerHTML).toContain("Solo chi l’ha condiviso può modificarlo");
+    expect(el("coach-memories").innerHTML).toContain("Solo l’autore può modificare un ricordo");
     expect(el("coach-memories").innerHTML).toContain("Ho capito");
   });
 });

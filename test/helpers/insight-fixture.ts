@@ -16,7 +16,7 @@ import { makeSqliteD1 } from "./sqlite-d1";
 
 const DAY = 86400000;
 export const FIXTURE_NOW = 400 * DAY;
-const DIM = 384;
+const DIM = 512;
 
 interface FixtureEntry {
   id: string;
@@ -47,7 +47,7 @@ interface FixtureEntry {
 //
 // This replaces it with topic clusters: each cluster is an independent
 // random unit vector, and each cluster's members blend that shared
-// direction with their own independent noise. In 384 dimensions,
+// direction with their own independent noise. In 512 dimensions,
 // independently-drawn random unit vectors have cosine similarity
 // clustered tightly around 0 (concentration of measure), so distinct
 // clusters separate reliably without hand-tuning, and a member's
@@ -251,7 +251,9 @@ export function makeInsightFixture() {
         matches: all
           .map(e => ({
             id: `vec-${e.id}`,
-            score: cosine(values, e.vector),
+            // The cosines quoted above were chosen around a 0.80 floor; embeddinggemma-2 packs scores nearer 1, so this
+            // squeeze puts that 0.80 at MIN_SIMILARITY (0.89) and keeps every pair on its side of it.
+            score: 1 - (1 - cosine(values, e.vector)) * 0.55,
             metadata: {
               parentId: e.id, created_at: e.createdAt, tags: e.tags,
               content: e.content, source: e.source,

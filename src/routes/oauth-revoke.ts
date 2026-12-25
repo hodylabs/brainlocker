@@ -14,7 +14,7 @@
  *
  * ## What actually has to be deleted
  *
- * Verified against `@cloudflare/workers-oauth-provider@0.8.2`
+ * Verified against `@cloudflare/workers-oauth-provider` 0.8.2 and 1.5.0
  * (`dist/oauth-provider.js`), which writes four families of key:
  *
  * - `grant:<userId>:<grantId>` — the authorization itself. Refresh tokens are
@@ -45,7 +45,9 @@
  * prefix-scoped and every key is re-checked before it is deleted.
  */
 import type { Env } from "../env";
-import { json, requireAuth } from "../lib/http";
+import { json } from "../lib/http";
+import { lineWritten } from "../lib/admin-audit";
+import { requireOwner } from "../lib/identity";
 
 /**
  * The key families that constitute a live OAuth connection. Everything else in
@@ -71,8 +73,13 @@ export async function handleOAuthRevokeRoutes(
   // browser flow. POST only: a GET that fell through to this would revoke every
   // connection on a page load or a link preview.
   if (url.pathname === "/oauth/revoke-all" && request.method === "POST") {
-    const authErr = requireAuth(request, env);
-    if (authErr) return authErr;
+    const auth = await requireOwner(request, env);
+    if (auth instanceof Response) return auth;
+    // The line first, but never a condition: with the log out of order the owner can still close every door.
+    // It says what was asked for. If something stays, a second one says that.
+    const line = { actorId: auth.userId, event: "all_apps_disconnected" } as const;
+    const logged = await lineWritten(env, line);
+    const incomplete = () => lineWritten(env, { ...line, payload: { incomplete: true } });
 
     let revoked = 0;
     let failed = 0;
@@ -89,7 +96,7 @@ export async function handleOAuthRevokeRoutes(
       // it cannot make the scan skip anything ahead of it.
       let cursor: string | undefined;
       do {
-        const page = await env.OAUTH_KV.list({ prefix, limit: LIST_PAGE_LIMIT, cursor });
+        const page = await env.OAUTH_KV.list({ prefix, limit: LIST_PAGE_LIMIT, cursor }).catch(async (e) => { await incomplete(); throw e; });
         for (const key of page.keys) {
           // The delete is driven by the key's own name, never by the fact that
           // `list()` handed it over. `prefix` is the only thing that decides,
@@ -118,11 +125,13 @@ export async function handleOAuthRevokeRoutes(
       } while (cursor);
     }
 
+    if (failed) await incomplete();
+
     // `ok` reports whether every connection found was actually closed, so a
     // partial revocation cannot read as a clean one. It stays a 200 either way:
     // `revoked` is the number the app tells the user, and a non-2xx invites a
     // caller to throw the body away along with the count.
-    return json({ ok: failed === 0, revoked, failed });
+    return json({ ok: failed === 0, revoked, failed, ...(!logged && { logged }) });
   }
 
   return null;

@@ -1,5 +1,6 @@
 // Adversary reproductions for revertEntry (T-0089.1.3). Each test asserts the CORRECT behaviour,
 // so each one fails on 7d6f16a7 until its finding is fixed.
+import "../helpers/auto-rewrite-on";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
 import { makeAIMock, makeMemoryKV, makeTestEnv, makeVectorizeMock } from "../helpers/make-env";
@@ -35,11 +36,11 @@ function statefulVectorize(matchId?: string) {
     deleteByIds: vi.fn(async (ids: string[]): Promise<any> => { for (const i of ids) store.delete(i); return { mutationId: "m" }; }),
     getByIds: vi.fn(async (ids: string[]): Promise<any> => ids.map(i => store.get(i)).filter(Boolean)),
   };
-  if (matchId) overrides.query = vi.fn().mockResolvedValue({ matches: [{ id: matchId, score: 0.9, metadata: { parentId: matchId } }] });
+  if (matchId) overrides.query = vi.fn().mockResolvedValue({ matches: [{ id: matchId, score: 0.958, metadata: { parentId: matchId } }] });
   return makeVectorizeMock(overrides as any);
 }
 const decisionAI = (decision: string) =>
-  ({ run: vi.fn(async (model: string) => model.startsWith("@cf/baai/bge") ? { data: [new Array(384).fill(0.1)] } : stream(decision)) }) as any;
+  ({ run: vi.fn(async (model: string) => model.startsWith("@cf/google/embeddinggemma") ? { data: [new Array(512).fill(0.1)] } : stream(decision)) }) as any;
 
 beforeEach(async () => {
   resetDatabaseInit();
@@ -119,6 +120,15 @@ describe("ADV-U2 (MAJOR): a revert that restored when_* does not say so, so undo
     await revertEntry(env, owner, "aw1", change(), DEFAULTS, undefined, owner.personalWorkspaceId);
     expect(row("aw1").content).toContain("on Friday");
     expect(row("aw1").when_at).toBe(5_000_000); // actual: null — the text came back, its date did not
+  });
+
+  it("undoing an append that replaced the date brings the old date back", async () => {
+    await seed("aw2", { content: "call Sam", whenAt: 1000, whenKind: "event", whenSource: "regex" });
+    await appendToEntry(env, "aw2", "call Sam", "on Friday", [], "api", DEFAULTS, undefined,
+      { workspaceId: owner.personalWorkspaceId, actorId: owner.userId }, change(), { at: 5_000_000, kind: "due" }, owner.personalWorkspaceId);
+    expect(row("aw2")).toMatchObject({ when_at: 5_000_000, when_kind: "due" });
+    expect((await revertEntry(env, owner, "aw2", change(), DEFAULTS, undefined, owner.personalWorkspaceId)).status).toBe("reverted");
+    expect(row("aw2")).toMatchObject({ content: "call Sam", when_at: 1000, when_kind: "event", when_source: "regex" });
   });
 
   it("undoing a to_version rollback puts when_* back too", async () => {

@@ -29,7 +29,7 @@ function digestAI() {
   });
   return {
     run: vi.fn().mockImplementation(async (model: string, opts: any) => {
-      if (model.startsWith("@cf/baai/bge")) return { data: [new Array(384).fill(0.1)] };
+      if (model.startsWith("@cf/google/embeddinggemma")) return { data: [new Array(512).fill(0.1)] };
       if (opts?.stream) return sse("A digest of the memories.");
       return { response: "3" };
     }),
@@ -231,7 +231,8 @@ describe("nightly per-project digests", () => {
     expect((await run(WS)).digestsWritten).toBe(1);
 
     expect(await digests()).toEqual([{ tags: ["project:small"], workspace_id: WS }]);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("project:big"));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Skipping digest of a project"));
+    expect(JSON.stringify(warn.mock.calls), "its name stays out of the logs").not.toContain("big");
     warn.mockRestore();
   });
 

@@ -9,7 +9,7 @@ They are independent of the MCP server. Use either, or both.
 
 | Event | Runs on | Action | Cost |
 |---|---|---|---|
-| `SessionStart` | `startup`, `clear`, `compact` | `GET /recall` and `GET /brief` for this project, prints memories and a compact attention brief | two parallel reads, none on cached compaction |
+| `SessionStart` | `startup`, `clear`, `compact` | `POST /recall` and `GET /brief` for this project, prints memories and a compact attention brief | two parallel reads, none on cached compaction |
 | `SessionEnd` | every reason (`clear`, `resume`, `logout`, `prompt_input_exit`, `other`) | `POST /capture` with the tail of the conversation | one capture (embedding + often a model call), 30 s hook timeout |
 
 `resume` and `fork` are skipped on start: those transcripts already contain the
@@ -28,7 +28,7 @@ after recall answers, and a failed or slow brief does not discard recall.
 ## Install, upgrade, check, uninstall
 
 ```bash
-bash install.sh https://your-worker.workers.dev your-token   # install or upgrade
+bash install.sh https://your-worker.workers.dev your-key     # install or upgrade
 bash install.sh                                             # reuse existing credentials, or prompt
 bash install.sh --check                                     # prove the hooks reach the Worker
 bash install.sh --uninstall                                 # remove only our entries
@@ -37,7 +37,7 @@ bash install.sh --uninstall                                 # remove only our en
 PowerShell, for Windows without Git Bash — same behaviour, same guarantees:
 
 ```powershell
-.\install.ps1 -WorkerUrl https://your-worker.workers.dev -Token your-token
+.\install.ps1 -WorkerUrl https://your-worker.workers.dev -Token your-key
 .\install.ps1            # reuse existing credentials, or prompt
 .\install.ps1 -Check
 .\install.ps1 -Uninstall
@@ -52,8 +52,8 @@ config at startup, so a running session keeps the old wiring.
 
 ## Where credentials live
 
-`~/.config/brainlocker/config.json` (mode 600) — the same file the CLI and the
-desktop app use:
+`~/.config/brainlocker/config.json` (mode 600), the same file every Brain Locker
+hook uses:
 
 ```json
 { "workerUrl": "https://your-worker.workers.dev", "authToken": "…" }
@@ -64,18 +64,44 @@ command line, so the token never appears in Claude Code's settings or in `ps`.
 `BRAINLOCKER_URL` and `BRAINLOCKER_TOKEN` in the environment take precedence
 when set.
 
+### The key
+
+`authToken` holds a key for scripts, not your sign-in. Make one in the Brain Locker dashboard under
+**Settings, Backup, Keys for scripts**, and tick:
+
+- **Read notes** (`read`) for recall
+- **Add and change notes** (`write`) for saving sessions; leave it out if you turn capture off
+
+Every Brain Locker hook on this computer reads the same file, and an installer that is given a key
+replaces the one there. So tick what all of them need: `read`, and `write` too if any of them saves
+sessions.
+
+A key for **My Locker** reaches only your own notes. To use shared lockers
+(`BRAINLOCKER_WORKSPACE=company`), make the key for **Everything I can see**. Recall then reads every
+shared locker you are in, and a session is saved to your usual shared locker, or to the only one you are in.
+If you are in several and none of them is your usual one, choose it first in **Settings, Lockers, New memories
+go to**: until then the save is refused and nothing is kept. The same happens with a key for My Locker.
+
+With a key for one shared locker, hooks left on personal find nothing and cannot save.
+
+A key ends after 90 days unless you choose another time. When it ends, make a new one and run the
+installer with it. `--check` does not test saving (it only sends captures that are still waiting), so a key without `write` may show
+up at the first save.
+
 ## What is sent
 
 Recall:
 
 ```
-GET /recall?query=<project>+decisions+and+context&topK=5&workspace=personal&project=<project>
+POST /recall { "query": "<project> decisions and context", "topK": "5", "workspace": "personal", "project": "<project>", "synthesize": "0" }
 GET /brief?lean=1&preview=1&workspace=personal&project=<project>
 ```
 
 with a project-less second recall attempt if the first returns nothing. With no
 project (a session opened in `$HOME`), one generic query limited to the last 14
 days is sent instead.
+
+The search is sent in the body, so that its words are in no log of addresses. A Brain Locker from before 0.6.0 cannot read that and refuses it: only then the hook asks again with `GET /recall?query=...`. A key for scripts that has ended never causes that. One that still works but may not read notes does, once at each start, so give the key **Read notes**.
 
 Capture:
 
@@ -117,19 +143,14 @@ compaction summaries and harness noise such as `<system-reminder>` or
 `<command-name>` are all dropped. The body is capped at 2000 characters, newest
 turns first.
 
-Set `BRAINLOCKER_WORKSPACE=company` to write to the shared layer instead.
+Set `BRAINLOCKER_WORKSPACE=company` to write to a shared locker instead.
 Set `BRAINLOCKER_DRY_RUN=1` to print the capture body instead of sending it.
 
-## The gate, and the Worker version
+## What is worth keeping
 
 A session is captured only when it contains at least one human turn of 40+
 characters and 200+ characters of conversation (the header does not count) — a
 two-word prompt and a wall of tool output is not a session worth keeping.
-
-Capture also requires **Worker 3.0 or newer** (`GET /health` reports the
-version, cached for 24 h). Against an older brain, recall still works and the
-capture is skipped with one notice per day. Deploy the Worker, then use the
-hooks.
 
 Opt out of either half:
 
@@ -156,12 +177,11 @@ a hook that exits 0, which is why nothing is silent any more.
 
 | Line | Meaning |
 |---|---|
-| `[Brain Locker] recall failed: HTTP 401 unauthorized — token rejected…` | the token is wrong or was rotated — re-run `install.sh` |
+| `[Brain Locker] recall failed: HTTP 401 … key refused…` | the key is wrong, switched off, past its end date, or without `read`; make a new one and run the installer with it |
 | `[Brain Locker] recall failed: HTTP 404 — is BRAINLOCKER_URL / workerUrl the Worker origin?` | the URL points at something that is not the Worker root |
 | `[Brain Locker] recall failed: no reply within 15s` | the Worker did not answer in time |
 | `[Brain Locker] session capture failed: …` | same causes, on the capture call |
 | `SessionEnd hook [<cmd>] failed: …` | Claude Code's own wrapper around the line above |
-| `[Brain Locker] session capture needs Worker 3.0+ …` | the brain has not been redeployed to v3; shown once a day |
 
 Nothing here blocks the session. A failed hook costs you the recall or the
 capture, not the conversation.
@@ -177,8 +197,7 @@ scripts themselves are plain Node and work either way once they are in
 
 ### `BRAINLOCKER_NODE` on Windows
 
-`BRAINLOCKER_NODE=<path to node>` (the desktop app sets it when there is no
-Node.js on the computer) makes the installer run, and register, that node
+`BRAINLOCKER_NODE=<path to node>` (for a computer where `node` is not on PATH) makes the installer run, and register, that node
 instead of `node` from PATH. Claude Code runs a hook in Git Bash when it is
 installed and in PowerShell when not, and other hosts use `cmd`, so the
 registered command has to parse in all of them. A path in quotes at the start of
@@ -193,20 +212,13 @@ So on Windows the installer writes a plain absolute `BRAINLOCKER_NODE` bare
 as it always did:
 
 ```
-C:/Users/jo/AppData/Local/BrainLocker/bin/sb-node.exe "C:/Users/jo/AppData/Roaming/com.brainlocker.desktop/integrations/claude-code-hooks/session-start.js"
+C:/Tools/node/node.exe "C:/Users/jo/brainlocker/integrations/claude-code-hooks/session-start.js"
 ```
 
-The desktop app makes that possible: it keeps `sb-node.exe`, a hard link to (or
-copy of) its private node.exe, in `%LOCALAPPDATA%\BrainLocker\bin`, a folder with
-no spaces, and passes that as `BRAINLOCKER_NODE`. It is a real executable, not a
-`.cmd` wrapper, so stdin, stdout and the exit code reach node unchanged and a
-host that starts hooks without a shell works too. With your own `node` on PATH
-the entry stays `node "..."`. By hand, point `BRAINLOCKER_NODE` at a node.exe
-whose path has no spaces if your host runs hooks in PowerShell.
+With your own `node` on PATH the entry stays `node "..."`. If your host runs hooks in
+PowerShell, point `BRAINLOCKER_NODE` at a node.exe whose path has no spaces.
 
-Re-running the installer replaces its entries whatever form an earlier version
-wrote, including the quoted form and the `& "..."` plus `"shell": "powershell"`
-form of an earlier release; there is no `shell` field in an entry any more.
+Re-running the installer replaces its own entries, whatever form they have.
 
 The credentials file is written with mode 600, which NTFS ignores; on Windows it
 is protected by the permissions of your user profile directory like any other

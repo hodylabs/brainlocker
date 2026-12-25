@@ -1,41 +1,25 @@
-/** Human project credits (keep in sync with installer/src-tauri/src/credits.rs). */
-window.SB_CREDITS = {
-  creator: { name: "Rahil Pirani", github: "rahilp" },
-  maintainers: [
-    { name: "Vincenzo Fabiano", github: "FaberVi" },
-    { name: "Aneesh Grover", github: "Aneesh-382005" },
-    { name: "Mike Stanley", github: "mikestanley00" },
-    { name: "Mochammad Fadhlan Al-Ghiffari", github: "MFA-G" },
-    { name: "Phillip Smith", github: "phillipadsmith" },
-    { name: "Robert Brandin", github: "tumes" },
-    { name: "oudouusa", github: "oudouusa" },
-    { name: "Alan Shan", github: "AlanVane" },
-    { name: "vchaindz", github: "vchaindz" },
-    { name: "wtfashwin", github: "wtfashwin" },
-    { name: "therealfreddied", github: "therealfreddied" },
-    { name: "retinapeg", github: "retinapeg" },
-  ],
-};
-
+/** Settings > General > About and source code: whose product this is, and the project it grew out of (licenses.html shows the notices in licenses.txt).
+ * Whoever passes on a changed version points "Source code" to the code of that version. */
 window.renderAboutCredits = function renderAboutCredits() {
   const root = document.getElementById("about-credits");
   if (!root) return;
 
-  const { creator, maintainers } = window.SB_CREDITS;
-  const personLine = (p) => {
-    if (p.github) {
-      const url = `https://github.com/${p.github}`;
-      return `${p.name} (<a href="${url}" target="_blank" rel="noopener noreferrer">@${p.github}</a>)`;
-    }
-    return p.name;
-  };
+  // The line that leads here.
+  const line = document.getElementById("about-version");
+  if (line) line.textContent = window.SB_PRODUCT_VERSION || '';
+
+  const link = (href, name) => `<a href="${href}" target="_blank" rel="noopener noreferrer">${name}</a>`;
+  const source = "https://github.com/rahilp/second-brain-cloudflare";
 
   root.innerHTML = `
-    <div class="about-credits-label">${escHtml(t('menu.about'))}</div>
-    <p class="about-credits-line"><span class="about-credits-kicker">${escHtml(t('menu.createdBy'))}</span> ${personLine(creator)}</p>
-    <p class="about-credits-kicker">${escHtml(t('menu.maintainers'))}</p>
-    <ul class="about-credits-list">
-      ${maintainers.map((p) => `<li>${personLine(p)}</li>`).join("")}
-    </ul>
+    <p class="about-credits-line">${t('menu.madeBy', { maker: link("https://hodylabs.com", "HodyLabs") })}</p>
+    <p class="about-credits-line">${t('menu.grewFrom', {
+      project: link(source, "Second Brain"),
+      creator: link("https://github.com/rahilp", "Rahil Pirani"),
+      contributors: link(`${source}/graphs/contributors`, escHtml(t('menu.contributors'))),
+    })}</p>
+    <p class="about-credits-line">${link("https://brainlocker.dev", escHtml(t('menu.website')))} · ${link("https://docs.brainlocker.dev", escHtml(t('menu.docs')))}</p>
+    <p class="about-credits-line">Brain Locker License · ${link("https://github.com/hodylabs/brainlocker", escHtml(t('menu.sourceCode')))} · ${link("/licenses.html", escHtml(t('menu.licenses')))}</p>
+    ${window.SB_PRODUCT_VERSION ? `<p class="about-credits-line">${escHtml(t('menu.version', { v: window.SB_PRODUCT_VERSION }))}</p>` : ''}
   `;
 };

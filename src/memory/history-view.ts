@@ -1,9 +1,10 @@
 import type { Env } from "../env";
+import { noteRead } from "../access-log/log";
 import type { Identity } from "../lib/identity";
 import { ensureTenantBootstrap } from "../lib/tenancy";
 import { getReadableEntry } from "../lib/entry-access";
 import type { Config } from "../config";
-import { lookupActorLabels, resolveActorLabel } from "../lib/actors";
+import { actorFields, lookupActorLabels, resolveActorLabel, type ActorFields } from "../lib/actors";
 import { getStatus } from "./status";
 import {
   canRevert, loadHistory, getVersionsSince, textHeldAt, wasReleasedContent,
@@ -52,6 +53,8 @@ export interface HistoryChangeItem {
   channel: string;
   client: string | null;
   actor_name: string;
+  actor_is_you?: true;
+  actor_kind?: ActorFields["actor_kind"];
   before_preview: string;
   before_status: string | null;
   /** T-0102 MAJOR fix: this row's own pre-image tags were held. before_preview is "" whenever this is true. */
@@ -84,6 +87,8 @@ export interface HistoryEventItem {
   channel: string;
   client: string | null;
   actor_name: string;
+  actor_is_you?: true;
+  actor_kind?: ActorFields["actor_kind"];
 }
 
 export type EntryHistoryItem = HistoryChangeItem | HistoryEventItem;
@@ -166,7 +171,7 @@ export async function buildEntryHistoryFromReads(
       reason: r.reason,
       channel: r.channel,
       client: typeof meta.client === "string" ? meta.client : null,
-      actor_name: resolveActorLabel(r.actor_id, labelMap, { viewerId: identity.userId }),
+      ...actorFields(r.actor_id, labelMap, { viewerId: identity.userId }),
       before_preview: beforeHeld ? "" : previewOf(chain.text(r.seq), PREVIEW_MAX_CHARS),
       before_status: getStatus(beforeTags),
       before_held: beforeHeld,
@@ -188,7 +193,7 @@ export async function buildEntryHistoryFromReads(
       at: e.created_at,
       channel: typeof e.payload.channel === "string" ? e.payload.channel : "",
       client: typeof e.payload.client === "string" ? e.payload.client : null,
-      actor_name: e.actor_name,
+      actor_name: e.actor_name, ...(e.actor_is_you && { actor_is_you: e.actor_is_you }), ...(e.actor_kind && { actor_kind: e.actor_kind }),
     }));
 
   const items: EntryHistoryItem[] = [...changeItems, ...eventItems].sort((a, b) => b.at - a.at);
@@ -196,7 +201,7 @@ export async function buildEntryHistoryFromReads(
   const oldestKeptSeq = chain.rows[chain.rows.length - 1]?.seq;
   const pruned = chain.rows.length === config.VERSION_KEEP && oldestKeptSeq !== undefined && oldestKeptSeq > 1 && chain.truncatedAt === "none";
   const sharedCutBy = chain.truncatedAt === "unreadable" || timelineResult.cut
-    ? resolveActorLabel(row.actor_id, labelMap, { viewerId: identity.userId })
+    ? actorFields(row.actor_id, labelMap, { viewerId: identity.userId })
     : null;
 
   return {
@@ -205,7 +210,7 @@ export async function buildEntryHistoryFromReads(
       not_recorded_before: row.created_at < versionsSince ? versionsSince : null,
       pruned,
       kept: config.VERSION_KEEP,
-      shared_cut_by: sharedCutBy,
+      shared_cut_by: sharedCutBy?.actor_name ?? null, ...(sharedCutBy?.actor_kind && { shared_cut_kind: sharedCutBy.actor_kind }),
     },
   };
 }
@@ -307,8 +312,10 @@ export async function readEntryVersion(
 ): Promise<EntryVersionResult> {
   const row = await getReadableEntry(env, identity, entryId, "id, workspace_id, actor_id, content");
   if (!row) return { ok: false, reason: "not_visible" };
-  return readEntryVersionFromRow(env, identity, {
+  const version = await readEntryVersionFromRow(env, identity, {
     id: row.id, workspace_id: String(row.workspace_id ?? ""), actor_id: String(row.actor_id ?? ""),
     content: String(row.content ?? ""), created_at: 0,
   }, seq, config);
+  if (version.ok) noteRead(identity, [row]);
+  return version;
 }

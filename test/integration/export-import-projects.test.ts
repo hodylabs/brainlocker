@@ -8,7 +8,8 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import worker from "../../src/index";
-import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
+import { openTestD1 } from "../helpers/open-test-d1";
+import type { SqliteD1 } from "../helpers/sqlite-d1";
 import { makeTestEnv, makeMemoryKV } from "../helpers/make-env";
 import { resetDatabaseInit, initializeDatabase } from "../../src/db/init";
 import { ensureTenantBootstrap } from "../../src/lib/tenancy";
@@ -23,7 +24,7 @@ interface Brain { env: Env; sqlite: SqliteD1; aliceWs: string; companyWs: string
 
 async function makeBrain(): Promise<Brain> {
   resetDatabaseInit();
-  const sqlite = makeSqliteD1();
+  const sqlite = await openTestD1();
   const env = makeTestEnv(undefined, { DB: sqlite.db as unknown as Env["DB"], OAUTH_KV: makeMemoryKV() });
   await initializeDatabase(env);
   const roots = await ensureTenantBootstrap(env);
@@ -47,16 +48,16 @@ beforeEach(async () => {
   await createProject(source.env.DB, source.aliceWs, { id: "site", name: "Site relaunch", description: "The marketing site", aliases: ["hosting", "web"] });
   await createProject(source.env.DB, source.aliceWs, { id: "old-app", name: "Old app" });
   await updateProject(source.env.DB, source.aliceWs, "old-app", { status: "archived" });
-  source.sqlite.db
+  await source.sqlite.db
     .prepare(`INSERT INTO entries (id, content, tags, source, created_at, updated_at, vector_ids, workspace_id, actor_id) VALUES ('e1', 'a note', '["project:site"]', 'api', 1000, 1000, '[]', ?, '')`)
     .bind(source.aliceWs)
     .run();
   target = await makeBrain();
 });
 
-afterEach(() => {
-  source?.sqlite.close();
-  target?.sqlite.close();
+afterEach(async () => {
+  await source?.sqlite.close();
+  await target?.sqlite.close();
 });
 
 const projectsOf = async (brain: Brain, token = ALICE) =>
@@ -72,7 +73,7 @@ describe("GET /export", () => {
     expect(byId.site).toMatchObject({ name: "Site relaunch", description: "The marketing site", aliases: ["hosting", "web"], status: "active" });
     expect(byId["old-app"].status).toBe("archived");
     expect(typeof byId.site.created_at).toBe("number");
-    expect(byId.site).not.toHaveProperty("workspace_id");
+    expect(byId.site.workspace_id).toBe(source.aliceWs);
   });
 
   it("exports only the projects the caller can read", async () => {

@@ -1,0 +1,67 @@
+# The update button for a copy made by Deploy to Cloudflare. How to use it: Help > Updating in Brain Locker.
+# Its place is .github/workflows/update-brain-locker.yml. The work is in scripts/update-button.sh of your own copy.
+# You trust whoever controls hodylabs/brainlocker, as you did when you installed it.
+name: Update Brain Locker
+on:
+  workflow_dispatch:
+    inputs:
+      backup:
+        description: "I downloaded a backup (in Brain Locker: Settings > Backup)"
+        type: boolean
+        default: false
+  # schedule:
+  #   - cron: "23 4 * * *"
+permissions:
+  contents: write
+concurrency:
+  group: update-brain-locker
+jobs:
+  update:
+    if: github.repository != 'hodylabs/brainlocker'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      BRANCH: ${{ github.event.repository.default_branch || github.ref_name }}
+    steps:
+      # Only the word "on" lets the daily run go on.
+      - name: Are automatic updates on?
+        if: github.event_name == 'schedule'
+        env:
+          ADDRESS: ""
+        run: |
+          set -euo pipefail
+          answer=""
+          if [[ "$ADDRESS" =~ ^https://[a-z0-9.-]+(:[0-9]+)?$ ]]; then
+            answer=$(curl -s --fail --proto =https --max-time 30 --max-filesize 1000 "$ADDRESS/automatic-updates" | tr -d '\0' || true)
+          fi
+          if [ "$answer" = on ]; then
+            echo "AUTO=on" >> "$GITHUB_ENV"
+          else
+            echo "Automatic updates are off, or Brain Locker could not be asked. Nothing was changed."
+          fi
+      - name: Is there a backup?
+        if: github.event_name != 'schedule' && !inputs.backup
+        run: |
+          echo "::error::Nothing was changed. Download a backup first, then run this again and tick the box."
+          exit 1
+      - name: Get the newest release
+        if: github.event_name != 'schedule' || env.AUTO == 'on'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh auth setup-git --hostname github.com
+          git clone -q --branch "$BRANCH" "https://github.com/$GITHUB_REPOSITORY.git" copy
+          if ! cp copy/scripts/update-button.sh .; then
+            echo "::error::Your copy is too old for this file. Update it once with the commands on https://github.com/hodylabs/brainlocker/blob/main/docs/reference.md#update-a-copy-made-by-the-button"
+            exit 1
+          fi
+          bash update-button.sh get
+      - name: Put it into this copy
+        if: env.TAG != ''
+        working-directory: copy
+        run: node ../update-copy.mjs "$TAG"
+      - name: Save it
+        if: env.RESULT == 'push' || env.RESULT == 'review'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash update-button.sh save

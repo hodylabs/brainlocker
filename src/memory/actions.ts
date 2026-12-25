@@ -1,12 +1,15 @@
 import type { Env } from "../env";
 import type { Identity } from "../lib/identity";
 import { getReadableEntry, assertCanEditContent, type EntryAccessRow } from "../lib/entry-access";
+import { assertTeamWrite } from "../lib/team-policy";
 import { auditEvent, auditEvents, type AuditEventInput, type ChangeContext } from "../lib/audit";
 import { withTaskDone, withoutTask } from "./loops";
 import { hasStaleAsOf, withoutStaleAsOf } from "./stale";
 import { parseTags } from "../insight/candidates";
 import { parseExplicitWhen } from "../when/input";
 import { resolveConfig } from "../config";
+import { refuseSecrets } from "../secrets/guard";
+import { findSensitiveInAppend, recordSavedAnyway, refuseSensitive } from "../secrets/sensitive";
 import { withStatus, getStatus } from "./status";
 import { withKind } from "./kind";
 import { deleteEntryVectors, type OwnedVectors } from "../vectorize/batch";
@@ -19,10 +22,10 @@ import { auditValidity, retractionHook, RETRACTED_SOURCE_TAG, type ValidityHook 
 import { isHeld } from "../quarantine/tags";
 
 export type ResolveAction = "done" | "not_a_task" | "snooze" | "clear_date" | "still_true" | "received" | "stop_standing";
-export type ActionResult = { ok: true; id: string; action: ResolveAction; when_at?: number; content?: string; held?: boolean } | { ok: false; error: string; status: number };
+export type ActionResult = { ok: true; id: string; action: ResolveAction; when_at?: number; content?: string; held?: boolean } | { ok: false; error: string; status: number; code?: string };
 export type OutcomeActionResult =
   { ok: true; id: string; reply: string; reviewAt: number | null; reviewsDone: boolean }
-  | { ok: false; error: string; status: number };
+  | { ok: false; error: string; status: number; code?: string };
 
 type AuditContext = { waitUntil(promise: Promise<unknown>): void };
 /** BE-5/BE-6 (T-0101.5.1/T-0101.5.2): every audit event this file writes carries the same
@@ -48,9 +51,10 @@ export async function resolveEntryAction(
   if (action === "still_true") {
     for (let attempt = 0; attempt < 3; attempt++) {
       const row = await getReadableEntry(env, identity, id, `id, workspace_id, actor_id, tags, COALESCE(updated_at, created_at) AS prior_updated_at, staleness_checked_at`) as (EntryAccessRow & Record<string, any> | null);
-      if (!row) return { ok: false, error: `No memory found with ID: ${id}`, status: 404 };
+      if (!row) return { ok: false, error: `No memory found with ID: ${id}`, status: 404, code: "memory_gone" };
       const denied = assertCanEditContent(identity, row);
-      if (denied) return { ok: false, error: denied.message, status: 403 };
+      if (denied) return { ok: false, error: denied.message, status: 403, code: denied.code };
+      assertTeamWrite(identity, row.workspace_id, "status");
       const tags: string[] = JSON.parse(row.tags ?? "[]");
       // Keep clears both review markers: out of date, and built on a retracted memory (T-0089.2.4).
       if (!hasStaleAsOf(tags) && !tags.includes(RETRACTED_SOURCE_TAG)) return { ok: false, error: "Entry is not flagged as out of date", status: 400 };
@@ -83,14 +87,15 @@ export async function resolveEntryAction(
       } }]);
       return { ok: true, id, action };
     }
-    return { ok: false, error: "Could not resolve, try again", status: 409 };
+    return { ok: false, error: "Could not resolve, try again", status: 409, code: "changed" };
   }
 
   for (let attempt = 0; attempt < 3; attempt++) {
     const row = await getReadableEntry(env, identity, id, "id, workspace_id, actor_id, tags, content, when_at, when_kind, when_label, when_source") as (EntryAccessRow & Record<string, any> | null);
-    if (!row) return { ok: false, error: `No memory found with ID: ${id}`, status: 404 };
+    if (!row) return { ok: false, error: `No memory found with ID: ${id}`, status: 404, code: "memory_gone" };
     const denied = assertCanEditContent(identity, row);
-    if (denied) return { ok: false, error: denied.message, status: 403 };
+    if (denied) return { ok: false, error: denied.message, status: 403, code: denied.code };
+    assertTeamWrite(identity, row.workspace_id, "status");
     const tags = parseTags(row.tags as string);
     // C13: a decision without a task tag is a review, not a commitment — Done would silently
     // close it with no outcome recorded. Checked every retry: a concurrent edit could add or
@@ -186,7 +191,7 @@ export async function resolveEntryAction(
     }
   }
   const verb = action === "snooze" ? "snooze" : action === "clear_date" ? "clear" : "resolve";
-  return { ok: false, error: `Could not ${verb} — try again`, status: 409 };
+  return { ok: false, error: `Could not ${verb}. Try again.`, status: 409, code: "changed" };
 }
 
 /** "\n\n[Update Sep 28, 2026]: Outcome (2026-09-28): right. Shipped early." — same dated-suffix
@@ -216,11 +221,14 @@ export async function resolveDecisionOutcome(
   result: DecisionOutcomeResult, note: string | undefined, change: ChangeContext,
 ): Promise<OutcomeActionResult> {
   const cfg = await resolveConfig(env);
+  // The outcome note is appended to the memory, so it is checked like an append, before anything is read or written.
+  refuseSecrets(cfg, note);
   for (let attempt = 0; attempt < 3; attempt++) {
     const row = await getReadableEntry(env, identity, id, "id, workspace_id, actor_id, tags, content, when_at, when_kind, when_label, when_source") as (EntryAccessRow & Record<string, any> | null);
-    if (!row) return { ok: false, error: `No entry found with ID: ${id}`, status: 404 };
+    if (!row) return { ok: false, error: `No entry found with ID: ${id}`, status: 404, code: "memory_gone" };
     const denied = assertCanEditContent(identity, row);
-    if (denied) return { ok: false, error: denied.message, status: 403 };
+    if (denied) return { ok: false, error: denied.message, status: 403, code: denied.code };
+    assertTeamWrite(identity, row.workspace_id, "status");
     const tags = parseTags(row.tags as string);
     if (!isLedgerDecision(tags)) return { ok: false, error: `${id} is not a logged decision.`, status: 400 };
 
@@ -232,7 +240,10 @@ export async function resolveDecisionOutcome(
     // ("it") in the reply text without touching what gets written or reverted.
     const update = buildOutcomeUpdate(tags, result, isHeld(tags) ? "it" : (row.content as string), now, { reviewDefaultDays: cfg.DECISION_REVIEW_DEFAULT_DAYS, timezone: cfg.TIMEZONE });
     const trimmedNote = note?.trim();
-    const nextContent = trimmedNote ? `${row.content as string}${outcomeNoteSuffix(result, trimmedNote, now)}` : (row.content as string);
+    const suffix = trimmedNote ? outcomeNoteSuffix(result, trimmedNote, now) : "";
+    const confirmed = trimmedNote
+      ? await refuseSensitive(env, row.workspace_id ?? "", findSensitiveInAppend(row.content as string, suffix), change.confirmSensitive) : null;
+    const nextContent = `${row.content as string}${suffix}`;
     const casColumns = { tags: row.tags, content: row.content, workspace_id: row.workspace_id, ...priorWhen };
     const nextWhen: WhenChange = update.nextWhen;
     const snapshot = snapshotStatement(env, {
@@ -259,11 +270,12 @@ export async function resolveDecisionOutcome(
     const results = await env.DB.batch([snapshot, statement, pruneStatement(env, id, cfg.VERSION_KEEP)]);
     if (changesOf(results[1]) === 0) continue;
 
+    await recordSavedAnyway(env, ctx, identity.userId, row.workspace_id ?? "", confirmed);
     auditEvent(env, ctx, { entryId: id, actorId: identity.userId, event: "status_changed", payload: { decision_outcome: result, prior: { tags, ...priorWhen }, ...channelPayload(change) } });
 
     return { ok: true, id, reply: update.reply, reviewAt: update.reviewAt, reviewsDone: update.reviewsDone };
   }
-  return { ok: false, error: "Could not resolve, try again", status: 409 };
+  return { ok: false, error: "Could not resolve, try again", status: 409, code: "changed" };
 }
 
 export type InsightAction = "confirm" | "dismiss";

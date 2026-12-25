@@ -15,9 +15,10 @@ import { fuseDenseAndKeyword, keywordSearch, recallEntries } from "../../src/rec
 import type { RecallDiagnostics } from "../../src/recall/types";
 import { makeMemoryKV, makeTestEnv, makeVectorizeMock } from "../helpers/make-env";
 import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
+import { makeIdentity } from "../helpers/make-identity";
 
 const ctx = { waitUntil: (_: Promise<unknown>) => {} } as unknown as ExecutionContext;
-const memberOf = (personal: string): Identity => ({ userId: "u1", role: "member", personalWorkspaceId: personal, companyWorkspaceIds: [], defaultShare: "" as const });
+const memberOf = (personal: string): Identity => (makeIdentity({ userId: "u1", role: "member", personalWorkspaceId: personal, companyWorkspaceIds: [], defaultShare: "" as const }));
 
 let sqlite: SqliteD1;
 let env: Env;
@@ -80,7 +81,7 @@ describe("bounded plan: the AND tier", () => {
     expect(diagnostics.keywordIds!.length).toBeLessThanOrEqual(50);
 
     // the plan is a reverse scan of the index joined by rowid: no temp b-tree over the matches
-    const plan = (sqlite.db.prepare(`EXPLAIN QUERY PLAN ${body}`).bind('"alpha" "bravo" "charlie" "delta"', 50) as unknown as { all(): Promise<{ results: { detail: string }[] }> });
+    const plan = (sqlite.db.prepare(`EXPLAIN QUERY PLAN ${body}`).bind('"alpha" "bravo" "charlie" "delta"', Date.now(), 50) as unknown as { all(): Promise<{ results: { detail: string }[] }> });
     const details = (await plan.all()).results.map(r => r.detail).join(" | ");
     expect(details).toContain("SCAN entries_fts VIRTUAL TABLE");
     expect(details).not.toMatch(/TEMP B-TREE/i);

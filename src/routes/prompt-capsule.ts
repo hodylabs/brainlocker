@@ -1,6 +1,7 @@
 import type { Env } from "../env";
 import { CORS_HEADERS, json, readWorkspaceParam } from "../lib/http";
 import { requireIdentity } from "../lib/identity";
+import { TeamAdminError } from "../lib/team-admin";
 import { buildPromptCapsule } from "../prompt-capsule/build";
 import { ifNoneMatchMatches } from "../prompt-capsule/etag";
 import { PROJECT_SLUG_RE } from "../tags/system";
@@ -106,7 +107,9 @@ export async function handlePromptCapsuleRoutes(
   if (parseTarget(url.pathname) === null) return null;
   try {
     return await handlePromptCapsuleRequest(request, url, env, ctx);
-  } catch {
+  } catch (e) {
+    // A refusal in our own words, such as a network the owner does not allow: src/index.ts answers it.
+    if (e instanceof TeamAdminError) throw e;
     console.error("Prompt Capsule retrieval failed");
     const response = json({
       ok: false, schema: "prompt-capsule.v1", code: "internal_error", status: 500,

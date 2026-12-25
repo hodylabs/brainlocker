@@ -3,6 +3,7 @@
  *
  * The golden file was captured from the source as it stood before the feature (git archive of the
  * parent commit, same fixture), so "explain off is byte-identical" is checked against real old output.
+ * Its e2 and e3 scores were updated once, when a word in a note's opening began to count more (LEAD_MATCH_WEIGHT).
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import golden from "../fixtures/explain-off-golden.json";
@@ -58,7 +59,7 @@ describe("explain on", () => {
     expect(e1.dense_rank).toBe(1);
     expect(e1.keyword_terms.map((t: any) => t.term).sort()).toEqual(["atlas", "ledger"]);
     for (const t of e1.keyword_terms) {
-      expect(t.level).toBe(2);
+      expect(t.level).toBe(3);
       expect(t.idf).toBeGreaterThan(0);
     }
     expect(Object.keys(e1.multipliers).sort()).toEqual(["append_penalty", "combined", "frequency", "importance", "recency", "rolled_up_penalty", "source_weight", "stale_penalty", "tag_boost"]);
@@ -87,24 +88,29 @@ describe("explain on", () => {
     const whyLines = lines.filter(l => l.startsWith("why: "));
     expect(whyLines).toHaveLength(3);
     for (const [i, l] of lines.entries()) if (l.startsWith("ID: ")) expect(lines[i + 1]).toMatch(/^why: /);
-    expect(whyLines[0]).toBe('why: meaning #1 · keywords "atlas", "ledger" · canonical · recent (Sep 23) · high importance · recalled before');
+    expect(whyLines[0]).toBe('why: meaning #1 · keywords "atlas" (in the title or first line), "ledger" (in the title or first line) · canonical · recent (Sep 23) · high importance · recalled before');
     expect(lines.filter(l => !l.startsWith("why: ")).join("\n")).toBe(golden.mcp);
     expect(on).not.toContain("—");
   });
 
   it("costs no extra D1 statements, model calls or Vectorize queries", async () => {
+    // The AI use of a recall is written after it answers; let that land before counting the next one.
+    const settle = () => new Promise(r => setTimeout(r, 5));
     const counts = () => ({
       d1: vi.spyOn(f.env.DB, "prepare"),
       ai: vi.spyOn((f.env.AI as any), "run"),
       vec: vi.spyOn(f.env.VECTORIZE, "query"),
     });
     await restRecall(f.env, Q); // warms per-isolate caches so both measured calls start alike
+    await settle();
     const off = counts();
     off.d1.mockClear(); off.ai.mockClear(); off.vec.mockClear(); // the AI and Vectorize mocks already hold the warm-up call
     await restRecall(f.env, Q);
+    await settle();
     const base = [off.d1.mock.calls.length, off.ai.mock.calls.length, off.vec.mock.calls.length];
     off.d1.mockClear(); off.ai.mockClear(); off.vec.mockClear();
     await restRecall(f.env, `${Q}&explain=1`);
+    await settle();
     expect([off.d1.mock.calls.length, off.ai.mock.calls.length, off.vec.mock.calls.length]).toEqual(base);
     expect(base[0]).toBeGreaterThan(0);
   });

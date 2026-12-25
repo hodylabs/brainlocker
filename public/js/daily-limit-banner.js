@@ -1,6 +1,6 @@
 // ── Free-plan daily database limit banner (T-0101.10) ─────────────────────
 //
-// Rahil's rule: a team on the free plan must hit a clear, visible limit,
+// The rule: a team on the free plan must hit a clear, visible limit,
 // never silent breakage. Any dashboard API call can answer 429 with
 // { ok:false, error:"daily_limit", limit, resets_at, message } (BE lane,
 // v4/ux-be-2). Wrapping fetch once here, rather than editing every call
@@ -58,7 +58,11 @@ function hideDailyLimitBanner() {
   if (!dailyLimitShown) return;
   dailyLimitShown = false;
   const el = document.getElementById('daily-limit-banner');
-  if (el) el.hidden = true;
+  networkRefused = false;
+  if (el) {
+    el.hidden = true;
+    el.classList.remove('network-refused');
+  }
   updateDailyLimitOffset();
 }
 
@@ -108,18 +112,52 @@ function showDailyLimitBanner(data) {
   updateDailyLimitOffset();
 }
 
+/** The Worker's sentence when this answer says the owner does not allow this network (src/networks/check.ts), else ''. */
+async function networkRefusalOf(res) {
+  if (res.status !== 403) return '';
+  const data = await res.clone().json().catch(() => null);
+  return (data && data.code === 'network_not_allowed' && refusedWords(data.code, data.error)) || '';
+}
+
+let networkRefused = false;
+
+/**
+ * Nobody is signed out for being on another network: they go on when they are back on an allowed one. Without this
+ * every screen would only look empty. On the sign-in screen the sentence goes where its other refusals go.
+ */
+function showNetworkRefusal(sentence) {
+  if (!AUTH_TOKEN) {
+    const error = document.getElementById('auth-error');
+    if (error) error.textContent = sentence;
+    return;
+  }
+  const el = ensureDailyLimitBanner();
+  networkRefused = dailyLimitShown = true;
+  el.classList.add('network-refused');
+  el.innerHTML = `<span class="daily-limit-text">${escHtml(sentence)}</span>`;
+  el.hidden = false;
+  updateDailyLimitOffset();
+}
+
 /**
  * Read the body without consuming it for the real caller: every other
  * module's existing `await res.json()` still has to work exactly as it did
  * with no wrapper here at all.
  */
-async function checkDailyLimitResponse(res) {
+async function checkDailyLimitResponse(res, url) {
   if (res.status !== 429) {
-    if (res.ok) hideDailyLimitBanner();
+    // Another host that answers says nothing about this network, and neither do the pages open to everybody.
+    const asksNetwork = () => url.startsWith(`${WORKER_URL}/`) && !/^\/(help\/|sign-in\/options)/.test(url.slice(WORKER_URL.length));
+    if (res.ok && (!networkRefused || asksNetwork())) hideDailyLimitBanner();
+    // Not waited for: it reads the body, and who asked may only need the status.
+    void networkRefusalOf(res).then((refusal) => {
+      // Before a sign-in there is no Worker address yet, and the page's own is asked.
+      if (refusal && url.startsWith(`${WORKER_URL || window.location.origin}/`)) showNetworkRefusal(refusal);
+    });
     return;
   }
   try {
-    const data = await res.clone().json();
+    const data = await within(ERROR_READ_MS, res.clone().json());
     if (data && data.ok === false && data.error === 'daily_limit') showDailyLimitBanner(data);
   } catch {}
 }
@@ -129,7 +167,7 @@ const _dailyLimitOriginalFetch = window.fetch ? window.fetch.bind(window) : null
 if (_dailyLimitOriginalFetch) {
   window.fetch = async function dailyLimitAwareFetch(...args) {
     const res = await _dailyLimitOriginalFetch(...args);
-    await checkDailyLimitResponse(res);
+    await checkDailyLimitResponse(res, String(args[0]?.url ?? args[0]));
     return res;
   };
 }

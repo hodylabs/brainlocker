@@ -1,5 +1,5 @@
-//! OS-secure storage for what setup produces: the Worker URL and the user's
-//! AUTH_TOKEN. Backed by the macOS Keychain / Windows Credential Manager via
+//! OS-secure storage for what setup produces: the Worker URL and, when this
+//! computer was connected with one, the user's AUTH_TOKEN. Backed by the macOS Keychain / Windows Credential Manager via
 //! the `keyring` crate. Nothing here ever touches disk in plaintext.
 //!
 //! The Cloudflare OAuth token is deliberately NOT stored — it's only needed
@@ -36,7 +36,8 @@ pub const MODE_TEAM: &str = "team";
 #[derive(Debug, Clone)]
 pub struct SetupInfo {
     pub worker_url: String,
-    pub auth_token: String,
+    /// `None` for a Brain Locker that signs nobody in with a token.
+    pub auth_token: Option<String>,
 }
 
 /// Non-secret Cloudflare facts worth remembering so later operations can skip
@@ -76,9 +77,11 @@ mod backend {
         Entry::new(SERVICE, key).ok()?.get_password().ok()
     }
 
-    pub fn delete(key: &str) {
-        if let Ok(e) = Entry::new(SERVICE, key) {
-            let _ = e.delete_credential();
+    /// One that is not there counts as deleted.
+    pub fn delete(key: &str) -> Result<(), StoreError> {
+        match Entry::new(SERVICE, key).and_then(|e| e.delete_credential()) {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(StoreError(e.to_string())),
         }
     }
 }
@@ -108,7 +111,20 @@ mod backend {
         READS.store(0, Ordering::SeqCst);
     }
 
+    /// The next write or removal of this key fails, once.
+    pub static FAIL: Mutex<Option<&'static str>> = Mutex::new(None);
+
+    fn fails(key: &str) -> Result<(), StoreError> {
+        let mut fail = FAIL.lock().unwrap();
+        if *fail != Some(key) {
+            return Ok(());
+        }
+        *fail = None;
+        Err(StoreError("scripted".into()))
+    }
+
     pub fn set(key: &str, value: &str) -> Result<(), StoreError> {
+        fails(key)?;
         MAP.lock()
             .unwrap()
             .get_or_insert_with(HashMap::new)
@@ -121,10 +137,12 @@ mod backend {
         MAP.lock().unwrap().as_ref()?.get(key).cloned()
     }
 
-    pub fn delete(key: &str) {
+    pub fn delete(key: &str) -> Result<(), StoreError> {
+        fails(key)?;
         if let Some(map) = MAP.lock().unwrap().as_mut() {
             map.remove(key);
         }
+        Ok(())
     }
 }
 
@@ -139,17 +157,29 @@ pub mod probe {
     }
 }
 
-pub fn save_setup(worker_url: &str, auth_token: &str) -> Result<(), StoreError> {
-    backend::set(KEY_WORKER_URL, worker_url)?;
-    backend::set(KEY_AUTH_TOKEN, auth_token)?;
-    Ok(())
+/// The token first: the address alone already reads as set up, so the other
+/// order could leave an address whose token was never saved. Without one, a
+/// token from an earlier connection goes, or it would be sent to this address.
+/// If the address cannot be saved, the token of the address still there comes back.
+pub fn save_setup(worker_url: &str, auth_token: Option<&str>) -> Result<(), StoreError> {
+    let put = |token: Option<&str>| match token {
+        Some(token) => backend::set(KEY_AUTH_TOKEN, token),
+        None => backend::delete(KEY_AUTH_TOKEN),
+    };
+    let before = backend::get(KEY_AUTH_TOKEN);
+    put(auth_token)?;
+    backend::set(KEY_WORKER_URL, worker_url).inspect_err(|_| {
+        if let Err(e) = put(before.as_deref()) {
+            log::warn!("could not put the earlier token back: {e}");
+        }
+    })
 }
 
-/// Both values present ⇒ setup completed ⇒ the app boots in wrapper mode.
+/// An address ⇒ setup completed ⇒ the app boots connected to it.
 pub fn load_setup() -> Option<SetupInfo> {
     Some(SetupInfo {
         worker_url: backend::get(KEY_WORKER_URL)?,
-        auth_token: backend::get(KEY_AUTH_TOKEN)?,
+        auth_token: backend::get(KEY_AUTH_TOKEN),
     })
 }
 
@@ -157,7 +187,7 @@ pub fn load_setup() -> Option<SetupInfo> {
 ///
 /// Stored separately from [`save_setup`] and read separately, so a missing or
 /// unreadable hint can never make a connected brain look unconfigured — see
-/// [`load_setup`], whose two keys remain the only definition of "set up".
+/// [`load_setup`], whose address remains the only definition of "set up".
 pub fn save_cf_hints(account_id: &str, subdomain: &str) -> Result<(), StoreError> {
     backend::set(KEY_CF_ACCOUNT_ID, account_id)?;
     backend::set(KEY_CF_SUBDOMAIN, subdomain)?;
@@ -189,7 +219,7 @@ pub fn load_previous_index() -> Option<String> {
 /// made. Kept separate from [`clear_setup`]: forgetting the note without deleting
 /// the index would silently orphan it.
 pub fn clear_previous_index() {
-    backend::delete(KEY_CF_PREVIOUS_INDEX);
+    let _ = backend::delete(KEY_CF_PREVIOUS_INDEX);
 }
 
 /// Records whether provisioning was for one person or a team. Read by the
@@ -211,12 +241,12 @@ pub fn is_team_mode() -> bool {
 }
 
 pub fn clear_setup() {
-    backend::delete(KEY_WORKER_URL);
-    backend::delete(KEY_AUTH_TOKEN);
-    backend::delete(KEY_CF_ACCOUNT_ID);
-    backend::delete(KEY_CF_SUBDOMAIN);
-    backend::delete(KEY_CF_PREVIOUS_INDEX);
-    backend::delete(KEY_TEAM_MODE);
+    let _ = backend::delete(KEY_WORKER_URL);
+    let _ = backend::delete(KEY_AUTH_TOKEN);
+    let _ = backend::delete(KEY_CF_ACCOUNT_ID);
+    let _ = backend::delete(KEY_CF_SUBDOMAIN);
+    let _ = backend::delete(KEY_CF_PREVIOUS_INDEX);
+    let _ = backend::delete(KEY_TEAM_MODE);
 }
 
 #[cfg(test)]
@@ -230,16 +260,36 @@ mod tests {
         clear_setup();
         assert!(load_setup().is_none());
 
-        save_setup("https://brainlocker.demo.workers.dev", "hunter2hunter2").unwrap();
+        save_setup("https://brainlocker.demo.workers.dev", Some("hunter2hunter2")).unwrap();
         let info = load_setup().expect("saved setup loads");
         assert_eq!(info.worker_url, "https://brainlocker.demo.workers.dev");
-        assert_eq!(info.auth_token, "hunter2hunter2");
+        assert_eq!(info.auth_token.as_deref(), Some("hunter2hunter2"));
+
+        // A save that fails half-way leaves the pair as it was, never one address with the other's token.
+        for (key, token) in [
+            (super::KEY_WORKER_URL, Some("another-token")),
+            (super::KEY_WORKER_URL, None),
+            (super::KEY_AUTH_TOKEN, Some("another-token")),
+            (super::KEY_AUTH_TOKEN, None),
+        ] {
+            *backend::FAIL.lock().unwrap() = Some(key);
+            assert!(save_setup("https://x.workers.dev", token).is_err());
+            let info = load_setup().expect("still set up");
+            assert_eq!(info.worker_url, "https://brainlocker.demo.workers.dev");
+            assert_eq!(info.auth_token.as_deref(), Some("hunter2hunter2"));
+        }
+
+        // Set up again without a token: the old one must not be sent to the new address.
+        save_setup("https://x.workers.dev", None).unwrap();
+        let info = load_setup().expect("an address alone is a finished setup");
+        assert_eq!(info.worker_url, "https://x.workers.dev");
+        assert!(info.auth_token.is_none(), "an earlier token was kept");
 
         clear_setup();
         assert!(load_setup().is_none());
 
-        backend::set(super::KEY_WORKER_URL, "https://x.workers.dev").unwrap();
-        assert!(load_setup().is_none(), "URL without token must not count as set up");
+        backend::set(super::KEY_AUTH_TOKEN, "hunter2hunter2").unwrap();
+        assert!(load_setup().is_none(), "a token without an address must not count as set up");
         clear_setup();
 
         // ── Cloudflare hints ────────────────────────────────────────────────
@@ -260,7 +310,7 @@ mod tests {
         // And a brain connected without ever signing in to Cloudflare has no
         // hints, which must not stop it being set up.
         clear_setup();
-        save_setup("https://b.workers.dev", "hunter2hunter2").unwrap();
+        save_setup("https://b.workers.dev", Some("hunter2hunter2")).unwrap();
         assert!(load_setup().is_some());
         assert!(load_cf_hints().is_none());
 
@@ -273,7 +323,7 @@ mod tests {
         assert_eq!(load_previous_index().as_deref(), Some("brainlocker-vectors"));
 
         // Freeing the index clears the note without disturbing the setup.
-        save_setup("https://b.workers.dev", "hunter2hunter2").unwrap();
+        save_setup("https://b.workers.dev", Some("hunter2hunter2")).unwrap();
         clear_previous_index();
         assert!(load_previous_index().is_none());
         assert!(load_setup().is_some(), "clearing the note must not log the user out");

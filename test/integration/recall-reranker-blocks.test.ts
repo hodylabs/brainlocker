@@ -18,6 +18,7 @@ import type { RecallDiagnostics } from "../../src/recall/types";
 import { mulberry32 } from "../eval/stats";
 import { makeMemoryKV, makeTestEnv, makeVectorizeMock } from "../helpers/make-env";
 import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
+import { passagesOf, rerankQueryOf, scoreReply } from "../helpers/rerank";
 
 const ctx = { waitUntil: () => {} } as unknown as ExecutionContext;
 const hash = (s: string) => parseInt(createHash("sha256").update(s).digest("hex").slice(0, 8), 16) / 0xffffffff;
@@ -43,11 +44,11 @@ describe("reranker with the block layout", () => {
     const rerankCalls: string[] = [];
     const ai = { run: vi.fn(async (model: string, input: any) => {
       if (model === RERANK_MODEL) {
-        rerankCalls.push(input.query);
+        rerankCalls.push(rerankQueryOf(input));
         // A scrambling model: unrelated to the heuristic order, so any reorder it causes is visible.
-        return { response: input.contexts.map((c: { text: string }, id: number) => ({ id, score: hash(c.text) * 10 - 5 })) };
+        return scoreReply(passagesOf(input).map(text => hash(text) * 10));
       }
-      return { data: [new Array(384).fill(0.1)] };
+      return { data: [new Array(512).fill(0.1)] };
     }) } as unknown as Ai;
     const env = makeTestEnv(undefined, { DB: DB as unknown as Env["DB"], OAUTH_KV: kv, AI: ai }) as Env;
     await initializeDatabase(env);

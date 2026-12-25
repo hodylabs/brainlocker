@@ -75,8 +75,8 @@ describe.runIf(process.env.EVAL_WORKERD === "1" && OUT)("reader rows_read on wor
             VALUES ('e-standing', 'when the zebra vendor comes up, escalate to finance', '["standing:active"]', 'api', ?, '["v-standing"]', ?, '')`)
             .bind(now, ws).run();
           await kv.put(standingKvKey(ws), JSON.stringify({
-            v: 1, model: "@cf/baai/bge-small-en-v1.5", dim: 384, builtAt: now,
-            items: [{ id: "e-standing", projects: [], createdAt: now, vecs: [encodeVector(new Array(384).fill(0.1))] }],
+            v: 1, model: "@cf/google/embeddinggemma-2", dim: 512, builtAt: now,
+            items: [{ id: "e-standing", projects: [], createdAt: now, vecs: [encodeVector(new Array(512).fill(0.1))] }],
           }));
         }
         const tally: { rows: number; stmts: number; log?: string[] } = { rows: 0, stmts: 0, log: process.env.READER_DETAIL ? [] : undefined };

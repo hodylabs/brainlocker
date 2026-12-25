@@ -11,12 +11,13 @@ import type { Env } from "../../src/env";
 import type { Identity } from "../../src/lib/identity";
 import { getChanges, changesToRestJson, changesToLeanJson, renderChangesText, BRIEF_CHANGES_WINDOW_HOURS } from "../../src/brief/changes";
 import { DEFAULTS } from "../../src/config";
+import { makeIdentity } from "../helpers/make-identity";
 
 const MIN = 60 * 1000;
 const HOUR = 60 * MIN;
 
 function identityOf(userId: string, personal: string, companyWorkspaceIds: string[] = []): Identity {
-  return { userId, role: "member", personalWorkspaceId: personal, companyWorkspaceIds, defaultShare: "" };
+  return makeIdentity({ userId, role: "member", personalWorkspaceId: personal, companyWorkspaceIds, defaultShare: "" });
 }
 
 describe("getChanges() (S1)", () => {
@@ -114,8 +115,9 @@ describe("getChanges() (S1)", () => {
     // non-admin member) -- exactly 6, regardless of team count (S3, T-0089.4.3: the window gained
     // an upper bound so groupCandidates can share this same query with an exact [since, until]
     // instead of a rolling "since Date.now()"; T-0102: the workspace list is now bound once for
-    // the inScope semi-join too, but it is the SAME ?3 placeholder reused, not a second bind).
-    expect(args).toHaveLength(6);
+    // the inScope semi-join too, but it is the SAME ?3 placeholder reused, not a second bind), and
+    // everything the reader may read, for arrivedSql, which a layer or team filter does not narrow.
+    expect(args).toHaveLength(7);
     expect(typeof args[2]).toBe("string");
     expect(() => JSON.parse(args[2] as string)).not.toThrow();
     expect((JSON.parse(args[2] as string) as string[])).toHaveLength(1 + manyTeams.length);
@@ -169,7 +171,7 @@ describe("getChanges() (S1)", () => {
     await insertTrashRow("held-trashed", "ws-co", "u2", "the secret plan is X", "api", ["quarantine:instruction", "status:draft"]);
     await insertEvent({ id: "ev-held-trashed", entryId: "held-trashed", event: "held", actorId: "", createdAt: now - 30 * MIN, payload: { channel: "rest", reasons: ["instruction"] } });
 
-    const admin: Identity = { userId: "u1", role: "admin", personalWorkspaceId: "ws-p", companyWorkspaceIds: ["ws-co"], defaultShare: "" };
+    const admin: Identity = makeIdentity({ userId: "u1", role: "admin", personalWorkspaceId: "ws-p", companyWorkspaceIds: ["ws-co"], defaultShare: "" });
     const result = await getChanges(env, admin);
     expect(result.count).toBe(1);
     expect((result.items[0] as { id: string }).id).toBe("held-trashed");
@@ -205,7 +207,7 @@ describe("getChanges() (S1)", () => {
     expect((asAuthor.items[0] as { canRelease?: boolean }).canRelease).toBe(true);
 
     // An admin: can release it too, authored by someone else or not.
-    const admin: Identity = { userId: "u3", role: "admin", personalWorkspaceId: "ws-p3", companyWorkspaceIds: ["ws-co"], defaultShare: "" };
+    const admin: Identity = makeIdentity({ userId: "u3", role: "admin", personalWorkspaceId: "ws-p3", companyWorkspaceIds: ["ws-co"], defaultShare: "" });
     const asAdmin = await getChanges(env, admin);
     expect((asAdmin.items[0] as { canRelease?: boolean }).canRelease).toBe(true);
   });

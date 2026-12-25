@@ -25,7 +25,7 @@ function makeAI(insightPayload: string) {
   });
   return {
     run: vi.fn().mockImplementation(async (model: string, opts: any) => {
-      if (model === "@cf/baai/bge-small-en-v1.5") return { data: [new Array(384).fill(0.1)] };
+      if (model === "@cf/google/embeddinggemma-2") return { data: [new Array(512).fill(0.1)] };
       const prompt = String(opts?.messages?.[0]?.content ?? "");
       // The reasoning prompt is the only one that mentions two memories.
       return sse(prompt.includes("Memory A:") ? insightPayload : "3");
@@ -154,13 +154,13 @@ describe("runWeeklyInsights()", () => {
     // every week forever, so it must be `used` even though nothing was written.
     seedCandidates(sqlite, 1);
     // The block needs a real row behind the match: a vector with no readable row decides nothing.
-    sqlite.seed({ id: "existing", content: "An earlier insight about the same pair.", createdAt: 1 });
+    sqlite.seed({ id: "existing", content: `${GOOD_TEXT}\n\n[Insight: contradiction, drawn from 2 memories]`, createdAt: 1 });
     const env = makeTestEnv(undefined, {
       DB: sqlite.db as any,
       AI: makeAI(GOOD),
       OAUTH_KV: makeMemoryKV(),
       VECTORIZE: makeVectorizeMock({
-        query: vi.fn().mockResolvedValue({ matches: [{ id: "existing", score: 0.99, metadata: {} }] }),
+        query: vi.fn().mockResolvedValue({ matches: [{ id: "existing", score: 0.999, metadata: {} }] }),
       }),
     });
 
@@ -257,7 +257,7 @@ describe("runWeeklyInsights()", () => {
             c.close();
           },
         });
-        if (model === "@cf/baai/bge-small-en-v1.5") return { data: [new Array(384).fill(0.1)] };
+        if (model === "@cf/google/embeddinggemma-2") return { data: [new Array(512).fill(0.1)] };
         const prompt = String(opts?.messages?.[0]?.content ?? "");
         if (!prompt.includes("Memory A:")) return sse("3");
         const tier = prompt.match(/tier (\d+)/)?.[1] ?? "0";
@@ -470,13 +470,13 @@ describe("runWeeklyInsights()", () => {
     // reader has to defend against.
     seedCandidates(sqlite, 1);
     // The block needs a real row behind the match: a vector with no readable row decides nothing.
-    sqlite.seed({ id: "existing", content: "An earlier insight about the same pair.", createdAt: 1 });
+    sqlite.seed({ id: "existing", content: `${GOOD_TEXT}\n\n[Insight: contradiction, drawn from 2 memories]`, createdAt: 1 });
     const env = makeTestEnv(undefined, {
       DB: sqlite.db as any,
       AI: makeAI(GOOD),
       OAUTH_KV: makeMemoryKV(),
       VECTORIZE: makeVectorizeMock({
-        query: vi.fn().mockResolvedValue({ matches: [{ id: "existing", score: 0.99, metadata: {} }] }),
+        query: vi.fn().mockResolvedValue({ matches: [{ id: "existing", score: 0.999, metadata: {} }] }),
       }),
     });
 
@@ -579,7 +579,7 @@ describe("runWeeklyInsights()", () => {
             c.close();
           },
         });
-        if (model === "@cf/baai/bge-small-en-v1.5") return { data: [new Array(384).fill(0.1)] };
+        if (model === "@cf/google/embeddinggemma-2") return { data: [new Array(512).fill(0.1)] };
         const prompt = String(opts?.messages?.[0]?.content ?? "");
         if (!prompt.includes("Memory A:")) return sse("3");
         const tier = prompt.match(/tier (\d+)/)?.[1] ?? "0";
@@ -684,7 +684,7 @@ describe("runWeeklyInsights()", () => {
       });
       return {
         run: vi.fn().mockImplementation(async (model: string, opts: any) => {
-          if (model === "@cf/baai/bge-small-en-v1.5") return { data: [new Array(384).fill(0.1)] };
+          if (model === "@cf/google/embeddinggemma-2") return { data: [new Array(512).fill(0.1)] };
           const prompt = String(opts?.messages?.[0]?.content ?? "");
           prompts.push(prompt);
           return sse(prompt.includes("Memory A:") ? GOOD : "3");

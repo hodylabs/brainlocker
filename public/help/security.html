@@ -1,0 +1,173 @@
+<!doctype html>
+<!-- Made from docs/help/security.md by npm run help:build. Do not edit it here. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="Settings for a Brain Locker that more people use: a check for card and ID numbers, warnings about odd activity, rules for AI apps, a list of networks, legal holds, and how long notes are kept. All of them are off until the owner turns them on, in Settings &gt; Security. Admins and Auditors can see how they are set, but not change them. Each change is in the activity log." />
+  <title>Security · Brain Locker help</title>
+  <link rel="icon" href="/sb-mark-square.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/help/help.css" />
+  <script src="/help/help.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<header>
+  <a class="brand" href="/help/"><img class="light" src="/brand-lockup.png" alt="Brain Locker" width="864" height="86" /><img class="dark" src="/brand-lockup-reverse.png" alt="Brain Locker" width="864" height="86" /> <span>Help</span></a>
+  <a class="open" href="/">Open Brain Locker</a>
+</header>
+<div class="columns">
+<main id="main" tabindex="-1">
+<h1 id="security">Security</h1>
+<p>Settings for a Brain Locker that more people use: a check for card and ID numbers, warnings about odd activity, rules for AI apps, a list of networks, legal holds, and how long notes are kept. All of them are <strong>off until the owner turns them on</strong>, in <strong>Settings &gt; Security</strong>. Admins and <a href="/help/teams-and-approvals#what-an-auditor-sees">Auditors</a> can see how they are set, but not change them. Each change is in the <a href="/help/logs#the-activity-log">activity log</a>.</p>
+<p>A company where 5 or more people can sign in needs a <a href="/help/license">license</a>. Without one, rules for AI apps, allowed networks, a set time for notes and keeping a My Locker cannot be turned on or extended. What is on goes on working, and you can always turn it off. A legal hold can always be started and ended.</p>
+<p>Rules for AI apps, allowed networks, a set time for notes and keeping a My Locker are for companies. <a href="/help/license#what-a-family-cannot-turn-on">A family cannot turn them on</a>, but what is on already stays on.</p>
+<p>Two more lines on that page are explained elsewhere: <a href="/help/logs#odd-activity-warnings">Odd activity warnings</a>, and in a company <a href="/help/teams-and-approvals#keep-my-locker-of-people-you-remove">When somebody leaves</a>.</p>
+<p>Another check is on from the start, and is not here: Brain Locker refuses text with <a href="/help/saving-and-finding">a password or key</a> that it recognizes, in every locker.</p>
+<h2 id="sensitive-data-check">Sensitive data check</h2>
+<p>It looks for four kinds of numbers in text on its way to a <strong>shared locker</strong>:</p>
+<ul>
+  <li>payment card numbers</li>
+  <li>US Social Security numbers</li>
+  <li>bank account numbers (IBAN)</li>
+  <li>Italian tax codes (codice fiscale)</li>
+</ul>
+<p>In <strong>Settings &gt; Security &gt; Sensitive data check</strong>, choose what happens <strong>when one is found</strong>:</p>
+<ul>
+  <li><strong>Warn:</strong> Brain Locker asks &quot;Save anyway?&quot; and saves it only after a yes. An AI app is told to ask the person first, but it gives the answer itself, on that person&#39;s behalf, and Brain Locker cannot check that it did ask. To be sure, use <strong>Block</strong>. The activity log says for whom it was saved, in which locker, and which kind of number it was. Never the number.</li>
+  <li><strong>Block:</strong> it is not saved, whatever the person answers.</li>
+</ul>
+<p>It covers new notes, changes that bring in a number the note does not have yet, sharing, approvals, skills, the reason for refusing a skill, imports and connected apps. Nobody is there to answer when notes are imported or synced: <strong>Warn</strong> saves those without asking, and <strong>Block</strong> leaves them out and goes on with the rest.</p>
+<p><strong>My Locker is not checked by the sensitive data check.</strong> This is about what gets shared.</p>
+<h3 id="what-it-misses">What it misses</h3>
+<p>It is a safety net for mistakes, not a guarantee. It would rather miss a number than stop people all day. It does not find:</p>
+<ul>
+  <li>names, addresses, phone numbers, health information, and ID numbers of other countries</li>
+  <li>numbers written in words, in other digits than 0 to 9, or split up in an unusual way, for example over two lines</li>
+  <li>a Social Security number without dashes, unless words such as &quot;SSN&quot; are next to it</li>
+  <li>a card number right after a word such as &quot;order&quot; or &quot;invoice&quot;, or inside a web address</li>
+  <li>a card number of an unusual length (14, or 17 to 19 digits), unless a word such as &quot;card&quot; is near</li>
+  <li>an Italian tax code in which all digits were replaced by letters, which is rare</li>
+  <li>anything in a picture or a file</li>
+  <li>what was in a shared locker before you turned it on</li>
+</ul>
+<p>Sometimes it also stops a number that only looks like one of these.</p>
+<h2 id="ai-app-rules">AI app rules</h2>
+<p>Everybody can connect their own AI apps. Here the owner decides, for each app, what it may do in this Brain Locker:</p>
+<ul>
+  <li><strong>Allowed:</strong> the app can do what the person can do. This is how every app starts.</li>
+  <li><strong>Read only:</strong> it can search and read, but not save or change anything.</li>
+  <li><strong>Blocked:</strong> it can do nothing. Nobody can connect it, and connections that are there already stop.</li>
+</ul>
+<p>Open <strong>Settings &gt; Security &gt; AI app rules</strong>. The list shows which apps are used, by how many people, and when last. Not by whom. A rule counts from the app&#39;s next request, for everybody. If you allow an app again, it works without signing in again.</p>
+<p>The person sees the reason in the app, or on the page where they connect it: the owner of this Brain Locker does not allow it, or lets it only read.</p>
+<p>Good to know:</p>
+<ul>
+  <li>An app is recognized by the web address its sign-in goes back to, not by the name it gives itself. For Claude, ChatGPT, Cursor and VS Code you see the maker&#39;s name. For others you see the address.</li>
+  <li><strong>Apps on a computer share one rule.</strong> Claude Code, Codex and others that run on the person&#39;s own computer cannot be told apart. An app that connects with a token falls under it too. The line is called <strong>Apps on a computer, and apps connected with a token</strong>.</li>
+  <li>Connections made long ago can be listed as &quot;Older connections without an address&quot;. Block those, and people have to connect these apps again.</li>
+  <li>Script keys, backup tokens and the dashboard are not touched by these rules.</li>
+  <li>It does not decide which AI apps people use elsewhere. Somebody can still copy a note and paste it into any app.</li>
+</ul>
+<h2 id="allowed-networks">Allowed networks</h2>
+<p>With this on, Brain Locker opens only from the networks on your list, such as your office or your VPN.</p>
+<ol>
+  <li>Open <strong>Settings &gt; Security &gt; Allowed networks</strong>. It shows the address you have now.</li>
+  <li>Press <strong>Add my network</strong> for that address, and <strong>Add a network</strong> for the others. A range such as <code>203.0.113.0/24</code> works too, and each can have a note. There can be 50.</li>
+  <li>Turn on <strong>Allow only these networks</strong>.</li>
+</ol>
+<p><strong>What it limits:</strong> the dashboard, signing in, the setup page, approving an AI app, and script keys.</p>
+<p><strong>What it does not limit:</strong> AI apps that are already connected, the daily copy in git, and account sync. They reach Brain Locker from their makers&#39; computers, not from your network. To limit AI apps, use <a href="#ai-app-rules">AI app rules</a>.</p>
+<p>Someone on another network sees that Brain Locker can only be used from allowed networks, and the address they have now. They can send you that address. Back on an allowed network, they are still signed in.</p>
+<ul>
+  <li><strong>Home and mobile addresses change.</strong> Use this for networks with a fixed address, or for a VPN.</li>
+  <li><strong>IPv6:</strong> add the whole network, which ends in <code>/64</code>. A single address changes all the time.</li>
+  <li>You cannot save a list that leaves out the address you have at that moment.</li>
+</ul>
+<h3 id="if-you-locked-yourself-out">If you locked yourself out</h3>
+<p>Your own address may change later. You then need to sign in to the Cloudflare account Brain Locker runs in.</p>
+<ol>
+  <li>In the Cloudflare dashboard, open <strong>Workers &amp; Pages</strong>, your Worker, then <strong>Settings &gt; Variables and Secrets</strong>. Add a secret with the name <code>ALLOWED_NETWORKS</code> and the value <code>off</code>. The list then stops counting.</li>
+  <li>Open Brain Locker and correct the list.</li>
+  <li>Delete that secret in Cloudflare. The list counts again.</li>
+</ol>
+<p>In a terminal, the same is <code>npx wrangler secret put ALLOWED_NETWORKS --name YOUR-WORKER-NAME</code> with the value <code>off</code>, and later <code>npx wrangler secret delete</code> with the same names.</p>
+<h2 id="legal-hold">Legal hold</h2>
+<p>Use a hold when notes may be needed later, for example in a dispute. While it stands, nothing under it can be deleted for good, by anybody. That includes you, the nightly cleanup and connected apps.</p>
+<ol>
+  <li>Open <strong>Settings &gt; Security &gt; Legal hold</strong> and choose <strong>Add hold</strong>.</li>
+  <li>Give it a name and a reason. Admins can read both, so leave out what they may not know.</li>
+  <li>Choose what it keeps: one shared locker, all shared lockers, or what one person wrote in shared lockers.</li>
+  <li>Press <strong>Start the hold</strong>.</li>
+</ol>
+<p>Every admin sees a hold in the list, also after it ended: its name, its reason, and which locker or person it is for. That can be a locker they are not in. They see its name, and nothing that is in it.</p>
+<p>People can go on working. They can change notes and move them to the trash, and every earlier text stays. When a hold stops something, they read &quot;This is being kept for now. Ask the owner&quot;, and what stays as it was. They do not see the name or the reason.</p>
+<p>While a hold stands:</p>
+<ul>
+  <li>A note under it cannot leave for a locker that the hold does not cover, or for My Locker.</li>
+  <li>A shared locker with something under a hold in it cannot be deleted. If a hold starts while a locker is being deleted, the rest of it waits, and the page of the hold says so.</li>
+  <li>A locker with something under a hold in it cannot be <a href="/help/lockers#merge-two-lockers">merged into another</a>.</li>
+  <li>A person under a hold cannot be removed. You can suspend them.</li>
+</ul>
+<p>To end it, open the hold and choose <strong>End</strong>. This alone deletes nothing. From then on the usual cleanup goes on, so notes that are long in the trash can go that night.</p>
+<h3 id="what-a-hold-does-not-cover">What a hold does not cover</h3>
+<ul>
+  <li><strong>My Locker, of anybody.</strong> Also with a hold on that person, and also for a note that they moved there before the hold started.</li>
+  <li>What was deleted for good before the hold started.</li>
+  <li>Copies outside Brain Locker, such as backups, exports and the daily copy in git.</li>
+  <li>Your Cloudflare account. Whoever can sign in there can delete the whole database.</li>
+</ul>
+<p>There can be 20 holds at a time. A hold has no end date: it stands until you end it.</p>
+<h2 id="keep-notes-for-a-set-time">Keep notes for a set time</h2>
+<p>Each shared locker can let go of old notes by itself. Notes that nobody changed for the number of days you choose go to the trash at night.</p>
+<ol>
+  <li>Open <strong>Settings &gt; Security &gt; Keep notes for a set time</strong> and choose a locker.</li>
+  <li>Type the days, from 30 to 3650, and choose <strong>See what would go</strong>. It shows how many notes would go now.</li>
+  <li>Choose <strong>Save</strong>.</li>
+</ol>
+<p>The first notes go 7 days later, and the people in the locker get one notice. The 7 days start again when you make the time shorter. A longer time, or <strong>Turn off</strong>, counts at once.</p>
+<p><strong>What stays:</strong></p>
+<ul>
+  <li>open tasks, also late ones and those without a date</li>
+  <li>trusted notes and standing instructions</li>
+  <li>decisions with a date still to come</li>
+  <li>everything under a <a href="#legal-hold">legal hold</a></li>
+  <li>skills, and everything in anybody&#39;s <strong>My Locker</strong></li>
+</ul>
+<p>Good to know:</p>
+<ul>
+  <li>Notes always go to the trash first. You can restore them until <a href="/help/saving-and-finding">the trash</a> is emptied. A restored note starts its time again, and so does one that somebody changes.</li>
+  <li>Every admin sees the names of the lockers that have a set time, also of those they are not in. They cannot read those.</li>
+  <li>Reading a note does not count as a change. A note that people only look up goes too.</li>
+  <li>At most 400 notes go each night, over all lockers together. With many old notes it takes weeks or months.</li>
+  <li>A very large note, too big for the trash, stays.</li>
+  <li>The activity log and copies outside Brain Locker are not touched.</li>
+</ul>
+</main>
+<nav aria-labelledby="all-help">
+<h2 id="all-help">All help pages</h2>
+<ul>
+  <li><a href="/help/getting-started">Getting started</a></li>
+  <li><a href="/help/signing-in">Signing in</a></li>
+  <li><a href="/help/connect-ai-apps">Connecting your AI apps</a></li>
+  <li><a href="/help/saving-and-finding">Saving and finding</a></li>
+  <li><a href="/help/lockers">Lockers: who can see what</a></li>
+  <li><a href="/help/teams-and-approvals">People and approvals</a></li>
+  <li><a href="/help/skills">Skills</a></li>
+  <li><a href="/help/connected-apps">Connected apps</a></li>
+  <li><a href="/help/backup-and-restore">Backup and restore</a></li>
+  <li><a href="/help/git-backup">A daily copy in git</a></li>
+  <li><a href="/help/ai-limit-and-costs">AI limit and costs</a></li>
+  <li><a href="/help/updating">Updating</a></li>
+  <li><a href="/help/privacy">Privacy</a></li>
+  <li><a href="/help/license">License for companies</a></li>
+  <li><a href="/help/logs">Logs</a></li>
+  <li><a href="/help/security" aria-current="page">Security</a></li>
+  <li><a href="/help/script-keys">Script keys</a></li>
+  <li><a href="/help/troubleshooting">Troubleshooting</a></li>
+</ul>
+</nav>
+</div>
+</body>
+</html>

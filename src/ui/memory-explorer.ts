@@ -185,11 +185,11 @@ function textOf(result) {
   return content.filter((c) => c && c.type === "text").map((c) => String(c.text)).join("\n");
 }
 // The meta line as people read it: the year dropped when it is this year, the source as the
-// app's name, and the shared layer as "Team".
+// app's name, and a shared locker as "Shared".
 function friendly(meta) {
   const parts = meta.split(" · "), year = ", " + new Date().getFullYear();
   if (parts[0] && parts[0].endsWith(year)) parts[0] = parts[0].slice(0, -year.length);
-  return parts.map((p, i) => p === "shared" ? "Team" : i === 1 && SOURCES.has(p) ? SOURCES.get(p) : p).join(" · ");
+  return parts.map((p, i) => p === "shared" ? "Shared" : i === 1 && SOURCES.has(p) ? SOURCES.get(p) : p).join(" · ");
 }
 // Rows come from the text the tools already return, never from extra data. A
 // list_recent row is "N. [header]\nID: <id>\n<snippet>"; a held one is a single
@@ -508,7 +508,7 @@ const SHARE_NOTE = "Attaches it quietly to your next message. Sends nothing and 
 
 export const memoryExplorerHtml = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Memory Explorer</title><style>${explorerStyles}</style></head><body><main>
 <header class="hd">${LOGO}<h1>Memory Explorer</h1><div class="seg sm" role="group" aria-label="View"><button type="button" data-read id="recent" aria-pressed="true" disabled>Recent</button><button type="button" data-read id="projects" aria-pressed="false" disabled>Projects</button></div><span class="spacer"></span><span class="ro" title="Read only: this panel never changes a memory">${LOCK}Read only</span><button type="button" id="expand" class="ibtn" aria-label="Expand" title="Expand" data-mode="inline" hidden></button></header>
-<div class="tb"><div class="field">${SEARCH}<input id="query" type="search" maxlength="500" placeholder="Search your memories" aria-label="Search"><button type="button" class="go" data-read id="search" disabled>Search</button></div><div class="seg" role="group" aria-label="Whose memories"><button type="button" id="layer-all" aria-pressed="true">All</button><button type="button" id="layer-mine" aria-pressed="false" title="Only your own memories">Mine</button><button type="button" id="layer-team" aria-pressed="false" title="Only memories shared with your team">Team</button></div><span class="sel" id="project-wrap" hidden><select id="project" aria-label="Project" hidden><option value="">All projects</option></select></span></div>
+<div class="tb"><div class="field">${SEARCH}<input id="query" type="search" maxlength="500" placeholder="Search your memories" aria-label="Search"><button type="button" class="go" data-read id="search" disabled>Search</button></div><div class="seg" role="group" aria-label="Whose memories"><button type="button" id="layer-all" aria-pressed="true">All</button><button type="button" id="layer-mine" aria-pressed="false" title="Memories in My Locker">My Locker</button><button type="button" id="layer-team" aria-pressed="false" title="Memories in the lockers you share">Shared</button></div><span class="sel" id="project-wrap" hidden><select id="project" aria-label="Project" hidden><option value="">All projects</option></select></span></div>
 <div class="tabs" role="group" aria-label="View"><button type="button" data-read id="recent-tab" aria-pressed="true" disabled>Recent</button><button type="button" data-read id="projects-tab" aria-pressed="false" disabled>Projects</button></div>
 <p id="notice" class="notice sr" role="status" aria-live="polite">Connecting to your Brain Locker…</p>
 <div id="cards" class="list" role="region" aria-label="Recent memories" aria-busy="true"><p class="status">Loading your memories…</p><div class="skel" aria-hidden="true"><i style="width:72%"></i><i style="width:32%"></i></div><div class="skel" aria-hidden="true"><i style="width:58%"></i><i style="width:18%"></i></div><div class="skel" aria-hidden="true"><i style="width:80%"></i><i style="width:40%"></i></div></div>

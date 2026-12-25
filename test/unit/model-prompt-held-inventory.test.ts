@@ -32,15 +32,18 @@ interface Site { file: string; line: number }
  * somewhere else (LOOKBACK started at 2, moved to 5, and a parameter passed in from another
  * function is invisible at ANY finite lookback, since the binding never appears in this file's
  * text at all). Ban the unguarded pattern outright instead: ANY `.run(` call passed a `messages:`
- * or `contexts:` argument is a genuine chat-completion call, whatever binding it was reached
+ * or `contexts:` (a cross-encoder) argument is a genuine chat-completion call, whatever binding it was reached
  * through. `messages:`/`contexts:` as object-literal keys are themselves distinctive enough to
- * this codebase's own AI call shape (see the reranker's `contexts:`) that this is not expected to
+ * this codebase's own AI call shape that this is not expected to
  * sweep in unrelated `.run(` calls (D1 statements, workflow runs) -- the real scan below proves
  * that empirically, and over-matching earns another pinned exemption, not a silent miss, the same
  * philosophy every other structural guard in this codebase already uses (PROJECTS_CONTENT, for one).
+ *
+ * `runLlm(` (src/lib/ai-budget.ts) is this codebase's one wrapper around `env.AI.run` for text models,
+ * so a call to it is a chat-completion call too.
  */
 export function isChatCallSite(lines: string[], i: number): boolean {
-  if (!/\.run\(/.test(lines[i])) return false;
+  if (!/\.run\(|\brunLlm\(/.test(lines[i])) return false;
   const window = lines.slice(i, i + 6).join("\n");
   return /messages\s*:|contexts\s*:/.test(window);
 }
@@ -62,39 +65,39 @@ function scanChatCalls(): Site[] {
 
 const ACCOUNTED_FOR: { file: string; line: number; why: string }[] = [
   {
-    file: "src/capture/classify.ts", line: 42,
+    file: "src/capture/classify.ts", line: 46,
     why: "classifyEntry(content, ...) takes raw content, never a row query. Its callers: entry.ts returns early at decision.hold, before classify ever runs, for the write's own content; the merge-target path only reaches a row duplicate.ts's own excludeHeld-filtered candidateRows offered. mirror.ts classifies fresh provider content before any row exists. admin.ts's /classify-pending scans UNCLASSIFIED_WHERE (tags NOT LIKE '%\"status:%'), which structurally excludes every held row too -- withHold always adds status:draft atomically alongside quarantine:, and applyTagReplacement preserves both as worker-owned across every edit, so no path removes status: while leaving quarantine: in place.",
   },
   {
-    file: "src/capture/duplicate.ts", line: 219,
+    file: "src/capture/duplicate.ts", line: 239,
     why: "merge/replace decision prompt: existingList is built from candidateRows, which the read above filters through excludeHeld before anything else touches it (Codex review class E, T-0089.4.2).",
   },
   {
-    file: "src/capture/duplicate.ts", line: 264,
+    file: "src/capture/duplicate.ts", line: 283,
     why: "contradiction-only prompt: same candidateRows, same excludeHeld filter as the merge/replace prompt above -- one read, one filter, both branches.",
   },
   {
-    file: "src/compression/digest.ts", line: 43,
+    file: "src/compression/digest.ts", line: 50,
     why: "synthesizeDigest's rows argument is the caller's candidate read (compressTag), which now runs excludeHeld on rawEntries before rawEntries.length is even checked (Codex review class E, T-0089.4.2).",
   },
   {
-    file: "src/insight/reason.ts", line: 372,
+    file: "src/insight/reason.ts", line: 375,
     why: "reasonOverPair(a, b, ...) takes two rows its callers already read. src/insight/weekly.ts's draw query and routes/admin.ts's /insights/dry-run preview both now filter a/b through notHeldSqlFor (T-0102 MINOR fix: one NOT LIKE clause per recognized hold reason, alias-qualified) alongside the status:deprecated/valid_until re-checks they already did for the same reason: a candidate accrued clean can be held by the time it is drawn, days later.",
   },
   {
-    file: "src/recall/insight.ts", line: 34,
+    file: "src/recall/insight.ts", line: 36,
     why: "synthesizeInsight's only caller (search.ts) builds its matches from rcRows, which notHeld() (search.ts) filters before rerank, plus an explicit isHeld re-check on the evidence-slot fallback. An as-of call rewrites matches' content from entry_versions afterward (enrichWithAsOf); resolveAtT (as-of.ts, T-0102 MAJOR fix) redacts that rewritten content to \"\" whenever the resolved historical tags were held, so a version that WAS held at T can never reach this prompt even though the row is unheld and releasable today.",
   },
   {
-    file: "src/recall/model-reranker.ts", line: 175,
+    file: "src/recall/model-reranker.ts", line: 203,
     why: "scoreRerankCandidates' candidates.text comes from search.ts's loadContent, which now re-checks isHeld via d1Tags (already in memory, no extra read) immediately before its own fallback fetch, on top of notHeld() already filtering the candidate ids upstream of rerank.",
   },
   {
-    file: "src/when/pass.ts", line: 269,
+    file: "src/when/pass.ts", line: 285,
     why: "judgeCommitment's prompt is built from candidateSql's own rows, which now adds NOT_HELD_SQL alongside its existing when_at/when_source/openLoopSql predicates (Codex review class E, T-0089.4.2).",
   },
   {
-    file: "src/routes/recall.ts", line: 309,
+    file: "src/routes/recall.ts", line: 360,
     why: "POST /chat's body.memories is opaque client-composed text (see the route's own comment: the shipped client serializes a prior GET /recall response into it), never a server-side row read here -- there is no candidate query at this boundary to filter. The row-read boundary this rule protects is GET /recall and get(), which already exclude/warn on held content before the client ever sees it to compose from.",
   },
 ];

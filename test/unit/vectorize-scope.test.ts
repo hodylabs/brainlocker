@@ -6,14 +6,15 @@ import { queryVectorizeScoped, resetVectorizeFilterState, singleWorkspaceFilter,
 import { storeEntry } from "../../src/capture/store";
 import { initializeDatabase, resetDatabaseInit } from "../../src/db/init";
 import type { Identity } from "../../src/lib/identity";
+import { makeIdentity } from "../helpers/make-identity";
 
-const identity: Identity = {
+const identity: Identity = makeIdentity({
   userId: "u1",
   role: "member",
   personalWorkspaceId: "ws-p",
   companyWorkspaceIds: ["ws-c"],
   defaultShare: "" as const,
-};
+});
 
 describe("vectorize workspace scoping", () => {
   // The support latch and the "already reported" flag are module-scoped, so

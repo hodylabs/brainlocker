@@ -20,7 +20,8 @@ import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
 import { makeTestEnv, makeMemoryKV } from "../helpers/make-env";
 import { resetDatabaseInit, initializeDatabase } from "../../src/db/init";
 import { ensureTenantBootstrap } from "../../src/lib/tenancy";
-import { createMember } from "../../src/lib/team-admin";
+import { createMember, removeMember, setMemberSuspended } from "../../src/lib/team-admin";
+import { tokenOf } from "../../src/integrations/app-secret";
 import { loadIntegration } from "../../src/integrations";
 import { mirrorWriteContext } from "../../src/integrations/mirror";
 import type { Env } from "../../src/env";
@@ -97,7 +98,22 @@ describe("one connection per provider, administered by an admin", () => {
     // The admin's connection is untouched, credentials included.
     const record = (await loadIntegration(env, "notion"))!;
     expect(record.workspaceName).toBe("Acme HQ");
-    expect(record.credentials.token).toBe("admin-notion-token");
+    expect(await tokenOf(env, "notion", record)).toBe("admin-notion-token");
+  });
+
+  it.each([false, true])("goes on syncing when the admin who connected it is suspended, then removed (saved plain by an earlier version: %s)", async (plain) => {
+    const other = await createMember(env, { name: "Ada", role: "admin" });
+    expect((await call("POST", "/integrations/notion/connect", other.token, { token: "admin-notion-token" })).status).toBe(200);
+    if (plain) {
+      const record = JSON.parse((await env.OAUTH_KV.get("integrations:notion"))!);
+      await env.OAUTH_KV.put("integrations:notion", JSON.stringify({ ...record, credentials: { token: "admin-notion-token" }, updatedAt: Date.now() + 1000 }));
+    }
+    const works = async () => expect((await call("POST", "/integrations/notion/sync", ADMIN, {})).status).toBe(200);
+    await setMemberSuspended(env, roots.ownerUserId, other.member.userId, true);
+    await works();
+    await removeMember(env, roots.ownerUserId, other.member.userId);
+    await works();
+    expect(await loadIntegration(env, "notion")).toMatchObject({ status: "connected" });
   });
 
   it("a member cannot disconnect or sync the org's integration", async () => {
@@ -148,6 +164,38 @@ describe("one connection per provider, administered by an admin", () => {
 
     const rows = await sqlite.db.prepare(`SELECT id FROM entries WHERE source = 'notion'`).all();
     expect((rows.results as { id: string }[]).map(r => r.id)).toEqual(["dana-page"]);
+  });
+});
+
+describe("moving mirrored memories to the company layer", () => {
+  it("leaves one already in another of the owner's teams where it is", async () => {
+    const TEAM_B = "ws-team-b";
+    await sqlite.db.prepare(`INSERT INTO workspaces (id, kind, name, created_at) VALUES (?, 'company', 'Platform', ?)`)
+      .bind(TEAM_B, Date.now() + 1000).run();
+    await sqlite.db.prepare(`INSERT INTO memberships (user_id, workspace_id, created_at) VALUES (?, ?, ?)`)
+      .bind(roots.ownerUserId, TEAM_B, Date.now()).run();
+    const seed = (id: string, ws: string) => sqlite.db.prepare(
+      `INSERT INTO entries (id, content, tags, source, created_at, updated_at, vector_ids, workspace_id, actor_id)
+       VALUES (?, ?, '[]', 'notion', 1, 1, '[]', ?, ?)`,
+    ).bind(id, `page ${id}`, ws, roots.ownerUserId).run();
+    await seed("mirror-personal", roots.ownerPersonalWorkspaceId);
+    await seed("mirror-b", TEAM_B);
+    await env.OAUTH_KV.put("integrations:notion", JSON.stringify({
+      provider: "notion", authKind: "token", credentials: { token: "t" },
+      config: { mirrorWorkspace: "company" }, status: "connected", workspaceName: "Acme",
+      lastSyncedAt: 0, lastSyncError: null, createdAt: 0, updatedAt: 0,
+      itemMap: {
+        "page-1": { entryId: "mirror-personal", version: "v1" },
+        "page-2": { entryId: "mirror-b", version: "v1" },
+      },
+    }));
+
+    const body = await (await call("POST", "/integrations/notion/move", ADMIN, {})).json() as any;
+    expect(body).toMatchObject({ ok: true, moved: 1, alreadyThere: 1 });
+    const wsOf = async (id: string) =>
+      ((await sqlite.db.prepare(`SELECT workspace_id FROM entries WHERE id = ?`).bind(id).first()) as { workspace_id: string }).workspace_id;
+    expect(await wsOf("mirror-personal")).toBe(roots.companyWorkspaceId);
+    expect(await wsOf("mirror-b")).toBe(TEAM_B);
   });
 });
 

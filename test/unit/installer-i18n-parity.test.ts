@@ -209,6 +209,10 @@ describe("the Brain Locker CLI row", () => {
     "tools.notAvailable",
     "tools.cliOtherBrain",
     "tools.cliKept",
+    "tools.cliNeedsKey",
+    "tools.keyNote",
+    "tools.keyNotAKey",
+    "tools.hooksNeedsKey",
   ];
   const developerWords =
     /\bnpm\b|\bnode(\.js)?\b|terminal|riga di comando|command[- ]line|\bcomando\b|\bcommands?\b|\brun:|\besegui:|\bsudo\b/i;

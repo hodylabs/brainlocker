@@ -1,40 +1,46 @@
 import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { wranglersMiniflare } from "./workerd-d1";
+
+const MINIFLARE = wranglersMiniflare();
 
 afterEach(() => {
   vi.resetModules();
-  vi.doUnmock("wrangler");
+  vi.doUnmock(MINIFLARE);
   delete process.env.SB_EVAL_ROOT;
 });
 
-/** A stand-in for wrangler's getPlatformProxy so the workerd path's plumbing runs without booting workerd. */
-function fakeWrangler(o: { failSchema?: boolean; failDispose?: boolean } = {}) {
+/** A stand-in for Miniflare, with a server where its Worker would be, so the workerd path's plumbing runs without booting workerd. */
+function fakeMiniflare(o: { failSchema?: boolean; failDispose?: boolean } = {}) {
   const seen: { options?: any; disposed: number } = { disposed: 0 };
-  vi.doMock("wrangler", () => ({
-    getPlatformProxy: async (options: unknown) => {
-      seen.options = options;
-      const stmt = { run: async () => { if (o.failSchema) throw new Error("schema boom"); return {}; } };
-      return {
-        env: { DB: { prepare: () => stmt } },
-        dispose: async () => { seen.disposed++; if (o.failDispose) throw new Error("dispose boom"); },
-      };
+  vi.doMock(MINIFLARE, () => ({
+    convertV4MiniflareOptions: (options: unknown) => options,
+    Miniflare: class {
+      server = createServer((_, res) => res.end(JSON.stringify(o.failSchema ? { error: { name: "Error", message: "schema boom" } } : { answer: [] })));
+      ready: Promise<URL>;
+      constructor(options: unknown) {
+        seen.options = options;
+        this.ready = new Promise((done) => this.server.listen(0, "127.0.0.1", () => done(new URL(`http://127.0.0.1:${(this.server.address() as AddressInfo).port}`))));
+      }
+      async dispose() { seen.disposed++; this.server.close(); if (o.failDispose) throw new Error("dispose boom"); }
     },
   }));
   return seen;
 }
 
-describe("openD1 workerd plumbing (stubbed wrangler)", () => {
+describe("openD1 workerd plumbing (stubbed Miniflare)", () => {
   it("runs local only, with the repo's compatibility_date, and removes its temp dir on close", async () => {
-    const seen = fakeWrangler();
+    const seen = fakeMiniflare();
     const { openD1 } = await import("./d1");
     const d1 = await openD1("workerd");
-    expect(seen.options.remoteBindings).toBe(false);
-    const dir = dirname(seen.options.configPath);
-    const config = JSON.parse(readFileSync(seen.options.configPath, "utf8"));
+    expect(JSON.stringify(seen.options)).not.toMatch(/remote/i);
+    const dir = dirname(seen.options.d1Persist);
     const repo = readFileSync(join(import.meta.dirname, "../../wrangler.jsonc"), "utf8");
-    expect(config.compatibility_date).toBe(/"compatibility_date"\s*:\s*"([^"]+)"/.exec(repo)![1]);
+    expect(seen.options.compatibilityDate).toBe(/"compatibility_date"\s*:\s*"([^"]+)"/.exec(repo)![1]);
     expect(existsSync(dir)).toBe(true);
     await d1.close();
     expect(existsSync(dir)).toBe(false);
@@ -42,27 +48,27 @@ describe("openD1 workerd plumbing (stubbed wrangler)", () => {
   });
 
   it("disposes the proxy and removes the temp dir when the schema fails to apply", async () => {
-    const seen = fakeWrangler({ failSchema: true });
+    const seen = fakeMiniflare({ failSchema: true });
     const { openD1 } = await import("./d1");
     await expect(openD1("workerd")).rejects.toThrow("schema boom");
     expect(seen.disposed).toBe(1);
-    expect(existsSync(dirname(seen.options.configPath))).toBe(false);
+    expect(existsSync(dirname(seen.options.d1Persist))).toBe(false);
   });
 
   it("removes the temp dir even when dispose throws on close", async () => {
-    const seen = fakeWrangler({ failDispose: true });
+    const seen = fakeMiniflare({ failDispose: true });
     const { openD1 } = await import("./d1");
     const d1 = await openD1("workerd");
     await expect(d1.close()).rejects.toThrow("dispose boom");
-    expect(existsSync(dirname(seen.options.configPath))).toBe(false);
+    expect(existsSync(dirname(seen.options.d1Persist))).toBe(false);
   });
 
-  it("creates no temp dir when wrangler fails to import", async () => {
+  it("creates no temp dir when Miniflare fails to import", async () => {
     const scratch = mkdtempSync(join(tmpdir(), "sb-eval-scratch-"));
     const previous = process.env.TMPDIR;
     try {
       process.env.TMPDIR = scratch;
-      vi.doMock("wrangler", () => { throw new Error("import boom"); });
+      vi.doMock(MINIFLARE, () => { throw new Error("import boom"); });
       const { openD1 } = await import("./d1");
       await expect(openD1("workerd")).rejects.toThrow(/import boom|error when mocking/);
       expect(readdirSync(scratch)).toEqual([]);
@@ -78,11 +84,11 @@ describe("openD1 workerd plumbing (stubbed wrangler)", () => {
       mkdirSync(join(root, "db"));
       writeFileSync(join(root, "db/schema.sql"), "SELECT 1;");
       writeFileSync(join(root, "wrangler.jsonc"), '{ "compatibility_date": "2001-01-01" }');
-      const seen = fakeWrangler();
+      const seen = fakeMiniflare();
       process.env.SB_EVAL_ROOT = root;
       const { openD1 } = await import("./d1");
       const d1 = await openD1("workerd");
-      expect(JSON.parse(readFileSync(seen.options.configPath, "utf8")).compatibility_date).toBe("2001-01-01");
+      expect(seen.options.compatibilityDate).toBe("2001-01-01");
       await d1.close();
       rmSync(join(root, "db/schema.sql"));
       await expect(openD1("workerd")).rejects.toThrow(/ENOENT.*schema\.sql/);

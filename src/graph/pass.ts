@@ -1,12 +1,15 @@
+import { jobFailed } from "../sentry/report";
+import { unreadLockerSql } from "../lib/lockers";
 import type { Env } from "../env";
 import { DEFAULTS, resolveConfig, type Config } from "../config";
 import { initializeDatabase } from "../db/init";
 import { embed } from "../lib/ai";
+import { aiPauseFrom } from "../lib/ai-budget";
 import { inferEdgesOnWrite } from "./edges";
 import { neighborsFromVectorQuery } from "./traverse";
 import { NOT_HELD_SQL } from "../quarantine/tags";
 
-const GRAPH_PASS_BACKFILL_LIMIT = 25;
+export const GRAPH_PASS_BACKFILL_LIMIT = 25;
 
 /**
  * The UTC weekday the dangling sweep runs on: Sunday. See the gate below for
@@ -27,6 +30,7 @@ export async function runGraphPass(
   env: Env,
   ctx: ExecutionContext,
   workspaceId?: string | null,
+  limit = GRAPH_PASS_BACKFILL_LIMIT,
 ): Promise<{ inserted: number }> {
   // One resolve for the whole pass: every embed below must use the same model
   // the capture and recall paths use.
@@ -36,10 +40,11 @@ export async function runGraphPass(
   try {
     await env.DB.prepare(
       // scope-exempt: cron: prune of low-weight inferred edges, deployment-wide by design
+      // hold: not asked: a guess of the app, made from notes that stay
       `DELETE FROM edges WHERE provenance = 'inferred' AND weight < ? AND updated_at < ?`
     ).bind(EDGE_PRUNE_WEIGHT, Date.now() - EDGE_PRUNE_MIN_AGE_MS).run();
   } catch (e) {
-    console.error("Graph prune failed (non-fatal):", e);
+    jobFailed(env, ctx, "graph pass", e, "Graph prune failed (non-fatal):");
   }
 
   // WEEKLY, not nightly. The sweep is a full scan of `edges` with two correlated
@@ -71,6 +76,7 @@ export async function runGraphPass(
       // GET /stats/graph?deep=1 reports those instead.
       await env.DB.prepare(
         // scope-exempt: cron: sweep of inferred edges with a missing endpoint, deployment-wide by design
+        // hold: not asked: a guess of the app, about a note that is not there
         `DELETE FROM edges
          WHERE provenance = 'inferred'
            AND (NOT EXISTS (SELECT 1 FROM entries WHERE entries.id = edges.source_id)
@@ -79,7 +85,7 @@ export async function runGraphPass(
     } catch (e) {
       // Its own sentence: this used to report a prune failure, which sends
       // anyone reading the logs to the wrong statement.
-      console.error("Graph dangling sweep failed (non-fatal):", e);
+      jobFailed(env, ctx, "graph pass", e, "Graph dangling sweep failed (non-fatal):");
     }
   }
 
@@ -92,20 +98,21 @@ export async function runGraphPass(
        WHERE id NOT IN (SELECT source_id FROM edges) AND id NOT IN (SELECT target_id FROM edges)
          AND tags NOT LIKE '%"status:deprecated"%'
          AND tags NOT LIKE '%"duplicate-candidate"%'
-         AND ${NOT_HELD_SQL}${sliceSql}
-       ORDER BY created_at DESC LIMIT ${GRAPH_PASS_BACKFILL_LIMIT}`
+         AND ${NOT_HELD_SQL}
+         AND NOT ${unreadLockerSql("workspace_id")}${sliceSql}
+       ORDER BY created_at DESC LIMIT ${limit}`
     );
     const { results } = await (workspaceId != null ? stmt.bind(workspaceId) : stmt)
       .all() as { results: { id: string; content: string }[] };
     unlinked = results;
   } catch (e) {
-    console.error("Graph backfill query failed (non-fatal):", e);
+    jobFailed(env, ctx, "graph pass", e, "Graph backfill query failed (non-fatal):");
   }
 
   let inserted = 0;
   for (const entry of unlinked) {
     try {
-      const values = await embed(entry.content, env, cfg);
+      const values = await embed(entry.content, "document", env, cfg);
       // DELIBERATELY UNFILTERED, and the containment is enforced instead by
       // inferEdgesOnWrite, which refuses a pair whose endpoints sit in different
       // workspaces — reading the workspaces from `entries`, the authoritative
@@ -139,6 +146,7 @@ export async function runGraphPass(
       const neighbors = await neighborsFromVectorQuery(values, env);
       inserted += await inferEdgesOnWrite(entry.id, neighbors, env);
     } catch (e) {
+      if (aiPauseFrom(e, env)) break; // every other row would be refused too; they stay unlinked for a later night
       console.error(`Graph backfill failed for ${entry.id} (non-fatal):`, e);
     }
   }

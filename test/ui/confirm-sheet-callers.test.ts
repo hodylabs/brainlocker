@@ -96,14 +96,14 @@ describe("destructive-action sheet caller counts match the architecture doc", ()
       "public/js/confirm-sheet.js",
       "public/js/memory-crud.js",
       "public/js/integrations.js",
-      "public/js/team.js",
+      "public/js/team.js", "public/js/people.js",
     ]) {
       expect(FILES).toContain(rel);
     }
   });
 
   /** Doc count, kept next to the code it counts so both move together. */
-  const EXPECTED_CLOSE = 4;
+  const EXPECTED_CLOSE = 7;
 
   it(`closeConfirm has exactly ${EXPECTED_CLOSE} callers across public/`, () => {
     const callers = callersOf("closeConfirm");
@@ -117,7 +117,7 @@ describe("destructive-action sheet caller counts match the architecture doc", ()
   });
 
   /** Doc count, kept next to the code it counts so both move together. */
-  const EXPECTED_OPEN = 13;
+  const EXPECTED_OPEN = 59;
 
   // The companion guard, and the reason both live in one file: twelve tests
   // exercise the sheet's behaviour and not one of them counts who opens it, so
@@ -128,7 +128,7 @@ describe("destructive-action sheet caller counts match the architecture doc", ()
     expect(
       callers.length,
       `openDangerConfirm caller count changed — update the enumeration in ` +
-        `docs/dashboard-architecture.md (search "the sheet has thirteen callers") ` +
+        `docs/dashboard-architecture.md (search "the sheet has twenty-one callers") ` +
         `and EXPECTED_OPEN here, and confirm the new caller closes with the ` +
         `done() it was handed rather than with closeConfirm(). ` +
         `Found:\n${callers.join("\n")}`,

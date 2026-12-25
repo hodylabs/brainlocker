@@ -44,7 +44,6 @@ function load(configResponse: any, opts: { admin?: boolean } = {}) {
     WORKER_URL: "https://example.test",
     AUTH_TOKEN: "t",
     teamIsAdmin: opts.admin ?? true,
-    closeMenu: () => {},
     readTeamConfig: async () => configResponse,
     showToast: (message: string, o?: any) => toasts.push({ message, opts: o }),
     fetch: async (url: string, init: any) => {

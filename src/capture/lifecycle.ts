@@ -1,3 +1,4 @@
+import { isChildSql } from "../family/sql";
 import type { Env } from "../env";
 import { getStatus, withStatus, type MemoryStatus } from "../memory/status";
 import { deleteEntryVectors } from "../vectorize/batch";
@@ -8,7 +9,8 @@ import type { ChangeContext } from "../lib/audit";
 import { OWNER_WRITE_CONTEXT, type WriteContext } from "../lib/scope";
 import { buildCasGuard, changesOf, Params, pruneStatement, snapshotStatement } from "../memory/versions";
 import { TRASH_PURGE_ON_FORGET, FORGET_PURGE_ROWS } from "../constants";
-import { planTrash, purgeLimit, purgeTrash, readTrashCandidates, trashHookOffset, trashManyStatements, type TrashReason } from "../memory/trash";
+import { noteKept } from "../hold/condition";
+import { goingGuard, planTrash, purgeLimit, purgeTrash, queueTooLarge, readTrashCandidates, trashHookOffset, trashManyStatements, type TrashReason } from "../memory/trash";
 import {
   auditValidity, NO_VALIDITY_CHANGE, outcomeOf, retractionHook, unretractionHook, type ValidityOutcome,
 } from "../memory/validity";
@@ -18,8 +20,15 @@ import { standingTouched } from "../standing/cache";
 const touchesStanding = (a: readonly string[], b: readonly string[]): boolean =>
   a.includes("standing:active") || b.includes("standing:active");
 
+/** What a child is told, by the app and by an AI app. */
+export const TOO_LARGE_FOR_TRASH = "This is too large for the trash, and this account cannot delete anything for good.";
+
 export type ForgetResult =
   | { status: "not_found" }
+  /** Under a hold, and too large to go to the trash whole: it stays where it is (src/hold/condition.ts). */
+  | { status: "on_hold" }
+  /** Too large for the trash, so this would be for good, and the person is a child (src/family/), who cannot do that. */
+  | { status: "not_allowed" }
   | { status: "deleted"; vectorCount: number; trashed: boolean; edgesDropped: boolean; validity: ValidityOutcome };
 
 export interface ForgetOptions {
@@ -27,6 +36,10 @@ export interface ForgetOptions {
   config: Readonly<Config>;
   /** Run one bounded purge batch afterwards. Mirror and disconnect pass false: they audit and bound their own work. */
   purge?: boolean;
+  /** What else is written in the batch that moves the entry, which happens at `now`. Each statement asks for itself whether the entry went. */
+  alongside?: (now: number) => D1PreparedStatement[];
+  /** Refuse an entry too large for the trash instead of deleting it for good. A child is always refused that. */
+  trashOnly?: boolean;
   /** Trash row budget in bytes; tests shrink it to reach the fallback tiers. */
   budget?: number;
 }
@@ -53,18 +66,23 @@ export async function forgetEntry(
 
   const vectorIds: string[] = JSON.parse(row.vector_ids ?? "[]");
   const plan = planTrash([row], opts.budget);
+  if (plan.tier3.length && opts.reason === "forget"
+    && (opts.trashOnly || (await env.DB.prepare(`SELECT ${isChildSql("?1")} AS child`).bind(change.actorId).first<{ child: number }>())?.child)) return { status: "not_allowed" };
   const now = Date.now();
   // D-RET: the rows this one closed reopen, in the same batch, before its edges and row are deleted.
   // The dependent cascade runs for a person's forget only; bulk integration removals apply the restore rule alone (P10).
-  const hook = retractionHook(env, [{ id, workspaceId: row.workspace_id ?? "" }], () => "1", change, opts.config, now, { cascade: opts.reason === "forget" });
-  const results = await env.DB.batch(trashManyStatements(env, plan, { reason: opts.reason, change, now, hook: hook.statements, workspacePairs: [{ id, workspaceId: row.workspace_id ?? "" }] }));
+  const hook = retractionHook(env, [{ id, workspaceId: row.workspace_id ?? "" }], goingGuard(plan), change, opts.config, now, { cascade: opts.reason === "forget" });
+  const queued = await queueTooLarge(env, plan, [row]);
+  const trash = trashManyStatements(env, plan, { reason: opts.reason, change, now, hook: hook.statements, workspacePairs: [{ id, workspaceId: row.workspace_id ?? "" }] });
+  const results = await env.DB.batch([...trash, ...(opts.alongside?.(now) ?? [])]);
   // A racing deleter removed it between the read and the batch: it owns the cleanup and the audit.
-  if (changesOf(results[results.length - 1]) === 0) return { status: "not_found" };
+  if (changesOf(results[trash.length - 1]) === 0) return { status: !plan.tier1.length && (await noteKept(env.DB, id)) ? "on_hold" : "not_found" };
   const done = hook.read(results, trashHookOffset(plan));
   await auditValidity(env, change, done);
 
   try {
     if (vectorIds.length) await deleteEntryVectors(env, [{ entryId: id, vectorIds }]);
+    if (queued) await env.OAUTH_KV.delete(queued);
   } catch (e) {
     console.error("Vectorize delete failed (non-fatal):", e);
   }
@@ -73,7 +91,7 @@ export async function forgetEntry(
     try {
       await purgeTrash(env, opts.config, {
         ceiling: purgeLimit(opts.config.VERSION_KEEP, TRASH_PURGE_ON_FORGET, FORGET_PURGE_ROWS),
-        rowTarget: FORGET_PURGE_ROWS,
+        rowTarget: FORGET_PURGE_ROWS, skipWhenKept: true,
       });
     } catch (e) {
       console.error("Trash purge failed (non-fatal):", e);
@@ -240,7 +258,7 @@ export async function applyStatus(id: string, status: MemoryStatus, env: Env, ch
       return { status: "reembed_failed" };
     }
     newVectorIdsJson = JSON.stringify(stored?.vectorIds ?? []);
-    indexed = stored !== null;
+    indexed = !!stored?.vectorIds.length;
   }
 
   // Replacing vector_ids pins the value read (round 6): the row decides which upload won.

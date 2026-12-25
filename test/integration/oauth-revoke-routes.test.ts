@@ -165,7 +165,7 @@ describe("oauth revoke-all route", () => {
     // implementation that walked the namespace instead of the two prefixes would
     // pass every other test here while destroying the user's settings and every
     // connected integration's credentials.
-    store.set(CONFIG_KEY, JSON.stringify({ EMBEDDING_MODEL: "@cf/baai/bge-base-en-v1.5" }));
+    store.set(CONFIG_KEY, JSON.stringify({ EMBEDDING_MODEL: "@cf/some/embedding-model" }));
     store.set(MIGRATION_KEY, JSON.stringify({ model: "x", startedAt: 1 }));
     store.set("integrations:notion", JSON.stringify({ credentials: { token: "secret" } }));
     store.set("integrations:linear", JSON.stringify({ credentials: { token: "secret" } }));
@@ -177,7 +177,7 @@ describe("oauth revoke-all route", () => {
     const res = await handler.fetch(req("/oauth/revoke-all", { method: "POST" }), env, ctx);
     expect(res.status).toBe(200);
 
-    expect(store.get(CONFIG_KEY)).toContain("bge-base-en-v1.5");
+    expect(store.get(CONFIG_KEY)).toContain("some/embedding-model");
     expect(store.get(MIGRATION_KEY)).toContain("startedAt");
     expect(store.get("integrations:notion")).toContain("secret");
     expect(store.get("integrations:linear")).toContain("secret");
@@ -245,7 +245,7 @@ describe("oauth revoke-all route", () => {
     // standing between a revoke and a wipe.
     const over = makeOverReturningKV();
     const overEnv = makeTestEnv(makeTestDb(), { OAUTH_KV: over.kv, AUTH_TOKEN: TOKEN });
-    over.store.set(CONFIG_KEY, JSON.stringify({ EMBEDDING_MODEL: "@cf/baai/bge-base-en-v1.5" }));
+    over.store.set(CONFIG_KEY, JSON.stringify({ EMBEDDING_MODEL: "@cf/some/embedding-model" }));
     over.store.set(MIGRATION_KEY, JSON.stringify({ model: "x", startedAt: 1 }));
     over.store.set("integrations:notion", JSON.stringify({ credentials: { token: "secret" } }));
     over.store.set("client:abc", JSON.stringify({ clientId: "abc" }));
@@ -261,7 +261,7 @@ describe("oauth revoke-all route", () => {
     expect(body.revoked).toBe(2);
     expect(over.store.has("grant:owner:g1")).toBe(false);
     expect(over.store.has("token:owner:g1:tok-g1")).toBe(false);
-    expect(over.store.get(CONFIG_KEY)).toContain("bge-base-en-v1.5");
+    expect(over.store.get(CONFIG_KEY)).toContain("some/embedding-model");
     expect(over.store.get(MIGRATION_KEY)).toContain("startedAt");
     expect(over.store.get("integrations:notion")).toContain("secret");
     expect(over.store.get("client:abc")).toContain("abc");

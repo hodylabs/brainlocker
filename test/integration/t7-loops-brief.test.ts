@@ -189,7 +189,7 @@ describe("MCP brief: decisions due for review, You owe, Owed to you", () => {
 describe("standing in the brief", () => {
   async function seedStandingCache(workspaceId: string, item: { id: string; projects: string[]; createdAt: number }) {
     const cache = {
-      v: 1, model: "@cf/baai/bge-small-en-v1.5", dim: 384, builtAt: Date.now(),
+      v: 1, model: "@cf/google/embeddinggemma-2", dim: 512, builtAt: Date.now(),
       items: [{ id: item.id, projects: item.projects, createdAt: item.createdAt, vecs: ["AACAPwAAAEA="] }],
     };
     await env.OAUTH_KV.put(standingKvKey(workspaceId), JSON.stringify(cache));

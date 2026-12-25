@@ -19,6 +19,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import vm from "node:vm";
 import { describe, it, expect } from "vitest";
+import { COMPANY, lockersBody, lockersCode } from "./_lockers-stub";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 
@@ -27,8 +28,10 @@ const SRC = [
   "public/js/i18n.js",
   "public/js/state.js",
   "public/js/api.js",
+  "public/js/teams.js",
   "public/js/toast.js",
   "public/js/confirm-sheet.js",
+  "public/js/sensitive-check.js",
   "public/js/coach.js",
   "public/js/recent.js",
   // makeRecentCard's last statement is applyCardAuthorLock, which lives here.
@@ -220,6 +223,8 @@ function setup(opts: Opts = {}) {
       if (String(url).includes("/team/roster")) {
         return { ok: true, status: 200, json: async () => ({ ok: true, you: "u1", members: [] }) };
       }
+      if (String(url).endsWith("/team/workspaces")) return { ok: true, status: 200, json: async () => ({ ok: true, teams: [COMPANY] }) };
+      if (String(url).endsWith("/lockers")) return { ok: true, status: 200, json: async () => lockersBody([COMPANY]) };
       if (String(url).includes("/share")) {
         const body = JSON.parse(String(init?.body ?? "{}"));
         const call: ShareCall = { id: body.id, workspace: body.workspace, start: tick(), end: 0 };
@@ -258,6 +263,7 @@ function setup(opts: Opts = {}) {
     `WORKER_URL = "http://localhost"; AUTH_TOKEN = "tok"; TEAM_MODE = ${opts.team === false ? "false" : "true"}`,
     ctx,
   );
+  vm.runInContext(lockersCode([COMPANY]), ctx);
   ctx.initI18n("en");
 
   const el = (id: string) => ctx.document.getElementById(id);
@@ -293,6 +299,8 @@ const row = (over: Row = {}): Row => ({
 });
 
 const THREE = [row({ id: "a" }), row({ id: "b" }), row({ id: "c" })];
+/** The same three in the Company Locker, so the only place left to move them is My Locker. */
+const IN_COMPANY = THREE.map((e) => ({ ...e, workspace: "company", workspace_id: COMPANY.id }));
 
 /**
  * The card a solo brain renders, recorded from `makeRecentCard` BEFORE this
@@ -302,7 +310,7 @@ const THREE = [row({ id: "a" }), row({ id: "b" }), row({ id: "c" })];
  */
 const SOLO_CARD_CLASS = "memory-card";
 const SOLO_CARD_HTML =
-  "\n<div class=\"card-content\" style=\"cursor: pointer;\">\n  <div class=\"card-title\">Renewal date is 3 March and the contact is Bob</div>\n  \n</div>\n<div class=\"card-footer\">\n  <div class=\"card-meta\">\n    <span class=\"card-source\"><i class=\"ti ti-message-2\"></i>claude</span>\n    <span class=\"card-time\" title=\"FIXED-DATETIME\">1h ago</span>\n  </div>\n  <div class=\"card-tags\"><span class=\"tag-chip\">work</span><span class=\"tag-chip vec-chip vec-chip--off\" title=\"Not searchable by meaning yet\">Not indexed</span></div>\n  <div class=\"card-actions\">\n    <button class=\"card-action-btn append-btn\" onclick=\"openAppend('m1', 'Renewal date is 3 March and the contact is Bob')\"><i class=\"ti ti-writing\"></i> Append</button>\n    <button class=\"card-action-btn edit-btn\"><i class=\"ti ti-pencil\"></i> Edit</button>\n    <div class=\"card-overflow\">\n      <button class=\"card-action-btn overflow-btn\" aria-label=\"More actions\" aria-haspopup=\"true\" aria-expanded=\"false\"><i class=\"ti ti-dots\"></i></button>\n      <div class=\"card-overflow-menu\" hidden>\n        \n        <button class=\"card-overflow-item danger forget-btn\"><i class=\"ti ti-trash\"></i> Forget this memory</button>\n      </div>\n    </div>\n  </div>\n</div>";
+  "\n<div class=\"card-content\" role=\"button\" tabindex=\"0\" onkeydown=\"pressOnKey(event)\" style=\"cursor: pointer;\">\n  <div class=\"card-title\">Renewal date is 3 March and the contact is Bob</div>\n  \n</div>\n<div class=\"card-footer\">\n  <div class=\"card-meta\">\n    <span class=\"card-source\"><i class=\"ti ti-message-2\"></i>claude</span>\n    <span class=\"card-time\" title=\"FIXED-DATETIME\">1h ago</span>\n  </div>\n  <div class=\"card-tags\"><span class=\"tag-chip\">work</span><span class=\"tag-chip vec-chip vec-chip--off\" title=\"Not searchable by meaning yet\">Not indexed</span></div>\n  <div class=\"card-actions\">\n    <button class=\"card-action-btn append-btn\" onclick=\"openAppend('m1', 'Renewal date is 3 March and the contact is Bob')\"><i class=\"ti ti-writing\"></i> Append</button>\n    <button class=\"card-action-btn edit-btn\"><i class=\"ti ti-pencil\"></i> Edit</button>\n    <div class=\"card-overflow\">\n      <button class=\"card-action-btn overflow-btn\" aria-label=\"More actions\" aria-haspopup=\"true\" aria-expanded=\"false\"><i class=\"ti ti-dots\"></i></button>\n      <div class=\"card-overflow-menu\" hidden>\n        \n        <button class=\"card-overflow-item danger forget-btn\"><i class=\"ti ti-trash\"></i> Forget this memory</button>\n      </div>\n    </div>\n  </div>\n</div>";
 
 describe("memories multi-select — the mode", () => {
   it("offers Select on a team brain and keeps the bar down until it is pressed", async () => {
@@ -367,16 +375,14 @@ describe("memories multi-select — the selection", () => {
     expect(cards().filter((c) => c.className.includes("memory-card--selected")).map((c) => c.dataset.id)).toEqual(["b"]);
   });
 
-  it("disables both actions on an empty selection and enables them on a full one", async () => {
+  it("disables Move to on an empty selection and enables it on a full one", async () => {
     const { ctx, el } = setup({ entries: THREE });
     await ctx.loadRecent();
     ctx.toggleSelectMode();
     expect(el("mem-bulk-share").disabled).toBe(true);
-    expect(el("mem-bulk-private").disabled).toBe(true);
 
     ctx.toggleMemorySelection("a", true);
     expect(el("mem-bulk-share").disabled).toBe(false);
-    expect(el("mem-bulk-private").disabled).toBe(false);
 
     ctx.clearSelection();
     expect(el("mem-bulk-count").textContent).toBe("0 selected");
@@ -429,9 +435,8 @@ describe("memories multi-select — the selection", () => {
     h.ctx.applyRecentFilters();
     expect(h.el("mem-bulk-count").textContent, "nothing on screen is ticked").toBe("0 selected");
     expect(h.el("mem-bulk-share").disabled, "so neither action pretends it can run").toBe(true);
-    expect(h.el("mem-bulk-private").disabled).toBe(true);
     const before = h.generation();
-    h.ctx.confirmBulkLayerMove("company");
+    h.ctx.confirmBulkMove();
     expect(h.generation(), "and pressing one opens nothing at all").toBe(before);
     expect(h.shareCalls.length).toBe(0);
 
@@ -534,7 +539,7 @@ describe("memories multi-select — leaving the list", () => {
     expect(h.selection(), "nor the selection itself").toEqual([]);
 
     const before = h.generation();
-    h.ctx.confirmBulkLayerMove("company");
+    h.ctx.confirmBulkMove();
     expect(h.generation(), "no question over a graph with no cards on it").toBe(before);
     expect(h.sheetOpen()).toBe(false);
     expect(h.shareCalls.length, "and no POST for a row the user cannot see").toBe(0);
@@ -582,7 +587,7 @@ describe("memories multi-select — Italian", () => {
 });
 
 /**
- * Bulk share / make private, through the ONE share implementation.
+ * Moving many at once, through the ONE share implementation.
  *
  * There is no bulk endpoint, and that is the requirement rather than a
  * shortcut. `moveEntry` (src/capture/share.ts) is the one place that decides
@@ -612,40 +617,41 @@ async function selected(setupArgs: Parameters<typeof setup>[0], ids: string[]) {
 describe("bulk layer move — the question", () => {
   it("asks before it moves anything", async () => {
     const h = await selected({ entries: THREE }, ["a", "b", "c"]);
-    h.ctx.confirmBulkLayerMove("company");
-    expect(h.el("confirm-title").textContent).toBe("Share 3 memories with the team?");
+    h.ctx.confirmBulkMove();
+    expect(h.el("confirm-title").textContent).toBe("Move 3 memories");
     expect(h.el("confirm-body").textContent).toBe(
-      "Everyone on this team will be able to find them. You can make each one personal again afterwards.",
+      "Everyone in the locker you pick will see them, and the people who are only in the locker they leave no longer will. You can undo this.",
     );
-    expect(h.el("confirm-accept-btn").textContent).toBe("Share with team");
+    expect(h.el("confirm-accept-btn").textContent).toBe("Move to Company Locker");
     expect(h.sheetOpen()).toBe(true);
     // The sheet asks FIRST: nothing has been posted yet.
     expect(h.shareCalls.length).toBe(0);
   });
 
-  it("uses the singular arm for one row going personal", async () => {
-    const h = await selected({ entries: THREE }, ["b"]);
-    h.ctx.confirmBulkLayerMove("personal");
-    expect(h.el("confirm-title").textContent).toBe("Make this memory personal again?");
-    expect(h.el("confirm-accept-btn").textContent).toBe("Make private");
+  it("uses the singular arm for one row, and offers the other locker", async () => {
+    const h = await selected({ entries: IN_COMPANY }, ["b"]);
+    h.ctx.confirmBulkMove();
+    expect(h.el("confirm-title").textContent).toBe("Move 1 memory");
+    expect(h.el("confirm-accept-btn").textContent).toBe("Move to My Locker");
   });
 
   // Sharing or unsharing is reversible in one tap either way, not a delete:
   // the sheet used to render every caller red/danger regardless of severity,
   // which told the truth about "Forget" and lied about this one.
-  it("renders the accept button as primary, not danger, for both directions of a reversible move", async () => {
+  it("renders the accept button as primary, not danger, for a move out of either kind of locker", async () => {
     const h = await selected({ entries: THREE }, ["a"]);
-    h.ctx.confirmBulkLayerMove("company");
+    h.ctx.confirmBulkMove();
     expect(h.el("confirm-accept-btn").className).toBe("btn-primary confirm-accept-primary");
 
-    h.ctx.confirmBulkLayerMove("personal");
-    expect(h.el("confirm-accept-btn").className).toBe("btn-primary confirm-accept-primary");
+    const back = await selected({ entries: IN_COMPANY }, ["a"]);
+    back.ctx.confirmBulkMove();
+    expect(back.el("confirm-accept-btn").className).toBe("btn-primary confirm-accept-primary");
   });
 
   it("opens no sheet on an empty selection", async () => {
     const h = await selected({ entries: THREE }, []);
     const before = h.generation();
-    h.ctx.confirmBulkLayerMove("company");
+    h.ctx.confirmBulkMove();
     expect(h.generation(), "the sheet's generation must not advance").toBe(before);
     expect(h.sheetOpen()).toBe(false);
     expect(h.shareCalls.length).toBe(0);
@@ -666,7 +672,7 @@ describe("bulk layer move — the question", () => {
     // Second: with the set empty, the action returns at its first line —
     // openDangerConfirm is never reached, so its generation does not advance.
     const before = h.generation();
-    h.ctx.confirmBulkLayerMove("company");
+    h.ctx.confirmBulkMove();
     expect(h.generation()).toBe(before);
     expect(h.sheetOpen()).toBe(false);
     expect(h.shareCalls.length).toBe(0);
@@ -676,14 +682,14 @@ describe("bulk layer move — the question", () => {
 describe("bulk layer move — content, ordering and cost", () => {
   it("posts one /share per selected id, in the rendered order, with the target", async () => {
     const h = await selected({ entries: THREE }, ["a", "b", "c"]);
-    h.ctx.confirmBulkLayerMove("company");
+    h.ctx.confirmBulkMove();
     await h.ctx.runConfirmAction();
     await h.settle();
 
     expect(h.shareCalls.map((c) => c.id)).toEqual(["a", "b", "c"]);
     expect(h.shareCalls.map((c) => c.workspace)).toEqual(["company", "company", "company"]);
     expect(h.sheetOpen()).toBe(false);
-    expect(h.toast()).toContain("3 moved");
+    expect(h.toast()).toContain("3 moved to Company Locker. Who can see them now: all 3 people.");
     expect(h.selection()).toEqual([]);
   });
 
@@ -693,7 +699,7 @@ describe("bulk layer move — content, ordering and cost", () => {
     // button is only honest if the moves are ordered. A Promise.all
     // implementation passes the call-count assertion above and fails this one.
     const h = await selected({ entries: THREE }, ["a", "b", "c"]);
-    h.ctx.confirmBulkLayerMove("company");
+    h.ctx.confirmBulkMove();
     await h.ctx.runConfirmAction();
     await h.settle();
 
@@ -708,7 +714,7 @@ describe("bulk layer move — content, ordering and cost", () => {
 
   it("reports progress on the accept button, one write per row", async () => {
     const h = await selected({ entries: THREE }, ["a", "b", "c"]);
-    h.ctx.confirmBulkLayerMove("company");
+    h.ctx.confirmBulkMove();
     const before = h.acceptWrites.length;
     await h.ctx.runConfirmAction();
     await h.settle();
@@ -722,7 +728,7 @@ describe("bulk layer move — content, ordering and cost", () => {
     const h = await selected({ entries: THREE }, ["a", "c"]);
     vm.runInContext(`renderedEntries = [null].concat(renderedEntries)`, h.ctx);
     expect(() => h.ctx.renderBulkBar()).not.toThrow();
-    h.ctx.confirmBulkLayerMove("company");
+    h.ctx.confirmBulkMove();
     await h.ctx.runConfirmAction();
     await h.settle();
     expect(h.shareCalls.map((c) => c.id)).toEqual(["a", "c"]);
@@ -736,7 +742,7 @@ describe("bulk layer move — content, ordering and cost", () => {
       "b",
       "c",
     ]);
-    h.ctx.confirmBulkLayerMove("company");
+    h.ctx.confirmBulkMove();
     const first = h.ctx.runConfirmAction();
     // Row 1 is still in flight; the sheet must swallow this one.
     await h.ctx.runConfirmAction();
@@ -749,7 +755,7 @@ describe("bulk layer move — content, ordering and cost", () => {
 
 describe("bulk layer move — a question the user walked away from", () => {
   /** A batch with row `a` held open, so the sheet can be dismissed mid-flight. */
-  async function midFlight(target: string) {
+  async function midFlight() {
     let release: (v: unknown) => void = () => {};
     const held = new Promise((r) => (release = r));
     const h = await selected({ entries: THREE, share: (id) => (id === "a" ? { hold: held } : {}) }, [
@@ -757,7 +763,7 @@ describe("bulk layer move — a question the user walked away from", () => {
       "b",
       "c",
     ]);
-    h.ctx.confirmBulkLayerMove(target);
+    h.ctx.confirmBulkMove();
     const running = h.ctx.runConfirmAction();
     return { h, running, release };
   }
@@ -767,7 +773,7 @@ describe("bulk layer move — a question the user walked away from", () => {
     // shared element: the loop used to go on writing "Moving 3 of 3…" onto
     // whatever question was on screen by then. The user was asked "Forget this
     // memory?" under a button labelled "Moving 3 of 3…".
-    const { h, running, release } = await midFlight("company");
+    const { h, running, release } = await midFlight();
     h.ctx.closeConfirm();
     h.ctx.openDangerConfirm({
       title: "Forget this memory?",
@@ -787,7 +793,7 @@ describe("bulk layer move — a question the user walked away from", () => {
     // Dismissing the sheet is the user withdrawing the request. Rows the loop
     // has not reached yet are not "already asked for" — they were asked for by
     // a question that is no longer on screen.
-    const { h, running, release } = await midFlight("company");
+    const { h, running, release } = await midFlight();
     h.ctx.closeConfirm();
     release(null);
     await running;
@@ -801,19 +807,18 @@ describe("bulk layer move — a question the user walked away from", () => {
 
   it("issues no second batch, and no opposite move, after a dismissal mid-flight", async () => {
     // THE RACE. Same-target duplicates are idempotent, so the damage hides
-    // there — but "Share with team", Escape, then "Make private" over the same
+    // there, but a move to one locker, Escape, then a move to another over the same
     // ids used to interleave two loops posting OPPOSITE workspace values
     // against the same rows, and each row's final layer was decided by
     // whichever response happened to land last. Six POSTs for three rows.
-    const { h, running, release } = await midFlight("company");
+    const { h, running, release } = await midFlight();
     h.ctx.closeConfirm();
 
     // The batch is still in flight, so the actions say so rather than starting
     // a second loop behind the first.
     expect(h.el("mem-bulk-share").disabled, "held down while a batch is in flight").toBe(true);
-    expect(h.el("mem-bulk-private").disabled).toBe(true);
     const before = h.generation();
-    h.ctx.confirmBulkLayerMove("personal");
+    h.ctx.confirmBulkMove();
     expect(h.generation(), "no second question").toBe(before);
     // Not awaited before the release: a second loop would park on the same
     // held response as the first, which is the interleaving itself.
@@ -834,22 +839,22 @@ describe("bulk layer move — a question the user walked away from", () => {
 });
 
 describe("bulk layer move — partial success", () => {
-  const REFUSED = { ok: false, error: "Only the entry's author or an admin can un-share it" };
+  const REFUSED = { ok: false, error: "Only the entry's author or an admin can move it out of this team" };
 
   it("leaves exactly the refused row selected and says so", async () => {
     // The case this task exists for. The refused rows stay selected because
     // that is how the user is told which ones did not move, without a second
     // list to render or a second piece of state to hold.
     const h = await selected(
-      { entries: THREE, share: (id) => (id === "b" ? { body: REFUSED } : {}) },
+      { entries: IN_COMPANY, share: (id) => (id === "b" ? { body: REFUSED } : {}) },
       ["a", "b", "c"],
     );
-    h.ctx.confirmBulkLayerMove("personal");
+    h.ctx.confirmBulkMove();
     await h.ctx.runConfirmAction();
     await h.settle();
 
     expect(h.shareCalls.map((c) => c.id), "all three are attempted").toEqual(["a", "b", "c"]);
-    expect(h.toast()).toContain("2 moved · 1 refused and still selected");
+    expect(h.toast()).toContain("2 moved to My Locker. · “Renewal date is 3 March”: Only the entry&#39;s author or an admin can move it out of this team");
     expect(h.selection()).toEqual(["b"]);
     expect(
       h.cards().filter((c: any) => c.className.includes("memory-card--selected")).map((c: any) => c.dataset.id),
@@ -858,12 +863,36 @@ describe("bulk layer move — partial success", () => {
   });
 
   it("says nothing moved when nothing did, and keeps all three selected", async () => {
-    const h = await selected({ entries: THREE, share: () => ({ body: REFUSED }) }, ["a", "b", "c"]);
-    h.ctx.confirmBulkLayerMove("personal");
+    const h = await selected({ entries: IN_COMPANY, share: () => ({ body: REFUSED }) }, ["a", "b", "c"]);
+    h.ctx.confirmBulkMove();
     await h.ctx.runConfirmAction();
     await h.settle();
     expect(h.toast()).toContain("Nothing moved");
     expect(h.selection()).toEqual(["a", "b", "c"]);
+  });
+
+  it("shows the server's reason when nothing moved and every refusal says the same thing", async () => {
+    const TEAM_REQUIRED = "You are on more than one team. Name one, or set a default team. Call list_teams (MCP) or GET /team/workspaces to see them.";
+    const h = await selected({ entries: THREE, share: () => ({ body: { ok: false, error: TEAM_REQUIRED } }) }, ["a", "b", "c"]);
+    h.ctx.confirmBulkMove();
+    await h.ctx.runConfirmAction();
+    await h.settle();
+    expect(h.toast()).toContain("Nothing moved");
+    expect(h.toast()).toContain(TEAM_REQUIRED);
+  });
+
+  it("names each reason with the rows it stopped, and has words for one that gave none", async () => {
+    const h = await selected(
+      { entries: THREE, share: (id) => (id === "a" ? { body: { ok: false, error: "One reason" } } : id === "b" ? { body: { ok: false, error: "Another" } } : { reject: true }) },
+      ["a", "b", "c"],
+    );
+    h.ctx.confirmBulkMove();
+    await h.ctx.runConfirmAction();
+    await h.settle();
+    expect(h.toast()).toContain("Nothing moved");
+    expect(h.toast()).toContain("“Renewal date is 3 March”: One reason");
+    expect(h.toast()).toContain("“Renewal date is 3 March”: Another");
+    expect(h.toast()).toContain("That did not work. Try again.");
   });
 
   it("mixes a success, a server refusal and a network error in one batch", async () => {
@@ -873,17 +902,17 @@ describe("bulk layer move — partial success", () => {
     // end up holding exactly those two ids.
     const h = await selected(
       {
-        entries: THREE,
+        entries: IN_COMPANY,
         share: (id) => (id === "b" ? { body: REFUSED } : id === "c" ? { reject: true } : {}),
       },
       ["a", "b", "c"],
     );
-    h.ctx.confirmBulkLayerMove("personal");
+    h.ctx.confirmBulkMove();
     await h.ctx.runConfirmAction();
     await h.settle();
 
     expect(h.shareCalls.map((c) => c.id), "all three are attempted").toEqual(["a", "b", "c"]);
-    expect(h.toast()).toContain("1 moved · 2 refused and still selected");
+    expect(h.toast()).toContain("1 moved to My Locker.");
     expect(h.selection(), "the refusal and the network failure, and not the success").toEqual(["b", "c"]);
     expect(
       h.cards().filter((c: any) => c.className.includes("memory-card--selected")).map((c: any) => c.dataset.id),
@@ -898,7 +927,7 @@ describe("bulk layer move — partial success", () => {
       { entries: THREE, share: (id) => (id === "c" ? { body: { ok: true, status: "no_change" } } : {}) },
       ["a", "b", "c"],
     );
-    h.ctx.confirmBulkLayerMove("company");
+    h.ctx.confirmBulkMove();
     await h.ctx.runConfirmAction();
     await h.settle();
     expect(h.toast()).toContain("3 moved");
@@ -915,19 +944,19 @@ describe("bulk layer move — error propagation", () => {
       { entries: THREE, share: (id) => (id === "b" ? { reject: true } : {}) },
       ["a", "b", "c"],
     );
-    h.ctx.confirmBulkLayerMove("company");
+    h.ctx.confirmBulkMove();
     await expect(h.ctx.runConfirmAction()).resolves.toBeUndefined();
     await h.settle();
 
     expect(h.shareCalls.map((c) => c.id), "rows 1 and 3 are still attempted").toEqual(["a", "b", "c"]);
     expect(h.sheetOpen(), "done() ran").toBe(false);
-    expect(h.toast()).toContain("2 moved · 1 refused and still selected");
+    expect(h.toast()).toContain("2 moved to Company Locker");
     expect(h.selection()).toEqual(["b"]);
 
     // The sheet's rule 1 is "close, or re-enable, but never fall off the end
     // of an action having done neither". This action closes — so the next
     // question opens with a usable accept button rather than a dead one.
-    h.ctx.confirmBulkLayerMove("personal");
+    h.ctx.confirmBulkMove();
     expect(h.sheetOpen()).toBe(true);
     expect(h.el("confirm-accept-btn").disabled).toBe(false);
   });
@@ -940,21 +969,21 @@ describe("bulk layer move — Italian", () => {
       ["a", "b", "c"],
     );
     h.ctx.initI18n("it");
-    h.ctx.confirmBulkLayerMove("company");
-    expect(h.el("confirm-title").textContent).toBe("Condividere 3 ricordi col team?");
+    h.ctx.confirmBulkMove();
+    expect(h.el("confirm-title").textContent).toBe("Sposta 3 ricordi");
     await h.ctx.runConfirmAction();
     await h.settle();
-    expect(h.toast()).toContain("2 spostati · 1 rifiutato, resta selezionato");
+    expect(h.toast()).toContain("2 spostati in: Locker aziendale. Ora chi può vederli: tutti, 3 persone. · “Renewal date is 3 March”: no");
   });
 
   it("reports a batch that moved nothing with a verb, like the rest of the block", async () => {
-    const h = await selected({ entries: THREE, share: () => ({ body: { ok: false, error: "no" } }) }, [
+    const h = await selected({ entries: IN_COMPANY, share: () => ({ body: { ok: false, error: "no" } }) }, [
       "a",
       "b",
       "c",
     ]);
     h.ctx.initI18n("it");
-    h.ctx.confirmBulkLayerMove("personal");
+    h.ctx.confirmBulkMove();
     await h.ctx.runConfirmAction();
     await h.settle();
     expect(h.toast()).toContain("Niente spostato");
@@ -991,7 +1020,7 @@ describe("the shared badge reaches both surfaces from one function", () => {
     expect(fromCard, "the memories card must carry the chip").not.toBeNull();
     expect(fromRow, "the review queue must carry the chip").not.toBeNull();
     expect(fromRow![0]).toBe(fromCard![0]);
-    expect(fromCard![0]).toContain("shared · Brain Locker");
+    expect(fromCard![0]).toContain("Company Locker · Brain Locker");
   });
 
   it("reads every workspace the row projection can carry, and badges only one", () => {
@@ -1004,7 +1033,7 @@ describe("the shared badge reaches both surfaces from one function", () => {
     const card = (over: Row) => ctx.makeRecentCard({ ...fixture, ...over }).innerHTML;
     // Derived from the row, not from a name this file knows: a different
     // author reads back as a different chip.
-    expect(card({ workspace: "company", actor_name: "Ada L" })).toContain("shared · Ada L");
+    expect(card({ workspace: "company", actor_name: "Ada L" })).toContain("Company Locker · Ada L");
     expect(card({ workspace: "personal" })).not.toContain("tag-chip--shared");
     expect(card({ workspace: "system" }), "the brain's own rows are not a team member's").not.toContain(
       "tag-chip--shared",

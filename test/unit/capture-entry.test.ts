@@ -1,3 +1,4 @@
+import "../helpers/auto-rewrite-on";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { captureEntry } from "../../src/capture/entry";
 import { makeTestDb, makeTestEnv, makeVectorizeMock } from "../helpers/make-env";
@@ -15,8 +16,8 @@ function makeCtx() {
 function makeContradictionAI(response: string) {
   return {
     run: vi.fn().mockImplementation(async (model: string) => {
-      if (model === "@cf/baai/bge-small-en-v1.5")
-        return { data: [new Array(384).fill(0.1)] };
+      if (model === "@cf/google/embeddinggemma-2")
+        return { data: [new Array(512).fill(0.1)] };
       return new ReadableStream({
         start(c) {
           c.enqueue(new TextEncoder().encode(`data: {"response":${JSON.stringify(response)}}\n\n`));
@@ -92,13 +93,13 @@ describe("captureEntry()", () => {
 
   // ── Duplicate: blocked ──────────────────────────────────────────────────────
 
-  it("returns status=blocked and does not insert when similarity >= 0.95", async () => {
+  it("returns status=blocked and does not insert when similarity >= 0.995", async () => {
     // The verdict only counts a match whose row the writer's workspace holds.
     db.entries.push({ id: "existing", content: "Duplicate content", tags: "[]", source: "api", created_at: Date.now(), vector_ids: '["existing"]', recall_count: 0, importance_score: 0 });
     env = makeTestEnv(db, {
       VECTORIZE: makeVectorizeMock({
         query: vi.fn().mockResolvedValue({
-          matches: [{ id: "existing", score: 0.97, metadata: { parentId: "existing" } }],
+          matches: [{ id: "existing", score: 0.997, metadata: { parentId: "existing" } }],
         }),
       }),
     });
@@ -107,7 +108,7 @@ describe("captureEntry()", () => {
     expect(result.status).toBe("blocked");
     if (result.status !== "blocked") return;
     expect(result.matchId).toBe("existing");
-    expect(result.score).toBeCloseTo(0.97);
+    expect(result.score).toBeCloseTo(0.997);
     expect(db.entries.map((e: any) => e.id)).toEqual(["existing"]);
   });
 
@@ -117,7 +118,7 @@ describe("captureEntry()", () => {
     env = makeTestEnv(db, {
       VECTORIZE: makeVectorizeMock({
         query: vi.fn().mockResolvedValue({
-          matches: [{ id: "existing", score: 0.97, metadata: { parentId: "existing" } }],
+          matches: [{ id: "existing", score: 0.997, metadata: { parentId: "existing" } }],
         }),
       }),
     });
@@ -135,7 +136,7 @@ describe("captureEntry()", () => {
     env = makeTestEnv(db, {
       VECTORIZE: makeVectorizeMock({
         query: vi.fn().mockResolvedValue({
-          matches: [{ id: "near", score: 0.88, metadata: { parentId: "near" } }],
+          matches: [{ id: "near", score: 0.943, metadata: { parentId: "near" } }],
         }),
       }),
     });
@@ -170,7 +171,7 @@ describe("captureEntry()", () => {
     env = makeTestEnv(db, {
       VECTORIZE: makeVectorizeMock({
         query: vi.fn().mockResolvedValue({
-          matches: [{ id: "canonical-entry", score: 0.72, metadata: { parentId: "canonical-entry" } }],
+          matches: [{ id: "canonical-entry", score: 0.842, metadata: { parentId: "canonical-entry" } }],
         }),
         deleteByIds: deleteByIdsMock,
       }),
@@ -220,7 +221,7 @@ describe("captureEntry()", () => {
     env = makeTestEnv(db, {
       VECTORIZE: makeVectorizeMock({
         query: vi.fn().mockResolvedValue({
-          matches: [{ id: "existing", score: 0.88, metadata: { parentId: "existing" } }],
+          matches: [{ id: "existing", score: 0.943, metadata: { parentId: "existing" } }],
         }),
       }),
       AI: makeContradictionAI('{"action":"replace","target_id":"existing"}'),
@@ -247,7 +248,7 @@ describe("captureEntry()", () => {
     env = makeTestEnv(db, {
       VECTORIZE: makeVectorizeMock({
         query: vi.fn().mockResolvedValue({
-          matches: [{ id: "existing", score: 0.88, metadata: { parentId: "existing" } }],
+          matches: [{ id: "existing", score: 0.943, metadata: { parentId: "existing" } }],
         }),
       }),
       AI: makeContradictionAI(decision),
@@ -276,7 +277,7 @@ describe("captureEntry()", () => {
     env = makeTestEnv(db, {
       VECTORIZE: makeVectorizeMock({
         query: vi.fn().mockResolvedValue({
-          matches: [{ id: "existing", score: 0.88, metadata: { parentId: "existing" } }],
+          matches: [{ id: "existing", score: 0.943, metadata: { parentId: "existing" } }],
         }),
         deleteByIds: deleteByIdsMock,
       }),
@@ -294,7 +295,7 @@ describe("captureEntry()", () => {
     env = makeTestEnv(db, {
       VECTORIZE: makeVectorizeMock({
         query: vi.fn().mockResolvedValue({
-          matches: [{ id: "ghost-id", score: 0.88, metadata: { parentId: "ghost-id" } }],
+          matches: [{ id: "ghost-id", score: 0.943, metadata: { parentId: "ghost-id" } }],
         }),
       }),
       AI: makeContradictionAI('{"action":"replace","target_id":"ghost-id"}'),
@@ -317,7 +318,7 @@ describe("captureEntry()", () => {
     env = makeTestEnv(db, {
       VECTORIZE: makeVectorizeMock({
         query: vi.fn().mockResolvedValue({
-          matches: [{ id: "existing", score: 0.88, metadata: { parentId: "existing" } }],
+          matches: [{ id: "existing", score: 0.943, metadata: { parentId: "existing" } }],
         }),
       }),
       AI: makeContradictionAI('{"action":"merge","target_id":"existing","merged_content":"I prefer dark mode in all apps, especially at night"}'),
@@ -340,17 +341,17 @@ describe("captureEntry()", () => {
     env = makeTestEnv(db, {
       VECTORIZE: makeVectorizeMock({
         query: vi.fn().mockResolvedValue({
-          matches: [{ id: "existing", score: 0.88, metadata: { parentId: "existing" } }],
+          matches: [{ id: "existing", score: 0.943, metadata: { parentId: "existing" } }],
         }),
         upsert: upsertMock,
       }),
-      AI: makeContradictionAI('{"action":"merge","target_id":"existing","merged_content":"Combined merged memory"}'),
+      AI: makeContradictionAI('{"action":"merge","target_id":"existing","merged_content":"I prefer dark mode, mostly at night"}'),
     });
     const { ctx } = makeCtx();
     await captureEntry("I like dark mode at night", [], "api", env, ctx);
     // The re-embedded vector metadata should contain the merged content
     const upsertedVectors = upsertMock.mock.calls[0][0] as any[];
-    expect(upsertedVectors[0].metadata.content).toBe("Combined merged memory");
+    expect(upsertedVectors[0].metadata.content).toBe("I prefer dark mode, mostly at night");
   });
 
   it("merge: deletes old vectors after re-embedding", async () => {
@@ -362,11 +363,11 @@ describe("captureEntry()", () => {
     env = makeTestEnv(db, {
       VECTORIZE: makeVectorizeMock({
         query: vi.fn().mockResolvedValue({
-          matches: [{ id: "existing", score: 0.88, metadata: { parentId: "existing" } }],
+          matches: [{ id: "existing", score: 0.943, metadata: { parentId: "existing" } }],
         }),
         deleteByIds: deleteByIdsMock,
       }),
-      AI: makeContradictionAI('{"action":"merge","target_id":"existing","merged_content":"Combined"}'),
+      AI: makeContradictionAI('{"action":"merge","target_id":"existing","merged_content":"I prefer dark mode, mostly at night"}'),
     });
     const { ctx } = makeCtx();
     await captureEntry("I like dark mode at night", [], "api", env, ctx);
@@ -385,7 +386,7 @@ describe("captureEntry()", () => {
     env = makeTestEnv(db, {
       VECTORIZE: makeVectorizeMock({
         query: vi.fn().mockResolvedValue({
-          matches: [{ id: "near", score: 0.88, metadata: { parentId: "near" } }],
+          matches: [{ id: "near", score: 0.943, metadata: { parentId: "near" } }],
         }),
       }),
       AI: makeContradictionAI('{"action":"keep_both"}'),
@@ -422,8 +423,8 @@ describe("captureEntry()", () => {
     env = makeTestEnv(db, {
       AI: {
         run: vi.fn().mockImplementation(async (model: string) => {
-          if (model === "@cf/baai/bge-small-en-v1.5")
-            return { data: [new Array(384).fill(0.1)] };
+          if (model === "@cf/google/embeddinggemma-2")
+            return { data: [new Array(512).fill(0.1)] };
           return makeSseStream('{"importance":5,"canonical":true}');
         }),
       } as unknown as Ai,
@@ -449,8 +450,8 @@ describe("captureEntry()", () => {
     env = makeTestEnv(db, {
       AI: {
         run: vi.fn().mockImplementation(async (model: string) => {
-          if (model === "@cf/baai/bge-small-en-v1.5")
-            return { data: [new Array(384).fill(0.1)] };
+          if (model === "@cf/google/embeddinggemma-2")
+            return { data: [new Array(512).fill(0.1)] };
           return makeSseStream('{"importance":2,"canonical":false}');
         }),
       } as unknown as Ai,
@@ -485,13 +486,13 @@ describe("captureEntry()", () => {
     env = makeTestEnv(db, {
       VECTORIZE: makeVectorizeMock({
         query: vi.fn().mockResolvedValue({
-          matches: [{ id: "canonical-conflict", score: 0.72, metadata: { parentId: "canonical-conflict" } }],
+          matches: [{ id: "canonical-conflict", score: 0.842, metadata: { parentId: "canonical-conflict" } }],
         }),
       }),
       AI: {
         run: vi.fn().mockImplementation(async (model: string) => {
-          if (model === "@cf/baai/bge-small-en-v1.5")
-            return { data: [new Array(384).fill(0.1)] };
+          if (model === "@cf/google/embeddinggemma-2")
+            return { data: [new Array(512).fill(0.1)] };
           // Both the smart-merge/contradiction call and the classify call get this
           // stream. The contradiction handler parses "contradicts/conflicting_id";
           // the classify handler parses "importance/canonical". Returning a JSON
@@ -541,8 +542,8 @@ describe("captureEntry()", () => {
     env = makeTestEnv(db, {
       AI: {
         run: vi.fn().mockImplementation(async (model: string) => {
-          if (model === "@cf/baai/bge-small-en-v1.5")
-            return { data: [new Array(384).fill(0.1)] };
+          if (model === "@cf/google/embeddinggemma-2")
+            return { data: [new Array(512).fill(0.1)] };
           return makeSseStream('{"importance":2,"canonical":false,"kind":"episodic"}');
         }),
       } as unknown as Ai,
@@ -568,8 +569,8 @@ describe("captureEntry()", () => {
     env = makeTestEnv(db, {
       AI: {
         run: vi.fn().mockImplementation(async (model: string) => {
-          if (model === "@cf/baai/bge-small-en-v1.5")
-            return { data: [new Array(384).fill(0.1)] };
+          if (model === "@cf/google/embeddinggemma-2")
+            return { data: [new Array(512).fill(0.1)] };
           return makeSseStream('{"importance":3,"canonical":false}');
         }),
       } as unknown as Ai,
@@ -604,7 +605,7 @@ describe("captureEntry()", () => {
     created_at: Date.now(), vector_ids: '["existing-vec"]', recall_count: 0, importance_score: importance,
   });
   const nearMatch = () => makeVectorizeMock({
-    query: vi.fn().mockResolvedValue({ matches: [{ id: "existing", score: 0.9, metadata: { parentId: "existing" } }] }),
+    query: vi.fn().mockResolvedValue({ matches: [{ id: "existing", score: 0.958, metadata: { parentId: "existing" } }] }),
   });
 
   it("a transcript never replaces a memory of another source — both rows survive, newcomer is a duplicate-candidate with a real id", async () => {
@@ -658,7 +659,7 @@ describe("captureEntry()", () => {
     db.entries = [existingNote("claude-code")];
     env = makeTestEnv(db, { VECTORIZE: nearMatch(), AI: makeContradictionAI('{"action":"replace","target_id":"existing"}') });
     const { ctx } = makeCtx();
-    const result = await captureEntry("User: longer tail of the same session.", [], "claude-code", env, ctx);
+    const result = await captureEntry("We decided to use Vectorize for semantic search, a longer tail.", [], "claude-code", env, ctx);
     expect(result.status).toBe("replaced");
     expect(db.entries).toHaveLength(1);
   });
@@ -670,7 +671,7 @@ describe("captureEntry()", () => {
     db.entries = [existingNote("claude")];
     env = makeTestEnv(db, {
       VECTORIZE: makeVectorizeMock({
-        query: vi.fn().mockResolvedValue({ matches: [{ id: "existing", score: 0.97, metadata: { parentId: "existing" } }] }),
+        query: vi.fn().mockResolvedValue({ matches: [{ id: "existing", score: 0.997, metadata: { parentId: "existing" } }] }),
       }),
       AI: makeContradictionAI('{"action":"replace","target_id":"existing"}'),
     });
@@ -694,7 +695,7 @@ describe("captureEntry()", () => {
   it("a transcript that contradicts another source's memory becomes a draft and deprecates nothing", async () => {
     db.entries = [existingNote("claude")];
     env = makeTestEnv(db, {
-      VECTORIZE: makeVectorizeMock({ query: vi.fn().mockResolvedValue({ matches: [{ id: "existing", score: 0.7, metadata: { parentId: "existing" } }] }) }),
+      VECTORIZE: makeVectorizeMock({ query: vi.fn().mockResolvedValue({ matches: [{ id: "existing", score: 0.829, metadata: { parentId: "existing" } }] }) }),
       AI: makeContradictionAI('{"contradicts": true, "conflicting_id": "existing", "reason": "reversed decision"}'),
     });
     const { ctx } = makeCtx();
@@ -735,7 +736,7 @@ describe("captureEntry()", () => {
     db.entries = [{ ...existingNote("api"), tags: '["status:canonical"]' }];
     env = makeTestEnv(db, {
       VECTORIZE: makeVectorizeMock({
-        query: vi.fn().mockResolvedValue({ matches: [{ id: "existing", score: 0.7, metadata: { parentId: "existing" } }] }),
+        query: vi.fn().mockResolvedValue({ matches: [{ id: "existing", score: 0.829, metadata: { parentId: "existing" } }] }),
       }),
       AI: makeContradictionAI('{"contradicts": true, "conflicting_id": "existing", "reason": "reversed decision"}'),
     });
@@ -762,7 +763,7 @@ describe("captureEntry()", () => {
     db.entries = [existingNote("api")];
     env = makeTestEnv(db, {
       VECTORIZE: makeVectorizeMock({
-        query: vi.fn().mockResolvedValue({ matches: [{ id: "existing", score: 0.97, metadata: { parentId: "existing" } }] }),
+        query: vi.fn().mockResolvedValue({ matches: [{ id: "existing", score: 0.997, metadata: { parentId: "existing" } }] }),
       }),
     });
     const { ctx } = makeCtx();

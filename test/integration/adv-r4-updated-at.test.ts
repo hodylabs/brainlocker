@@ -36,7 +36,7 @@ beforeEach(async () => {
     DB: sqlite.db as unknown as Env["DB"], OAUTH_KV: makeMemoryKV(),
     VECTORIZE: makeVectorizeMock({ query: vi.fn(async (): Promise<any> => ({ matches: [] })) }),
     AI: { run: vi.fn(async (model: string, opts: any) => {
-      if (model.startsWith("@cf/baai/bge")) return { data: [new Array(384).fill(0.1)] };
+      if (model.startsWith("@cf/google/embeddinggemma")) return { data: [new Array(512).fill(0.1)] };
       const prompt = String(opts?.messages?.[0]?.content ?? "");
       if (prompt.includes("write a single cohesive paragraph")) {
         // The digest has read its sources and is synthesizing: a user edit lands now.
@@ -63,7 +63,7 @@ describe("R4-U1 (MAJOR): an imported updated_at >= 2^53 makes the +1 clamp a no-
   // import.ts:762-765 accepts any finite updated_at. Stored as REAL (1e300 cannot become an INTEGER), so the
   // clamp's `COALESCE(e.updated_at, e.created_at) + 1` (store.ts:417, and every other clamped writer) rounds
   // back to the same value: MAX(now, 1e300 + 1) = 1e300. updated_at does not move, so digest.ts:102-110's
-  // (rowVersion, byte length) guard matches a same-length edit made during synthesis, and markSourcesRolledUp
+  // (rowVersion, byte length) guard matches a same-length edit made during synthesis, and rolledUpStatements
   // appends the note and `rolled-up` (0.4x recall, barred from later digests) to text the digest never read.
   it("a same-length edit during synthesis is not marked rolled-up", async () => {
     const old = Date.now() - 200 * DAY;

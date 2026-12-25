@@ -83,11 +83,14 @@ export function snippetOf(
 
   // What follows the head, in priority order:
   // 1. the passage that best covers the query terms, so a long memory shows the
-  //    part the caller actually asked about rather than an arbitrary slice;
+  //    part the caller actually asked about rather than an arbitrary slice, and
+  //    of passages that cover them equally well, the one with the newest date;
   // 2. failing that, the newest [Update …] block, which is the current state of
   //    an entry grown by append.
   const rest = full.slice(head.length);
-  const tail = bestMatchWindow(rest, opts.queryTokens ?? [], tailBudget) ?? latestUpdateBlock(full);
+  // The first paragraph of the rest may have begun, and named its date, in the head.
+  const headDay = paragraphDates(full).filter(d => d.pos < head.length).at(-1)?.day ?? 0;
+  const tail = bestMatchWindow(rest, opts.queryTokens ?? [], tailBudget, headDay) ?? latestUpdateBlock(full);
   if (!tail) return { text: head, truncated: true, fullLength };
 
   return { text: `${head}\n…\n${cutOnBoundary(tail, tailBudget)}`, truncated: true, fullLength };
@@ -113,11 +116,19 @@ const FULLWIDTH_ASCII = /[！-～]/g;
 const foldFullwidth = (s: string) => s.replace(FULLWIDTH_ASCII, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
 const WIDE_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 
+// Where a line opens with a date ("2026-12-23: ...", "## 2026-12-23", "[Update Dec 23, 2026]: ..."), and which day. A day still to come says nothing about how new the text is.
+function paragraphDates(text: string): { pos: number; day: number }[] {
+  return [...text.matchAll(/^(?:[^\w\n]{0,6}(\d{4}-\d{2}-\d{2})\b|\[Update ([A-Z][a-z]{2} \d{1,2}, \d{4})\])/gm)].map(m => {
+    const day = Date.parse(m[1] ?? `${m[2]} UTC`);
+    return { pos: m.index, day: day <= Date.now() ? day : 0 };
+  });
+}
+
 // The window of `text` covering the most distinct query terms, or null when the
 // query does not appear. Keyword-in-context, the way a search result works.
 // Matching folds full-width Latin and lowercases both sides; the returned
-// window is always a slice of `text` as given.
-function bestMatchWindow(text: string, tokens: string[], width: number): string | null {
+// window is always a slice of `text` as given. With `startDay` (the date `text` opens under, 0 for none) the newest date wins a tie.
+function bestMatchWindow(text: string, tokens: string[], width: number, startDay?: number): string | null {
   if (!tokens.length || !text) return null;
   const hay = foldFullwidth(text).toLowerCase();
 
@@ -137,12 +148,16 @@ function bestMatchWindow(text: string, tokens: string[], width: number): string 
   if (!hits.length) return null;
   hits.sort((a, b) => a.pos - b.pos);
 
-  let best = { start: hits[0].pos, score: 0 };
+  const dates = startDay === undefined ? [] : paragraphDates(text);
+  let nextDate = 0;
+  let day = startDay ?? 0;
+  let best = { start: hits[0].pos, score: 0, day: 0 };
   for (let i = 0; i < hits.length; i++) {
     const start = hits[i].pos;
     const distinct = new Set<string>();
     for (let j = i; j < hits.length && hits[j].pos < start + width; j++) distinct.add(hits[j].token);
-    if (distinct.size > best.score) best = { start, score: distinct.size };
+    while (nextDate < dates.length && dates[nextDate].pos <= start) day = dates[nextDate++].day;
+    if (distinct.size > best.score || (distinct.size === best.score && day > best.day)) best = { start, score: distinct.size, day };
   }
 
   // Back up slightly so the match is not flush against the left edge, then drop

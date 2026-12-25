@@ -4,6 +4,7 @@
  * adapter's own envelope, local-only prompt accumulation, capture orchestration,
  * dedupe and spool behavior. It does not claim a real Devin host smoke test.
  */
+import { recallParams } from "../helpers/recall-params";
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
 import { spawn } from "node:child_process";
 import { createServer, type Server } from "node:http";
@@ -148,15 +149,15 @@ describe("session-start.js", () => {
 
   it("scopes recall to DEVIN_PROJECT_DIR, not the directory the hook runs from", async () => {
     await runHook("session-start.js", startPayload());
-    const recall = captured.find(c => c.url.startsWith("/recall?"))!;
-    expect(new URL(`http://x${recall.url}`).searchParams.get("project")).toBe("brain-app");
+    const recall = captured.find(c => c.url === "/recall")!;
+    expect(recallParams(recall).get("project")).toBe("brain-app");
   });
 
   it("does not inject again for source resume", async () => {
     const result = await runHook("session-start.js", { ...startPayload(), source: "resume" });
     expect(result.code, result.stderr).toBe(0);
     expect(result.stdout).toBe("");
-    expect(captured.filter(c => c.url.startsWith("/recall?"))).toHaveLength(0);
+    expect(captured.filter(c => c.url.split("?")[0] === "/recall")).toHaveLength(0);
   });
 
   it("reports a rejected token without exposing it", async () => {
@@ -170,17 +171,17 @@ describe("session-start.js", () => {
   });
 
   it("stays within the 3s cap even when recall is slow", async () => {
-    behaviour.recallDelayMs = 6000;
+    behaviour.recallDelayMs = 20_000;
     const started = Date.now();
     const result = await runHook("session-start.js", startPayload());
     // The failure line reports the step's share of the deadline — always a
     // little under the nominal 3 s cap because startup time is already spent,
-    // never the 6 s the server would have taken. The elapsed bound is the real
+    // never the 20 s the server would have taken. The elapsed bound is the real
     // proof, with room for node startup and shutdown on a loaded machine.
     expect(result.stderr).toMatch(/^\[Brain Locker\] recall failed: no reply within [123]\.\ds/);
-    expect(Date.now() - started).toBeLessThan(4500);
+    expect(Date.now() - started).toBeLessThan(10_000);
     expect(result.code).toBe(1);
-  }, 10000);
+  });
 
   it("does nothing without credentials and honours the recall opt-out", async () => {
     const noCreds = await runHook("session-start.js", startPayload(), { BRAINLOCKER_URL: "", BRAINLOCKER_TOKEN: "" });

@@ -4,6 +4,7 @@
  * to the subscription's push service. Driven by the hourly integration-sync
  * cron (src/index.ts) and by the admin POST /push/run and /push/test routes.
  */
+import { unlinked } from "../notify/text";
 import type { Env } from "../env";
 import { resolveConfig, type Config } from "../config";
 import { dueSql } from "../when/input";
@@ -93,8 +94,8 @@ export function newPushBudget(fetchesLeft: number = MAX_PUSH_FETCHES_PER_RUN): P
   return { fetchesLeft };
 }
 
-/** Set while a run in this isolate holds the lease: an overlap within one isolate is refused outright. */
-let isolateLeaseHeld = false;
+/** Until when a run in this isolate holds the lease: an overlap within one isolate is refused outright. A time, because a run that is ended never says it is done. */
+let isolateLeaseUntil = 0;
 
 /**
  * Taken once per invocation, and only when there is something to send, so
@@ -109,25 +110,25 @@ let isolateLeaseHeld = false;
  */
 function acquireRunLease(env: Env, budget: PushBudget): Promise<LeaseResult> {
   budget.lease ??= (async (): Promise<LeaseResult> => {
-    if (isolateLeaseHeld) return "busy";
-    isolateLeaseHeld = true;
+    if (isolateLeaseUntil > Date.now()) return "busy";
+    isolateLeaseUntil = Date.now() + PUSH_LEASE_TTL_SECONDS * 1000;
     const token = crypto.randomUUID();
     try {
       const existing = parseLease(await env.OAUTH_KV.get(PUSH_LEASE_KV_KEY));
-      if (existing && existing.until > Date.now()) { isolateLeaseHeld = false; return "busy"; }
+      if (existing && existing.until > Date.now()) { isolateLeaseUntil = 0; return "busy"; }
       try {
         await env.OAUTH_KV.put(PUSH_LEASE_KV_KEY, JSON.stringify({ token, until: Date.now() + PUSH_LEASE_TTL_SECONDS * 1000 }), { expirationTtl: PUSH_LEASE_TTL_SECONDS });
       } catch (e) {
-        isolateLeaseHeld = false;
+        isolateLeaseUntil = 0;
         logKvWriteFailure(budget, e);
         return "kv_write_failed";
       }
       const readBack = parseLease(await env.OAUTH_KV.get(PUSH_LEASE_KV_KEY));
-      if (readBack && readBack.token !== token) { isolateLeaseHeld = false; return "busy"; }
+      if (readBack && readBack.token !== token) { isolateLeaseUntil = 0; return "busy"; }
       budget.leaseToken = token;
       return "held";
     } catch (e) {
-      isolateLeaseHeld = false;
+      isolateLeaseUntil = 0;
       console.error("push: could not read the run lease; skipping this run:", e);
       return "busy";
     }
@@ -174,7 +175,7 @@ async function releaseRunLease(env: Env, budget: PushBudget): Promise<void> {
   if (!budget.leaseToken) return;
   const token = budget.leaseToken;
   budget.leaseToken = undefined;
-  isolateLeaseHeld = false;
+  isolateLeaseUntil = 0;
   try {
     if (parseLease(await env.OAUTH_KV.get(PUSH_LEASE_KV_KEY))?.token === token) await env.OAUTH_KV.delete(PUSH_LEASE_KV_KEY);
   } catch {
@@ -205,7 +206,7 @@ const PUSHED_MAP_PRUNE_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 /** POST /push/run's per-subscription outcomes, capped so a large brain's response stays small. */
 const MAX_REPORTED_RESULTS = 10;
 
-interface PushSubscriptionRow {
+export interface PushSubscriptionRow {
   id: string;
   endpoint_hash: string;
   subscription_json: string;
@@ -358,18 +359,19 @@ function notificationPayload(candidate: DueCandidate, contentFree: boolean, time
   if (contentFree) return { title: "Something is due. Tap to see it." };
   const dueDate = friendlyDueDate(candidate.when_at, now, timezone);
   const kind = pushKindOf(candidate.tags);
+  const label = unlinked(candidate.label);
 
   if (kind === "decision") {
-    return { title: reviewLabel(candidate.label), body: `How did this decision turn out? ${FROM_BRAINLOCKER}`, entry_id: candidate.id };
+    return { title: reviewLabel(label), body: `How did this decision turn out? ${FROM_BRAINLOCKER}`, entry_id: candidate.id };
   }
   if (kind === "inbound") {
     const counterparty = counterpartyOf(candidate.tags);
     const body = counterparty
-      ? `${counterparty} owes you this. Due ${dueDate}. ${FROM_BRAINLOCKER}`
+      ? `${unlinked(counterparty)} owes you this. Due ${dueDate}. ${FROM_BRAINLOCKER}`
       : `Owed to you. Due ${dueDate}. ${FROM_BRAINLOCKER}`;
-    return { title: candidate.label, body, entry_id: candidate.id };
+    return { title: label, body, entry_id: candidate.id };
   }
-  return { title: candidate.label, body: `Due ${dueDate}. ${FROM_BRAINLOCKER}`, entry_id: candidate.id };
+  return { title: label, body: `Due ${dueDate}. ${FROM_BRAINLOCKER}`, entry_id: candidate.id };
 }
 
 /**
@@ -378,7 +380,7 @@ function notificationPayload(candidate: DueCandidate, contentFree: boolean, time
  * touches the persistent VAPID keys except through vapidAuthHeader, which
  * signs the JWT and is unrelated to the message's encryption key.
  */
-async function sendOne(env: Env, sub: PushSubscriptionRow, payload: Record<string, unknown>): Promise<SendOutcome> {
+export async function sendOne(env: Env, sub: PushSubscriptionRow, payload: Record<string, unknown>, limits: RequestInit = {}): Promise<SendOutcome> {
   let res: Response;
   try {
     // Inside the try: a malformed stored subscription is one failed send, never an aborted run.
@@ -389,6 +391,7 @@ async function sendOne(env: Env, sub: PushSubscriptionRow, payload: Record<strin
       subscriptionAuthSecret: fromBase64Url(subscription.keys.auth),
     });
     res = await fetch(subscription.endpoint, {
+      ...limits,
       method: "POST",
       headers: {
         "Content-Type": "application/octet-stream",
@@ -692,7 +695,11 @@ export async function pushDueItemsAllWorkspaces(
   env: Env, resolved?: Readonly<Config>, budget: PushBudget = newPushBudget(),
 ): Promise<{ sent: number; skipped?: PushSkip }> {
   const ring = (((await env.DB.prepare(
-    `SELECT DISTINCT workspace_id FROM push_subscriptions ORDER BY workspace_id`,
+    // A suspended or removed person's devices are still registered, and get nothing.
+    `SELECT DISTINCT workspace_id FROM push_subscriptions
+      WHERE NOT EXISTS (SELECT 1 FROM memberships m JOIN users u ON u.id = m.user_id
+                         WHERE m.workspace_id = push_subscriptions.workspace_id AND (u.suspended <> 0 OR u.removed_at <> 0))
+      ORDER BY workspace_id`,
   ).all()).results ?? []) as { workspace_id: string }[]).map(r => r.workspace_id);
   if (!ring.length) return { sent: 0 };
 

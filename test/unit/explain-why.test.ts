@@ -42,7 +42,7 @@ describe("rerankWithTimeDecayTraced", () => {
 });
 
 describe("fuseDenseAndKeyword keyword trace", () => {
-  const row = (id: string, hits: [string, 0 | 1 | 2][]): KeywordRow => ({ id, tags: "[]", source: "api", created_at: NOW, hits: new Map(hits) });
+  const row = (id: string, hits: [string, 0 | 1 | 2 | 3][]): KeywordRow => ({ id, tags: "[]", source: "api", created_at: NOW, hits: new Map(hits) });
   const corpus = { df: new Map([["gatewright", 1], ["plan", 40]]), total: 200 };
 
   it("fills the trace with per-term level and idf only for terms the row holds", () => {
@@ -53,6 +53,11 @@ describe("fuseDenseAndKeyword keyword trace", () => {
       { term: "plan", level: 1, idf: Math.log(1 + 200 / 41) },
     ]);
     expect(trace.get("k2")).toEqual([{ term: "plan", level: 2, idf: Math.log(1 + 200 / 41) }]);
+  });
+
+  it("ranks the note about a thing above the notes that mention it", () => {
+    const out = fuseDenseAndKeyword([], [row("mentions", [["gatewright", 2], ["plan", 2]]), row("about", [["gatewright", 3]])], ["gatewright", "plan"], true, corpus, 0.5);
+    expect(out.map(m => m.id)).toEqual(["about", "mentions"]);
   });
 
   it("leaves results unchanged whether or not a trace is asked for", () => {
@@ -117,6 +122,17 @@ describe("renderRecallText why line", () => {
   it("is byte-identical to the pre-explain rendering when no match carries a why", () => {
     const out = renderRecallText([m({ tags: ["work"] })], "");
     expect(out).toBe(`1. [Sep 20, 2026 · claude [work]] (100% match)\nID: e1\nBody text`);
+  });
+});
+
+describe("the newest-first lift", () => {
+  it("is measured against the notes that can gain it: not a copied page, not a mere mention", () => {
+    vi.spyOn(Date, "now").mockReturnValue(NOW);
+    const own = [mk("new", 0.5, NOW - DAY), mk("old", 0.45, NOW - 90 * DAY)];
+    const rank = (matches: typeof own) => rerankWithTimeDecay(matches, new Map(), new Map(), [], new Map(), new Map(), new Map(), DEFAULTS,
+      { newest: true, mentions: new Set(["mention"]), d1Sources: new Map([["page", "notion"]]) }).filter(m => ["new", "old"].includes(m.id));
+    expect(rank([mk("page", 1, NOW), mk("mention", 0.9, NOW), ...own])).toEqual(rank(own));
+    vi.restoreAllMocks();
   });
 });
 

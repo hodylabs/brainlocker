@@ -1,3 +1,4 @@
+import "../helpers/auto-rewrite-on";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import worker from "../../src/index";
 import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
@@ -104,7 +105,7 @@ describe("write races: re-embed ordering (T-0089.10)", () => {
     await seed("e1", "same text", ["a"]);
     let embeds = 0;
     const countingAI = { run: vi.fn(async (model: string, opts: any) => {
-      if (model.startsWith("@cf/baai/bge")) { embeds++; return { data: [new Array(384).fill(0.1)] }; }
+      if (model.startsWith("@cf/google/embeddinggemma")) { embeds++; return { data: [new Array(512).fill(0.1)] }; }
       return new ReadableStream({ start(c) { c.close(); } });
     }) } as unknown as Ai;
     const countingEnv = { ...env, AI: countingAI } as unknown as Env;
@@ -120,7 +121,7 @@ describe("write races: re-embed ordering (T-0089.10)", () => {
   it("a person's merge that loses to a concurrent edit keeps both rows, leaves the target's vectors alone, and deletes its own upload", async () => {
     // captureEntry's own duplicate-and-merge path already tests this fully (versioning-capture-status.test.ts);
     // this asserts the vector restoration specifically.
-    const decision = JSON.stringify({ action: "merge", target_id: "old", merged_content: "combined" });
+    const decision = JSON.stringify({ action: "merge", target_id: "old", merged_content: "original, my incoming fact" });
     const stream = (text: string) => new ReadableStream({ start(c) {
       c.enqueue(new TextEncoder().encode(`data: {"response":${JSON.stringify(text)}}\n\n`));
       c.enqueue(new TextEncoder().encode("data: [DONE]\n\n")); c.close();
@@ -128,11 +129,11 @@ describe("write races: re-embed ordering (T-0089.10)", () => {
     const raceEnv = makeTestEnv(undefined, {
       DB: d1.db as any, OAUTH_KV: makeMemoryKV(),
       VECTORIZE: makeVectorizeMock({
-        query: vi.fn().mockResolvedValue({ matches: [{ id: "old", score: 0.9, metadata: { parentId: "old" } }] }),
+        query: vi.fn().mockResolvedValue({ matches: [{ id: "old", score: 0.958, metadata: { parentId: "old" } }] }),
         upsert: vi.fn(async (vs: any[]): Promise<any> => { for (const v of vs) store.set(v.id, v); return { mutationId: "m" }; }),
         deleteByIds: vi.fn(async (ids: string[]): Promise<any> => { deleted.push(...ids); return { mutationId: "m" }; }),
       }),
-      AI: { run: vi.fn(async (model: string) => model.startsWith("@cf/baai/bge") ? { data: [new Array(384).fill(0.1)] } : stream(decision)) } as any,
+      AI: { run: vi.fn(async (model: string) => model.startsWith("@cf/google/embeddinggemma") ? { data: [new Array(512).fill(0.1)] } : stream(decision)) } as any,
     }) as Env;
     await d1.db.prepare(
       `INSERT INTO entries (id, content, tags, source, created_at, updated_at, vector_ids, workspace_id, actor_id) VALUES ('old', 'original', '["work"]', 'api', 1000, NULL, '["old"]', '', 'u1')`,
@@ -154,14 +155,14 @@ describe("write races: re-embed ordering (T-0089.10)", () => {
     // The target still lists what it listed (the concurrent edit's own writer owns its re-index), and
     // the merge's upload (per-upload ids, T-0089.1.1) was deleted rather than left under the target.
     expect(row.vector_ids).toBe('["old"]');
-    const mergeUpload = [...store.values()].filter(v => v.metadata.parentId === "old" && v.metadata.content === "combined").map(v => v.id);
+    const mergeUpload = [...store.values()].filter(v => v.metadata.parentId === "old" && v.metadata.content === "original, my incoming fact").map(v => v.id);
     expect(mergeUpload.length).toBeGreaterThan(0);
     for (const id of mergeUpload) expect(deleted).toContain(id);
     expect(deleted).not.toContain("old");
   });
 
   it("ADV-2: a person's merge does not land in a member's now-private workspace after an unshare", async () => {
-    const decision = JSON.stringify({ action: "merge", target_id: "t1", merged_content: "combined text" });
+    const decision = JSON.stringify({ action: "merge", target_id: "t1", merged_content: "Team fact about the launch plan, and a private note about the launch" });
     const stream = (text: string) => new ReadableStream({ start(c) {
       c.enqueue(new TextEncoder().encode(`data: {"response":${JSON.stringify(text)}}\n\n`));
       c.enqueue(new TextEncoder().encode("data: [DONE]\n\n")); c.close();
@@ -173,11 +174,11 @@ describe("write races: re-embed ordering (T-0089.10)", () => {
     const raceEnv = makeTestEnv(undefined, {
       DB: d1.db as any, OAUTH_KV: makeMemoryKV(),
       VECTORIZE: makeVectorizeMock({
-        query: vi.fn().mockResolvedValue({ matches: [{ id: "t1", score: 0.9, metadata: { parentId: "t1" } }] }),
+        query: vi.fn().mockResolvedValue({ matches: [{ id: "t1", score: 0.958, metadata: { parentId: "t1" } }] }),
         upsert: vi.fn(async (): Promise<any> => ({ mutationId: "m" })),
         deleteByIds: vi.fn(async (): Promise<any> => ({ mutationId: "m" })),
       }),
-      AI: { run: vi.fn(async (model: string) => model.startsWith("@cf/baai/bge") ? { data: [new Array(384).fill(0.1)] } : stream(decision)) } as any,
+      AI: { run: vi.fn(async (model: string) => model.startsWith("@cf/google/embeddinggemma") ? { data: [new Array(512).fill(0.1)] } : stream(decision)) } as any,
     }) as Env;
     const db = raceEnv.DB as any;
     const prepare = db.prepare.bind(db);
@@ -269,6 +270,7 @@ describe("write races: re-embed ordering (T-0089.10)", () => {
 
   it("ADV-12: a slow append's version and updated_at never land earlier than the commit it followed", async () => {
     await seed("o1", "base");
+    await d1.db.prepare(`UPDATE entries SET vector_ids = '["o1-0"]' WHERE id = 'o1'`).run(); // indexed, so the addition alone is embedded
     const wctx = { workspaceId: wsId, actorId: ownerId };
     const appendChange = { actorId: ownerId, channel: "rest" as const };
     const plain = makeTestEnv(undefined, { DB: d1.db as unknown as D1Database, OAUTH_KV: makeMemoryKV(), VECTORIZE: statefulVectorize(), AI: makeAIMock() });
@@ -568,8 +570,8 @@ describe("write races: stale classify tags (T-0089.10)", () => {
     } });
     const classifyingEnv = makeTestEnv(undefined, {
       DB: d1.db as any, OAUTH_KV: makeMemoryKV(), VECTORIZE: statefulVectorize(),
-      AI: { run: vi.fn(async (model: string) => model.startsWith("@cf/baai/bge")
-        ? { data: [new Array(384).fill(0.1)] }
+      AI: { run: vi.fn(async (model: string) => model.startsWith("@cf/google/embeddinggemma")
+        ? { data: [new Array(512).fill(0.1)] }
         : stream(JSON.stringify({ importance: 3, canonical: true, kind: "semantic" }))) } as any,
     }) as Env;
     const db = classifyingEnv.DB as any;

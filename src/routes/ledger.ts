@@ -5,6 +5,7 @@
  * POST /decisions/outcome, the REST twin of resolve(id, "outcome", result, note?) (Design 4.2, Task 8).
  */
 import type { Env } from "../env";
+import { noteRead } from "../access-log/log";
 import { json, intParam } from "../lib/http";
 import { requireIdentity } from "../lib/identity";
 import { scopeWhere } from "../lib/scope";
@@ -16,6 +17,7 @@ import {
 } from "../decisions/queries";
 import { calibrate } from "../decisions/calibration";
 import { resolveConfig } from "../config";
+import { confirmation } from "../secrets/sensitive";
 
 const OUTCOME_RESULTS = new Set(["right", "wrong", "mixed", "unknown"]);
 const DECISION_STATES: ReadonlySet<string> = new Set(["open", "resolved", "all"]);
@@ -54,6 +56,7 @@ export async function handleLedgerRoutes(
       env.DB.prepare(count.sql).bind(...count.bindings).first() as Promise<{ total: number } | null>,
     ]);
     const rows = (results as Record<string, unknown>[]).map(parseDecisionListRow);
+    noteRead(auth, rows.length, { covered: scope.bindings });
 
     return json({
       ok: true,
@@ -90,7 +93,7 @@ export async function handleLedgerRoutes(
     const auth = await requireIdentity(request, env);
     if (auth instanceof Response) return auth;
 
-    let body: { id?: string; result?: string; note?: string };
+    let body: { id?: string; result?: string; note?: string; confirm_sensitive?: unknown };
     try { body = await request.json(); } catch { return json({ ok: false, error: "Invalid JSON" }, 400); }
     if (!body.id?.trim()) return json({ ok: false, error: "id is required" }, 400);
     if (!body.result || !OUTCOME_RESULTS.has(body.result)) {
@@ -101,9 +104,10 @@ export async function handleLedgerRoutes(
     }
 
     const outcome = await resolveDecisionOutcome(
-      env, ctx, auth, body.id.trim(), body.result as DecisionOutcomeResult, body.note, { actorId: auth.userId, channel: "rest" },
+      env, ctx, auth, body.id.trim(), body.result as DecisionOutcomeResult, body.note,
+      { actorId: auth.userId, channel: "rest", confirmSensitive: confirmation(body.confirm_sensitive) },
     );
-    if (!outcome.ok) return json({ ok: false, error: outcome.error }, outcome.status);
+    if (!outcome.ok) return json({ ok: false, error: outcome.error, code: outcome.code }, outcome.status);
     // review_at/reviews_done (18-copy-deck.md 8.4): structured next-review data for the dashboard,
     // built from the same tag transition `message`'s English already describes. MCP and REST both
     // keep reading `message` as-is; only this REST reply also carries the structured pair.

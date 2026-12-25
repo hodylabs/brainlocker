@@ -23,14 +23,16 @@ const POINTERS = [
 
 // Files left exactly as upstream wrote them.
 export const SKIP_FILES = [
-  /^LICENSE$/, // MIT: the copyright notice stays
-  /^CHANGELOG\.md$/, // history written before the fork
+  /^LICENSE$/, // upstream's MIT notice stays (in our tree it is LICENSE-UPSTREAM)
+  /^(NOTICE|public\/licenses\.txt)$/, // name the project it was developed from
+  /^CHANGELOG\.md$/, // ours; names the release each of ours is built on
   /^public\/credits\.js$/,
   /^installer\/src-tauri\/src\/credits\.rs$/,
   /^test\/eval\/(data|corpus|legacy)\//, // recall eval sets are locked by hash
   /^test\/fixtures\/recall-root-quality-hidden\.ts$/, // sealed by a digest
   /^test\/unit\/distill-query\.test\.ts$/, // needs "second" and "brain" as two common words
   /^scripts\/rename-upstream\.mjs$/,
+  /^scripts\/ci\/commit-identity\.mjs$/, // fetches upstream's repo
   /^test\/unit\/rename-upstream\.test\.ts$/,
   /^docs\/FORK\.md$/,
 ];

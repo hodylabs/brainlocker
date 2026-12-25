@@ -6,6 +6,9 @@ import {
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
+import { DEFAULTS } from "../../src/config";
+import { RERANK_MODEL } from "../../src/constants";
+import { vectorsOf } from "../../src/lib/ai";
 import { producerKey, type EmbeddingProducer, type NeuronSource } from "./types";
 import { QueryScopes } from "./query-scope";
 import { STAND_IN_EMBEDDING_MODEL, STAND_IN_MAX_TAGS, STAND_IN_TAG_THRESHOLD, formatTags, parseTagPrompt, pickTags } from "./tag-standin";
@@ -56,6 +59,8 @@ export const NEURON_RATES: Record<string, { inputPerMillionTokens: number; outpu
   "@cf/baai/bge-large-en-v1.5": { inputPerMillionTokens: 18582 },
   "@cf/baai/bge-m3": { inputPerMillionTokens: 1075 },
   "@cf/baai/bge-reranker-base": { inputPerMillionTokens: 283 },
+  "@cf/google/embeddinggemma-2": { inputPerMillionTokens: 154 },
+  "@cf/openai/gpt-oss-20b": { inputPerMillionTokens: 18182, outputPerMillionTokens: 27273 },
   "@cf/meta/llama-4-scout-17b-16e-instruct": { inputPerMillionTokens: 24545, outputPerMillionTokens: 77273 },
 };
 
@@ -64,6 +69,7 @@ export const EMBEDDING_DIMS: Record<string, number> = {
   "@cf/baai/bge-base-en-v1.5": 768,
   "@cf/baai/bge-large-en-v1.5": 1024,
   "@cf/baai/bge-m3": 1024,
+  [DEFAULTS.EMBEDDING_MODEL]: DEFAULTS.EMBEDDING_DIM,
 };
 
 /**
@@ -558,20 +564,31 @@ function reserveNeurons(model: string, inputText: string, outputTokens: number):
 
 type AiKind = "embedding" | "llm" | "other";
 
+/** The model's own words in a stored row: an LLM row keeps them as text, a chat reranker's row inside its reply. */
+function answerOf(stored?: Stored): string {
+  if (!stored) return "";
+  if ("text" in stored) return stored.text;
+  const reply = "json" in stored ? stored.json as { response?: unknown; choices?: { message?: { content?: unknown } }[] } | null : null;
+  const answer = reply?.choices?.[0]?.message?.content ?? reply?.response;
+  return typeof answer === "string" ? answer : "";
+}
+
 /** Billed-token report. A cache without usage remains replayable, with its estimate labeled. */
 function reportedNeurons(model: string, kind: AiKind, inputText: string, stored?: Stored): { neurons: number; estimated: boolean } {
   const rate = NEURON_RATES[model];
   if (!rate) throw new Error(`no neuron rate for ${model}: add it to NEURON_RATES (test/eval/ai-replay.ts) before running this variant`);
   const usage = stored?.usage;
-  const prompt = usage?.prompt_tokens ?? (kind === "llm" ? undefined : usage?.total_tokens);
-  const completion = kind === "llm"
+  // A chat model used as a reranker (kind "other") bills its answer like any LLM: no output count means incomplete usage.
+  const writes = kind === "llm" || !!rate.outputPerMillionTokens;
+  const prompt = usage?.prompt_tokens ?? (writes ? undefined : usage?.total_tokens);
+  const completion = writes || usage?.completion_tokens !== undefined
     ? usage?.completion_tokens ?? (prompt !== undefined && usage?.total_tokens !== undefined && usage.total_tokens >= prompt
       ? usage.total_tokens - prompt : undefined)
     : 0;
   if (prompt !== undefined && completion !== undefined) {
     return { neurons: (prompt * rate.inputPerMillionTokens + completion * (rate.outputPerMillionTokens ?? 0)) / 1_000_000, estimated: false };
   }
-  const output = stored && "text" in stored ? stored.text : "";
+  const output = answerOf(stored);
   return {
     neurons: (reportedTokens(inputText) * rate.inputPerMillionTokens + reportedTokens(output) * (rate.outputPerMillionTokens ?? 0)) / 1_000_000,
     estimated: true,
@@ -614,10 +631,13 @@ export interface ReplayAi {
   misses: Map<string, { model: string; preview: string; neurons: number }>;
 }
 
-type AiInput = { text?: string[]; messages?: { content: string }[]; stream?: boolean };
-const kindOf = (input: AiInput): AiCall["kind"] => Array.isArray(input.text) ? "embedding" : Array.isArray(input.messages) ? "llm" : "other";
+type AiInput = { text?: string[]; input?: string[]; messages?: { content: string }[]; stream?: boolean };
+/** The texts of an embedding call: `input` for embeddinggemma-2, `text` for the older models. */
+export const embedTexts = (input: AiInput): string[] | undefined => Array.isArray(input.input) ? input.input : Array.isArray(input.text) ? input.text : undefined;
+/** The reranker is a chat model, but recall depends on its real answer: like an embedding it is recorded, provenance-checked, and a miss fails. */
+const kindOf = (model: string, input: AiInput): AiCall["kind"] => embedTexts(input) ? "embedding" : model !== RERANK_MODEL && Array.isArray(input.messages) ? "llm" : "other";
 const inputText = (kind: AiCall["kind"], input: AiInput) =>
-  kind === "embedding" ? input.text!.join("\n") : kind === "llm" ? input.messages!.map(m => m.content).join("\n") : stableStringify(input);
+  kind === "embedding" ? embedTexts(input)!.join("\n") : kind === "llm" ? input.messages!.map(m => m.content).join("\n") : stableStringify(input);
 
 function sseStream(text: string): ReadableStream {
   const enc = new TextEncoder();
@@ -638,9 +658,11 @@ function respond(input: AiInput, stored: Stored): unknown {
 
 function encode(kind: AiCall["kind"], result: any): Stored {
   const usage = providerUsage(result);
-  if (kind === "embedding") return { f32: (result.data as number[][]).map(toBase64), ...(usage && { usage }) };
+  if (kind === "embedding") return { f32: vectorsOf(result).map(toBase64), ...(usage && { usage }) };
   if (kind === "llm") return { text: String(result?.response ?? result?.choices?.[0]?.message?.content ?? ""), ...(usage && { usage }) };
-  return { json: result, ...(usage && { usage }) };
+  // A chat reranker's envelope (ids, reasoning) is not read by anyone: keep the answer.
+  const content = result?.choices?.[0]?.message?.content;
+  return { json: content === undefined ? result : { choices: [{ message: { content } }] }, ...(usage && { usage }) };
 }
 
 export function makeReplayAi(opts: {
@@ -676,7 +698,7 @@ export function makeReplayAi(opts: {
   // `quiet` keeps the stand-in's own embedding lookups out of the per-query call list: production pays for the LLM call, not these.
   const execOne = async (model: string, input: AiInput, quiet = false): Promise<unknown> => {
     const record = (call: AiCall) => { if (!quiet) calls.push(call); };
-    const kind = kindOf(input);
+    const kind = kindOf(model, input);
     if (kind !== "llm") {
       // A run with a declared producer only reads (or extends) a cache that is labeled with that same producer.
       const expected = opts.expectProducer?.(model) ?? opts.live?.producer?.(model);
@@ -729,7 +751,7 @@ export function makeReplayAi(opts: {
       // not per chunk), so a dry-mode embedding call can carry more than one text; one vector per
       // text, like every sibling mock in this eval suite (runner.test.ts, prepare.test.ts)
       // already does, not one vector for the whole (cache-key-only) joined string.
-      if (kind === "embedding") return { data: input.text!.map(t => hashVector(t, EMBEDDING_DIMS[model] ?? 384)) };
+      if (kind === "embedding") return { data: embedTexts(input)!.map(t => hashVector(t, EMBEDDING_DIMS[model] ?? 384)) };
       if (kind === "llm") return input.stream ? sseStream("") : { response: "" };
       if (opts.dryOther) return opts.dryOther(model, input);
       throw new ReplayMissError(model, key, preview);
@@ -739,8 +761,8 @@ export function makeReplayAi(opts: {
     if (live.producer) opts.store.recordProducer(model, live.producer(model));
     const { stored, live: ranLive } = await opts.store.fill(key, async () => {
       const maxOut = typeof (input as { max_tokens?: unknown }).max_tokens === "number"
-        ? (input as { max_tokens: number }).max_tokens : opts.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
-      const reserved = reserveNeurons(model, text, kind === "llm" ? maxOut : 0);
+        ? (input as { max_tokens: number }).max_tokens : kind === "llm" ? opts.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS : 0;
+      const reserved = reserveNeurons(model, text, maxOut);
       opts.budget?.charge(reserved);
       let fresh: Stored;
       try {
@@ -775,9 +797,10 @@ export function makeReplayAi(opts: {
    * existed, keeps serving replays without being touched, whatever a caller's own batch size is.
    */
   const exec = async (model: string, input: AiInput, quiet = false): Promise<unknown> => {
-    if (kindOf(input) !== "embedding" || (input.text?.length ?? 0) <= 1) return execOne(model, input, quiet);
+    const texts = embedTexts(input);
+    if (!texts || texts.length <= 1) return execOne(model, input, quiet);
     const vectors = await Promise.all(
-      input.text!.map(async t => ((await execOne(model, { ...input, text: [t] }, quiet)) as { data: number[][] }).data[0]),
+      texts.map(async t => ((await execOne(model, { ...input, [input.input ? "input" : "text"]: [t] }, quiet)) as { data: number[][] }).data[0]),
     );
     return { data: vectors };
   };

@@ -108,6 +108,21 @@ export async function handlePushRoutes(
     return json({ ok: true });
   }
 
+  // POST /push/check { endpoint }: whether this browser's subscription is the caller's. The dashboard asks when
+  // it opens, so a browser someone else left registered stops showing their notifications.
+  if (url.pathname === "/push/check" && request.method === "POST") {
+    const auth = await requireIdentity(request, env);
+    if (auth instanceof Response) return auth;
+
+    let body: { endpoint?: unknown } | null;
+    try { body = await request.json(); } catch { return json({ ok: false, error: "Invalid JSON" }, 400); }
+    const endpoint = typeof body?.endpoint === "string" ? body.endpoint.trim() : "";
+    if (!endpoint) return json({ ok: false, error: "endpoint is required" }, 400);
+    const mine = await env.DB.prepare(`SELECT 1 FROM push_subscriptions WHERE endpoint_hash = ? AND workspace_id = ?`)
+      .bind(await sha256Hex(endpoint), auth.personalWorkspaceId).first();
+    return json({ ok: true, mine: !!mine });
+  }
+
   // POST /push/run (admin) — fires the same sender the hourly cron does,
   // against every workspace the caller can read. The live-test hook: a
   // browser test subscribes, calls this, and expects a notification.

@@ -4,7 +4,8 @@
  * string match — see test/helpers/sqlite-d1.ts).
  */
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
+import { openTestD1 } from "../helpers/open-test-d1";
+import type { SqliteD1 } from "../helpers/sqlite-d1";
 import { makeTestEnv, makeMemoryKV } from "../helpers/make-env";
 import { resetDatabaseInit, initializeDatabase } from "../../src/db/init";
 import { ensureTenantBootstrap } from "../../src/lib/tenancy";
@@ -15,6 +16,7 @@ import { listTrash, decodeTrashCursor, encodeTrashCursor } from "../../src/memor
 import { DEFAULTS } from "../../src/config";
 import type { Env } from "../../src/env";
 import type { Identity } from "../../src/lib/identity";
+import { makeIdentity } from "../helpers/make-identity";
 
 const CONFIG = { ...DEFAULTS, TRASH_RETENTION_DAYS: 14 };
 
@@ -27,7 +29,7 @@ let bobAdmin: Identity;
 let companyWorkspaceId: string;
 
 function identityOf(userId: string, role: "admin" | "member", personalWorkspaceId: string, companyWorkspaceIds: string[]): Identity {
-  return { userId, role, personalWorkspaceId, companyWorkspaceIds, defaultShare: "" };
+  return makeIdentity({ userId, role, personalWorkspaceId, companyWorkspaceIds, defaultShare: "" });
 }
 
 interface TrashSeed {
@@ -63,7 +65,7 @@ function seedDeletedEvent(entryId: string, at: number, payload: Record<string, u
 
 beforeEach(async () => {
   resetDatabaseInit();
-  sqlite = makeSqliteD1();
+  sqlite = await openTestD1();
   env = makeTestEnv(undefined, { DB: sqlite.db as unknown as Env["DB"], OAUTH_KV: makeMemoryKV() });
   await initializeDatabase(env);
 
@@ -93,6 +95,15 @@ describe("listTrash", () => {
     // company row (Q10), never a colleague's personal trash.
     const adminResult = await listTrash(env, bobAdmin, { limit: 20, config: CONFIG });
     expect(adminResult.items.map((i) => i.id).sort()).toEqual(["bob-company", "owner-company"]);
+  });
+
+  it("marks what the reader deleted by id, never a colleague who is called \"You\"", async () => {
+    const { member } = await createMember(env, { name: "You" });
+    seedTrash({ id: "mine", workspaceId: companyWorkspaceId, actorId: owner.userId, deletedBy: owner.userId, deletedAt: 1000 });
+    seedTrash({ id: "theirs", workspaceId: companyWorkspaceId, actorId: member.userId, deletedBy: member.userId, deletedAt: 2000 });
+
+    const { items } = await listTrash(env, owner, { limit: 20, config: CONFIG });
+    expect(items.map((i) => [i.id, i.deleted_by_name, i.deleted_by_is_you])).toEqual([["theirs", "You", undefined], ["mine", "You", true]]);
   });
 
   // Cross-vendor review MAJOR (T-0102), finding 4: list_recent(in_trash) and GET /trash both call

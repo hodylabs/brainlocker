@@ -1,24 +1,30 @@
 # Cursor editor hooks
 
+Cursor has been called Grok Build since 30 November 2026. The hooks were written for Cursor and have not been
+tried in Grok Build yet. The folder keeps its name because installed hooks point to it.
+
 Hooks that connect a Cursor conversation to your Brain Locker: one recall at
 the start, and one capture when the conversation ends.
 
 They are independent of the MCP server. **For recall you can rely on, also
 connect the MCP server and let the model call its `recall` tool** (see
-[Cursor Instructions](https://github.com/rahilp/second-brain-cloudflare/wiki/Cursor-Instructions)).
+[Cursor Instructions](../../AI_Instructions/CURSOR_INSTRUCTIONS.md)).
 The session-start hook is a head start, not a guarantee; the reason is below.
+
+> **Not tested in a live session yet.** The hooks follow Cursor's documentation and pass our own tests, but
+> nobody has confirmed them in a running Cursor. See [what is not confirmed](#not-tested-in-a-live-session-yet).
 
 ## What the hooks do
 
 | Event | Runs on | Action | Cost |
 |---|---|---|---|
-| `sessionStart` | every new conversation | `GET /recall` and `GET /brief` for this project, returns `additional_context`, then retries up to 2 kept captures in what is left of the 3 s cap | one recall + one brief, capped at 3 s |
+| `sessionStart` | every new conversation | `POST /recall` and `GET /brief` for this project, returns `additional_context`, then retries up to 2 kept captures in what is left of the 3 s cap | one recall + one brief, capped at 3 s |
 | `stop` | after every agent turn | remembers where this conversation's transcript is, on this computer only | no request |
 | `sessionEnd` | the conversation ends | `POST /capture` with the last three user turns | one capture per conversation |
 
 ### Recall: one path, and why MCP is the reliable one
 
-Cursor's docs (https://prod.cursor.com/docs/hooks, checked 2026-09-27) say
+Cursor's docs (https://cursor.com/docs/hooks, read on 2026-12-22) say
 sessionStart's `additional_context` is "Additional context to add to the
 conversation's initial system context", which is the one hook output
 documented to reach the model. They also say sessionStart is
@@ -26,16 +32,14 @@ fire-and-forget: "the agent loop does not wait for or enforce a blocking
 response". A slow or cold Worker can therefore land after the first turn,
 and then that conversation gets no recalled context from the hook.
 
-There is no second hook path. An earlier version used `beforeSubmitPrompt` as
-a fallback, but that event's `user_message` is a "Message shown to the user
-when the prompt is blocked": it never reaches the model, so the fallback
-delivered nothing and was removed. Upgrading with `install.sh` removes its old
-entry from `hooks.json`.
+There is no second hook path. The `user_message` of Cursor's `beforeSubmitPrompt`
+is shown to the person when a prompt is blocked. It never reaches the model.
 
 ### Capture: why `stop` and `sessionEnd` both run `session-end.js`
 
-Per the docs, `sessionEnd` carries no `transcript_path`; `stop` does, and it
-fires after every agent turn. So:
+The docs list `transcript_path` as a field every hook gets, but do not show it in
+their `sessionEnd` example, so the hook does not count on it there. `stop` fires after
+every agent turn. So:
 
 - `stop` (`session-end.js --event=stop`) only records the transcript path in
   your local cache. It never sends anything, so a 25-turn conversation costs
@@ -56,7 +60,7 @@ the directory the hook runs in (Cursor runs user hooks from `~/.cursor`).
 ## Install, upgrade, check, uninstall
 
 ```bash
-bash install.sh https://your-worker.workers.dev your-token   # install or upgrade
+bash install.sh https://your-worker.workers.dev your-key     # install or upgrade
 bash install.sh                                              # reuse existing credentials, or prompt
 bash install.sh --check                                      # prove the hooks reach the Worker
 bash install.sh --uninstall                                  # remove only our entries
@@ -65,7 +69,7 @@ bash install.sh --uninstall                                  # remove only our e
 PowerShell, for Windows:
 
 ```powershell
-.\install.ps1 -WorkerUrl https://your-worker.workers.dev -Token your-token
+.\install.ps1 -WorkerUrl https://your-worker.workers.dev -Token your-key
 .\install.ps1            # reuse existing credentials, or prompt
 .\install.ps1 -Check
 .\install.ps1 -Uninstall
@@ -81,8 +85,7 @@ rather than overwriting it, and it backs up the file first
 `hooks.json` at startup, so a running session keeps the old wiring.
 
 On Windows, `BRAINLOCKER_NODE` is registered without quotes when it is a plain
-absolute path (the desktop app's `sb-node.exe` launcher in
-`%LOCALAPPDATA%\BrainLocker\bin`), because a quoted program path at the start
+absolute path with no spaces, because a quoted program path at the start
 of a command is a syntax error in PowerShell and a bare one runs the same in Git
 Bash, `cmd` and PowerShell. Any other path stays quoted. See
 [`claude-code-hooks`](../claude-code-hooks/README.md#brainlocker_node-on-windows)
@@ -120,8 +123,8 @@ hooks run only in a trusted workspace.
 
 ## Where credentials live
 
-`~/.config/brainlocker/config.json` (mode 600): the same file every other
-Brain Locker hook adapter and the CLI already use:
+`~/.config/brainlocker/config.json` (mode 600), the same file every Brain Locker
+hook uses:
 
 ```json
 { "workerUrl": "https://your-worker.workers.dev", "authToken": "…" }
@@ -131,19 +134,46 @@ Nothing is written into `hooks.json` and nothing is passed on the hook command
 line, so the token never appears there or in `ps`. `BRAINLOCKER_URL` and
 `BRAINLOCKER_TOKEN` in the environment take precedence when set.
 
+### The key
+
+`authToken` holds a key for scripts, not your sign-in. Make one in the Brain Locker dashboard under
+**Settings, Backup, Keys for scripts**, and tick:
+
+- **Read notes** (`read`) for recall
+- **Add and change notes** (`write`) for saving sessions; leave it out if you turn capture off
+
+Every Brain Locker hook on this computer reads the same file, and an installer that is given a key
+replaces the one there. So tick what all of them need: `read`, and `write` too if any of them saves
+sessions.
+
+A key for **My Locker** reaches only your own notes. To use shared lockers
+(`BRAINLOCKER_WORKSPACE=company`), make the key for **Everything I can see**. Recall then reads every
+shared locker you are in, and a session is saved to your usual shared locker, or to the only one you are in.
+If you are in several and none of them is your usual one, choose it first in **Settings, Lockers, New memories
+go to**: until then the save is refused and nothing is kept. The same happens with a key for My Locker.
+
+With a key for one shared locker, hooks left on personal find nothing and cannot save.
+
+A key ends after 90 days unless you choose another time. When it ends, make a new one and run the
+installer with it. `--check` does not test saving (it only sends captures that are still waiting), so a key without `write` may show
+up at the first save.
+
 ## What is sent
 
 Recall (`sessionStart`, once per conversation):
 
 ```
-GET /recall?query=<project>+decisions+and+context&topK=5&workspace=personal&project=<project>&synthesize=0
+POST /recall { "query": "<project> decisions and context", "topK": "5", "workspace": "personal", "project": "<project>", "synthesize": "0" }
 GET /brief?lean=1&preview=1&workspace=personal&project=<project>
 ```
 
 with a project-less second recall attempt if the first returns nothing, all
 inside one 3 second cap.
 
-Capture: Cursor sessions: saves the last few turns of each session to your brain. You can forget any captured session. Turn off any time.
+The search is sent in the body, so that its words are in no log of addresses. A Brain Locker from before 0.6.0 cannot read that and refuses it: only then the hook asks again with `GET /recall?query=...`. A key for scripts that has ended never causes that. One that still works but may not read notes does, once at each start, so give the key **Read notes**.
+
+Capture (`sessionEnd`) saves the last few turns of each session. You can forget any saved session, and turn
+saving off at any time:
 
 ```json
 {
@@ -174,18 +204,14 @@ assignments, including quoted values with spaces
 (`DB_PASSWORD="correct horse battery staple"`). A UUID, a commit SHA and a file path are left as they were. The
 body is capped at 2000 characters.
 
-Set `BRAINLOCKER_WORKSPACE=company` to write to the shared layer instead. Set
+Set `BRAINLOCKER_WORKSPACE=company` to write to a shared locker instead. Set
 `BRAINLOCKER_DRY_RUN=1` to print the capture body instead of sending it.
 
-## The gate, and the Worker version
+## What is worth keeping
 
 A session is captured only when it contains at least one user turn of 40+
 characters and 200+ characters of user text overall: a two-word prompt is
 not a session worth keeping.
-
-Capture also requires **Worker 3.0 or newer** (`GET /health` reports the
-version, cached for 24 h). Against an older brain, recall still works and the
-capture is skipped with one notice per day.
 
 ## Opt out
 
@@ -203,14 +229,12 @@ reliable channel, matching every other adapter in this repo.
 
 | Line | Meaning |
 |---|---|
-| `[Brain Locker] recall failed: HTTP 401 unauthorized …` | the token is wrong or was rotated, re-run `install.sh` |
+| `[Brain Locker] recall failed: HTTP 401 … key refused…` | the key is wrong, switched off, past its end date, or without `read`; make a new one and run the installer with it |
 | `[Brain Locker] recall failed: HTTP 404 …` | the URL points at something that is not the Worker root |
 | `[Brain Locker] recall failed: no reply within 3.0s` | the Worker did not answer within the 3 s cap |
-| `[Brain Locker] session capture failed: HTTP 401 …` | a bad or expired token; re-run `install.sh` |
-| `[Brain Locker] session capture needs Worker 3.0+ …` | the brain has not been redeployed to v3; shown once a day |
+| `[Brain Locker] session capture failed: HTTP 401 …` | the same, or the key is without `write` |
 | `Brain Locker: daily database limit reached (resets 00:00 UTC). Capture kept on this computer to retry.` | the free plan's daily D1 cap is spent; capture spooled, not lost |
 | `Brain Locker: could not save this session right now. Capture kept on this computer to retry.` | a network error or a 5xx; also spooled |
-
 | `Brain Locker: could not save this session, and could not keep it on this computer to retry. This capture is lost.` | the upload failed and the local spool could not be written safely |
 
 Nothing here blocks the session. A failed hook costs you the recall or the
@@ -228,13 +252,17 @@ inside what is left of its 3 second cap, stopping at the first failure. Each
 file is deleted only after its own upload succeeds, so an interrupted retry
 never loses or duplicates one. A 400/413/422 drops that file, since a retry
 would be refused the same way. A 401/403 is not kept at all; that needs a
-fixed token. `install.sh --check` reports how many are waiting.
+working key. `install.sh --check` reports how many are waiting.
+A save refused because a locker limits who can add to it is not kept, and one
+that was already waiting is dropped. A drop happens at session start, after
+recall is printed, and its message goes to stderr with exit 0, so you may not
+see it: a non-zero exit there could cost you the recalled context.
 
-## Unverified: needs a real Cursor smoke test
+## Not tested in a live session yet
 
-Checked against https://prod.cursor.com/docs/hooks on 2026-09-27:
+Checked against https://cursor.com/docs/hooks on 2026-12-22:
 `conversation_id` and `workspace_roots` are common fields on every event;
-`stop` carries `transcript_path` (null when transcripts are off);
+`transcript_path` is one too (null when transcripts are off);
 sessionStart's `additional_context` reaches the model; beforeSubmitPrompt's
 `user_message` does not. The transcript record shape
 (`{role, message: {content: [{type: "text", text}]}}`, with the typed prompt
@@ -256,19 +284,16 @@ Still assumed, not exercised in a live Cursor session:
 - **Cursor Agent CLI (`cursor-agent`) parity.** Out of scope; not built or
   tested against it.
 
-If you run this against a real Cursor session, please correct this section
-with what you actually observed.
+## Try it yourself
 
-## Smoke test
-
-1. `bash install.sh https://your-worker.workers.dev your-token`
+1. `bash install.sh https://your-worker.workers.dev your-key`
 2. `bash install.sh --check`: confirms the Worker is reachable, prints
    recall/capture status, the last capture time and waiting captures, and
-   runs a live `session-start.js` against your brain.
+   runs a live `session-start.js` against your Brain Locker.
 3. Open a project that has at least one memory stored for it and start a new
    conversation. If the first reply reflects recalled context, the hook won
    the race; if not, ask the model to use the MCP `recall` tool.
-3a. Confirm recall was scoped to THIS project: check your Worker's logs for
+   Confirm recall was scoped to THIS project: check your Worker's logs for
    the `project=` parameter on `/recall`.
 4. Have a short back-and-forth (at least one substantial message) and end
    the conversation. Confirm exactly one new memory tagged with this

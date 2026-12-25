@@ -17,6 +17,7 @@ import { setDbReady } from "../../src/runtime/state";
 import { ensureTenantBootstrap } from "../../src/lib/tenancy";
 import { createMember } from "../../src/lib/team-admin";
 import type { Env } from "../../src/env";
+import { organizationSettings } from "../../src/lib/organization-settings";
 
 const ctx = { waitUntil: (_: Promise<unknown>) => {} } as any;
 
@@ -480,6 +481,8 @@ describe("GET /patterns — the layer and the author of each row", () => {
     const personalOnly = await teamFixture();
     sq = personalOnly.s;
     await seedInsightIn(sq, "i-me", personalOnly.personalWorkspaceId, "You tend to ship on Fridays");
+    // The access log's settings are read once a minute for each isolate (src/lib/organization-settings.ts): not this call's cost.
+    await organizationSettings(personalOnly.env);
     const beforeP = sq.issued.length;
     await get(personalOnly.env, "/patterns?limit=50", personalOnly.token);
     const personalCost = sq.issued.length - beforeP;
@@ -489,6 +492,7 @@ describe("GET /patterns — the layer and the author of each row", () => {
     sq = withCompany.s;
     await seedInsightIn(sq, "i-me", withCompany.personalWorkspaceId, "You tend to ship on Fridays");
     await seedInsightIn(sq, "i-co", withCompany.companyWorkspaceId, "The team ships behind flags on Fridays");
+    await organizationSettings(withCompany.env);
     const beforeC = sq.issued.length;
     await get(withCompany.env, "/patterns?limit=50", withCompany.token);
     const companyCost = sq.issued.length - beforeC;

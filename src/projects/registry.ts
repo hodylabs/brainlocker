@@ -1,6 +1,9 @@
 // Project registry: a thin, workspace-bound row per project. Membership is NOT stored
 // here; it lives on entries as the reserved `project:<slug>` tag (see src/tags/system.ts).
 // Every read takes the caller's readable workspace ids, every write one exact workspace.
+import { lockerClosed, ScopeWriteError } from "../lib/scope";
+import { changesOf } from "../memory/versions";
+import { lockerClosedSql, unreadLockerSql } from "../lib/lockers";
 import { CAPSULE_SLOT_TAG_PREFIX, CAPSULE_TAG_PREFIX, PROJECT_SLUG_RE, PROJECT_TAG_PREFIX } from "../tags/system";
 import { T7_TAG_PREFIXES } from "../tags/t7";
 
@@ -31,7 +34,10 @@ export interface ProjectPatch {
   status?: ProjectStatus;
 }
 
-export class InvalidProjectInputError extends Error {}
+export class InvalidProjectInputError extends Error {
+  /** `code`: for a screen that says it in its own language. */
+  constructor(message: string, public code?: string) { super(message); }
+}
 export class SlugTakenError extends Error {}
 export class ProjectNotFoundError extends Error {}
 
@@ -80,28 +86,36 @@ function cleanText(value: unknown, field: "name" | "description", max: number, r
   if (value.includes("\0")) throw new InvalidProjectInputError("NUL is not allowed");
   const text = value.trim();
   if (required && !text) throw new InvalidProjectInputError(`${field} is required`);
-  if (text.length > max) throw new InvalidProjectInputError(`${field} must be at most ${max} characters`);
+  if (text.length > max) throw new InvalidProjectInputError(`${field} must be at most ${max} characters`, "text_too_long");
   return text;
 }
 
-function cleanAliases(value: unknown): string[] {
+/** `kept`: aliases the project has already. A merge of two lockers gives one the tag of the project it took in (src/moves/merge.ts), which nobody can add by hand. */
+function cleanAliases(value: unknown, kept: readonly string[] = []): string[] {
   if (!Array.isArray(value)) throw new InvalidProjectInputError("aliases must be an array of tags");
   const out: string[] = [];
   for (const raw of value) {
     if (typeof raw !== "string") throw new InvalidProjectInputError("aliases must be an array of tags");
     const alias = raw.trim().toLowerCase();
     if (!alias) throw new InvalidProjectInputError("aliases must not be empty");
-    if (alias.length > MAX_ALIAS_CHARS) throw new InvalidProjectInputError(`alias "${alias.slice(0, 20)}..." is longer than ${MAX_ALIAS_CHARS} characters`);
+    if (alias.length > MAX_ALIAS_CHARS) throw new InvalidProjectInputError(`alias "${alias.slice(0, 20)}..." is longer than ${MAX_ALIAS_CHARS} characters`, "alias_too_long");
     // A quote or backslash is stored JSON-escaped, so the tag LIKE pattern could never match it.
-    if (alias.includes("\0") || alias.includes('"') || alias.includes("\\")) throw new InvalidProjectInputError(`alias "${alias}" contains a character tags cannot match`);
-    if (RESERVED_ALIAS_PREFIXES.some(p => alias.startsWith(p))) {
-      throw new InvalidProjectInputError(`alias "${alias}" uses a reserved prefix; aliases must be plain topic tags`);
+    if (alias.includes("\0") || alias.includes('"') || alias.includes("\\")) throw new InvalidProjectInputError(`alias "${alias}" contains a character tags cannot match`, "alias_character");
+    if (!kept.includes(alias) && RESERVED_ALIAS_PREFIXES.some(p => alias.startsWith(p))) {
+      throw new InvalidProjectInputError(`alias "${alias}" uses a reserved prefix; aliases must be plain topic tags`, "alias_reserved");
     }
     if (!out.includes(alias)) out.push(alias);
   }
-  if (out.length > MAX_PROJECT_ALIASES) throw new InvalidProjectInputError(`a project can have at most ${MAX_PROJECT_ALIASES} aliases`);
+  // Each project that was taken in brought its tag, and may have brought as many as a project can have.
+  const merged = out.filter(a => a.startsWith(PROJECT_TAG_PREFIX)).length;
+  const most = MAX_PROJECT_ALIASES * (merged + 1);
+  if (out.length - merged > most) throw new InvalidProjectInputError(`a project can have at most ${most} aliases`, "too_many_aliases");
   return out;
 }
+
+/** Aliases in a backup file that name a project, as a merge writes them. */
+const tagsOfMerged = (aliases: unknown): string[] => Array.isArray(aliases)
+  ? aliases.filter((a): a is string => typeof a === "string" && a.startsWith(PROJECT_TAG_PREFIX) && PROJECT_SLUG_RE.test(a.slice(PROJECT_TAG_PREFIX.length))) : [];
 
 export interface ImportedProject {
   id: string;
@@ -132,7 +146,7 @@ export function parseImportedProject(raw: unknown): { ok: true; project: Importe
         id: assertSlug(o.id),
         name: cleanText(o.name, "name", MAX_PROJECT_NAME_CHARS, true),
         description: cleanText(o.description ?? "", "description", MAX_PROJECT_DESCRIPTION_CHARS, false),
-        aliases: cleanAliases(o.aliases ?? []),
+        aliases: cleanAliases(o.aliases ?? [], tagsOfMerged(o.aliases)),
         status,
         created_at,
         updatedAt: updated_at,
@@ -167,7 +181,7 @@ export function prepareActiveProjects(db: D1Database, workspaceId: string | null
   }
   return db.prepare(
     // scope-exempt: cron: null-slice fallback reads every workspace's registry; a row only names a project to digest, and compressTag rolls each workspace up with that workspace's own row alone
-    `SELECT ${COLUMNS} FROM projects WHERE status = 'active' ORDER BY lower(name), id, workspace_id`,
+    `SELECT ${COLUMNS} FROM projects WHERE status = 'active' AND NOT ${unreadLockerSql("workspace_id")} ORDER BY lower(name), id, workspace_id`,
   );
 }
 
@@ -207,14 +221,15 @@ export async function createProject(
     slug = assertSlug(input.id);
   } else {
     const derived = deriveSlug(name);
-    if (!derived) throw new InvalidProjectInputError("could not derive a valid id from the name; pass an id");
+    if (!derived) throw new InvalidProjectInputError("could not derive a valid id from the name; pass an id", "project_name");
     slug = derived;
   }
 
   const created_at = Date.now();
   const inserted = await db.prepare(
-    `INSERT INTO projects (id, workspace_id, name, description, aliases, status, created_at) VALUES (?, ?, ?, ?, ?, 'active', ?) ON CONFLICT(workspace_id, id) DO NOTHING RETURNING id`,
+    `INSERT INTO projects (id, workspace_id, name, description, aliases, status, created_at) SELECT ?1, ?2, ?3, ?4, ?5, 'active', ?6 WHERE NOT ${lockerClosedSql("?2")} ON CONFLICT(workspace_id, id) DO NOTHING RETURNING id`,
   ).bind(slug, ws, name, description, JSON.stringify(aliases), created_at).first();
+  if (!inserted) await assertStillOpen(db, ws);
   if (!inserted) throw new SlugTakenError(`project "${slug}" already exists`);
   return { id: slug, workspace_id: ws, name, description, aliases, status: "active", created_at, updated_at: null };
 }
@@ -225,7 +240,7 @@ export async function updateProject(db: D1Database, ws: string, slug: string, pa
   const next: Partial<ProjectRow> = {};
   if (patch.name !== undefined) { next.name = cleanText(patch.name, "name", MAX_PROJECT_NAME_CHARS, true); sets.push("name = ?"); binds.push(next.name); }
   if (patch.description !== undefined) { next.description = cleanText(patch.description, "description", MAX_PROJECT_DESCRIPTION_CHARS, false); sets.push("description = ?"); binds.push(next.description); }
-  if (patch.aliases !== undefined) { next.aliases = cleanAliases(patch.aliases); sets.push("aliases = ?"); binds.push(JSON.stringify(next.aliases)); }
+  if (patch.aliases !== undefined) { next.aliases = cleanAliases(patch.aliases, (await getProject(db, [ws], slug))[0]?.aliases); sets.push("aliases = ?"); binds.push(JSON.stringify(next.aliases)); }
   if (patch.status !== undefined) {
     if (patch.status !== "active" && patch.status !== "archived") throw new InvalidProjectInputError('status must be "active" or "archived"');
     next.status = patch.status; sets.push("status = ?"); binds.push(patch.status);
@@ -236,14 +251,25 @@ export async function updateProject(db: D1Database, ws: string, slug: string, pa
   if (!current) throw new ProjectNotFoundError(`unknown project "${slug}"`);
 
   const updated_at = Date.now();
-  await db.prepare(`UPDATE projects SET ${sets.join(", ")}, updated_at = ? WHERE workspace_id = ? AND id = ?`)
+  const saved = await db.prepare(`UPDATE projects SET ${sets.join(", ")}, updated_at = ? WHERE workspace_id = ? AND id = ? AND NOT ${lockerClosedSql("workspace_id")}`)
     .bind(...binds, updated_at, ws, slug).run();
+  if (changesOf(saved) === 0) {
+    await assertStillOpen(db, ws);
+    throw new ScopeWriteError(409, "The project changed while saving. Nothing was saved. Try again.", "changed");
+  }
   return { ...current, ...next, updated_at };
+}
+
+/** After a write here changed nothing: the refusal, when it was because the locker closed since the request began. */
+async function assertStillOpen(db: D1Database, ws: string): Promise<void> {
+  const closed = await db.prepare(`SELECT w.id AS id, w.name AS name FROM workspaces w WHERE w.id = ? AND ${lockerClosedSql("w.id")}`).bind(ws).first<{ id: string; name: string }>();
+  if (closed) throw lockerClosed(closed);
 }
 
 /** Removes the registry row only; member entries keep their project: tag. */
 export async function deleteProject(db: D1Database, ws: string, slug: string): Promise<boolean> {
-  const deleted = await db.prepare(`DELETE FROM projects WHERE workspace_id = ? AND id = ? RETURNING id`).bind(ws, slug).first();
+  const deleted = await db.prepare(`DELETE FROM projects WHERE workspace_id = ? AND id = ? AND NOT ${lockerClosedSql("workspace_id")} RETURNING id`).bind(ws, slug).first();
+  if (!deleted) await assertStillOpen(db, ws);
   return deleted !== null;
 }
 
@@ -254,7 +280,7 @@ export async function deleteProject(db: D1Database, ws: string, slug: string): P
 export async function ensureProject(db: D1Database, ws: string, slug: string): Promise<boolean> {
   assertSlug(slug, "slug");
   const inserted = await db.prepare(
-    `INSERT INTO projects (id, workspace_id, name, description, aliases, status, created_at) VALUES (?, ?, ?, '', '[]', 'active', ?) ON CONFLICT(workspace_id, id) DO NOTHING RETURNING id`,
+    `INSERT INTO projects (id, workspace_id, name, description, aliases, status, created_at) SELECT ?1, ?2, ?3, '', '[]', 'active', ?4 WHERE NOT ${lockerClosedSql("?2")} ON CONFLICT(workspace_id, id) DO NOTHING RETURNING id`,
   ).bind(slug, ws, slug, Date.now()).first();
   return inserted !== null;
 }

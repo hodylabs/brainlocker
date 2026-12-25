@@ -154,6 +154,7 @@ describe("the throttled write", () => {
     };
     const brokenEnv = makeTestEnv(undefined, { DB: failing as unknown as Env["DB"] });
 
+    await sqlite.db.prepare(`UPDATE users SET never_signed_in = 0 WHERE id = ?`).bind(dana.userId).run(); // The first ever: people-manager.test.ts
     const identity = await resolveIdentityFromToken(dana.token, brokenEnv);
 
     expect(identity).not.toBeNull();
@@ -178,6 +179,7 @@ describe("the throttled write", () => {
     };
     const brokenEnv = makeTestEnv(undefined, { DB: failing as unknown as Env["DB"] });
 
+    await sqlite.db.prepare(`UPDATE users SET never_signed_in = 0 WHERE id = ?`).bind(dana.userId).run(); // The first ever: people-manager.test.ts
     const identity = await resolveIdentityFromToken(dana.token, brokenEnv);
 
     expect(identity!.userId).toBe(dana.userId);

@@ -1,0 +1,112 @@
+<!doctype html>
+<!-- Made from docs/help/troubleshooting.md by npm run help:build. Do not edit it here. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="Find what you see, then try the steps in order." />
+  <title>Troubleshooting · Brain Locker help</title>
+  <link rel="icon" href="/sb-mark-square.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/help/help.css" />
+  <script src="/help/help.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<header>
+  <a class="brand" href="/help/"><img class="light" src="/brand-lockup.png" alt="Brain Locker" width="864" height="86" /><img class="dark" src="/brand-lockup-reverse.png" alt="Brain Locker" width="864" height="86" /> <span>Help</span></a>
+  <a class="open" href="/">Open Brain Locker</a>
+</header>
+<div class="columns">
+<main id="main" tabindex="-1">
+<h1 id="troubleshooting">Troubleshooting</h1>
+<p>Find what you see, then try the steps in order.</p>
+<h2 id="signing-in">Signing in</h2>
+<ul>
+  <li><strong>My passkey is not offered.</strong> A passkey works only on the address it was made on. Check that you opened the same address, in a browser that has the passkey.</li>
+  <li><strong>&quot;Not ready yet&quot; after making the first passkey.</strong> Wait two minutes and try again.</li>
+  <li><strong>The setup code is refused.</strong> A new code can take two minutes to arrive. Each code works once.</li>
+  <li><strong>My invite does not work.</strong> It works once, for 7 days, and a newer one replaces it. Ask for a new one.</li>
+  <li><strong>&quot;This Brain Locker can only be used from the networks its owner allows.&quot;</strong> Send the owner the address in that message, or go to a network that is allowed, such as the office or the VPN. <strong>You are the owner:</strong> see <a href="/help/security#if-you-locked-yourself-out">If you locked yourself out</a>.</li>
+  <li><strong>A way to sign in is gone from the sign-in page, or you were signed out.</strong> The owner may have <a href="/help/signing-in#turn-a-way-to-sign-in-off-or-on">turned it off</a>. Use another one, or ask the owner or an admin for an invite.</li>
+  <li><strong>I lost every passkey.</strong> See <a href="/help/signing-in#if-you-lost-every-passkey">Signing in</a>.</li>
+</ul>
+<h2 id="ai-apps">AI apps</h2>
+<ul>
+  <li><strong>The app cannot connect.</strong> Check that the address starts with <code>https://</code> and ends with <code>/mcp</code>. Open the address without <code>/mcp</code> in a browser: you should see Brain Locker.</li>
+  <li><strong>The app says it cannot register.</strong> Brain Locker accepts 200 new apps a day. Try again after midnight UTC. Apps that are already connected keep working. An app you added but never approved is forgotten after 7 days: remove it in the app and add it again.</li>
+  <li><strong>Opera shows a warning, or the sign-in page does not finish in it.</strong> Connect the app once from another browser. The connection then belongs to the app, not to the browser.</li>
+  <li><strong>Grok Build (was Cursor) does not finish signing in.</strong> Remove the server in the app, add the address again, and complete the sign-in in the browser window it opens. Look for a window that opened behind the others.</li>
+  <li><strong>Claude Code does not show the tools.</strong> Type <code>/mcp</code> to see whether it is connected, and sign in there if it asks. A session that was already open may need a restart.</li>
+  <li><strong>It is connected, but the app never uses it.</strong> Tell it to: see <a href="/help/connect-ai-apps#tell-the-app-when-to-use-it">the text to paste</a>.</li>
+  <li><strong>It does not know a new tool, such as saving a skill.</strong> Many apps read the list of tools only when you connect them. Disconnect Brain Locker in the app and connect it again. In ChatGPT, open Brain Locker among your apps in <strong>Settings</strong> instead, in a browser, press <strong>Refresh</strong> and start a new chat.</li>
+  <li><strong>Gemini says it has no access to it.</strong> Look at the name you gave it: see <a href="/help/connect-ai-apps#gemini">Gemini</a>.</li>
+  <li><strong>&quot;The owner of this Brain Locker does not allow this app.&quot;</strong> Or it can read but not save. The owner set <a href="/help/security#ai-app-rules">a rule for that app</a>. Ask them.</li>
+  <li><strong>It worked before and now asks to sign in, or says &quot;This app was disconnected.&quot;</strong> You disconnected it in <strong>Settings &gt; Sign-in &gt; Your connected AI apps</strong>, the passkey you approved it with was removed, the way you signed in to approve it was <a href="/help/signing-in#turn-a-way-to-sign-in-off-or-on">turned off</a> or refused by a new rule, or an admin set a time after which apps must sign in again. Connect it again.</li>
+</ul>
+<h2 id="saving">Saving</h2>
+<ul>
+  <li><strong>&quot;Not saved: this looks like it contains ...&quot;</strong> The text has something like a password or key in it. Take it out and save again.</li>
+  <li><strong>&quot;Save anyway?&quot;</strong> or a refusal because of a card, account or ID number. The owner turned on <a href="/help/security#sensitive-data-check">the sensitive data check</a> for shared lockers. Take the number out, or keep the note in My Locker.</li>
+  <li><strong>&quot;This is being kept for now. Ask the owner.&quot;</strong> The owner put <a href="/help/security#legal-hold">a legal hold</a> on it. You can still change it or move it to the trash, but not delete it for good or move it to a locker the hold does not cover.</li>
+  <li><strong>&quot;A name cannot contain a web address.&quot;</strong> Take the <code>://</code> out of the name of the person or locker.</li>
+  <li><strong>&quot;... is closed.&quot;</strong> An admin turned that locker off. Pick another: see <a href="/help/lockers#open-and-closed-lockers">Lockers</a>.</li>
+  <li><strong>My note waits for approval.</strong> That locker reviews notes first. You can follow it on the <strong>Review</strong> screen.</li>
+  <li><strong>A banner says a daily limit is used up.</strong> See <a href="/help/ai-limit-and-costs#everything-else">AI limit and costs</a>.</li>
+</ul>
+<h2 id="finding">Finding</h2>
+<ul>
+  <li><strong>A note I just saved is not found.</strong> Wait a few minutes, or search for a word that is in it.</li>
+  <li><strong>Notes from a backup are not found.</strong> Open <strong>Settings &gt; Upkeep</strong> and make them searchable. Upkeep is only listed when there is something to do.</li>
+  <li><strong>Search matches words only.</strong> The AI units of the day may be used up. It is normal again after 00:00 UTC. If the owner sees <strong>Rebuild search</strong> in <strong>Settings &gt; Upkeep</strong>, press that: see <a href="/help/updating#rebuild-the-search-index">Updating</a>.</li>
+  <li><strong>A note is gone.</strong> Look in the trash, in <strong>Settings &gt; Data and retention &gt; History and trash</strong>. It may also have moved to another locker, its locker may be off or merged into another one, or that locker <a href="/help/security#keep-notes-for-a-set-time">keeps notes only for a set time</a>.</li>
+</ul>
+<h2 id="cloudflare-ended-a-request">Cloudflare ended a request</h2>
+<ul>
+  <li><strong>&quot;Cloudflare ended this request.&quot;</strong> On the free plan Cloudflare can stop a request that needs too much computing. Wait a moment, then press <strong>Try again</strong>.</li>
+  <li><strong>It happened while saving.</strong> Brain Locker does not save a second time by itself. What you typed is still there. Look whether it was saved, then save again if it was not.</li>
+  <li><strong>It happened in an AI app.</strong> The app then shows an error from Cloudflare, often with the number 503 or 1102. Brain Locker cannot change those words, because the request never came back to it. Ask the app to try again. After a save, ask it first to look for the note.</li>
+  <li><strong>It happens often.</strong> See <a href="/help/ai-limit-and-costs#the-work-at-night">AI limit and costs</a>.</li>
+  <li><strong>&quot;The database is not ready yet.&quot;</strong> This can happen right after an update. Nothing was changed. Try again in a moment. If it stays, the owner should look at the log of the Worker in Cloudflare.</li>
+</ul>
+<h2 id="reminders">Reminders</h2>
+<ul>
+  <li><strong>On an iPhone:</strong> add Brain Locker to the home screen first, open it from there, and turn notifications on.</li>
+  <li><strong>Blocked:</strong> allow notifications for this site in the browser&#39;s own settings.</li>
+</ul>
+<h2 id="scripts">Scripts</h2>
+<ul>
+  <li><strong>401:</strong> the key ended, was switched off, was copied wrongly, or may not do this. See <a href="/help/script-keys#what-each-tick-allows">what each tick allows</a>.</li>
+  <li><strong>403:</strong> the key may not use that locker, or you may not add notes there.</li>
+  <li><strong>409:</strong> that locker is off. An admin can turn it on in <strong>Settings &gt; Lockers</strong>.</li>
+</ul>
+<h2 id="check-the-server">Check the server</h2>
+<p>The version is in <strong>Settings &gt; General</strong>, beside <strong>About and source code</strong>. For more, ask for <code>/health</code> with any <a href="/help/script-keys">script key</a>. The answer shows the version and whether the search index works, and it holds no notes.</p>
+<pre tabindex="0"><code>curl https://YOUR-ADDRESS/health -H &quot;Authorization: Bearer YOUR-KEY&quot;</code></pre>
+</main>
+<nav aria-labelledby="all-help">
+<h2 id="all-help">All help pages</h2>
+<ul>
+  <li><a href="/help/getting-started">Getting started</a></li>
+  <li><a href="/help/signing-in">Signing in</a></li>
+  <li><a href="/help/connect-ai-apps">Connecting your AI apps</a></li>
+  <li><a href="/help/saving-and-finding">Saving and finding</a></li>
+  <li><a href="/help/lockers">Lockers: who can see what</a></li>
+  <li><a href="/help/teams-and-approvals">People and approvals</a></li>
+  <li><a href="/help/skills">Skills</a></li>
+  <li><a href="/help/connected-apps">Connected apps</a></li>
+  <li><a href="/help/backup-and-restore">Backup and restore</a></li>
+  <li><a href="/help/git-backup">A daily copy in git</a></li>
+  <li><a href="/help/ai-limit-and-costs">AI limit and costs</a></li>
+  <li><a href="/help/updating">Updating</a></li>
+  <li><a href="/help/privacy">Privacy</a></li>
+  <li><a href="/help/license">License for companies</a></li>
+  <li><a href="/help/logs">Logs</a></li>
+  <li><a href="/help/security">Security</a></li>
+  <li><a href="/help/script-keys">Script keys</a></li>
+  <li><a href="/help/troubleshooting" aria-current="page">Troubleshooting</a></li>
+</ul>
+</nav>
+</div>
+</body>
+</html>

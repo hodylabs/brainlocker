@@ -56,7 +56,7 @@ function envOver(s: SqliteD1): Env {
   const VECTORIZE = {
     ...makeVectorizeMock(),
     getByIds: async (ids: string[]) =>
-      ids.map(id => ({ id, values: new Array(384).fill(0.1), metadata: { parentId: id.replace(/^v-/, "") } })),
+      ids.map(id => ({ id, values: new Array(512).fill(0.1), metadata: { parentId: id.replace(/^v-/, "") } })),
   } as unknown as VectorizeIndex;
   return makeTestEnv(undefined, { DB, VECTORIZE });
 }
@@ -83,6 +83,9 @@ function seeded(): SqliteD1 {
   // columns src/db/init.ts adds by ALTER at runtime rather than in schema.sql.
   s.db.prepare(`ALTER TABLE entries ADD COLUMN valid_from INTEGER`).run();
   s.db.prepare(`ALTER TABLE entries ADD COLUMN valid_until INTEGER`).run();
+  s.db.prepare(`ALTER TABLE entries ADD COLUMN updated_at INTEGER`).run();
+  s.db.prepare(`ALTER TABLE entries ADD COLUMN staleness_checked_at INTEGER`).run();
+  s.db.prepare(`ALTER TABLE entries ADD COLUMN text_changed_at INTEGER`).run();
   OWN.forEach((id, i) => s.seed({ id, content: `planning note ${i}`, createdAt: 1000 + i, tags: ["q3_planning"], vectorIds: [`v-${id}`] }));
   OTHER.forEach((id, i) => s.seed({ id, content: `planning note ${i}`, createdAt: 2000 + i, tags: ["q3-planning"], vectorIds: [`v-${id}`] }));
   return s;
@@ -145,7 +148,7 @@ describe("tag-scoped recall candidate query", () => {
     const env = makeTestEnv(db, {
       DB,
       VECTORIZE: makeVectorizeMock({
-        getByIds: async () => [{ id: "v-0", values: new Array(384).fill(0.1), metadata: { parentId: "e-0" } }],
+        getByIds: async () => [{ id: "v-0", values: new Array(512).fill(0.1), metadata: { parentId: "e-0" } }],
       }),
     });
 

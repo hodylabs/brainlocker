@@ -21,7 +21,8 @@ let loadedDue = { overdue: [], upcoming: [] }
 let dueLoadSeq = 0
 
 function openDueSheet(highlightId) {
-  closeMenu()
+  // Opened from the page, over whatever was up: Settings closes, as the old menu did.
+  if (typeof closeSettings === 'function') closeSettings({ restoreFocus: false })
   document.getElementById('due-sheet').classList.add('open')
   return loadDueQueue(highlightId)
 }

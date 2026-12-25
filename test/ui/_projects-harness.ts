@@ -9,6 +9,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import vm from "node:vm";
+import { lockersReply } from "./_lockers-stub";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 
@@ -20,6 +21,7 @@ export const PROJECT_SCRIPTS = [
   "public/js/toast.js",
   "public/js/confirm-sheet.js",
   "public/js/api.js",
+  "public/js/teams.js",
   "public/js/projects.js",
 ];
 
@@ -99,7 +101,7 @@ function pageElements(): Map<string, any> {
 }
 
 export type Reply = { status?: number; body?: any; headers?: Record<string, string> };
-export type Call = { method: string; path: string; query: URLSearchParams; body: any; headers: Record<string, string> };
+export type Call = { method: string; path: string; query: URLSearchParams; body: any; headers: Record<string, string>; /** The lockers stub looking, not the page asking. */ stub?: boolean };
 type Handler = Reply | ((call: Call) => Reply);
 
 export function setupProjects(opts: { routes?: Record<string, Handler>; teamMode?: boolean; scripts?: string[]; extra?: Record<string, any>; lenient?: boolean } = {}) {
@@ -119,8 +121,11 @@ export function setupProjects(opts: { routes?: Record<string, Handler>; teamMode
     };
     calls.push(call);
     const handler = opts.routes?.[`${call.method} ${call.path}`];
-    if (!handler) throw new Error(`unexpected fetch ${call.method} ${url}`);
-    const reply = typeof handler === "function" ? handler(call) : handler;
+    const answer = (h: Handler | undefined, c: Call) => (typeof h === "function" ? h(c) : h);
+    const reply = call.method === "GET" && call.path === "/lockers"
+      ? await lockersReply(answer(handler, call), async (path) => answer(opts.routes?.[`GET ${path}`], { ...call, path, stub: true }))
+      : answer(handler, call);
+    if (!reply) throw new Error(`unexpected fetch ${call.method} ${url}`);
     const status = reply.status ?? 200;
     return {
       ok: status >= 200 && status < 300,
@@ -162,6 +167,7 @@ export function setupProjects(opts: { routes?: Record<string, Handler>; teamMode
     // Host globals a browser provides and a bare vm context does not.
     URL,
     URLSearchParams,
+    history: { replaceState() {} },
     module: undefined,
     exports: undefined,
     ...(opts.extra || {}),
@@ -177,7 +183,8 @@ export function setupProjects(opts: { routes?: Record<string, Handler>; teamMode
   vm.runInContext(`WORKER_URL = "http://localhost"; AUTH_TOKEN = "tok"; TEAM_MODE = ${opts.teamMode ? "true" : "false"}`, ctx);
   ctx.initI18n("en");
 
-  const toastHtml = () => (appended.length ? (appended[appended.length - 1].innerHTML as string) : "");
+  /** The toast on screen, and the words of those that wait for it (js/toast.js). */
+  const toastHtml = () => (appended.length ? (appended[appended.length - 1].innerHTML as string) : "") + run("typeof toastsWaiting === 'undefined' ? '' : toastsWaiting.map((w) => escHtml(w[0])).join(' ')");
   /** Evaluate in the page's scope, for the top-level `let` bindings a test needs to set. */
   const run = (code: string) => vm.runInContext(code, ctx);
   return { ctx, els, calls, store, appended, toastHtml, run };

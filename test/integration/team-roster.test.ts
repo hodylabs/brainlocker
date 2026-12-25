@@ -213,6 +213,15 @@ describe("GET /team/members is unchanged by the split", () => {
     expect(row).toHaveProperty("lastUsedAt");
   });
 
+  it("counts signing in with a passkey as use, not only a token", async () => {
+    const used = async () => (await jsonOf(await call("GET", "/team/members", ADMIN))).members.find((m: any) => m.userId === bob.userId).lastUsedAt;
+    const byToken = await used();
+    await env.DB.prepare(`INSERT INTO passkeys (id, credential_id, user_id, rp_id, public_key, counter, name, created_at) VALUES ('pk-bob', 'c', ?, 'localhost', 'k', 0, 'Phone', ?)`).bind(bob.userId, 9e12).run();
+    expect([byToken === null || byToken < 9e12, await used()]).toEqual([true, 9e12]);
+    await env.DB.prepare(`UPDATE passkeys SET last_used_at = ? WHERE id = 'pk-bob'`).bind(9.1e12).run();
+    expect(await used()).toBe(9.1e12);
+  });
+
   it("still 403s a member", async () => {
     expect((await call("GET", "/team/members", bob.token)).status).toBe(403);
   });

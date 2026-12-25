@@ -1,0 +1,141 @@
+<!doctype html>
+<!-- Made from docs/help/lockers.md by npm run help:build. Do not edit it here. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="A note lives in exactly one locker, and the locker decides who can see it." />
+  <title>Lockers: who can see what · Brain Locker help</title>
+  <link rel="icon" href="/sb-mark-square.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/help/help.css" />
+  <script src="/help/help.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<header>
+  <a class="brand" href="/help/"><img class="light" src="/brand-lockup.png" alt="Brain Locker" width="864" height="86" /><img class="dark" src="/brand-lockup-reverse.png" alt="Brain Locker" width="864" height="86" /> <span>Help</span></a>
+  <a class="open" href="/">Open Brain Locker</a>
+</header>
+<div class="columns">
+<main id="main" tabindex="-1">
+<h1 id="lockers-who-can-see-what">Lockers: who can see what</h1>
+<p>A note lives in exactly one locker, and the locker decides who can see it.</p>
+<ul>
+  <li><strong>My Locker</strong> is your own. It is always there.</li>
+  <li><strong>Team Lockers</strong> are for some of you, one for each team. In a family these are called <strong>Shared Lockers</strong>.</li>
+  <li><strong>Company Locker</strong> is for everyone here. In a family it is called the <strong>Family Locker</strong>.</li>
+</ul>
+<p>If you use Brain Locker alone, you may only ever see My Locker.</p>
+<p><strong>Who can open a My Locker:</strong> nobody else here can open an adult&#39;s, not even an admin. A company can choose that an admin may share the notes of a person who was removed: My Locker then says so in <strong>Settings &gt; Lockers</strong>, and <a href="/help/teams-and-approvals#keep-my-locker-of-people-you-remove">People and approvals</a> says what an admin can do. In a family, a parent can let the other parents read theirs, and parents can open the My Locker of a child account: see <a href="#family-controls">Family Controls</a>.</p>
+<h2 id="where-a-new-note-goes">Where a new note goes</h2>
+<p><strong>Save to</strong> shows the locker before you save, and you can pick another. You choose your usual one in <strong>Settings &gt; Lockers</strong>, under <strong>New memories go to</strong>; until you do, an admin&#39;s choice counts. An AI app you connected saves there too, unless you tell it where. So its notes land in My Locker until you or an admin choose another one.</p>
+<p>If your usual locker is off, the note goes to My Locker and the screen says so.</p>
+<h2 id="move-a-note">Move a note</h2>
+<p><strong>Move to...</strong> in the menu of a note puts a note in another locker. It is moved, not copied: people who can open the new locker see it, and people who could only open the old one no longer do.</p>
+<p>Whoever can open a shared locker can also read what its notes said before, as long as it was written in that locker. That goes for people who join later too. If a password was ever in such a note, change the password: taking it out of the note is not enough.</p>
+<p>Only the person who wrote a shared note, or an admin who is in that locker, can change, move or delete it. If a locker reviews notes first, yours waits for a yes: see <a href="/help/teams-and-approvals">People and approvals</a>.</p>
+<h2 id="open-and-closed-lockers">Open and closed lockers</h2>
+<p><strong>Settings &gt; Lockers</strong> lists every locker you are in and how many people are in each. Press one for its page: its people, who can add notes, its name, and what else you may do there. An admin can make a new one, and turn the Team Lockers on and off in the list and the Company Locker on its page. Before one is turned off, the screen says what is inside. Turning it off deletes nothing:</p>
+<ul>
+  <li>Its notes and <a href="/help/skills">skills</a> stay, but nobody finds them, in Brain Locker or in an AI app.</li>
+  <li>Nothing can be saved in it. A script or AI app that names it is told that it is closed.</li>
+  <li>Script keys, backup tokens and connected apps for it pause until it is on again.</li>
+  <li>Its people and their roles stay.</li>
+  <li>An admin can open it again at any time, and everything is back.</li>
+</ul>
+<p><strong>Used by</strong> says whether a family or a company uses Brain Locker. It changes what the lockers are called, and a family can use <a href="#family-controls">Family Controls</a>. It also says whether a <a href="/help/license">license</a> can be needed: a family never needs one, a company does once 5 or more people can sign in. <strong>Not said yet</strong> means that nobody has chosen. Notes stay where they are. Only the owner can change it, and can change it back at any time. While a feature for companies is on, turn that off before you choose a family.</p>
+<h2 id="all-shared-lockers">All shared lockers</h2>
+<p>The owner of this Brain Locker can see which shared lockers there are, also those they are not in: <strong>Settings &gt; Lockers</strong>, <strong>All shared lockers</strong> (in a family, <strong>Family and Shared Lockers</strong>). Sign in with a passkey, Google or single sign-on for it. The list shows each name, how many people are in it, who runs it, and whether it is off, or being merged or deleted. It says nothing about what is in a locker, not even how many notes. Other admins do not have this list.</p>
+<p><strong>Join</strong> puts the owner into a locker. They are a plain member there, but an admin counts as an owner in every locker they are in. So they can then read every note in it, change, delete and bring back everybody&#39;s notes, and manage its people and rules.</p>
+<p><strong>Everybody in the locker sees it</strong>, and nobody can switch that off:</p>
+<ul>
+  <li>A line on the locker&#39;s page says who joined and when, and later when they were out again. It shows the last ten times, also to people who come later.</li>
+  <li>Everybody else there gets a notification and an email, if they have those on.</li>
+  <li>The activity log has its own lines for it, which also go to <a href="/help/logs#send-logs-to-a-siem">your security system</a>.</li>
+</ul>
+<p>It is the same when the owner adds themselves in another way, or gets to read a locker by merging it, or by deleting it with its notes going to a locker they are in. Then the people who were in that locker are told, also those who do not come along. They are told as well when only some notes come to the owner: those without a current writer, if such a locker is deleted, or a note with a key in it if it is merged. After a merge is undone, the locker&#39;s page says from when to when the owner could read it. When somebody who runs the locker adds the owner, that is an ordinary new person.</p>
+<p>A My Locker is not in this list, and nobody can join one. For a child&#39;s, see <a href="#family-controls">Family Controls</a>.</p>
+<h2 id="merge-two-lockers">Merge two lockers</h2>
+<p>Two shared lockers can become one. You need to run both, as the owner of the locker or as an admin who is in it. For some pairs of lockers it has to be an admin, and the screen then says so. The owner of this Brain Locker can always do it, and if they get to read a locker by that, <a href="#all-shared-lockers">everybody in it is told</a>. Sign in with a passkey for this, or with single sign-on if that is set up: then a passkey is not enough. Both lockers have to be on. The Company Locker, or Family Locker, can take another one in, but cannot be merged away.</p>
+<ol>
+  <li>Open <strong>Settings &gt; Lockers</strong>, then the locker that is to go, and press <strong>Merge into another locker</strong>.</li>
+  <li>Choose the locker its notes go to and press <strong>See what happens</strong>. The screen says who will newly read whose notes, how many notes, projects and skills come along, and which keys, groups and webhooks end.</li>
+  <li>Take the tick away from whoever is not to come along, and press the button that names both lockers, such as <strong>Merge Design into Marketing</strong>.</li>
+</ol>
+<p>The notes keep their dates and who wrote them, and bring their earlier versions. The trash and waiting requests come along too. A note that is in both with exactly the same text is kept once, unless the one in the old locker has a tag, project or date that the other one lacks, or one of the two was edited or is marked <strong>Wrong</strong>. The one that stays counts from the earlier of the two dates. The one from the old locker goes to the trash, which says why, and an undo brings it back. A note with a password or key in it does not come along: it goes to whoever wrote it. So does one with a card or ID number, if <a href="/help/security#sensitive-data-check">the sensitive data check</a> is set to <strong>Block</strong>.</p>
+<ul>
+  <li><strong>People</strong> who come along can read everything in the other locker, as plain members there. Nobody who was there already gets another role.</li>
+  <li><strong>A connected app</strong> that saved into the old locker saves into the other one from then on. The screen says so, or that it stops.</li>
+  <li><strong>Script keys and backup tokens</strong> for the old locker stop working. Make new ones.</li>
+  <li><strong>The <a href="/help/backup-and-restore#a-scheduled-backup-to-your-own-storage">scheduled backup</a></strong> keeps these notes only if the other locker is in it too. The screen tells the owner and admins if it is not. A note that went to its writer&#39;s My Locker is not in it, except in the owner&#39;s own if they ticked that.</li>
+</ul>
+<p>You can close the page while it runs. It goes on by itself.</p>
+<p><strong>Undo</strong> is there for 30 days, in <strong>Settings &gt; Lockers</strong>. Before you undo, the screen says what comes back. What was written in the other locker since then stays there, and so does a note you moved on. Keys that ended stay ended. After 30 days, or when you press <strong>Make final</strong>, the old locker is deleted and nothing can be undone.</p>
+<p>While something in the old locker is under a <a href="/help/security#legal-hold">legal hold</a>, it cannot be merged. A hold on either of the two also stops an undo, and the 30 days go on meanwhile.</p>
+<h2 id="family-controls">Family Controls</h2>
+<p>With this, parents can look after what a child keeps in Brain Locker. It is only there while <strong>Used by</strong> says a family, and nobody is a parent or a child until the owner says so.</p>
+<p>Parents and the owner find it in <strong>Settings &gt; Family Controls</strong>. It works only when you signed in with a passkey, Google or single sign-on, not with a token and not from an AI app.</p>
+<h3 id="set-it-up">Set it up</h3>
+<ol>
+  <li>The owner opens <strong>Settings &gt; Family Controls</strong>, picks a person and chooses <strong>Parent</strong> or <strong>Child</strong>. An owner who wants to see a child&#39;s notes makes themselves a parent too.</li>
+  <li><strong>For a child who is new here</strong>, press <strong>Add a person</strong> and choose <strong>Child account</strong>. The invite says that it is one. Once it is accepted, parents can open the child&#39;s My Locker.</li>
+  <li><strong>Somebody who has an account already is asked.</strong> They see on their own Home screen what parents can see and do, and answer yes or no. Nothing opens before a yes, and a no changes nothing.</li>
+</ol>
+<p>An admin cannot be a child account.</p>
+<h3 id="what-parents-can-do">What parents can do</h3>
+<p>For each child, a parent sees the last 7 days in numbers, from all lockers, and can open:</p>
+<ul>
+  <li><strong>Notes:</strong> read, edit and delete the notes in the child&#39;s My Locker. A note from a connected service can only be changed there. <strong>Earlier versions</strong> on a note shows what it said before, and brings one back.</li>
+  <li><strong>Skills:</strong> read them.</li>
+  <li><strong>Trash:</strong> bring back what was deleted.</li>
+  <li><strong>Connected apps:</strong> see which AI apps are connected and when each was last used, and disconnect one.</li>
+  <li><strong>Activity:</strong> what was saved, changed and deleted in the child&#39;s My Locker, and to which locker a note was moved. Reads and searches too, while the owner has <a href="/help/logs#log-who-reads-and-searches">the read and search log</a> on.</li>
+</ul>
+<p>A child cannot delete a note for good. It waits in the trash like any other note and is removed after the usual time. A note that is too large for the trash cannot be deleted by a child. A parent can, and then it is gone for good.</p>
+<p>Changing a note does not lose what it said either. While somebody is a child here, every earlier version of the notes in their My Locker is kept, however many there are. A note that a connected app keeps up to date has the usual number, until the child changes it. After that the usual number counts again, from the next change of a note.</p>
+<p>What a parent opens and changes here is in the activity log. Only the owner sees those lines.</p>
+<h3 id="what-parents-are-told">What parents are told</h3>
+<ul>
+  <li><strong>Alerts</strong> when a child connects a new AI app, deletes 10 notes or more within an hour, or saves something that looks like a phone number, a home address, or a card or ID number. At most one alert an hour for each child and each kind.</li>
+  <li><strong>A summary</strong> once a week, with numbers.</li>
+</ul>
+<p>Neither holds the text of a note. The check for phone numbers and addresses knows common English and Italian ways to write them. It misses others, and is sometimes wrong.</p>
+<h3 id="what-it-cannot-do">What it cannot do</h3>
+<p>Brain Locker decides only which AI apps connect to it. It cannot see or stop what is typed into an AI app, and it does not block apps or limit time on a phone or computer. Use the controls of the device and of the AI app for that.</p>
+<h3 id="between-parents">Between parents</h3>
+<p>Parents do not see each other&#39;s My Locker. A parent can turn on <strong>Let the other parents read my My Locker</strong>: then every parent here can read their notes, with the earlier versions, and their skills, but not change them. When the owner adds another parent, this turns off for everyone, and each parent chooses again.</p>
+<h3 id="when-it-ends">When it ends</h3>
+<ul>
+  <li>The owner can change a person back to <strong>Neither</strong> at any time.</li>
+  <li><strong>If the owner changes Used by to a company, Family Controls ends at once</strong>, for everyone. If somebody is a parent or a child, the screen asks first. Changing back to a family does not bring it back: the owner says again who is who, and a child who has an account is asked again.</li>
+</ul>
+<h2 id="what-my-locker-does-not-protect-against">What My Locker does not protect against</h2>
+<p>Whoever controls the Cloudflare account can read the whole database, My Locker included. An admin can also take back a person&#39;s account, for example when they leave, and could then sign in as them. That never works for the owner, and for another admin only the owner can do it. If others run your Brain Locker, keep that in mind. See <a href="/help/privacy">Privacy</a>.</p>
+</main>
+<nav aria-labelledby="all-help">
+<h2 id="all-help">All help pages</h2>
+<ul>
+  <li><a href="/help/getting-started">Getting started</a></li>
+  <li><a href="/help/signing-in">Signing in</a></li>
+  <li><a href="/help/connect-ai-apps">Connecting your AI apps</a></li>
+  <li><a href="/help/saving-and-finding">Saving and finding</a></li>
+  <li><a href="/help/lockers" aria-current="page">Lockers: who can see what</a></li>
+  <li><a href="/help/teams-and-approvals">People and approvals</a></li>
+  <li><a href="/help/skills">Skills</a></li>
+  <li><a href="/help/connected-apps">Connected apps</a></li>
+  <li><a href="/help/backup-and-restore">Backup and restore</a></li>
+  <li><a href="/help/git-backup">A daily copy in git</a></li>
+  <li><a href="/help/ai-limit-and-costs">AI limit and costs</a></li>
+  <li><a href="/help/updating">Updating</a></li>
+  <li><a href="/help/privacy">Privacy</a></li>
+  <li><a href="/help/license">License for companies</a></li>
+  <li><a href="/help/logs">Logs</a></li>
+  <li><a href="/help/security">Security</a></li>
+  <li><a href="/help/script-keys">Script keys</a></li>
+  <li><a href="/help/troubleshooting">Troubleshooting</a></li>
+</ul>
+</nav>
+</div>
+</body>
+</html>

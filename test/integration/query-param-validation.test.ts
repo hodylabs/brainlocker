@@ -46,6 +46,9 @@ describe("integer query parameters (#277)", () => {
       // columns src/db/init.ts adds by ALTER at runtime rather than in schema.sql.
       sqlite.db.prepare(`ALTER TABLE entries ADD COLUMN valid_from INTEGER`).run();
       sqlite.db.prepare(`ALTER TABLE entries ADD COLUMN valid_until INTEGER`).run();
+      sqlite.db.prepare(`ALTER TABLE entries ADD COLUMN updated_at INTEGER`).run();
+      sqlite.db.prepare(`ALTER TABLE entries ADD COLUMN staleness_checked_at INTEGER`).run();
+      sqlite.db.prepare(`ALTER TABLE entries ADD COLUMN text_changed_at INTEGER`).run();
       for (let i = 0; i < 5; i++) {
         sqlite.seed({ id: `e${i}`, content: `Entry ${i}`, createdAt: 1000 + i * 1000 });
       }
@@ -287,10 +290,11 @@ describe("integer query parameters (#277)", () => {
         + Math.ceil(N / Math.floor((100 - scopeN) / 2));
       // Identity resolution and tenant provisioning statements are accounted in
       // the budget line below; this pins buildGraph's own query count.
+      // The access log's settings (FROM sign_in_state) are read once a minute for each isolate.
       // "BATCH" is a collapsed batch, and both of the ones on this path are
       // tenancy: the token→identity read (now paired with the throttled
       // last_used_at stamp) and the one-time provisioning write.
-      const tenancy = /sqlite_master|FROM workspaces|INTO workspaces|INTO users|FROM users|memberships|token_hash|maintenance_cursor|SET workspace_id|^BATCH$/;
+      const tenancy = /sqlite_master|FROM workspaces|INTO workspaces|INTO users|FROM users|memberships|token_hash|maintenance_cursor|SET workspace_id|^BATCH$|FROM sign_in_state/;
       expect(big.sql.filter((s: string) => !tenancy.test(s))).toHaveLength(predicted);
       // Team edition adds one token-to-identity round trip per request and, on
       // a first request against a fresh database, one-time tenant provisioning.
@@ -298,13 +302,13 @@ describe("integer query parameters (#277)", () => {
       // self-imposed D1 ceiling even warm — accepted in the v3 spec (teams land
       // on paid plans, where the platform's real ceiling is higher still).
       // Unscoped single-user paths keep the original counts and do not
-      // regress; the +4 documents exactly how far over the team case goes.
+      // regress; the +5 documents exactly how far over the team case goes.
       //
-      // This bound is EXACT: the measured value is 54 against 50 + 4. Keep it
+      // This bound is EXACT: the measured value is 55 against 50 + 5. Keep it
       // exact. It was +11 while identity resolution and the tenant bootstrap
       // each spent one D1 call per statement; both are batches now, and a
       // batch is one D1 call however many statements it carries, so the same
-      // work costs 54 instead of 61. Re-pinning it at the measured number is the
+      // work cost 54 instead of 61. Re-pinning it at the measured number is the
       // point — a bound of +11 would still have read as "unchanged since v3"
       // while quietly admitting seven calls of tenancy-path growth that no
       // test would have noticed.
@@ -312,13 +316,14 @@ describe("integer query parameters (#277)", () => {
       // So: if you change this, measure the new value and re-pin it tight. A
       // constant that did not move is not evidence that the assertion still
       // binds — check the slack, not just the number.
+      // MOVED 54 -> 55 (access log): whether it is on, read after the answer and once a minute for each isolate.
       //
       // Read it before adding anything to the identity path. /graph is the
       // largest request in the app: this is the endpoint where "one more query
       // per request" stops being free. users.last_used_at is written on this
       // path and costs nothing here, because it is batched with the identity
       // read rather than issued beside it.
-      expect(big.sql.length + kvReads).toBeLessThanOrEqual(SELF_IMPOSED_D1_BUDGET + 4);
+      expect(big.sql.length + kvReads).toBeLessThanOrEqual(SELF_IMPOSED_D1_BUDGET + 5);
     });
   });
 });

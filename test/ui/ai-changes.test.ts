@@ -66,6 +66,7 @@ function baseCtx(locale: "en" | "it" = "en") {
     console,
     WORKER_URL: "https://example.test",
     AUTH_TOKEN: "t",
+    orgSamePerson: () => () => true,
     TEAM_MODE: false,
     teamIsAdmin: null,
     localStorage: { getItem: () => null, setItem() {} },
@@ -411,6 +412,35 @@ describe("Undo all confirms, loops pages until remaining 0, reports partial resu
     expect(ctx.__toasts.at(-1)?.message).toBe("Undid 1 of 3. 2 changed since, so they were left as they are.");
   });
 
+  it("says why a team refused, instead of saying those memories changed", async () => {
+    const message = "This team limits who can add to it. Ask a team owner.";
+    const ctx = load([{ ok: true, results: [{ id: "a", result: "restored" }, { id: "b", result: "team_restricted", message }], done: true, remaining: 0, group: "grouptoken" }]);
+    ctx.aiChangeGroupAction("grouptoken", "undo", 2);
+    await ctx.__confirmOpts.onConfirm(false, () => {}, () => {});
+    expect(ctx.__toasts.at(-1)?.message).toBe(`Undid 1 of 2. · ${message}`);
+  });
+
+  it.each([
+    ["en", "Undid 1 of 2. · 1 was left as it is, because it has a card, account or ID number in it. Undo it by itself."],
+    ["it", "è rimasto com'era, perché contiene un numero di carta, di conto o di documento. Annullalo da solo."],
+  ])("says which were left for a card, account or ID number, instead of saying they changed (%s)", async (locale, said) => {
+    const ctx = load([{ ok: true, results: [{ id: "a", result: "restored" }, { id: "b", result: "sensitive" }], done: true, remaining: 0, group: "grouptoken" }]);
+    ctx.initI18n(locale);
+    ctx.aiChangeGroupAction("grouptoken", "undo", 2);
+    await ctx.__confirmOpts.onConfirm(false, () => {}, () => {});
+    expect(ctx.__toasts.at(-1)?.message).toContain(said);
+  });
+
+  it("counts one that comes back on every page once", async () => {
+    const ctx = load([
+      { ok: true, results: [{ id: "a", result: "restored" }, { id: "b", result: "sensitive" }, { id: "c", result: "changed_since" }], done: false, remaining: 2, group: "grouptoken" },
+      { ok: true, results: [{ id: "b", result: "sensitive" }, { id: "c", result: "changed_since" }, { id: "d", result: "restored" }], done: true, remaining: 0, group: "grouptoken" },
+    ]);
+    ctx.aiChangeGroupAction("grouptoken", "undo", 4);
+    await ctx.__confirmOpts.onConfirm(false, () => {}, () => {});
+    expect(ctx.__toasts.at(-1)?.message).toBe("Undid 2 of 4. 1 had changed again since, so it was left as it is. · 1 was left as it is, because it has a card, account or ID number in it. Undo it by itself.");
+  });
+
   it("caps the loop at 12 pages and reports a partial result when the server never reaches remaining 0 (adversary finding)", async () => {
     // Every call returns the same never-finishing page - a stub for a server
     // bug, or a group whose membership keeps growing from under the loop.
@@ -501,7 +531,7 @@ describe("both locales, no em dash", () => {
       "panelTitle", "panelSub",
     ];
     const pluralPaths = [
-      "aiChanges.line", "aiChanges.heldSuffix", "aiChanges.partial",
+      "aiChanges.line", "aiChanges.heldSuffix", "aiChanges.partial", "aiChanges.sensitive",
       "aiChanges.family.status", "aiChanges.family.canonical_edit", "aiChanges.family.capsule_changed",
       "aiChanges.family.trash", "aiChanges.family.revert", "aiChanges.family.released", "aiChanges.family.held",
     ];

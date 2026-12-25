@@ -18,7 +18,7 @@ it("does not roll up a source edited after the digest's source read", async () =
     DB: sqlite.db as unknown as Env["DB"], OAUTH_KV: makeMemoryKV(),
     VECTORIZE: makeVectorizeMock({ query: vi.fn(async (): Promise<any> => ({ matches: [] })) }),
     AI: { run: vi.fn(async (model: string, opts: any) => {
-      if (model.startsWith("@cf/baai/bge")) return { data: [new Array(384).fill(0.1)] };
+      if (model.startsWith("@cf/google/embeddinggemma")) return { data: [new Array(512).fill(0.1)] };
       const prompt = String(opts?.messages?.[0]?.content ?? "");
       if (prompt.includes("write a single cohesive paragraph")) {
         await sqlite.db.prepare("UPDATE entries SET content = ?, tags = ? WHERE id = ?")

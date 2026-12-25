@@ -384,36 +384,41 @@ describe("filterGraphByActor", () => {
   // never matched anything, hiding the whole canvas behind the empty state
   // for every author selection.
   const nodes = [
-    { id: "a", actor_name: "You" },
+    { id: "a", actor_name: "You", actor_is_you: true },
     { id: "b", actor_name: "Grace Hopper" },
-    { id: "c", actor_name: "You" },
+    { id: "c", actor_name: "You", actor_is_you: true },
     { id: "d", actor_name: null },
+    { id: "e", actor_name: "You" }, // a colleague who is really called that
   ];
   const edges = [
     { source: "a", target: "b" }, // crosses authors: must not survive either filter
-    { source: "a", target: "c" }, // both You: survives the "You" filter
+    { source: "a", target: "c" }, // both the viewer's: survives
     { source: "b", target: "d" }, // crosses authors: must not survive
   ];
 
   it("keeps only the named author's nodes and prunes edges that no longer join two survivors", () => {
-    const { nodes: n, edges: e } = filterGraphByActor(nodes, edges, "You");
+    const { nodes: n, edges: e } = filterGraphByActor(nodes, edges, { you: true });
     expect(n.map((x: any) => x.id).sort()).toEqual(["a", "c"]);
     expect(e).toEqual([{ source: "a", target: "c" }]);
   });
 
+  it("keeps a colleague called \"You\" apart from the viewer", () => {
+    expect(filterGraphByActor(nodes, edges, { name: "You" }).nodes.map((x: any) => x.id)).toEqual(["e"]);
+  });
+
   it("matches a teammate's real name the same way", () => {
-    const { nodes: n, edges: e } = filterGraphByActor(nodes, edges, "Grace Hopper");
+    const { nodes: n, edges: e } = filterGraphByActor(nodes, edges, { name: "Grace Hopper" });
     expect(n.map((x: any) => x.id)).toEqual(["b"]);
     expect(e).toEqual([]);
   });
 
-  it("returns everything unchanged when no name is given", () => {
+  it("returns everything unchanged when no actor is given", () => {
     expect(filterGraphByActor(nodes, edges, null)).toEqual({ nodes, edges });
     expect(filterGraphByActor(nodes, edges, "")).toEqual({ nodes, edges });
   });
 
   it("is truly empty, not a crash, when nobody matches", () => {
-    const { nodes: n, edges: e } = filterGraphByActor(nodes, edges, "Nobody Here");
+    const { nodes: n, edges: e } = filterGraphByActor(nodes, edges, { name: "Nobody Here" });
     expect(n).toEqual([]);
     expect(e).toEqual([]);
   });

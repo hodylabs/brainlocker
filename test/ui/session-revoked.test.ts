@@ -233,7 +233,7 @@ describe("a revoked token ends the session", () => {
     expect(h.els.get("app").style.display).toBe("none");
     expect(h.els.get("auth-overlay").style.display).toBe("flex");
     expect(h.els.get("auth-error").textContent).toBe(
-      "Your account is suspended. Ask a team admin to restore it.",
+      "Your account is suspended. Ask an admin to restore it.",
     );
     expect(h.token()).toBe("");
     expect(h.removed).toContain("sb_token");
@@ -252,7 +252,7 @@ describe("a revoked token ends the session", () => {
 
     await h.ctx.fetch("http://localhost/list?n=50");
 
-    expect(h.els.get("auth-error").textContent).toBe("Your account has been removed from this team.");
+    expect(h.els.get("auth-error").textContent).toBe("Your account has been removed from this Brain Locker.");
   });
 
   it("tells a rotated token it is stale, not that it was mistyped", async () => {
@@ -495,7 +495,7 @@ describe("a revoked token ends the session", () => {
     // exists to end, so every element is guarded the same way.
     expect(h.els.get("auth-overlay").style.display).toBe("flex");
     expect(h.els.get("auth-error").textContent).toBe(
-      "Your account is suspended. Ask a team admin to restore it.",
+      "Your account is suspended. Ask an admin to restore it.",
     );
     expect(h.token()).toBe("");
     expect(h.removed).toContain("sb_token");
@@ -545,7 +545,7 @@ describe("a revoked token ends the session", () => {
     await settle();
 
     expect(h.els.get("auth-error").textContent).toBe(
-      "Your account is suspended. Ask a team admin to restore it.",
+      "Your account is suspended. Ask an admin to restore it.",
     );
     expect(h.els.get("auth-error").writes).toBe(1);
     expect(h.token()).toBe("");

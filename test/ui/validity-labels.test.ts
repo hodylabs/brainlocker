@@ -299,7 +299,7 @@ describe("a retracted-source memory shows its label", () => {
 describe("cards show Replaced, Ended and Check chips", () => {
   function load() {
     const ctx = baseCtx();
-    run(ctx, ["public/utils.js", "public/js/state.js", "public/js/recent.js"]);
+    run(ctx, ["public/utils.js", "public/js/state.js", "public/js/teams.js", "public/js/recent.js"]);
     return ctx;
   }
   const asCard = (entry: any) => ({ ...entry, tags: JSON.stringify(entry.tags), created_at: Date.now(), source: "web" });
@@ -540,7 +540,7 @@ describe("the graph dims superseded and ended nodes, not just wrong ones", () =>
 describe("recall cards carry validity chips and a stated-start label", () => {
   function load() {
     const ctx = baseCtx();
-    run(ctx, ["public/utils.js", "public/js/state.js", "public/js/recent.js", "public/js/recall.js"]);
+    run(ctx, ["public/utils.js", "public/js/state.js", "public/js/teams.js", "public/js/recent.js", "public/js/recall.js"]);
     return ctx;
   }
   const asRecallEntry = (entry: any) => ({ ...entry, tags: entry.tags, score: 80, hop: 0, created_at: Date.now() });
@@ -592,11 +592,11 @@ describe("sendRecall's own entry map carries the six validity fields through to 
     ctx.TextEncoder = TextEncoder;
     ctx.fetch = async (url: string, init: any) => {
       ctx.__requests.push({ url, init });
-      if (url.includes("/recall?")) return { ok: true, json: async () => recallBody };
+      if (url.endsWith("/recall")) return { ok: true, json: async () => recallBody };
       if (url.includes("/chat")) return { ok: true, body: sse(["Found it."]) };
       throw new Error("unexpected fetch " + url);
     };
-    run(ctx, ["public/utils.js", "public/js/state.js", "public/js/recent.js", "public/js/ui-chat.js", "public/js/recall.js"]);
+    run(ctx, ["public/utils.js", "public/js/state.js", "public/js/teams.js", "public/js/recent.js", "public/js/ui-chat.js", "public/js/recall.js"]);
     return ctx;
   }
 

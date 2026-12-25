@@ -13,15 +13,16 @@ import { revertEntry } from "../../src/memory/undo";
 import { planSupersede, supersedeStatements, type Window } from "../../src/memory/validity";
 import { DEFAULTS } from "../../src/config";
 import type { Identity } from "../../src/lib/identity";
+import { makeIdentity } from "../helpers/make-identity";
 
 let t: TrashEnv;
 afterEach(() => t?.close());
 const ctx = { waitUntil: () => {} } as unknown as ExecutionContext;
 const change = () => ({ actorId: t.roots.ownerUserId, channel: "rest" as const });
-const owner = (): Identity => ({
+const owner = (): Identity => (makeIdentity({
   userId: t.roots.ownerUserId, role: "admin", personalWorkspaceId: t.roots.ownerPersonalWorkspaceId,
   companyWorkspaceIds: [t.roots.companyWorkspaceId], defaultShare: "",
-});
+}));
 const ws = () => t.roots.ownerPersonalWorkspaceId;
 
 async function supersede(older: string, newer: string) {

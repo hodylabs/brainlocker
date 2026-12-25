@@ -41,7 +41,6 @@ function load(responses: any[] = [], { hash = "", search = "", authToken = "t" }
     WORKER_URL: "https://example.test",
     AUTH_TOKEN: authToken,
     URLSearchParams,
-    closeMenu: () => {},
     showToast: (message: string, opts?: any) => { toasts.push({ message, opts }); },
     history: { replaceState: vi.fn() },
     window: {

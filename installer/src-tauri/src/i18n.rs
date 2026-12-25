@@ -83,8 +83,8 @@ pub enum Key {
     ErrorBrainNeedsUpdateForSettings,
     TrayOpen,
     TrayQuit,
-    CreditsCreatedBy,
-    CreditsMaintainersLabel,
+    CreditsMadeBy,
+    CreditsGrewFrom,
     OAuthSuccessTitle,
     OAuthSuccessBody,
     OAuthDeniedTitle,
@@ -122,7 +122,6 @@ pub enum Key {
     ErrorNotABrain,
     ErrorCantReach,
     ErrorSetupNotFinished,
-    ErrorPasswordTooShort,
     ErrorFriendlyRetry,
     ErrorSecureStoreSetup,
     ErrorSecureStoreConnect,
@@ -142,31 +141,28 @@ pub enum Key {
     ErrorNotionUpToDate,
     ErrorCfAccountListFailed,
     ErrorBrainNeedsUpdateForMigration,
-    ErrorUnknownEmbeddingModel,
     ErrorMigrationHalfSwitched,
     ErrorCannotDeleteLiveIndex,
     ErrorNoOldIndexToFree,
     ErrorCfNoSubdomain,
     ErrorCfDiscoverFailed,
-    ErrorChoosePasswordFirst,
     ErrorLinkNotAllowed,
     ErrorOpenBrowserFailed,
     ErrorReachBrain,
     ErrorComputerNotSetup,
     ErrorCustomDomain,
+    ErrorSearchIndexNotReady,
+    ErrorNewerThanApp,
     ErrorWrongCfAccount,
     ErrorBrainRefusedPassword,
     ErrorProvisioningDetail,
     ErrorBrainHttpStatus,
     ErrorBrainUnexpected,
     ErrorNotionSyncFailed,
-    // Changing the password (#235). Each of these is a {detail} inside a screen
-    // the webview owns, never a screen of its own — every failure state in that
-    // flow has to carry the new password, which a bare error string cannot do.
-    ErrorRotateBlocked,
-    ErrorRotateNeedsHttps,
-    ErrorRotateNotConfirmed,
-    ErrorRotateSecureStore,
+    ErrorSetupCodeCustomDomain,
+    ErrorSetupPageMissing,
+    ErrorSetupCodeNotSaved,
+    ErrorTokensOff,
     ErrorNeedsHttps,
     GuardExistingBrain,
     GuardNameConflict,
@@ -199,8 +195,8 @@ pub fn t(locale: Locale, key: Key) -> &'static str {
         }
         (Locale::En, Key::TrayOpen) => "Open Brain Locker",
         (Locale::En, Key::TrayQuit) => "Quit",
-        (Locale::En, Key::CreditsCreatedBy) => "Created by",
-        (Locale::En, Key::CreditsMaintainersLabel) => "Maintainers:",
+        (Locale::En, Key::CreditsMadeBy) => "Brain Locker is made by {maker}.",
+        (Locale::En, Key::CreditsGrewFrom) => "It was developed from {project}, the open source project by {creator} and its contributors.",
         (Locale::En, Key::OAuthSuccessTitle) => "You&rsquo;re signed in ✓",
         (Locale::En, Key::OAuthSuccessBody) =>
             "You can close this tab and return to the Brain Locker app.",
@@ -265,12 +261,11 @@ pub fn t(locale: Locale, key: Key) -> &'static str {
             "We couldn't reach that address. Check it and your internet connection, then try again."
         }
         (Locale::En, Key::ErrorSetupNotFinished) => "Setup is not finished yet. Return to the Brain Locker app and complete setup.",
-        (Locale::En, Key::ErrorPasswordTooShort) => "Your password needs at least {min} characters.",
         (Locale::En, Key::ErrorFriendlyRetry) => {
             "Setup could not finish. You can try again; this app will not delete any Brain Locker data already created."
         }
         (Locale::En, Key::ErrorSecureStoreSetup) => {
-            "Your Brain Locker was created, but this computer could not save its connection details. Keep your address and password, then connect this computer again."
+            "Your Brain Locker was created, but this computer could not save its address. Keep the address, then connect this computer to it again."
         }
         (Locale::En, Key::ErrorSecureStoreConnect) => {
             "The connection worked, but this computer could not save it. Keep the address and password or team sign-in token, then connect again next time."
@@ -311,9 +306,6 @@ pub fn t(locale: Locale, key: Key) -> &'static str {
 switch didn't complete. Your memories are safe and nothing was deleted — reopen this \
 window and carry on, or search will stay incomplete."
         }
-        (Locale::En, Key::ErrorUnknownEmbeddingModel) => {
-            "This app can't change the current search setting. Update your Brain Locker, then try again."
-        }
         (Locale::En, Key::ErrorNoOldIndexToFree) => {
             "There's no leftover search data to free up. Nothing was changed."
         }
@@ -331,13 +323,18 @@ Update it first, then try again."
         (Locale::En, Key::ErrorCfDiscoverFailed) => {
             "We couldn't search this Cloudflare account right now. Paste your Brain Locker address instead."
         }
-        (Locale::En, Key::ErrorChoosePasswordFirst) => "Please choose a password first.",
         (Locale::En, Key::ErrorLinkNotAllowed) => "This link can't be opened from this part of the app. Copy it and open it in your web browser.",
         (Locale::En, Key::ErrorOpenBrowserFailed) => "We couldn't open your web browser. Open your browser yourself, then try the sign-in again from the app.",
         (Locale::En, Key::ErrorReachBrain) => "We couldn't reach your Brain Locker. Check your internet connection and try again.",
         (Locale::En, Key::ErrorComputerNotSetup) => "This computer is not connected to a Brain Locker yet. Return to setup and choose Create or Connect.",
         (Locale::En, Key::ErrorCustomDomain) => {
             "This Brain Locker uses a web address this app can't update. If you set it up, update it from the dashboard; otherwise ask the person who set it up."
+        }
+        (Locale::En, Key::ErrorSearchIndexNotReady) => {
+            "Cloudflare is still preparing the search index, and your Brain Locker needs it before it can go on. Nothing is lost. Wait a few minutes, then try again."
+        }
+        (Locale::En, Key::ErrorNewerThanApp) => {
+            "Your Brain Locker is newer than the version in this app, so nothing was changed. Update this app first."
         }
         (Locale::En, Key::ErrorWrongCfAccount) => {
             "This Cloudflare account does not host this Brain Locker. Sign in with the account used to create it. If someone else created it, ask them to update it."
@@ -352,29 +349,22 @@ Update it first, then try again."
         (Locale::En, Key::ErrorNotionSyncFailed) => {
             "The sync didn't finish. Please try again from the dashboard."
         }
-        (Locale::En, Key::ErrorRotateBlocked) => {
-            "Your Brain Locker is rebuilding how it reads your memories, so its password \
-can't be changed just now."
+        (Locale::En, Key::ErrorSetupCodeCustomDomain) => {
+            "This Brain Locker has its own web address, so this app can't save a code for it. In your Cloudflare account, open its Worker and set a new secret named SETUP_CODE (at least 32 characters). Then open /setup at its address."
         }
-        // Deliberately not ErrorBadUrl: `http://my-brain.acme.workers.dev` is a
-        // perfectly good address, and telling someone it does not look like one
-        // sends them hunting for a typo that is not there.
-        (Locale::En, Key::ErrorRotateNeedsHttps) => {
-            "Your Brain Locker's address has to start with https://. A plain http:// address \
-would send your new password unprotected."
+        (Locale::En, Key::ErrorSetupPageMissing) => {
+            "This Brain Locker is too old to use a setup code. Update it first, then come back here. Nothing was changed."
         }
-        (Locale::En, Key::ErrorRotateNotConfirmed) => {
-            "Your Brain Locker didn't confirm the new password in time."
+        (Locale::En, Key::ErrorSetupCodeNotSaved) => {
+            "We couldn't save a setup code. Your notes and the ways you sign in were not changed. Try again."
         }
-        // Not ErrorSecureStoreConnect: that one says "Connected, but…", and
-        // nothing was connected here — a working password was replaced.
-        (Locale::En, Key::ErrorRotateSecureStore) => {
-            "Your password was changed, but we couldn't save it to this device's secure storage."
+        (Locale::En, Key::ErrorTokensOff) => {
+            "This Brain Locker signs you in in your browser, not with a password or token, so this app can't do that. Open your dashboard and do it there."
         }
         (Locale::En, Key::ErrorNeedsHttps) => {
             "That address starts with http, not https. Your password would travel unencrypted. Check the address — it should begin with https://."
         }
-        (Locale::En, Key::GuardExistingBrain) => "We found your existing Brain Locker. Connect to it with its password or a team sign-in token.",
+        (Locale::En, Key::GuardExistingBrain) => "We found your existing Brain Locker. Connect this computer to it instead.",
         (Locale::En, Key::GuardNameConflict) => {
             "This Cloudflare account already contains {kind} with the name this installer needs. Nothing was changed. Choose another account or go back."
         }
@@ -406,8 +396,8 @@ would send your new password unprotected."
         }
         (Locale::It, Key::TrayOpen) => "Apri Brain Locker",
         (Locale::It, Key::TrayQuit) => "Esci",
-        (Locale::It, Key::CreditsCreatedBy) => "Creato da",
-        (Locale::It, Key::CreditsMaintainersLabel) => "Manutentori:",
+        (Locale::It, Key::CreditsMadeBy) => "Brain Locker è un prodotto di {maker}.",
+        (Locale::It, Key::CreditsGrewFrom) => "È nato da {project}, il progetto open source di {creator} e dei suoi collaboratori.",
         (Locale::It, Key::OAuthSuccessTitle) => "Accesso effettuato ✓",
         (Locale::It, Key::OAuthSuccessBody) =>
             "Puoi chiudere questa scheda e tornare all’app Brain Locker.",
@@ -475,14 +465,11 @@ would send your new password unprotected."
             "Impossibile raggiungere quell'indirizzo. Controlla il link e la connessione internet, poi riprova."
         }
         (Locale::It, Key::ErrorSetupNotFinished) => "La configurazione non è ancora terminata. Torna all'app Brain Locker e completa la configurazione.",
-        (Locale::It, Key::ErrorPasswordTooShort) => {
-            "La password deve avere almeno {min} caratteri."
-        }
         (Locale::It, Key::ErrorFriendlyRetry) => {
             "La configurazione non è riuscita a terminare. Puoi riprovare; questa app non eliminerà i dati del Brain Locker già creati."
         }
         (Locale::It, Key::ErrorSecureStoreSetup) => {
-            "Il tuo Brain Locker è stato creato, ma questo computer non ha potuto salvare i suoi dettagli di connessione. Conserva indirizzo e password, poi collega di nuovo questo computer."
+            "Il tuo Brain Locker è stato creato, ma questo computer non ha potuto salvare il suo indirizzo. Conserva l'indirizzo, poi collega di nuovo questo computer."
         }
         (Locale::It, Key::ErrorSecureStoreConnect) => {
             "Il collegamento ha funzionato, ma questo computer non ha potuto salvarlo. Conserva indirizzo e password oppure il token di accesso del team, poi collegati di nuovo la prossima volta."
@@ -527,9 +514,6 @@ would send your new password unprotected."
 stato completato. I tuoi ricordi sono al sicuro e nulla è stato cancellato — riapri questa \
 finestra e continua, altrimenti la ricerca resterà incompleta."
         }
-        (Locale::It, Key::ErrorUnknownEmbeddingModel) => {
-            "Questa app non può cambiare l'impostazione di ricerca corrente. Aggiorna il tuo Brain Locker, poi riprova."
-        }
         (Locale::It, Key::ErrorNoOldIndexToFree) => {
             "Non ci sono vecchi dati di ricerca da liberare. Nulla è stato modificato."
         }
@@ -547,13 +531,18 @@ i ricordi. Aggiornalo, poi riprova."
         (Locale::It, Key::ErrorCfDiscoverFailed) => {
             "Non è stato possibile cercare in questo account Cloudflare in questo momento. Incolla invece l'indirizzo del tuo Brain Locker."
         }
-        (Locale::It, Key::ErrorChoosePasswordFirst) => "Scegli prima una password.",
         (Locale::It, Key::ErrorLinkNotAllowed) => "Questo link non può essere aperto da questa parte dell'app. Copialo e aprilo nel browser web.",
         (Locale::It, Key::ErrorOpenBrowserFailed) => "Non è stato possibile aprire il browser web. Aprilo tu, poi prova di nuovo l'accesso dall'app.",
         (Locale::It, Key::ErrorReachBrain) => "Non è stato possibile raggiungere il tuo Brain Locker. Controlla la connessione internet e riprova.",
         (Locale::It, Key::ErrorComputerNotSetup) => "Questo computer non è ancora collegato a un Brain Locker. Torna alla configurazione e scegli Crea o Collega.",
         (Locale::It, Key::ErrorCustomDomain) => {
             "Questo Brain Locker usa un indirizzo web che questa app non può aggiornare. Se lo hai configurato tu, aggiornalo dalla dashboard; altrimenti chiedi alla persona che lo ha configurato."
+        }
+        (Locale::It, Key::ErrorSearchIndexNotReady) => {
+            "Cloudflare sta ancora preparando l'indice di ricerca, che serve al tuo Brain Locker per continuare. Nulla va perso. Aspetta qualche minuto, poi riprova."
+        }
+        (Locale::It, Key::ErrorNewerThanApp) => {
+            "Il tuo Brain Locker è più recente della versione contenuta in questa app, quindi non è stato cambiato nulla. Aggiorna prima l'app."
         }
         (Locale::It, Key::ErrorWrongCfAccount) => {
             "Questo account Cloudflare non ospita questo Brain Locker. Accedi con l'account usato per crearlo. Se lo ha creato qualcun altro, chiedi a quella persona di aggiornarlo."
@@ -568,25 +557,22 @@ i ricordi. Aggiornalo, poi riprova."
         (Locale::It, Key::ErrorNotionSyncFailed) => {
             "La sincronizzazione non è terminata. Riprova dalla dashboard."
         }
-        (Locale::It, Key::ErrorRotateBlocked) => {
-            "Il tuo Brain Locker sta ricostruendo il modo in cui legge i tuoi ricordi, \
-quindi la sua password non può essere cambiata adesso."
+        (Locale::It, Key::ErrorSetupCodeCustomDomain) => {
+            "Questo Brain Locker ha un indirizzo web proprio, quindi questa app non può salvare un codice. Nel tuo account Cloudflare apri il suo Worker e imposta un nuovo segreto chiamato SETUP_CODE (almeno 32 caratteri). Poi apri /setup al suo indirizzo."
         }
-        (Locale::It, Key::ErrorRotateNeedsHttps) => {
-            "L'indirizzo del tuo Brain Locker deve iniziare con https://. Un indirizzo http:// \
-invierebbe la tua nuova password senza protezione."
+        (Locale::It, Key::ErrorSetupPageMissing) => {
+            "Questo Brain Locker è troppo vecchio per usare un codice di configurazione. Aggiornalo, poi torna qui. Non è stato modificato nulla."
         }
-        (Locale::It, Key::ErrorRotateNotConfirmed) => {
-            "Il tuo Brain Locker non ha confermato la nuova password in tempo."
+        (Locale::It, Key::ErrorSetupCodeNotSaved) => {
+            "Non è stato possibile salvare un codice di configurazione. Le tue note e i tuoi modi di accedere non sono cambiati. Riprova."
         }
-        (Locale::It, Key::ErrorRotateSecureStore) => {
-            "La password è stata cambiata, ma non è stato possibile salvarla nell'archivio \
-sicuro del dispositivo."
+        (Locale::It, Key::ErrorTokensOff) => {
+            "A questo Brain Locker accedi dal browser, non con una password o un token, quindi questa app non può farlo. Apri la dashboard e fallo da lì."
         }
         (Locale::It, Key::ErrorNeedsHttps) => {
             "L'indirizzo inizia con http, non https. La password viaggerebbe senza crittografia. Controlla l'indirizzo: deve iniziare con https://."
         }
-        (Locale::It, Key::GuardExistingBrain) => "Abbiamo trovato il tuo Brain Locker esistente. Collegati con la sua password o con un token di accesso del team.",
+        (Locale::It, Key::GuardExistingBrain) => "Abbiamo trovato il tuo Brain Locker esistente. Collega questo computer a quello.",
         (Locale::It, Key::GuardNameConflict) => {
             "Questo account Cloudflare contiene già {kind} con il nome richiesto dall'installer. Non è stato modificato nulla. Scegli un altro account oppure torna indietro."
         }
@@ -677,8 +663,8 @@ mod tests {
             ErrorBrainNeedsUpdateForSettings,
             TrayOpen,
             TrayQuit,
-            CreditsCreatedBy,
-            CreditsMaintainersLabel,
+            CreditsMadeBy,
+            CreditsGrewFrom,
             OAuthSuccessTitle,
             OAuthSuccessBody,
             OAuthDeniedTitle,
@@ -713,7 +699,6 @@ mod tests {
             ErrorNotABrain,
             ErrorCantReach,
             ErrorSetupNotFinished,
-            ErrorPasswordTooShort,
             ErrorFriendlyRetry,
             ErrorSecureStoreSetup,
             ErrorSecureStoreConnect,
@@ -730,7 +715,6 @@ mod tests {
             ErrorCfSignInFirst,
             ErrorCfSignInExpired,
             ErrorBrainNeedsUpdateForMigration,
-            ErrorUnknownEmbeddingModel,
             ErrorMigrationHalfSwitched,
             ErrorCannotDeleteLiveIndex,
             ErrorNoOldIndexToFree,
@@ -739,22 +723,23 @@ mod tests {
             ErrorNotionSynced,
             ErrorNotionUpToDate,
             ErrorCfAccountListFailed,
-            ErrorChoosePasswordFirst,
             ErrorLinkNotAllowed,
             ErrorOpenBrowserFailed,
             ErrorReachBrain,
             ErrorComputerNotSetup,
             ErrorCustomDomain,
+            ErrorSearchIndexNotReady,
+            ErrorNewerThanApp,
             ErrorWrongCfAccount,
             ErrorBrainRefusedPassword,
             ErrorProvisioningDetail,
             ErrorBrainHttpStatus,
             ErrorBrainUnexpected,
             ErrorNotionSyncFailed,
-            ErrorRotateBlocked,
-            ErrorRotateNeedsHttps,
-            ErrorRotateNotConfirmed,
-            ErrorRotateSecureStore,
+            ErrorSetupCodeCustomDomain,
+            ErrorSetupPageMissing,
+            ErrorSetupCodeNotSaved,
+            ErrorTokensOff,
             ErrorNeedsHttps,
             GuardExistingBrain,
             GuardNameConflict,
@@ -780,8 +765,8 @@ mod tests {
 
     #[test]
     fn t_fmt_replaces_placeholders() {
-        let s = t_fmt(Locale::En, Key::ErrorPasswordTooShort, &[("min", "12")]);
-        assert!(s.contains("12"));
+        let s = t_fmt(Locale::En, Key::WorkerUpdateMessage, &[("version", "1.2.3")]);
+        assert!(s.contains("1.2.3"));
         let s = t_fmt(Locale::It, Key::WorkerUpdateMessage, &[("version", "1.2.3")]);
         assert!(s.contains("1.2.3"));
     }

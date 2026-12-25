@@ -27,18 +27,14 @@
  * need it, and it is the tag vocabulary's own business how a tag is encoded and matched.
  * Pure by the rules in src/ARCHITECTURE.md — it imports only constants.
  */
-import { escapeLikeMeta } from "../constants";
+import { likeSql, likeValue } from "../constants";
 
-/**
- * The `tags LIKE` pattern that matches exactly the given tag.
- *
- * Must be paired with TAG_LIKE_ESCAPE on the clause. Without it the backslashes are
- * literal and the pattern matches nothing instead of too much — wrong in the safe
- * direction, but still wrong, which is why the two are exported together.
- */
+/** The bound value that matches exactly the given tag, for the clause `tagLikeSql(tag)`: a LIKE pattern, or the tag itself if it is too long for one. */
 export function tagLikePattern(tag: string): string {
-  return `%"${escapeLikeMeta(tag)}"%`;
+  return likeValue(`"${tag}"`);
 }
 
-/** Goes immediately after any `LIKE ?` whose parameter came from tagLikePattern. */
-export { LIKE_ESCAPE as TAG_LIKE_ESCAPE } from "../constants";
+/** The clause for `tagLikePattern(tag)`. Never written out by hand: D1 refuses LIKE for a tag of more than 46 bytes. */
+export function tagLikeSql(tag: string, column = "tags"): string {
+  return likeSql(column, `"${tag}"`);
+}

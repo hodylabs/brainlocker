@@ -23,6 +23,7 @@
  * hides an edge row is a property of the SQL, and the string-matching d1-mock
  * ignores workspace bindings entirely, so a green mock proves nothing here.
  */
+import "../helpers/auto-rewrite-on";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -170,7 +171,7 @@ describe("a link across two layers is refused, not written", () => {
     expect(res.status).toBe(400);
     expect(await jsonOf(res)).toEqual({
       ok: false,
-      error: "Both memories must be in the same workspace — move one into the other's workspace first",
+      error: "Both memories must be in the same workspace: move one into the other's workspace first",
       code: "cross_workspace_link",
     });
     expect(await edgeRows("a-one", "co-one")).toEqual([]);
@@ -186,7 +187,7 @@ describe("a link across two layers is refused, not written", () => {
   it("the MCP link tool refuses the same pair, in the same words, and writes no edge", async () => {
     const text = await viaMcp(alice.token, "link", { source_id: "a-one", target_id: "co-one", type: "relates_to" });
     expect(text).toContain("same workspace");
-    expect(text).toBe("Both memories must be in the same workspace — move one into the other's workspace first");
+    expect(text).toBe("Both memories must be in the same workspace: move one into the other's workspace first");
     expect(await edgeRows("a-one", "co-one")).toEqual([]);
   });
 
@@ -294,12 +295,12 @@ describe("a link the system draws on capture lands in the capturer's own layer",
       // 0.9 is above DUPLICATE_FLAG_THRESHOLD and below DUPLICATE_BLOCK_THRESHOLD,
       // which is the band where the merge/contradiction model is consulted.
       query: vi.fn().mockResolvedValue({
-        matches: [{ id: "a-one", score: 0.9, metadata: { parentId: "a-one" } }],
+        matches: [{ id: "a-one", score: 0.958, metadata: { parentId: "a-one" } }],
       }),
     });
     env.AI = {
       run: vi.fn().mockImplementation(async (model: string) => {
-        if (model === "@cf/baai/bge-small-en-v1.5") return { data: [new Array(384).fill(0.1)] };
+        if (model === "@cf/google/embeddinggemma-2") return { data: [new Array(512).fill(0.1)] };
         return sse('{"action":"contradiction","conflicting_id":"a-one","reason":"plan changed"}');
       }),
     } as unknown as Ai;
@@ -353,7 +354,7 @@ describe("a link the system draws on capture lands in the capturer's own layer",
     contradictionEnv();
     env.VECTORIZE = makeVectorizeMock({
       query: vi.fn().mockResolvedValue({
-        matches: [{ id: "co-one", score: 0.9, metadata: { parentId: "co-one" } }],
+        matches: [{ id: "co-one", score: 0.958, metadata: { parentId: "co-one" } }],
       }),
     });
     const sse = new ReadableStream({
@@ -365,7 +366,7 @@ describe("a link the system draws on capture lands in the capturer's own layer",
     });
     env.AI = {
       run: vi.fn().mockImplementation(async (model: string) => {
-        if (model === "@cf/baai/bge-small-en-v1.5") return { data: [new Array(384).fill(0.1)] };
+        if (model === "@cf/google/embeddinggemma-2") return { data: [new Array(512).fill(0.1)] };
         return sse;
       }),
     } as unknown as Ai;
@@ -448,7 +449,7 @@ describe("the cross-workspace refusal is correct whichever two workspaces disagr
     expect(res.status).toBe(400);
     expect(await jsonOf(res)).toEqual({
       ok: false,
-      error: "Both memories must be in the same workspace — move one into the other's workspace first",
+      error: "Both memories must be in the same workspace: move one into the other's workspace first",
       code: "cross_workspace_link",
     });
     expect(await edgeRows(source, target)).toEqual([]);
@@ -457,7 +458,7 @@ describe("the cross-workspace refusal is correct whichever two workspaces disagr
   it.each(SHAPES)("the MCP link tool refuses $name in the very same words", async ({ setup }) => {
     const { token, source, target } = await setup();
     const text = await viaMcp(token, "link", { source_id: source, target_id: target, type: "relates_to" });
-    expect(text).toBe("Both memories must be in the same workspace — move one into the other's workspace first");
+    expect(text).toBe("Both memories must be in the same workspace: move one into the other's workspace first");
     expect(await edgeRows(source, target)).toEqual([]);
   });
 

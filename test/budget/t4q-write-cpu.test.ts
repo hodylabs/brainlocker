@@ -49,9 +49,9 @@ const d1Tally = { ms: 0 };
 /** One vector per input text, the shape Workers AI returns for a batch. */
 function aiMock(): Ai {
   return { run: async (model: string, input: any) => {
-    if (model.startsWith("@cf/baai/bge")) {
-      const texts = Array.isArray(input?.text) ? input.text : [input?.text];
-      return { data: texts.map(() => Array.from({ length: 384 }, (_, i) => (i % 7) / 10)) };
+    if (model.startsWith("@cf/google/embeddinggemma")) {
+      const texts = input.input as string[];
+      return { data: texts.map(() => Array.from({ length: 512 }, (_, i) => (i % 7) / 10)) };
     }
     return new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('data: {"response":"{\\"kind\\":\\"semantic\\",\\"tags\\":[]}"}\n\ndata: [DONE]\n\n')); c.close(); } });
   } } as unknown as Ai;

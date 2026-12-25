@@ -1,5 +1,11 @@
 import type { Env } from "../env";
 
+/** Cloudflare ends a cron run after 15 minutes: a row older than that belongs to no run any more. */
+export const RUN_MAX_MS = 15 * 60_000;
+
+/** For the hourly read (it is here because src/notify must not load all the passes): the night that waits to be gone on with, or null. `now` is the statement's own placeholder. */
+export const waitingNightSql = (now: string) => `(SELECT value FROM sign_in_state WHERE name = 'NIGHT' AND CASE WHEN json_valid(value) THEN json_extract(value, '$.part') END IS NOT NULL AND updated_at <= ${now} - ${RUN_MAX_MS})`;
+
 /**
  * What the nightly maintenance passes did, written once per workspace per
  * night by src/index.ts's scheduled() handler and read back by GET

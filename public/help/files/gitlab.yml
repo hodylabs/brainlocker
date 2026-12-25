@@ -1,0 +1,55 @@
+# Brain Locker backup for GitLab CI/CD. Add to .gitlab-ci.yml in the PRIVATE backup project,
+# next to backup.mjs.
+#   Settings > CI/CD > Variables:  SB_EXPORT_TOKEN  (the sbx_ token; Masked, Protected, and
+#                                  "Expand variable reference" off so a base64url value can be masked)
+#                                  SB_URL           https://your-brain.example.com
+#   Settings > CI/CD > Job token permissions > Additional permissions:
+#                                  turn on "Allow Git push requests to the repository"
+#                                  (GitLab 18.4 and later; off by default)
+#   Build > Pipeline schedules:    New schedule, daily, on the default branch. The schedule's owner
+#                                  is the pipeline user and must be allowed to push to that branch
+#                                  (protected branch rules apply).
+#   Manual run: Build > Pipelines > Run pipeline on the default branch. To accept a much smaller
+#   export once (you removed teams or memories on purpose), set ALLOW_SHRINK to 1 in that form.
+#   Running a pipeline with variables needs the Developer role at least, and the project setting
+#   "Minimum role to use pipeline variables" (Settings > CI/CD > Variables) must allow your role.
+#   It defaults to Maintainer on self-managed GitLab and to "no one" on new GitLab.com projects,
+#   where you must raise it first.
+#   Do NOT save ALLOW_SHRINK on the pipeline schedule or as a project CI/CD variable: it would turn
+#   the safety stop off for every run. Set it only in the manual run form.
+#   Already have a .gitlab-ci.yml? Merge the `variables:` block below into your existing top-level
+#   `variables:` (do not add a second one), and add the job under your existing jobs.
+variables:
+  ALLOW_SHRINK:
+    value: ""
+    description: "Set to 1 to accept a much smaller export for this one run"
+
+brainlocker-backup:
+  image: node:lts
+  timeout: 15m
+  resource_group: brainlocker-backup
+  rules:
+    - if: ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web") && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - node --version
+    - node backup.mjs
+    - |
+      set -eu
+      BRANCH="$CI_DEFAULT_BRANCH"
+      # GitLab builds this URL, with the job token, for the right host, scheme and path.
+      REMOTE="$CI_REPOSITORY_URL"
+      git config user.name "brainlocker-backup"
+      git config user.email "brainlocker-backup@noreply.invalid"
+      git add -A -- export.json teams
+      if git diff --cached --quiet; then
+        echo "Nothing changed."
+        exit 0
+      fi
+      git commit -m "backup: $(date -u +%Y-%m-%d)"
+      # The branch may have moved since checkout. Rebase and retry; never force. The job token
+      # stays in this variable and is masked in the log.
+      for attempt in 1 2 3; do
+        if git push "$REMOTE" "HEAD:refs/heads/${BRANCH}"; then exit 0; fi
+        git pull --rebase "$REMOTE" "${BRANCH}" || { git rebase --abort || true; exit 1; }
+      done
+      exit 1

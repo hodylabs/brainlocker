@@ -1,9 +1,11 @@
+import "../helpers/auto-rewrite-on";
 import { describe, it, expect, vi } from "vitest";
 import { captureEntry } from "../../src/capture/entry";
 import { compressTag } from "../../src/compression/digest";
 import { resetDatabaseInit, initializeDatabase } from "../../src/db/init";
 import { makeTestEnv, makeMemoryKV, makeVectorizeMock } from "../helpers/make-env";
 import { makeSqliteD1 } from "../helpers/sqlite-d1";
+import { lockerStillOpen, skipClosed } from "../../src/lib/team-policy";
 import type { Env } from "../../src/env";
 
 const ctx = { waitUntil: () => {} } as unknown as ExecutionContext;
@@ -23,8 +25,8 @@ async function setup(score: number, decision: string) {
       query: vi.fn().mockResolvedValue({ matches: [{ id: "old", score, metadata: { parentId: "old" } }] }),
       upsert: vi.fn(async (rows: any[]): Promise<any> => { for (const row of rows) vectors.set(row.id, row.metadata); return { mutationId: "m" }; }),
     }),
-    AI: { run: vi.fn(async (model: string) => model.startsWith("@cf/baai/bge")
-      ? { data: [new Array(384).fill(0.1)] } : stream(decision)) } as any,
+    AI: { run: vi.fn(async (model: string) => model.startsWith("@cf/google/embeddinggemma")
+      ? { data: [new Array(512).fill(0.1)] } : stream(decision)) } as any,
   }) as Env;
   await initializeDatabase(env);
   sqlite.seed({ id: "old", content: "Old digest", tags: ["synthesized"], source: "system", createdAt: 1000 });
@@ -34,7 +36,7 @@ async function setup(score: number, decision: string) {
 // Reproductions from the cross-vendor review, now pinned as regression tests.
 describe("system-write races", () => {
   it("a protected contradiction must not roll user sources into a draft digest", async () => {
-    const { sqlite, env } = await setup(0.72, '{"contradicts":true,"conflicting_id":"old","reason":"different"}');
+    const { sqlite, env } = await setup(0.842, '{"contradicts":true,"conflicting_id":"old","reason":"different"}');
     sqlite.db.prepare(`UPDATE entries SET tags = '["work"]', source = 'api', actor_id = 'u1' WHERE id = 'old'`).run();
     for (let i = 0; i < 12; i++) sqlite.seed({ id: `work-${i}`, content: `User work fact ${i}`, tags: ["work"], source: "api", createdAt: 1000 + i });
     await compressTag("work", env, ctx);
@@ -48,7 +50,7 @@ describe("system-write races", () => {
   });
 
   it("user edit between conflict guard and deprecate must protect the row", async () => {
-    const { sqlite, env } = await setup(0.72, '{"contradicts":true,"conflicting_id":"old","reason":"different"}');
+    const { sqlite, env } = await setup(0.842, '{"contradicts":true,"conflicting_id":"old","reason":"different"}');
     const db = env.DB as any; const prepare = db.prepare.bind(db); let raced = false;
     db.prepare = (sql: string) => {
       if (!raced && sql.startsWith("INSERT INTO entries (id, content")) {
@@ -68,7 +70,7 @@ describe("system-write races", () => {
   });
 
   it("workspace move between read and CAS must prevent cross-workspace system merge", async () => {
-    const { sqlite, env, vectors } = await setup(0.9, '{"action":"merge","target_id":"old","merged_content":"new system text"}');
+    const { sqlite, env, vectors } = await setup(0.958, '{"action":"merge","target_id":"old","merged_content":"new system text"}');
     const db = env.DB as any; const prepare = db.prepare.bind(db); let raced = false;
     db.prepare = (sql: string) => {
       if (!raced && sql.startsWith("UPDATE entries AS e SET content = ")) {
@@ -94,8 +96,31 @@ describe("system-write races", () => {
     expect((JSON.parse(oldRow.vector_ids) as string[]).some(id => mergeUpload.includes(id))).toBe(false);
     sqlite.close();
   });
+  it.each([[false, "merged", "new system text"], [true, "closed", "Old digest"]])("a locker that closes while the merge is made (%s) keeps the digest it has", async (closes, outcome, content) => {
+    const { sqlite, env } = await setup(0.958, '{"action":"merge","target_id":"old","merged_content":"new system text"}');
+    const run = (sql: string, ...args: unknown[]) => sqlite.db.prepare(sql).bind(...args).run();
+    const root = (await env.DB.prepare("SELECT id FROM workspaces WHERE kind = 'company' ORDER BY created_at LIMIT 1").first() as any)?.id ?? "ws-company";
+    await run("INSERT OR IGNORE INTO workspaces (id, kind, name, created_at) VALUES (?, 'company', 'Company', 1)", root);
+    await run("UPDATE entries SET workspace_id = ? WHERE id = 'old'", root);
+    const db = env.DB as any; const prepare = db.prepare.bind(db); let raced = false;
+    db.prepare = (sql: string) => {
+      if (closes && !raced && sql.startsWith("UPDATE entries AS e SET content = ")) {
+        raced = true;
+        sqlite.db.prepare("INSERT INTO sign_in_state (name, value, updated_by, updated_at) VALUES ('COMPANY_LOCKER', 'off', 'x', 1) ON CONFLICT(name) DO UPDATE SET value = 'off'").run();
+      }
+      return prepare(sql);
+    };
+    const result = await captureEntry("New digest", ["synthesized"], "system", env, ctx, undefined,
+      { workspaceId: root, actorId: "", onlyIf: lockerStillOpen(root) }, undefined, { systemWrite: "digest", channel: "system:digest" }).catch(skipClosed);
+    expect(raced).toBe(closes);
+    expect(result?.status ?? "closed").toBe(outcome);
+    expect(((await env.DB.prepare("SELECT content FROM entries WHERE id = 'old'").first()) as any).content).toBe(content);
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM entry_versions").first() as any).n).toBe(closes ? 0 : 1);
+    sqlite.close();
+  });
+
   it("moving after scoped hydration but before merge snapshot must not cross workspaces", async () => {
-    const { sqlite, env, vectors } = await setup(0.9, '{"action":"merge","target_id":"old","merged_content":"new system text"}');
+    const { sqlite, env, vectors } = await setup(0.958, '{"action":"merge","target_id":"old","merged_content":"new system text"}');
     const db = env.DB as any; const prepare = db.prepare.bind(db); let raced = false;
     db.prepare = (sql: string) => {
       if (!raced && sql.startsWith("SELECT content, tags, source, vector_ids, importance_score, actor_id, workspace_id, ")) {
@@ -115,7 +140,7 @@ describe("system-write races", () => {
   });
 
   it("moving after scoped hydration but before contradiction snapshot must not supersede across workspaces", async () => {
-    const { sqlite, env } = await setup(0.72, '{"contradicts":true,"conflicting_id":"old","reason":"different"}');
+    const { sqlite, env } = await setup(0.842, '{"contradicts":true,"conflicting_id":"old","reason":"different"}');
     const db = env.DB as any; const prepare = db.prepare.bind(db); let raced = false;
     db.prepare = (sql: string) => {
       if (!raced && sql.startsWith("SELECT content, tags, source, actor_id, workspace_id, vector_ids, created_at")) {
@@ -136,7 +161,7 @@ describe("system-write races", () => {
   });
 
   it("lost conditional deprecation must index the fallback draft with its committed tags", async () => {
-    const { sqlite, env, vectors } = await setup(0.72, '{"contradicts":true,"conflicting_id":"old","reason":"different"}');
+    const { sqlite, env, vectors } = await setup(0.842, '{"contradicts":true,"conflicting_id":"old","reason":"different"}');
     const pending: Promise<unknown>[] = [];
     const awaitCtx = { waitUntil: (p: Promise<unknown>) => { pending.push(p); } } as unknown as ExecutionContext;
     const db = env.DB as any; const prepare = db.prepare.bind(db);
@@ -167,7 +192,7 @@ describe("system-write races", () => {
   });
 
   it("successful conditional supersede keeps counters and audit aligned", async () => {
-    const { sqlite, env } = await setup(0.72, '{"contradicts":true,"conflicting_id":"old","reason":"different"}');
+    const { sqlite, env } = await setup(0.842, '{"contradicts":true,"conflicting_id":"old","reason":"different"}');
     const pending: Promise<unknown>[] = [];
     const awaitCtx = { waitUntil: (p: Promise<unknown>) => { pending.push(p); } } as unknown as ExecutionContext;
     sqlite.issued.length = 0;
@@ -194,7 +219,7 @@ describe("system-write races", () => {
     const day = 86400000;
     let now = 400 * day;
     vi.spyOn(Date, "now").mockImplementation(() => now);
-    const { sqlite, env } = await setup(0.72, '{"contradicts":true,"conflicting_id":"old","reason":"different"}');
+    const { sqlite, env } = await setup(0.842, '{"contradicts":true,"conflicting_id":"old","reason":"different"}');
     sqlite.db.prepare(`UPDATE entries SET tags = '["work"]', source = 'api', actor_id = 'u1' WHERE id = 'old'`).run();
     for (let i = 0; i < 12; i++) sqlite.seed({ id: `work-${i}`, content: `User work fact ${i}`, tags: ["work"], source: "api", createdAt: 1000 + i });
     await compressTag("work", env, ctx);
@@ -203,9 +228,9 @@ describe("system-write races", () => {
     expect(JSON.parse(first[0].tags)).toContain("status:draft");
     expect(JSON.parse(first[0].tags)).toContain("conflict-held");
     now += 25 * 3600000;
-    (env.VECTORIZE as any).query = vi.fn().mockResolvedValue({ matches: [{ id: first[0].id, score: 0.72, metadata: { parentId: first[0].id } }] });
-    (env.AI as any).run = vi.fn(async (model: string) => model.startsWith("@cf/baai/bge")
-      ? { data: [new Array(384).fill(0.1)] }
+    (env.VECTORIZE as any).query = vi.fn().mockResolvedValue({ matches: [{ id: first[0].id, score: 0.842, metadata: { parentId: first[0].id } }] });
+    (env.AI as any).run = vi.fn(async (model: string) => model.startsWith("@cf/google/embeddinggemma")
+      ? { data: [new Array(512).fill(0.1)] }
       : stream(JSON.stringify({ contradicts: true, conflicting_id: first[0].id, reason: "different" })));
     await compressTag("work", env, ctx);
     const sources = (await env.DB.prepare("SELECT tags FROM entries WHERE id LIKE 'work-%'").all()).results as any[];

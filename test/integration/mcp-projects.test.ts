@@ -72,7 +72,7 @@ beforeEach(async () => {
     // The tag-first recall branch fetches stored vectors by id and scores them locally.
     VECTORIZE: makeVectorizeMock({
       getByIds: (async (ids: string[]) =>
-        ids.map(id => ({ id, values: new Array(384).fill(0.1), metadata: { parentId: id.replace(/^v-/, "") } }))) as unknown as VectorizeIndex["getByIds"],
+        ids.map(id => ({ id, values: new Array(512).fill(0.1), metadata: { parentId: id.replace(/^v-/, "") } }))) as unknown as VectorizeIndex["getByIds"],
     }),
   });
   await initializeDatabase(env);
@@ -136,7 +136,7 @@ describe("list_projects", () => {
 
   it("rejects a team the caller is not on", async () => {
     const text = await call("list_projects", { workspace: "company", team: "ws-not-mine" });
-    expect(text).toContain("team must be one of your teams");
+    expect(text).toContain("team must be the ID of a locker you are in");
   });
 
   it("needs an authenticated identity", async () => {

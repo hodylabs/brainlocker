@@ -1,13 +1,13 @@
 // Stand-in for the Workers AI binding, used only by the worker smoke check
 // (scripts/smoke/worker-smoke.mjs). Workers AI exists only on Cloudflare, and
 // this check runs with no Cloudflare account, so models are faked:
-//   - embeddings are a deterministic hashed bag of words (384 dimensions, the
+//   - embeddings are a deterministic hashed bag of words (512 dimensions, the
 //     size of the real index), so texts sharing words score close together;
 //   - the reranker keeps the order it was given;
 //   - chat prompts get canned answers shaped like the real model's.
 // Nothing here judges answer quality. The check is that the Worker's own code
 // runs end to end in the real runtime.
-const DIM = 384;
+const DIM = 512;
 
 function embed(text) {
   const v = new Array(DIM).fill(0);
@@ -41,12 +41,14 @@ function reply(opts, text) {
 export default function () {
   return {
     async run(model, opts) {
-      if (model.includes("bge-reranker")) {
-        return { response: (opts?.contexts ?? []).map((_, i) => ({ id: i, score: 1 - i * 0.01 })) };
+      if (model.includes("embeddinggemma")) {
+        // The prompt each text starts with is not part of what it says.
+        const texts = opts.input.map((t) => t.replace(/^(task: search result \| query|title: none \| text): /, ""));
+        return { object: "list", data: texts.map((t, index) => ({ object: "embedding", index, embedding: embed(t) })) };
       }
-      if (model.includes("bge")) {
-        const texts = Array.isArray(opts?.text) ? opts.text : [opts?.text];
-        return { shape: [texts.length, DIM], data: texts.map(embed) };
+      if (model.includes("gpt-oss-20b")) {
+        const { passages } = JSON.parse(opts.messages[1].content);
+        return { choices: [{ message: { content: JSON.stringify(passages.map((_, i) => 10 - (10 * i) / passages.length)) } }] };
       }
       const prompt = (opts?.messages ?? []).map((m) => m.content).join("\n") + (opts?.prompt ?? "");
       if (prompt.includes("Choose exactly one action")) return reply(opts, '{"action":"keep_both"}');

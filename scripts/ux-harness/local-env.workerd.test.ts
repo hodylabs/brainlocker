@@ -10,12 +10,14 @@
  * calling matchesFilter directly: capture a fact, then capture a contradicting one, and check the
  * older fact's window actually closes -- exactly the codepath a walkthrough or chat scenario
  * exercises when it seeds one.
+ * That check is off by default, so the last thing pinned here is that a default install changes nothing.
  */
 import { describe, it, expect, afterAll } from "vitest";
 import { openLocalBrain, resetLocalBrain } from "./local-env";
 import { initializeDatabase, resetDatabaseInit } from "../../src/db/init";
 import { ensureTenantBootstrap } from "../../src/lib/tenancy";
 import { captureEntry } from "../../src/capture/entry";
+import type { Env } from "../../src/env";
 import type { WriteContext } from "../../src/lib/scope";
 import { cleanTemp } from "../../test/helpers/tmp";
 
@@ -31,8 +33,10 @@ function makeCtx(): { ctx: ExecutionContext; drain(): Promise<void> } {
 // test/eval/d1.workerd.test.ts, which openLocalBrain's own docstring says it shares its mechanism with).
 afterAll(cleanTemp);
 
-// Opt-in, like every other workerd-backed test (boots a local workerd, never a remote binding): the
-// harness's own commit deliberately keeps scripts/ux-harness/ out of the plain default suite.
+// The check is off by default (AUTO_REWRITE_SIMILAR), so these brains turn it on as an admin would.
+const checkOn = (env: Env) => env.OAUTH_KV.put("config:overrides", JSON.stringify({ AUTO_REWRITE_SIMILAR: "on" }));
+
+// Opt-in, like every other workerd-backed test (boots a local workerd, never a remote binding). `npm run test:workerd` runs it.
 describe.skipIf(!process.env.EVAL_WORKERD)("local Vectorize double: $in metadata filter (T-0101.6.2)", () => {
   afterAll(() => resetLocalBrain(BRAIN));
 
@@ -43,6 +47,7 @@ describe.skipIf(!process.env.EVAL_WORKERD)("local Vectorize double: $in metadata
     const { ctx, drain } = makeCtx();
     try {
       await initializeDatabase(env);
+      await checkOn(env);
       const roots = await ensureTenantBootstrap(env);
       const writeCtx: WriteContext = { workspaceId: roots.ownerPersonalWorkspaceId, actorId: roots.ownerUserId };
 
@@ -70,6 +75,32 @@ describe.skipIf(!process.env.EVAL_WORKERD)("local Vectorize double: $in metadata
     }
   });
 
+  it("changes nothing on the older note with the default setting", async () => {
+    resetLocalBrain(BRAIN);
+    resetDatabaseInit();
+    const { env, close } = await openLocalBrain(BRAIN);
+    const { ctx, drain } = makeCtx();
+    try {
+      await initializeDatabase(env);
+      const roots = await ensureTenantBootstrap(env);
+      const writeCtx: WriteContext = { workspaceId: roots.ownerPersonalWorkspaceId, actorId: roots.ownerUserId };
+      const first = await captureEntry("I live in Austin.", [], "api", env, ctx, undefined, writeCtx);
+      await drain();
+      const older = () => env.DB.prepare(`SELECT content, tags, valid_until, updated_at, contradiction_losses FROM entries WHERE id = ?`)
+        .bind("id" in first ? first.id : "").first();
+      const before = await older();
+      expect(before).toMatchObject({ content: "I live in Austin.", valid_until: null });
+
+      expect((await captureEntry("I live in Denver now.", [], "api", env, ctx, undefined, writeCtx)).status).toBe("stored");
+      await drain();
+      expect(await older()).toEqual(before);
+      expect((await env.DB.prepare(`SELECT id FROM edges WHERE type = 'supersedes'`).all()).results).toEqual([]);
+    } finally {
+      await drain();
+      await close();
+    }
+  });
+
   it("still returns no candidates across two different workspaces (the filter narrows, not just 'anything')", async () => {
     resetLocalBrain(BRAIN);
     resetDatabaseInit();
@@ -77,6 +108,7 @@ describe.skipIf(!process.env.EVAL_WORKERD)("local Vectorize double: $in metadata
     const { ctx, drain } = makeCtx();
     try {
       await initializeDatabase(env);
+      await checkOn(env);
       const roots = await ensureTenantBootstrap(env);
       const writeCtx: WriteContext = { workspaceId: roots.ownerPersonalWorkspaceId, actorId: roots.ownerUserId };
 

@@ -29,16 +29,57 @@ export const ENTRY_ROW_COLUMNS: readonly EntryColumn[] = [
   { name: "when_label", notNull: false },
   { name: "valid_from", notNull: false },
   { name: "valid_until", notNull: false },
+  { name: "text_changed_at", notNull: false },
 ];
+
+/** Without a stamp: the last write, unless that was "still true" (it writes both stamps with one value and changes no text). */
+const unstamped = (p: string) => `CASE WHEN COALESCE(${p}updated_at, ${p}created_at) = ${p}staleness_checked_at THEN ${p}created_at ELSE COALESCE(${p}updated_at, ${p}created_at) END`;
+
+/** When a note's text last changed. A note not written to since the column came has no stamp. */
+export const textAtSql = (p = "") => `COALESCE(${p}text_changed_at, ${unstamped(p)})`;
+
+/**
+ * The same as it was on a past day. A later edit says nothing about then: the last one up to that day counts, or the day the
+ * note was written. A version holds the text before its write, or its length when the next text only added to it.
+ * The digest's mark is not another text. What was done before the note came to its locker is not told there, so it does not count.
+ * Alone in its FROM, `e` names the row of entries.
+ */
+export const textAtThenSql = (asOf: number | undefined, e = "entries") => asOf === undefined ? textAtSql(e === "entries" ? "" : `${e}.`) :
+  // scope-checked: only versions of the row the caller's own search found under its scope: tv is held to that row's locker, which the lexer cannot follow. Of tn, the next one in any locker, only the length is compared
+  `CASE WHEN ${textAtSql(`${e}.`)} <= ${Number(asOf)} THEN ${textAtSql(`${e}.`)} ELSE COALESCE((SELECT MAX(tv.created_at) FROM entry_versions tv
+      WHERE tv.entry_id = ${e}.id AND tv.workspace_id = ${e}.workspace_id AND tv.created_at <= ${Number(asOf)} AND tv.reason <> 'rollup' AND (tv.content IS NOT NULL OR tv.prior_length <
+        COALESCE((SELECT COALESCE(tn.prior_length, length(tn.content)) FROM entry_versions tn WHERE tn.entry_id = tv.entry_id AND tn.seq = tv.seq + 1), length(${e}.content)))), ${e}.created_at) END`;
+
+const isRolledUp = (r: string) => `instr(${r}.tags, '"rolled-up"') > 0`;
+/** Row `a` is row `b` with the digest's mark after its text, nothing else, and the tag that comes with it (rolledUpStatements). */
+const marked = (a: string, b: string) => `(${isRolledUp(a)} AND NOT ${isRolledUp(b)}
+          AND substr(${a}.content, 1, length(${b}.content) + 11) = ${b}.content || char(10, 10) || '[Digest: '
+          AND ltrim(substr(${a}.content, length(${b}.content) + 12), 'abcdefghijklmnopqrstuvwxyz0123456789-') = ']')`;
+
+/**
+ * Keeps text_changed_at, whoever writes: another text sets it to now, and the first write that leaves the text alone
+ * (tags, "still true", a release) keeps the day it had. The digest's mark, put on or taken off, is not another text.
+ */
+export const ENTRY_TEXT_CHANGED_TRIGGER_DDL = `CREATE TRIGGER IF NOT EXISTS entries_text_changed
+    AFTER UPDATE OF content, updated_at ON entries
+    WHEN OLD.content IS NOT NEW.content OR (NEW.text_changed_at IS NULL AND COALESCE(OLD.updated_at, OLD.created_at) IS NOT COALESCE(NEW.updated_at, NEW.created_at))
+    BEGIN
+      UPDATE entries SET text_changed_at = CASE
+        WHEN OLD.content IS NOT NEW.content AND NOT ${marked("NEW", "OLD")} AND NOT ${marked("OLD", "NEW")}
+        THEN CAST(unixepoch('subsec') * 1000 AS INTEGER)
+        ELSE ${textAtSql("OLD.")} END
+      WHERE rowid = NEW.rowid;
+    END`;
 
 /** `json_object(...)` over the columns of the entries row aliased `alias`. */
 export function rowJsonSql(alias: string): string {
   return `json_object(${ENTRY_ROW_COLUMNS.map((c) => `'${c.name}', ${alias}.${c.name}`).join(", ")})`;
 }
 
-/** The restore's SELECT list: an absent key takes the column default, a stored null stays NULL. */
-export function restoreColumnsSql(alias: string): { names: string; exprs: string } {
+/** The restore's SELECT list: an absent key takes the column default, a stored null stays NULL, and one named in `without` is not restored. */
+export function restoreColumnsSql(alias: string, without: string[] = []): { names: string; exprs: string } {
   const exprs = ENTRY_ROW_COLUMNS.map((c) => {
+    if (without.includes(c.name)) return c.default ?? "NULL";
     const path = `'$.${c.name}'`;
     return `CASE WHEN json_type(${alias}.row_json, ${path}) IS NULL THEN ${c.default ?? "NULL"} ELSE json_extract(${alias}.row_json, ${path}) END`;
   });

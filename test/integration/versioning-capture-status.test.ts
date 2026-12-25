@@ -1,3 +1,4 @@
+import "../helpers/auto-rewrite-on";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -38,7 +39,7 @@ async function setup(score: number, decision: string) {
       query: vi.fn().mockResolvedValue({ matches: [{ id: "old", score, metadata: { parentId: "old" } }] }),
       deleteByIds,
     }),
-    AI: { run: vi.fn(async (model: string) => model.startsWith("@cf/baai/bge") ? { data: [new Array(384).fill(0.1)] } : stream(decision)) } as any,
+    AI: { run: vi.fn(async (model: string) => model.startsWith("@cf/google/embeddinggemma") ? { data: [new Array(512).fill(0.1)] } : stream(decision)) } as any,
   }) as Env;
   await initializeDatabase(env);
 }
@@ -53,7 +54,7 @@ const contradicts = () => JSON.stringify({ contradicts: true, conflicting_id: "o
 
 describe("versioning: capture merge and replace", () => {
   it("a merge records the target's prior text and the raw incoming text", async () => {
-    await setup(0.9, merge("combined text"));
+    await setup(0.958, merge("combined text"));
     sqlite.seed({ id: "old", content: "Old text", tags: ["work"], source: "api", createdAt: 1000 });
     const r = await captureEntry("Incoming fact #newtag", ["x"], "claude", env, ctx, undefined, person, undefined, { channel: "rest" });
     expect(r.status).toBe("merged");
@@ -64,7 +65,7 @@ describe("versioning: capture merge and replace", () => {
   });
 
   it("a replace records reason replace", async () => {
-    await setup(0.9, replace());
+    await setup(0.958, replace());
     sqlite.seed({ id: "old", content: "Old text", tags: ["work"], source: "api", createdAt: 1000 });
     const r = await captureEntry("Newer text", [], "claude", env, ctx, undefined, person, undefined, { channel: "mcp" });
     expect(r.status).toBe("replaced");
@@ -74,18 +75,18 @@ describe("versioning: capture merge and replace", () => {
   });
 
   it("a CJK-heavy incoming over the byte budget records incomingTruncated and still merges", async () => {
-    await setup(0.9, merge("combined"));
+    const incoming = "日本語".repeat(100); // 300 characters, 900 bytes
+    await setup(0.958, merge(`${incoming} Old text`));
     sqlite.seed({ id: "old", content: "Old text", tags: ["work"], source: "api", createdAt: 1000 });
-    const incoming = "日本語".repeat(1400); // 4,200 characters, 12,600 bytes
-    const r = await captureEntry(incoming, [], "claude", env, ctx, undefined, person, undefined, { channel: "rest", versionRowBudgetBytes: 10_000 });
+    const r = await captureEntry(incoming, [], "claude", env, ctx, undefined, person, undefined, { channel: "rest", versionRowBudgetBytes: 1_500 });
     expect(r.status).toBe("merged");
     const [v] = await versions("old");
-    expect(JSON.parse(v.meta)).toEqual({ incomingTruncated: true, incomingBytes: 12_600 });
+    expect(JSON.parse(v.meta)).toEqual({ incomingTruncated: true, incomingBytes: 900 });
     expect(v.content).toBe("Old text");
   });
 
   it("a system job merging into its own untouched row records system:digest; it cannot reach a user row, an edited digest or the other job's row", async () => {
-    await setup(0.9, merge("digest v2"));
+    await setup(0.958, merge("digest v2"));
     sqlite.seed({ id: "old", content: "Digest v1", tags: ["synthesized"], source: "system", createdAt: 1000 });
     const r = await captureEntry("Digest v2 draft", ["synthesized"], "system", env, ctx, undefined, system, undefined, { systemWrite: "digest", channel: "system:digest" });
     expect(r.status).toBe("merged");
@@ -97,7 +98,7 @@ describe("versioning: capture merge and replace", () => {
       ["the other job's row", ["auto-insight"], "system", ""],
     ] as const) {
       sqlite.close();
-      await setup(0.9, merge("digest v2"));
+      await setup(0.958, merge("digest v2"));
       sqlite.seed({ id: "old", content: "Untouchable", tags: [...tags], source, createdAt: 1000 });
       if (actor) sqlite.db.prepare(`UPDATE entries SET actor_id = ? WHERE id = 'old'`).bind(actor).run();
       const res = await captureEntry("Digest v2 draft", ["synthesized"], "system", env, ctx, undefined, system, undefined, { systemWrite: "digest", channel: "system:digest" });
@@ -108,7 +109,7 @@ describe("versioning: capture merge and replace", () => {
   });
 
   it("a system merge that loses its compare-and-set to a person's concurrent edit writes no version", async () => {
-    await setup(0.9, merge("digest v2"));
+    await setup(0.958, merge("digest v2"));
     sqlite.seed({ id: "old", content: "Digest v1", tags: ["synthesized"], source: "system", createdAt: 1000 });
     const db = env.DB as any;
     const prepare = db.prepare.bind(db);
@@ -128,7 +129,7 @@ describe("versioning: capture merge and replace", () => {
   });
 
   it("a person's merge into a digest records the version, and the new tags carry user-edited", async () => {
-    await setup(0.9, merge("digest with my fact"));
+    await setup(0.958, merge("digest with my fact"));
     sqlite.seed({ id: "old", content: "Digest v1", tags: ["synthesized", "work"], source: "system", createdAt: 1000 });
     const r = await captureEntry("my fact", [], "api", env, ctx, undefined, person, undefined, { channel: "rest" });
     expect(r.status).toBe("merged");
@@ -140,7 +141,7 @@ describe("versioning: capture merge and replace", () => {
 
 describe("versioning: contradiction", () => {
   it("the contradiction branch versions the superseded row (a person's capture)", async () => {
-    await setup(0.72, contradicts());
+    await setup(0.842, contradicts());
     sqlite.seed({ id: "old", content: "We decided X", tags: ["decisions"], source: "api", vectorIds: ["old"], createdAt: 1000 });
     const r = await captureEntry("Actually Y", [], "api", env, ctx, undefined, person, undefined, { channel: "rest" });
     expect(r.status).toBe("contradiction");
@@ -154,7 +155,7 @@ describe("versioning: contradiction", () => {
   });
 
   it("the system compare-and-set supersede versions its row with the same guard, and a lost guard writes no version", async () => {
-    await setup(0.72, contradicts());
+    await setup(0.842, contradicts());
     sqlite.seed({ id: "old", content: "Digest v1", tags: ["synthesized"], source: "system", vectorIds: ["old"], createdAt: 1000 });
     const r = await captureEntry("Digest contradicting", ["synthesized"], "system", env, ctx, undefined, system, undefined, { systemWrite: "digest", channel: "system:digest" });
     expect(r.status).toBe("contradiction");
@@ -165,7 +166,7 @@ describe("versioning: contradiction", () => {
 
     // Lost race: a person edits the row between the read and the batch.
     sqlite.close();
-    await setup(0.72, contradicts());
+    await setup(0.842, contradicts());
     sqlite.seed({ id: "old", content: "Digest v1", tags: ["synthesized"], source: "system", vectorIds: ["old"], createdAt: 1000 });
     const db = env.DB as any;
     const prepare = db.prepare.bind(db);
@@ -187,7 +188,7 @@ describe("versioning: contradiction", () => {
 describe("versioning: status", () => {
   const change = { actorId: "u1", channel: "rest" as const };
   beforeEach(async () => {
-    await setup(0.1, "{}");
+    await setup(0.149, "{}");
     sqlite.seed({ id: "e1", content: "Some fact", tags: ["b", "a"], source: "api", vectorIds: ["v1", "v2"], createdAt: 1000 });
   });
 

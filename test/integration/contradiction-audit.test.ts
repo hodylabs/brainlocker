@@ -1,6 +1,7 @@
 /**
  * The row a contradicting capture supersedes gets its own audit event (T-0089.2.1: superseded).
  */
+import "../helpers/auto-rewrite-on";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { captureEntry } from "../../src/capture/entry";
 import { resetDatabaseInit, initializeDatabase } from "../../src/db/init";
@@ -14,7 +15,7 @@ const ctx = { waitUntil: (p: Promise<unknown>) => { pending.push(p); } } as Exec
 function makeAI(decision: string) {
   return {
     run: vi.fn().mockImplementation(async (model: string) => {
-      if (model === "@cf/baai/bge-small-en-v1.5") return { data: [new Array(384).fill(0.1)] };
+      if (model === "@cf/google/embeddinggemma-2") return { data: [new Array(512).fill(0.1)] };
       return new ReadableStream({
         start(c) {
           c.enqueue(new TextEncoder().encode(`data: {"response":${JSON.stringify(decision)}}\n\n`));

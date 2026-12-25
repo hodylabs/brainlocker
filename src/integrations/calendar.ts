@@ -10,6 +10,7 @@
  * delete); past events freeze into a bounded historical log.
  */
 
+import { JUST_CHANGED, tokenOf } from "./app-secret";
 import ICAL from "ical.js";
 import type {
   IntegrationEnv,
@@ -19,7 +20,7 @@ import type {
   MirrorStore,
   SyncOutcome,
 } from "./framework";
-import { ItemMapDeltas, loadIntegration, updateIntegration } from "./framework";
+import { countSkippedItems, ItemMapDeltas, loadIntegration, updateIntegration } from "./framework";
 
 // ── Tunable constants ──────────────────────────────────────────────────────
 const DAY_MS = 86_400_000;
@@ -515,7 +516,8 @@ async function getIcsOnce(url: string): Promise<{ ok: boolean; status: number; b
     method: "GET",
     redirect: "follow",
     headers: ICS_FETCH_HEADERS,
-  });
+    // Its own text could name the address, which is the secret, and the error is stored and shown.
+  }).catch(() => { throw new Error("no answer from that address"); });
   const body = stripBom(await res.text());
   return { ok: res.ok, status: res.status, body };
 }
@@ -585,7 +587,7 @@ async function runCalendarSync(env: IntegrationEnv, store: MirrorStore, provider
 
   let occurrences: Occurrence[];
   try {
-    const body = await fetchIcs(normalizeUrl(record.credentials.token));
+    const body = await fetchIcs(normalizeUrl(await tokenOf(env, providerId, record)));
     occurrences = parseAndExpand(body, now - PAST_LOOKBACK_MS, now + FUTURE_WINDOW_MS);
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);
@@ -593,7 +595,7 @@ async function runCalendarSync(env: IntegrationEnv, store: MirrorStore, provider
       r.status = "error";
       r.lastSyncError = error;
       r.updatedAt = now;
-    });
+    }, record);
     return { ok: false, error };
   }
 
@@ -615,26 +617,29 @@ async function runCalendarSync(env: IntegrationEnv, store: MirrorStore, provider
   // they see this run's earlier work.
   const delta = new ItemMapDeltas(record.itemMap);
 
-  let created = 0, updated = 0, failed = 0;
+  let created = 0, updated = 0, failed = 0, skipped = 0;
   for (const occ of batch) {
+    const item = { key: occ.key, version: occ.version, meta: { start: occ.start, end: occ.end, isRecurring: occ.isRecurring } };
     try {
       const content = buildEventContent(occ);
       const existing = delta.get(occ.key);
-      const result = existing ? await store.updateEntry(existing.entryId, content) : "not_found";
-      if (result === "updated") {
-        delta.put(occ.key, { entryId: existing!.entryId, version: occ.version });
-        updated++;
+      const result = existing ? await store.updateEntry(existing.entryId, content, item) : "not_found";
+      if (result === "updated" || result === "skipped") {
+        // "skipped": the new text holds a credential. The version is recorded all the same, so it is not retried every sync.
+        delta.put(occ.key, { entryId: existing!.entryId, version: occ.version, ...(result === "skipped" ? { skipped: true as const } : {}) });
+        if (result === "updated") updated++; else skipped++;
       } else if (result === "busy") {
         // Still live, just lost every compare-and-set: leave the item map untouched so the
         // next sync retries this same occurrence rather than duplicating it (round 2 adversary).
         failed++;
       } else {
         // New occurrence — or its mirror was deleted out-of-band; (re-)create it.
-        const entryId = await store.createEntry(content, ["calendar", providerId], providerId);
+        const entryId = await store.createEntry(content, ["calendar", providerId], providerId, item);
+        // "" is an event whose text holds a credential: recorded with no entry, so it waits for an edit.
         delta.put(occ.key, { entryId, version: occ.version });
-        created++;
+        if (entryId) created++; else skipped++;
       }
-      meta[occ.key] = { start: occ.start, end: occ.end, isRecurring: occ.isRecurring };
+      meta[occ.key] = item.meta;
     } catch (e) {
       // Non-fatal: the map doesn't advance for this occurrence, so the next run retries it.
       console.error(`Calendar sync failed for ${occ.key} (non-fatal):`, e);
@@ -655,7 +660,7 @@ async function runCalendarSync(env: IntegrationEnv, store: MirrorStore, provider
   for (const key of toDelete) {
     const mapped = delta.get(key);
     try {
-      if (mapped) await store.deleteEntry(mapped.entryId);
+      if (mapped) await store.deleteEntry(mapped.entryId, key);
       delta.delete(key);
       delete meta[key];
       if (mapped) deleted++;
@@ -665,14 +670,18 @@ async function runCalendarSync(env: IntegrationEnv, store: MirrorStore, provider
   }
 
   // calendarMeta is the only config key calendar owns.
-  await updateIntegration(env, providerId, (r) => {
+  const savedSensitive = store.takeSavedSensitive?.() ?? 0;
+  const saved = await updateIntegration(env, providerId, (r) => {
     r.config = { ...r.config, calendarMeta: meta };
     delta.applyTo(r.itemMap);
+    r.lastSkipped = countSkippedItems(r.itemMap);
+    if (savedSensitive) r.savedSensitive = (r.savedSensitive ?? 0) + savedSensitive;
     r.status = "connected";
     r.lastSyncedAt = now;
     r.lastSyncError = null;
     r.updatedAt = now;
-  });
+  }, record, true);
+  if (!saved) return { ok: false, error: JUST_CHANGED };
 
   return {
     ok: true,
@@ -680,6 +689,8 @@ async function runCalendarSync(env: IntegrationEnv, store: MirrorStore, provider
     updated,
     deleted,
     failed,
+    ...(skipped ? { skipped } : {}),
+    ...(savedSensitive ? { savedSensitive } : {}),
     remaining: creatable.length - batch.length,
     total: occurrences.length,
   };

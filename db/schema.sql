@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS entries (
   contradiction_losses INTEGER DEFAULT 0,
   workspace_id     TEXT NOT NULL DEFAULT '',     -- owning workspace ('' = legacy owner-private rows pending backfill)
   actor_id         TEXT NOT NULL DEFAULT ''      -- user who wrote it ('' = the owner, pre-team writes)
-  -- Runtime ALTER columns (see src/db/init.ts): updated_at, staleness_checked_at, when_at, when_kind, when_source, when_label, valid_from, valid_until
+  -- Runtime ALTER columns (see src/db/init.ts): updated_at, staleness_checked_at, when_at, when_kind, when_source, when_label, valid_from, valid_until, text_changed_at
   -- valid_from:  when the fact became true (ms). NULL means "since created_at".
   -- valid_until: when it stopped being true (ms). NULL means "still true".
 );
@@ -83,7 +83,12 @@ CREATE TABLE IF NOT EXISTS workspaces (
   id          TEXT PRIMARY KEY,
   kind        TEXT NOT NULL DEFAULT 'personal',  -- personal | company (validated in app code)
   name        TEXT NOT NULL DEFAULT '',
-  created_at  INTEGER NOT NULL
+  created_at  INTEGER NOT NULL,
+  share_mode  TEXT NOT NULL DEFAULT 'open',      -- company teams: open | restricted | approval (src/lib/team-policy.ts)
+  deleting    TEXT NOT NULL DEFAULT '',          -- '' or the claim of a deletion under way, JSON {to, target, by, at, nonce} (src/teams/delete.ts)
+  retention_days   INTEGER NOT NULL DEFAULT 0,   -- company teams: notes nobody changed for this many days go to the trash; 0 is off (src/retention/)
+  retention_from   INTEGER NOT NULL DEFAULT 0,   -- ms, not before this
+  retention_ran_at INTEGER NOT NULL DEFAULT 0    -- ms, when it last ran, so lockers take turns
 );
 
 -- Authoritative version for each workspace's Prompt Capsule. The full Capsule
@@ -150,8 +155,14 @@ CREATE TABLE IF NOT EXISTS users (
   suspended     INTEGER NOT NULL DEFAULT 0,
   created_at    INTEGER NOT NULL,
   default_share TEXT NOT NULL DEFAULT '',          -- capture-visibility override ('' = inherit org TEAM_DEFAULT_WORKSPACE)
-  removed_at    INTEGER,                            -- soft offboarding, NULL/0 = active member
-  last_used_at  INTEGER                             -- last successful identity resolution (throttled; NULL = never seen since the column shipped)
+  removed_at    INTEGER,                            -- soft offboarding, NULL/0 = active member, below zero = removed and their My Locker waits (src/leavers/)
+  last_used_at  INTEGER,                            -- last successful identity resolution (throttled; NULL = never seen since the column shipped)
+  default_team  TEXT NOT NULL DEFAULT '',           -- the company team this person's shared memories go to ('' = none chosen)
+  email_notices INTEGER NOT NULL DEFAULT 1,         -- 0 when this person has turned email notices off
+  email_confirmed TEXT NOT NULL DEFAULT '',         -- the address they confirmed, in lower case ('' = none, src/email-codes/address.ts)
+  email_confirmed_at INTEGER NOT NULL DEFAULT 0,    -- when
+  never_signed_in INTEGER NOT NULL DEFAULT 0,       -- 1 until the first passkey or link of an account createMember made
+  added_by      TEXT NOT NULL DEFAULT ''            -- the People manager who added this person ('' = somebody else did)
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_token_hash ON users(token_hash);
@@ -159,7 +170,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_users_token_hash ON users(token_hash);
 -- Email uniqueness among members. createMember's check-then-INSERT guard left a
 -- two-writer race (both SELECTs miss, both INSERTs land); this index is the real
 -- constraint and the app code maps the loser to the same 409 the winner's guard
--- produced. SQLite counts NULLs as distinct, so members without an email are
+-- produced. It is case-sensitive: an address in other letters is refused by the
+-- write itself (oneMailboxSql, src/email-codes/address.ts). SQLite counts NULLs as distinct, so members without an email are
 -- unaffected. Fresh installs only: an EXISTING brain gets the same index from
 -- src/db/init.ts, which resolves any duplicates it finds before building.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email);
@@ -167,8 +179,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email);
 CREATE TABLE IF NOT EXISTS memberships (
   user_id      TEXT NOT NULL,
   workspace_id TEXT NOT NULL,
-  role         TEXT NOT NULL DEFAULT 'member',   -- reserved for future per-workspace roles
+  role         TEXT NOT NULL DEFAULT 'member',   -- on a company team: member | contributor | approver | owner
   created_at   INTEGER NOT NULL,
+  by_group     INTEGER NOT NULL DEFAULT 0,       -- 1: a directory group put them here, and may take them out (src/scim/settle.ts)
   PRIMARY KEY (user_id, workspace_id)
 );
 
@@ -176,6 +189,77 @@ CREATE TABLE IF NOT EXISTS memberships (
 -- composite PK above only serves user_id-first lookups. Same trade as
 -- idx_workspaces_kind: a tiny table, a cheap index, and the join stays a seek.
 CREATE INDEX IF NOT EXISTS idx_memberships_workspace ON memberships(workspace_id);
+
+-- Dashboard sessions (OIDC or passkey sign-in). Only the hash of the cookie is stored.
+-- expires_at 0 means ended early; the nightly run removes expired rows.
+CREATE TABLE IF NOT EXISTS sessions (
+  id_hash    TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL,
+  method     TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+
+-- Which person a provider's sign-in is. Matched on issuer and subject only, never email.
+CREATE TABLE IF NOT EXISTS user_identities (
+  issuer     TEXT NOT NULL,
+  subject    TEXT NOT NULL,
+  user_id    TEXT NOT NULL,
+  label      TEXT NOT NULL DEFAULT '',   -- the provider's email or name when linked; for people to read, never to match
+  created_at INTEGER NOT NULL,
+  hd         TEXT,                       -- a Google link's Workspace domain as Google last signed it, '' for none, NULL while not known
+  PRIMARY KEY(issuer, subject)
+);
+
+-- Passkey sign-in, which needs no identity provider. rp_id is the host it was made on, the only one it
+-- works on. The public key is no secret: with it nobody can sign in, only check that somebody did.
+CREATE TABLE IF NOT EXISTS passkeys (
+  id            TEXT PRIMARY KEY,
+  credential_id TEXT NOT NULL UNIQUE,
+  user_id       TEXT NOT NULL,
+  rp_id         TEXT NOT NULL,
+  public_key    TEXT NOT NULL,
+  counter       INTEGER NOT NULL,
+  transports    TEXT NOT NULL DEFAULT '[]',
+  name          TEXT NOT NULL,
+  created_at    INTEGER NOT NULL,
+  last_used_at  INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_passkeys_user ON passkeys(user_id);
+
+-- One-time invites to link a sign-in or add a first passkey. Only the hash of the link's secret is stored.
+CREATE TABLE IF NOT EXISTS sign_in_invites (
+  token_hash TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  used_at    INTEGER
+);
+
+-- Two short-lived kinds of row, at most 10 minutes each: a returned sign-in that has been used
+-- (keyed by its state, so it works once), and one waiting on the confirm page (keyed by the
+-- form's secret and the browser's cookie together). Starting a sign-in stores nothing.
+CREATE TABLE IF NOT EXISTS sign_in_attempts (
+  state_hash TEXT PRIMARY KEY,
+  payload    TEXT NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+
+-- Estimated Workers AI use per UTC day and job, kept 90 days (src/lib/ai-budget.ts).
+CREATE TABLE IF NOT EXISTS ai_usage (
+  day   TEXT NOT NULL,
+  job   TEXT NOT NULL,
+  units REAL NOT NULL,
+  PRIMARY KEY(day, job)
+);
+
+-- One of Google's links and one of single sign-on's per person, and the lookup behind every /mcp call from a tool approved through one.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_user_identities_user ON user_identities(user_id, (issuer = 'google'));
+
+-- The nightly cleanup finds expired rows by these.
+CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
+CREATE INDEX IF NOT EXISTS idx_sign_in_invites_expires ON sign_in_invites(expires_at);
+CREATE INDEX IF NOT EXISTS idx_sign_in_attempts_expires ON sign_in_attempts(expires_at);
 
 -- Immutable audit trail. Application code only ever INSERTs here — no UPDATE or
 -- DELETE exists anywhere in src/, by design. Tamper evidence is absence of a way
@@ -215,6 +299,301 @@ CREATE TABLE IF NOT EXISTS admin_events (
 );
 
 CREATE INDEX IF NOT EXISTS idx_admin_events_created ON admin_events(created_at DESC);
+-- The owner going into a shared locker and out again (src/lib/owner-visits.ts), which everybody there sees with their lockers.
+CREATE INDEX IF NOT EXISTS idx_admin_events_owner_visits ON admin_events(workspace_id) WHERE event IN ('owner_joined_locker', 'owner_left_locker', 'team_member_removed');
+
+-- Export-only tokens (git backup): a bearer that reads GET /export for the named teams and
+-- nothing else. Only the SHA-256 of the token is stored. team_ids is JSON text; every use
+-- re-checks that the creator is still an active admin on every listed team.
+-- A row with scopes is a script key instead (src/lib/script-keys.ts): scopes is a comma-separated list of
+-- read, write, delete and export; locker is 'personal', 'team' (the one in team_ids) or 'all'; it always expires.
+CREATE TABLE IF NOT EXISTS export_tokens (
+  id           TEXT PRIMARY KEY,
+  name         TEXT NOT NULL,
+  token_hash   TEXT NOT NULL UNIQUE,
+  team_ids     TEXT NOT NULL,
+  created_by   TEXT NOT NULL,
+  created_at   INTEGER NOT NULL,
+  last_used_at INTEGER,
+  revoked_at   INTEGER,
+  scopes       TEXT NOT NULL DEFAULT '',
+  locker       TEXT NOT NULL DEFAULT '',
+  expires_at   INTEGER
+);
+
+-- Account sync (SCIM, src/scim/). One token at a time, as a SHA-256; the owner makes it.
+CREATE TABLE IF NOT EXISTS scim_token (
+  id           TEXT PRIMARY KEY,   -- always 'token': one row
+  token_hash   TEXT NOT NULL,
+  created_by   TEXT NOT NULL,
+  created_at   INTEGER NOT NULL,
+  last_used_at INTEGER
+);
+
+-- What the identity provider says about a person. A member it has never touched has no row.
+CREATE TABLE IF NOT EXISTS scim_users (
+  user_id           TEXT PRIMARY KEY,
+  user_name         TEXT NOT NULL,
+  external_id       TEXT,
+  profile           TEXT NOT NULL DEFAULT '{}',   -- JSON: names and email exactly as sent
+  suspended_by_sync INTEGER NOT NULL DEFAULT 0,   -- 1 only while the sync's own suspension stands; an admin's sets it to 0
+  deleted_at        INTEGER,                      -- the provider deleted them: suspended here and hidden from it, nothing erased
+  synced_at         INTEGER NOT NULL,
+  -- Whether a linked group may bring them in (certainSql in src/scim/settle.ts). 'sync': the sync made this account. 'here': it was
+  -- here first. '': not known. Else the address and directory person the owner confirmed as one, which ends for good when either changes ('ended').
+  trust             TEXT NOT NULL DEFAULT ''
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_scim_users_name ON scim_users(lower(user_name));
+
+-- The provider's groups. One does nothing until the owner links it to a locker (src/scim/groups.ts).
+CREATE TABLE IF NOT EXISTS scim_groups (
+  id           TEXT PRIMARY KEY,
+  external_id  TEXT,
+  name         TEXT NOT NULL,
+  workspace_id TEXT NOT NULL DEFAULT '',       -- the locker it is linked to, or ''
+  role         TEXT NOT NULL DEFAULT 'member', -- the role it gives there; only member today
+  synced_at    INTEGER NOT NULL                -- when the provider last wrote it
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_scim_groups_name ON scim_groups(lower(name));
+
+-- Who is in them. A suspended person stays, so their lockers come back with their account.
+CREATE TABLE IF NOT EXISTS scim_group_members (
+  group_id TEXT NOT NULL,
+  user_id  TEXT NOT NULL,
+  PRIMARY KEY (group_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_scim_group_members_user ON scim_group_members(user_id);
+
+-- A locker that is being deleted lets go of its groups at once, whatever deletes it.
+CREATE TRIGGER IF NOT EXISTS scim_groups_locker_delete
+  AFTER UPDATE OF deleting ON workspaces
+  WHEN NEW.deleting <> ''
+  BEGIN
+    UPDATE scim_groups SET workspace_id = '' WHERE workspace_id = NEW.id;
+  END;
+
+-- One shared locker merged into another (src/moves/). The id is also the nonce of the claim that moves the notes. detail is what an
+-- undo needs (people, roles, renamed skills), as JSON, never a note; it goes when the merge can no longer be undone.
+CREATE TABLE IF NOT EXISTS locker_moves (
+  id        TEXT PRIMARY KEY,
+  from_id   TEXT NOT NULL,
+  to_id     TEXT NOT NULL,
+  from_name TEXT NOT NULL,
+  to_name   TEXT NOT NULL,
+  moved_by  TEXT NOT NULL,
+  moved_at  INTEGER NOT NULL,
+  until     INTEGER NOT NULL,              -- the last moment it can be undone
+  state     TEXT NOT NULL DEFAULT 'moving', -- moving | moved | undoing | undone | final
+  detail    TEXT NOT NULL DEFAULT '{}',
+  -- The person, when it is the My Locker of somebody who was removed (src/leavers/). With state 'kept' the row says that it waits.
+  leaver    TEXT NOT NULL DEFAULT ''
+);
+
+-- Notes a merge found in both lockers, only while it runs.
+CREATE TABLE IF NOT EXISTS locker_move_twins (
+  move_id  TEXT NOT NULL,
+  entry_id TEXT NOT NULL,
+  kept_id  TEXT NOT NULL,
+  PRIMARY KEY (move_id, entry_id)
+);
+
+-- Every AUTH_TOKEN this brain has had, as a SHA-256, and whose password it was. The newest is the only
+-- one that works, and only for that person: it must not open the account of whoever is owner next.
+CREATE TABLE IF NOT EXISTS owner_secrets (
+  hash       TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+-- Whether token sign-in is on ('TOKEN_SIGN_IN': no row means on), and up to when AI tools approved with a token
+-- were disconnected ('TOKEN_TOOLS_CUTOFF', or 'TOKEN_TOOLS_CUTOFF:<user id>' for one person). src/lib/token-sign-in.ts.
+CREATE TABLE IF NOT EXISTS sign_in_state (
+  name       TEXT PRIMARY KEY,
+  value      TEXT NOT NULL,
+  updated_by TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+-- Every SETUP_CODE that was used, as a SHA-256. Never cleaned up: a spent code must not work again.
+CREATE TABLE IF NOT EXISTS setup_codes_used (
+  hash    TEXT PRIMARY KEY,
+  used_at INTEGER NOT NULL,
+  user_id TEXT NOT NULL
+);
+
+-- Settings the owner saved from the dashboard, sealed with AES-GCM under a key kept in KV, never here
+-- (src/settings/secrets.ts). A value whose key_id is not the current key reads as unset.
+CREATE TABLE IF NOT EXISTS app_secrets (
+  name       TEXT PRIMARY KEY,
+  ciphertext TEXT NOT NULL,
+  iv         TEXT NOT NULL,
+  key_id     TEXT NOT NULL,
+  updated_by TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+-- Which settings key is current: its id and when it was made, never the key itself (that is in KV only).
+-- One row at most. D1 decides who makes or replaces the key, because KV is eventually consistent.
+CREATE TABLE IF NOT EXISTS app_settings_key (
+  id         TEXT PRIMARY KEY,
+  created_at INTEGER NOT NULL
+);
+
+-- Notices waiting to be sent by browser push, webhook or email, and for one hour after
+-- sending the record that limits how often a team is alerted. A 'fanout' row is a notice
+-- not yet split into one row per delivery. payload never holds memory text, and target
+-- holds IDs only, never an address.
+CREATE TABLE IF NOT EXISTS notification_outbox (
+  id          TEXT PRIMARY KEY,
+  dedupe_key  TEXT NOT NULL UNIQUE,
+  channel     TEXT NOT NULL,                     -- fanout | push | webhook | email
+  target      TEXT NOT NULL,
+  payload     TEXT NOT NULL,
+  status      TEXT NOT NULL,                     -- pending | sent | failed | dropped
+  attempts    INTEGER NOT NULL DEFAULT 0,
+  next_at     INTEGER NOT NULL,
+  lease_until INTEGER,
+  last_error  TEXT,
+  created_at  INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_notification_outbox_due ON notification_outbox(status, next_at);
+
+-- A team's webhooks. The address and the signing key are sealed with the NOTIFY_KEY secret, or without it a key derived from the settings key,
+-- and bound to this row's id (src/notify/secret-box.ts). url_hint is the host name only.
+CREATE TABLE IF NOT EXISTS team_webhooks (
+  id                 TEXT PRIMARY KEY,
+  team_id            TEXT NOT NULL,
+  format             TEXT NOT NULL,              -- teams | google_chat | discord | generic
+  name               TEXT NOT NULL DEFAULT '',
+  url_sealed         TEXT NOT NULL,
+  url_hint           TEXT NOT NULL,
+  signing_key_sealed TEXT NOT NULL,
+  created_by         TEXT NOT NULL,
+  created_at         INTEGER NOT NULL
+);
+
+-- A team's webhook addresses go with the team, whatever deletes it.
+CREATE TRIGGER IF NOT EXISTS team_webhooks_workspace_delete
+AFTER DELETE ON workspaces
+BEGIN
+  DELETE FROM team_webhooks WHERE team_id = OLD.id;
+END;
+
+-- Requests to share a memory with, or edit one in, a team that reviews what it is given
+-- (src/approvals/requests.ts). `content` is the text to review: a copy of someone's personal text,
+-- so it is gone the moment the request is no longer pending. Except for an edit that was rejected or
+-- overtaken by a new text: nothing else holds what the author proposed, so it stays, for them only, while the memory
+-- is in that team and they are on it, until they dismiss it or 30 days pass. The CHECK holds every writer to that.
+CREATE TABLE IF NOT EXISTS share_requests (
+  id           TEXT PRIMARY KEY,
+  kind         TEXT NOT NULL,                    -- share | edit
+  entry_id     TEXT NOT NULL,
+  team_id      TEXT NOT NULL,
+  requester_id TEXT NOT NULL,
+  content      TEXT NOT NULL,
+  tag_changes  TEXT,                             -- an edit's {"add": [], "remove": []}
+  base_hash    TEXT NOT NULL,                    -- SHA-256 of the memory's text when it was asked; empty once decided
+  status       TEXT NOT NULL DEFAULT 'pending',  -- pending | approved | rejected | withdrawn | closed
+  decided_by   TEXT,                             -- NULL on a withdrawn one: the memory's text changed
+  decision_id  TEXT,                             -- one per attempt, so a batch can tell its own decision from another's
+  reason       TEXT,
+  created_at   INTEGER NOT NULL,
+  decided_at   INTEGER,
+  CHECK (status = 'pending' OR (tag_changes IS NULL AND base_hash = '' AND (content = ''
+    OR (kind = 'edit' AND (status = 'rejected' OR (status = 'withdrawn' AND decided_by IS NULL))))))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_share_requests_entry ON share_requests(entry_id) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS idx_share_requests_team ON share_requests(team_id, created_at) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS idx_share_requests_requester ON share_requests(requester_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_share_requests_kept ON share_requests(entry_id) WHERE status <> 'pending' AND content <> '';
+
+-- What ends a request, whichever of the many writes does it: new text, a move, a delete, the
+-- author leaving, suspended or removed. And what ends a kept text. Triggers, so the request and its cause commit together.
+CREATE TRIGGER IF NOT EXISTS share_requests_entry_update
+AFTER UPDATE OF content, workspace_id ON entries
+WHEN OLD.content IS NOT NEW.content OR OLD.workspace_id IS NOT NEW.workspace_id
+BEGIN
+  UPDATE share_requests SET content = CASE WHEN kind = 'edit' AND OLD.workspace_id IS NEW.workspace_id THEN content ELSE '' END, tag_changes = NULL, base_hash = '', decided_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER),
+         status = CASE WHEN OLD.workspace_id IS NOT NEW.workspace_id THEN 'closed' ELSE 'withdrawn' END
+   WHERE entry_id = NEW.id AND status = 'pending';
+  UPDATE share_requests SET content = '' WHERE entry_id = NEW.id AND status <> 'pending' AND content <> '' AND OLD.workspace_id IS NOT NEW.workspace_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS share_requests_entry_delete
+AFTER DELETE ON entries
+BEGIN
+  UPDATE share_requests SET content = '', tag_changes = NULL, base_hash = '', decided_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER), status = 'closed'
+   WHERE entry_id = OLD.id AND status = 'pending';
+  UPDATE share_requests SET content = '' WHERE entry_id = OLD.id AND status <> 'pending' AND content <> '';
+END;
+
+CREATE TRIGGER IF NOT EXISTS share_requests_team_leave
+AFTER DELETE ON memberships
+BEGIN
+  UPDATE share_requests SET content = '', tag_changes = NULL, base_hash = '', decided_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER), status = 'closed'
+   WHERE requester_id = OLD.user_id AND team_id = OLD.workspace_id AND status = 'pending';
+  UPDATE share_requests SET content = '' WHERE requester_id = OLD.user_id AND team_id = OLD.workspace_id AND status <> 'pending' AND content <> '';
+END;
+
+CREATE TRIGGER IF NOT EXISTS address_confirmation_person
+AFTER UPDATE OF email, suspended, removed_at, token_hash ON users
+WHEN NEW.email_confirmed <> '' AND (NEW.email IS NOT OLD.email OR NEW.suspended <> OLD.suspended OR COALESCE(NEW.removed_at, 0) <> COALESCE(OLD.removed_at, 0)
+  OR (NEW.token_hash IS NOT OLD.token_hash AND NEW.role = OLD.role))
+BEGIN
+  UPDATE users SET email_confirmed = '' WHERE id = NEW.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS address_confirmation_link
+AFTER DELETE ON user_identities
+BEGIN
+  UPDATE users SET email_confirmed = '' WHERE id = OLD.user_id AND email_confirmed <> '';
+END;
+
+CREATE TRIGGER IF NOT EXISTS address_confirmation_passkey
+AFTER DELETE ON passkeys
+BEGIN
+  UPDATE users SET email_confirmed = '' WHERE id = OLD.user_id AND email_confirmed <> '' AND NOT EXISTS (SELECT 1 FROM passkeys WHERE user_id = OLD.user_id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS address_confirmation_session
+AFTER UPDATE OF expires_at ON sessions
+WHEN NEW.expires_at = 0 AND NEW.method <> 'passkey'
+BEGIN
+  UPDATE users SET email_confirmed = '' WHERE id = NEW.user_id AND email_confirmed <> '';
+END;
+
+CREATE TRIGGER IF NOT EXISTS first_sign_in_passkey
+AFTER INSERT ON passkeys
+BEGIN
+  UPDATE users SET never_signed_in = 0 WHERE id = NEW.user_id AND never_signed_in <> 0;
+END;
+
+CREATE TRIGGER IF NOT EXISTS first_sign_in_link
+AFTER INSERT ON user_identities
+BEGIN
+  UPDATE users SET never_signed_in = 0 WHERE id = NEW.user_id AND never_signed_in <> 0;
+END;
+
+CREATE TRIGGER IF NOT EXISTS share_requests_person
+AFTER UPDATE OF suspended, removed_at ON users
+WHEN NEW.suspended <> 0 OR NEW.removed_at > 0
+BEGIN
+  UPDATE share_requests SET content = '', tag_changes = NULL, base_hash = '', decided_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER), status = 'closed'
+   WHERE requester_id = NEW.id AND status = 'pending';
+  UPDATE share_requests SET reason = NULL WHERE NEW.removed_at > 0 AND reason IS NOT NULL AND decided_by = NEW.id;
+  DELETE FROM share_requests WHERE NEW.removed_at > 0 AND requester_id = NEW.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS share_requests_workspace_delete
+AFTER DELETE ON workspaces
+BEGIN
+  DELETE FROM share_requests WHERE team_id = OLD.id;
+END;
 
 -- Single-row table driving the nightly round-robin over workspaces so free-plan
 -- invocations stay inside their subrequest budget. P6 wires the readers.
@@ -248,6 +627,61 @@ CREATE TABLE IF NOT EXISTS projects (
 
 CREATE INDEX IF NOT EXISTS idx_projects_workspace ON projects(workspace_id, status);
 
+-- Skills: a name, and versions of a description and a text, in one locker. Must stay in step with src/db/init.ts.
+-- A version's state is the only record of which one is in use. The name never changes, and is taken while archived.
+CREATE TABLE IF NOT EXISTS skills (
+  id           TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  name         TEXT NOT NULL,
+  created_at   INTEGER NOT NULL,                 -- Unix ms, like every time below
+  updated_at   INTEGER NOT NULL,
+  archived_at  INTEGER,                          -- NULL while in use
+  decision     TEXT NOT NULL DEFAULT '',         -- the last write's own mark: its other statements only follow their own
+  UNIQUE (workspace_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS skill_versions (
+  skill_id     TEXT NOT NULL,
+  number       INTEGER NOT NULL,                 -- 1, 2, 3 within the skill
+  description  TEXT NOT NULL,
+  text         TEXT NOT NULL,
+  hash         TEXT NOT NULL,                    -- skillHash over the name, description and text: what an approval is for
+  state        TEXT NOT NULL,                    -- draft | waiting | published | refused | replaced (validated in app code)
+  base_version INTEGER NOT NULL DEFAULT 0,       -- the published version it was written from, 0 for none
+  author_id    TEXT NOT NULL,
+  created_at   INTEGER NOT NULL,
+  decided_by   TEXT,                             -- the second person. NULL when published without one
+  decided_at   INTEGER,
+  reason       TEXT,                             -- why it was refused
+  client       TEXT NOT NULL DEFAULT '',         -- the AI app that wrote it for the author, by its own word. '' for a person
+  PRIMARY KEY (skill_id, number)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_skill_versions_published ON skill_versions(skill_id) WHERE state = 'published';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_skill_versions_waiting ON skill_versions(skill_id) WHERE state = 'waiting';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_skill_versions_draft ON skill_versions(skill_id, author_id) WHERE state = 'draft';
+
+-- A row is one person's "off for me" of one skill.
+CREATE TABLE IF NOT EXISTS skills_off (
+  user_id  TEXT NOT NULL,
+  skill_id TEXT NOT NULL,
+  PRIMARY KEY (user_id, skill_id)
+);
+
+-- A locker's skills go with the locker, whatever deletes it, and a skill's versions and switches with the skill.
+CREATE TRIGGER IF NOT EXISTS skills_delete
+AFTER DELETE ON skills
+BEGIN
+  DELETE FROM skill_versions WHERE skill_id = OLD.id;
+  DELETE FROM skills_off WHERE skill_id = OLD.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS skills_workspace_delete
+AFTER DELETE ON workspaces
+BEGIN
+  DELETE FROM skills WHERE workspace_id = OLD.id;
+END;
+
 -- Project-only index: membership scans never walk ordinary memories.
 CREATE INDEX IF NOT EXISTS idx_entries_project ON entries(workspace_id, id)
 WHERE instr(lower(tags), '"project:') > 0;
@@ -273,6 +707,124 @@ CREATE INDEX IF NOT EXISTS idx_entries_ledger ON entries(workspace_id, created_a
 WHERE instr(lower(tags), '"ledger:decision"') > 0;
 CREATE INDEX IF NOT EXISTS idx_entries_standing ON entries(workspace_id, created_at)
 WHERE instr(lower(tags), '"standing:active"') > 0;
+
+-- Where the activity log is sent (src/siem/). The address, key and options are sealed together and bound to this row;
+-- host is only its host name. The cursors are the last rowid sent of admin_events, entry_events and access_events.
+CREATE TABLE IF NOT EXISTS log_streams (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL DEFAULT '',
+  host TEXT NOT NULL,
+  target_sealed TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  admin_cursor INTEGER NOT NULL DEFAULT 0,
+  note_cursor INTEGER NOT NULL DEFAULT 0,
+  access_cursor INTEGER NOT NULL DEFAULT 0,
+  lease_until INTEGER,
+  last_ok_at INTEGER,
+  failing_since INTEGER,
+  last_error TEXT,
+  created_by TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+-- Who read or searched what, when ACCESS_LOG is on (src/access-log/). entry_ids and words are for shared lockers only:
+-- a read in somebody's My Locker keeps its count and nothing else. AUTOINCREMENT, because old rows are deleted and
+-- log_streams.access_cursor must never meet an ID twice.
+CREATE TABLE IF NOT EXISTS access_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  created_at INTEGER NOT NULL,
+  actor_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  channel TEXT NOT NULL,
+  client TEXT NOT NULL DEFAULT '',
+  workspace_ids TEXT NOT NULL DEFAULT '[]',
+  entry_ids TEXT NOT NULL DEFAULT '[]',
+  words TEXT NOT NULL DEFAULT '',
+  count INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_access_events_created ON access_events(created_at);
+
+-- Legal holds (src/hold/). While one has no ended_at, nothing it covers is deleted for good. target_id is a locker's or a
+-- person's ID, '' for all shared lockers. Ended ones stay, as the record of what was kept and when.
+CREATE TABLE IF NOT EXISTS holds (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  target_id TEXT NOT NULL DEFAULT '',
+  started_at INTEGER NOT NULL,
+  started_by TEXT NOT NULL,
+  ended_at INTEGER,
+  ended_by TEXT
+);
+
+-- Which AI app each person used, and when last, for the owner's list (src/app-rules/). One row for each, written at most
+-- once a day. app is the host its sign-in went back to, or a name with "@" for those that have none.
+CREATE TABLE IF NOT EXISTS app_use (
+  user_id TEXT NOT NULL,
+  app TEXT NOT NULL,
+  last_used_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, app)
+);
+
+-- The scheduled backup to the install's own storage (src/backup/): one row, 'main', or none while it is off. The two keys
+-- are sealed together; host is only the host name. run_id is the folder of the backup under way ('' when there is none),
+-- phase and place where it goes on (the table, and the last rowid read), parts what the storage already took.
+CREATE TABLE IF NOT EXISTS backup_storage (
+  id TEXT PRIMARY KEY,
+  host TEXT NOT NULL,
+  region TEXT NOT NULL,
+  bucket TEXT NOT NULL,
+  folder TEXT NOT NULL DEFAULT '',
+  keys_sealed TEXT NOT NULL,
+  team_ids TEXT NOT NULL DEFAULT '[]',
+  my_locker INTEGER NOT NULL DEFAULT 0,
+  every TEXT NOT NULL DEFAULT 'day',
+  set_by TEXT NOT NULL,
+  saved_at INTEGER NOT NULL,
+  next_at INTEGER NOT NULL,
+  lease_until INTEGER,
+  run_id TEXT NOT NULL DEFAULT '',
+  run_started_at INTEGER,
+  phase TEXT NOT NULL DEFAULT '',
+  place INTEGER NOT NULL DEFAULT 0,
+  parts TEXT NOT NULL DEFAULT '[]',
+  progress_at INTEGER NOT NULL DEFAULT 0,
+  room INTEGER NOT NULL,
+  grow INTEGER NOT NULL DEFAULT 1,
+  deaths INTEGER NOT NULL DEFAULT 0,
+  last_backup TEXT NOT NULL DEFAULT '',
+  problem TEXT NOT NULL DEFAULT '',
+  problem_at INTEGER,
+  missed INTEGER NOT NULL DEFAULT 0,
+  told INTEGER NOT NULL DEFAULT 0
+);
+
+-- Family Controls (src/family/): who is a "parent" and who is a "child". A child counts only once confirmed_at says that they
+-- accepted it. open_to_parents is a parent's own choice about their own My Locker. decision tells one marking from another.
+CREATE TABLE IF NOT EXISTS family_members (
+  user_id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  marked_by TEXT NOT NULL,
+  marked_at INTEGER NOT NULL,
+  decision TEXT NOT NULL DEFAULT '',
+  by_invite INTEGER NOT NULL DEFAULT 0,
+  confirmed_at INTEGER,
+  open_to_parents INTEGER NOT NULL DEFAULT 0
+);
+
+-- What the warnings about odd activity count because no other record has it (src/warnings/signs.ts): new AI apps, exports
+-- and failed sign-ins. One row per person and hour, only while the warning is on, deleted after a day.
+CREATE TABLE IF NOT EXISTS warning_signs (
+  kind TEXT NOT NULL,
+  person_id TEXT NOT NULL,
+  hour INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  count INTEGER NOT NULL,
+  PRIMARY KEY (kind, person_id, hour)
+);
 
 -- Web Push subscriptions. One row per subscribed browser/device, scoped to
 -- the workspace it was created against. Must stay in step with src/db/init.ts.
@@ -352,7 +904,7 @@ CREATE TABLE IF NOT EXISTS entries_trash (
   deleted_at   INTEGER NOT NULL,
   deleted_by   TEXT NOT NULL DEFAULT '',
   channel      TEXT NOT NULL DEFAULT '',
-  reason       TEXT NOT NULL DEFAULT 'forget', -- forget | mirror | disconnect
+  reason       TEXT NOT NULL DEFAULT 'forget', -- forget | mirror | disconnect | retention
   nonce        TEXT NOT NULL DEFAULT ''        -- per-row identity (adv-final MAJOR 1): a
                                                 -- purge can free `id` and a fresh forget can
                                                 -- reuse it, with SQLite reusing its own rowid

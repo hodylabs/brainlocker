@@ -1,3 +1,4 @@
+import "../helpers/auto-rewrite-on";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
 import { makeAIMock, makeMemoryKV, makeTestEnv, makeVectorizeMock } from "../helpers/make-env";
@@ -28,7 +29,7 @@ let owner: Identity;
 let store: Map<string, { id: string; values: number[]; metadata: Record<string, unknown> }>;
 let deleted: string[] = [];
 
-function statefulVectorize(decision?: string, matchId?: string, matchScore = 0.9) {
+function statefulVectorize(decision?: string, matchId?: string, matchScore = 0.958) {
   store = new Map();
   const overrides: Record<string, unknown> = {
     upsert: vi.fn(async (vs: any[]): Promise<any> => { for (const v of vs) store.set(v.id, v); return { mutationId: "m" }; }),
@@ -40,7 +41,7 @@ function statefulVectorize(decision?: string, matchId?: string, matchScore = 0.9
   return makeVectorizeMock(overrides as any);
 }
 function decisionAI(decision: string) {
-  return { run: vi.fn(async (model: string) => model.startsWith("@cf/baai/bge") ? { data: [new Array(384).fill(0.1)] } : stream(decision)) } as any;
+  return { run: vi.fn(async (model: string) => model.startsWith("@cf/google/embeddinggemma") ? { data: [new Array(512).fill(0.1)] } : stream(decision)) } as any;
 }
 
 beforeEach(async () => {
@@ -89,8 +90,8 @@ describe("undo, one case per reason", () => {
 
   it("merge: undo restores the target and re-creates the incoming memory", async () => {
     const merged = await makeTestEnv(undefined, {
-      DB: sqlite.db as any, OAUTH_KV: makeMemoryKV(), VECTORIZE: statefulVectorize(JSON.stringify({ action: "merge", target_id: "old", merged_content: "combined" }), "old"),
-      AI: decisionAI(JSON.stringify({ action: "merge", target_id: "old", merged_content: "combined" })),
+      DB: sqlite.db as any, OAUTH_KV: makeMemoryKV(), VECTORIZE: statefulVectorize(JSON.stringify({ action: "merge", target_id: "old", merged_content: "Old text. Incoming fact" }), "old"),
+      AI: decisionAI(JSON.stringify({ action: "merge", target_id: "old", merged_content: "Old text. Incoming fact" })),
     }) as Env;
     await seed("old", { content: "Old text", tags: ["work"] });
     const captured = await captureEntry("Incoming fact", [], "api", merged, ctx, undefined, { workspaceId: owner.personalWorkspaceId, actorId: owner.userId }, undefined, { channel: "rest" });
@@ -220,7 +221,7 @@ describe("undo mechanics", () => {
   });
 
   it("a person's undo of a digest merge adds user-edited, and the next digest run cannot merge into it", async () => {
-    const decision = JSON.stringify({ action: "merge", target_id: "digest1", merged_content: "digest v2" });
+    const decision = JSON.stringify({ action: "merge", target_id: "digest1", merged_content: "digest v1, my addition" });
     const digestMergeEnv = makeTestEnv(undefined, {
       DB: sqlite.db as any, OAUTH_KV: makeMemoryKV(), VECTORIZE: statefulVectorize(decision, "digest1"), AI: decisionAI(decision),
     }) as Env;
@@ -323,12 +324,12 @@ describe("undo mechanics", () => {
   });
 
   it("a merge whose incoming was truncated reverts the target and says the incoming cannot be re-created", async () => {
-    const decision = JSON.stringify({ action: "merge", target_id: "big1", merged_content: "combined" });
+    const incoming = "x".repeat(300);
+    const decision = JSON.stringify({ action: "merge", target_id: "big1", merged_content: `Old text ${incoming}` });
     const bigEnv = makeTestEnv(undefined, {
       DB: sqlite.db as any, OAUTH_KV: makeMemoryKV(), VECTORIZE: statefulVectorize(decision, "big1"), AI: decisionAI(decision),
     }) as Env;
     await seed("big1", { content: "Old text", tags: ["work"] });
-    const incoming = "x".repeat(5000);
     const captured = await captureEntry(incoming, [], "api", bigEnv, ctx, undefined, { workspaceId: owner.personalWorkspaceId, actorId: owner.userId }, undefined, { channel: "rest", versionRowBudgetBytes: 100 });
     expect(captured.status).toBe("merged");
     const r = await revertEntry(bigEnv, owner, "big1", change(), DEFAULTS, undefined, owner.personalWorkspaceId);

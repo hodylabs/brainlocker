@@ -1,6 +1,6 @@
 /**
  * Adversary reproductions ADV-3 and ADV-9 (range bb5377f..5c25183, ported from adv/t1-versions@258a932
- * test/integration/adv-t1-versions.test.ts). markSourcesRolledUp's mark is a compare-and-set on
+ * test/integration/adv-t1-versions.test.ts). rolledUpStatements's mark is a compare-and-set on
  * workspace and content (the row and text the digest actually summarised); a source that moved
  * workspace or was edited mid-synthesis is skipped, not corrupted or phantom-versioned.
  */
@@ -34,7 +34,7 @@ async function makeDigestEnv() {
 
 function mockAi() {
   return {
-    run: vi.fn(async (model: string) => model.startsWith("@cf/baai/bge") ? { data: [new Array(384).fill(0.1)] }
+    run: vi.fn(async (model: string) => model.startsWith("@cf/google/embeddinggemma") ? { data: [new Array(512).fill(0.1)] }
       : new ReadableStream({ start(c) {
         c.enqueue(new TextEncoder().encode(`data: {"response":"Synthesized text"}\n\n`));
         c.enqueue(new TextEncoder().encode("data: [DONE]\n\n")); c.close();
@@ -69,6 +69,26 @@ describe("ADV-3: digest rollup writes no version for a source it did not change"
     const s0 = await live(env, "s0");
     expect(s0.content).not.toContain("[Digest:"); // the mark missed, correctly: it moved before the mark ran
     expect(await versions(env, "s0")).toEqual([]); // no phantom rollup version stamped with the wrong workspace
+  });
+});
+
+describe("a My Locker that waits for a decision since the digest read it", () => {
+  it("gets neither the mark nor a version", async () => {
+    const { env, roots } = await makeDigestEnv();
+    const digestEnv = makeTestEnv(undefined, { DB: sqlite.db as unknown as Env["DB"], OAUTH_KV: makeMemoryKV(), AI: mockAi() }) as Env;
+    for (let i = 0; i < 12; i++) await seed(`s${i}`, { content: `Work memory number ${i} with enough detail to be eligible`, tags: ["work"], createdAt: 1000 + i }, roots.ownerPersonalWorkspaceId, roots.ownerUserId);
+    const db = digestEnv.DB as any;
+    const prepare = db.prepare.bind(db);
+    db.prepare = (sql: string) => {
+      if (/UPDATE entries SET tags = json_insert/.test(sql)) {
+        prepare(`INSERT OR IGNORE INTO locker_moves (id, from_id, to_id, from_name, to_name, moved_by, moved_at, until, state, leaver) VALUES ('m', ?, '', '', '', 'x', 1, 0, 'kept', 'u')`).bind(roots.ownerPersonalWorkspaceId).run();
+      }
+      return prepare(sql);
+    };
+    await compressTag("work", digestEnv, ctx);
+    expect((await sqlite.db.prepare(`SELECT COUNT(*) AS n FROM locker_moves`).first() as any).n).toBe(1);
+    expect((await live(env, "s0")).content).not.toContain("[Digest:");
+    expect(await versions(env, "s0")).toEqual([]);
   });
 });
 

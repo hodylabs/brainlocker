@@ -12,6 +12,7 @@ import { createMember } from "../../src/lib/team-admin";
 import type { Env } from "../../src/env";
 import * as compression from "../../src/compression/digest";
 import { VERSIONS_SINCE_KV_KEY } from "../../src/constants";
+import { organizationSettings } from "../../src/lib/organization-settings";
 
 let sqlite: SqliteD1;
 let env: Env;
@@ -96,6 +97,8 @@ describe("MCP brief", () => {
     sqlite.seed({ id: "stale-1", content: "Old site fact", createdAt: 1, tags: ["hosting", "stale:as-of"] });
     sqlite.seed({ id: "insight-1", content: "Site pattern", createdAt: now, tags: ["project:site", "auto-insight"] });
     sqlite.seed({ id: "other", content: "Other task", createdAt: now, tags: ["task"] });
+    // The access log's settings are read once a minute for each isolate (src/lib/organization-settings.ts): not this call's cost.
+    await organizationSettings(env);
     sqlite.issued.length = 0;
     const text = await call("brief", { project: "site" });
     expect(text).toContain("Due");
@@ -224,6 +227,7 @@ describe("MCP digest", () => {
       sqlite.seed({ id: "older", content: "Older summary", createdAt: 1000, tags: ["synthesized", "project:site"], source: "system" });
       sqlite.seed({ id: "latest", content: "Current summary", createdAt: 2000, tags: ["synthesized", "project:site"], source: "system" });
       sqlite.seed({ id: "wrong", content: "Wrong summary", createdAt: 3000, tags: ["synthesized", "other"], source: "system" });
+      await organizationSettings(env);
       sqlite.issued.length = 0;
       const text = await call("digest", { project: "site" });
       expect(text).toContain("Current summary");
@@ -248,6 +252,7 @@ describe("MCP digest", () => {
   it("matches a topic tag literally in one statement", async () => {
     sqlite.seed({ id: "match", content: "Quarter three summary", createdAt: 1000, tags: ["synthesized", "q3_2026"], source: "system" });
     sqlite.seed({ id: "near", content: "Wrong summary", createdAt: 2000, tags: ["synthesized", "q3-2026"], source: "system" });
+    await organizationSettings(env);
     sqlite.issued.length = 0;
     const text = await call("digest", { tag: "q3_2026" });
     expect(text).toContain("Quarter three summary");
@@ -273,6 +278,7 @@ describe("MCP history", () => {
         VALUES (?, ?, ?, 'supersedes', 1, 'explicit', '{}', 1, 1, '')`).bind(id, source, target).run();
     }
     await env.OAUTH_KV.put(VERSIONS_SINCE_KV_KEY, "500");
+    await organizationSettings(env);
     sqlite.issued.length = 0;
     const text = await call("history", { id: "current" });
     expect(text).toContain("You");

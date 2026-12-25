@@ -1,9 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { canRevert } from "../../src/memory/versions";
 import type { Identity } from "../../src/lib/identity";
+import { makeIdentity } from "../helpers/make-identity";
 
 const id = (userId: string, role: "admin" | "member" = "member"): Identity =>
-  ({ userId, role, personalWorkspaceId: `p-${userId}`, companyWorkspaceIds: ["co"], defaultShare: "" });
+  (makeIdentity({ userId, role, personalWorkspaceId: `p-${userId}`, companyWorkspaceIds: ["co"], defaultShare: "" }));
 const version = (over: Partial<{ seq: number; workspace_id: string; actor_id: string }> = {}) =>
   ({ seq: 3, workspace_id: "co", actor_id: "alice", ...over });
 const companyRow = { workspace_id: "co", actor_id: "alice" };

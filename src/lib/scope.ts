@@ -1,4 +1,5 @@
 import type { Identity } from "./identity";
+import { closedMessage, type ClosedLocker } from "./lockers";
 
 /**
  * The one place workspace scoping is spelled out. Every SQL statement whose rows
@@ -32,6 +33,8 @@ export function scopeWhereForIdRead(scope: ScopeClause): ScopeClause {
 export interface WriteContext {
   workspaceId: string;
   actorId: string;
+  /** What must still hold when a new memory is written (modeStillAllows in team-policy.ts). */
+  onlyIf?: { sql: string; bindings: unknown[] };
 }
 
 /**
@@ -42,22 +45,30 @@ export interface WriteContext {
  */
 export const OWNER_WRITE_CONTEXT: WriteContext = { workspaceId: "", actorId: "" };
 
+/** The caller's closed locker with this ID. */
+const closedLocker = (identity: Pick<Identity, "closedLockers">, teamId: string): ClosedLocker | undefined =>
+  identity.closedLockers?.find((c) => c.id === teamId);
+
+/** The caller's teams whose locker is open, oldest first: the only ones to read or save memories in. */
+export function openTeams(identity: Pick<Identity, "companyWorkspaceIds" | "closedLockers">): string[] {
+  return identity.companyWorkspaceIds.filter((id) => !closedLocker(identity, id));
+}
+
 export function readableWorkspaces(identity: Identity): string[] {
   // A user may belong to more than one company workspace.
-  const workspaces = [identity.personalWorkspaceId, ...identity.companyWorkspaceIds];
+  const workspaces = [identity.personalWorkspaceId, ...openTeams(identity)];
   // Admins retain visibility into legacy/system rows.
   if (identity.role === "admin") workspaces.push("");
   return workspaces;
 }
 
 /**
- * The team a write goes to when the caller says "company" without naming one.
+ * The oldest team the caller is on, or "" when they are on none.
  *
- * Oldest first, so on every brain that has one team this is that team, and on a
- * brain that later grows a second the original keeps being the default rather
- * than the answer moving under existing members. Empty string when the caller
- * belongs to no team — `scopeWrite` then falls back to personal, because a write
- * with nowhere to land must not become an invisible row in the '' space.
+ * Not where a person's own writes go: that is `scopeWrite`, which uses their default team.
+ * This is for writes nobody is there to answer for, an integration saving into the
+ * deployment owner's space, which is one connection and so cannot ask which team. The oldest one even while it is
+ * closed: such a connection waits, and never moves on to another team by itself.
  */
 export function primaryCompanyWorkspaceId(identity: Identity): string {
   return identity.companyWorkspaceIds[0] ?? "";
@@ -96,7 +107,13 @@ export function layerOf(identity: Identity | undefined, workspaceId: unknown): "
 export function scopeWorkspaces(identity: Identity, only?: "personal" | "company"): string[] {
   if (only === "personal") return [identity.personalWorkspaceId];
   // A layer filter can only narrow the identity-derived set.
-  if (only === "company") return identity.companyWorkspaceIds;
+  const open = openTeams(identity);
+  // Asked for the shared lockers, or by a key that has only one, and all are closed: say so instead of answering "nothing found".
+  if (!open.length && (only === "company" || identity.personalWorkspaceId === KEY_HAS_NO_PERSONAL_LOCKER)) {
+    const [closed] = identity.closedLockers ?? [];
+    if (closed) throw new ScopeReadError(409, closedMessage(closed.name), "locker_closed");
+  }
+  if (only === "company") return open;
   return readableWorkspaces(identity);
 }
 
@@ -111,6 +128,8 @@ function assertTeamMember(identity: Identity, teamId: string | undefined): void 
   if (teamId && !identity.companyWorkspaceIds.includes(teamId)) {
     throw new ScopeReadError(400, FOREIGN_TEAM_MESSAGE);
   }
+  const closed = teamId && closedLocker(identity, teamId);
+  if (closed) throw new ScopeReadError(409, closedMessage(closed.name), "locker_closed");
 }
 
 /** Read-side scope: optional layer and/or a single validated team workspace id. */
@@ -143,10 +162,25 @@ export function readScopeWorkspaces(
  */
 /** Shared actionable copy for a write naming a team the caller is not on. */
 export const FOREIGN_TEAM_MESSAGE =
-  "team must be one of your teams — call list_teams (MCP) or GET /team/workspaces";
+  "team must be the ID of a locker you are in. Call list_teams (MCP) or GET /team/workspaces to see them.";
 
+/** Shown when someone on several teams shares with no team named and no default set. */
+export const TEAM_REQUIRED_MESSAGE =
+  "You have more than one shared locker. Name one, or set a default. Call list_teams (MCP) or GET /team/workspaces to see them.";
+
+/** Deleting a team (src/teams/delete.ts). */
+export const TEAM_DELETE_ROOT_MESSAGE = "The locker everyone shares cannot be deleted. It can be closed instead.";
+export const TEAM_DELETE_NAME_MESSAGE = "Type the locker's name exactly to delete it.";
+export const TEAM_DELETE_BUSY_MESSAGE = "This locker is already being deleted.";
+export const MERGED_INTO_MESSAGE = "Another locker was merged into this one, and that can still be undone. Undo it, or make it final, first.";
+/** Refused by the same gate as an approval decision (mayDecide in src/approvals/requests.ts). */
+export const TEAM_DELETE_SIGN_IN_MESSAGE = "Sign in to the dashboard to delete a locker";
+/** `{provider}` is replaced with the integration's name. */
+export const TEAM_DELETE_INTEGRATION_MESSAGE = "A connected app saves into this locker. Point it at another locker first: {provider}.";
+
+/** `code` tells a client which refusal this is: "locker_closed" (409) or "key_locker" (403). */
 export class ScopeWriteError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(public status: number, message: string, public code?: string) {
     super(message);
     this.name = "ScopeWriteError";
   }
@@ -154,7 +188,7 @@ export class ScopeWriteError extends Error {
 
 /** A read naming a team the caller is not on. Mirrors ScopeWriteError; status is 400. */
 export class ScopeReadError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(public status: number, message: string, public code?: string) {
     super(message);
     this.name = "ScopeReadError";
   }
@@ -165,17 +199,64 @@ export class ScopeReadError extends Error {
  * remembering something is private until it is explicitly shared — and only ever
  * returns a workspace the caller is actually a member of, because both values come
  * from the resolved identity rather than from anything the request could say.
+ *
+ * Shared, in order: the named team, their default team, their only team. On several
+ * teams with none of those it refuses, so a memory is never filed somewhere they did
+ * not choose. A closed Team Locker still counts there: closing it must not send a save
+ * to the whole company instead.
  */
 export function scopeWrite(identity: Identity, target?: "personal" | "company", team?: string): string {
   if (target !== "company") return identity.personalWorkspaceId;
   // A named team must not silently fall back to a different workspace.
   if (team !== undefined) {
     if (typeof team !== "string" || !team.trim() || !identity.companyWorkspaceIds.includes(team)) {
-      throw new ScopeWriteError(400, FOREIGN_TEAM_MESSAGE);
+      throw keyHasNoTeam(identity) ?? new ScopeWriteError(400, FOREIGN_TEAM_MESSAGE);
     }
+    const closed = closedLocker(identity, team);
+    if (closed) throw lockerClosed(closed);
     return team;
   }
-  return primaryCompanyWorkspaceId(identity) || identity.personalWorkspaceId;
+  const closed = closedDefault(identity);
+  if (closed) throw lockerClosed(closed);
+  // The default is carried on the identity only while they are on that team; check again anyway.
+  const teams = openTeams(identity);
+  if (identity.defaultTeamId && teams.includes(identity.defaultTeamId)) return identity.defaultTeamId;
+  if (teams.length === 1 && !identity.teamsClosed) return teams[0];
+  // On no team a write must not become an invisible row in the '' space, so it stays personal.
+  if (teams.length === 0) {
+    const refused = keyHasNoTeam(identity);
+    if (refused) throw refused;
+    return identity.personalWorkspaceId;
+  }
+  throw new ScopeWriteError(400, TEAM_REQUIRED_MESSAGE);
+}
+
+/** For a path that names a team the caller is on without going through scopeWrite. */
+export function assertLockerOpen(identity: Pick<Identity, "closedLockers">, teamId: string): void {
+  const closed = closedLocker(identity, teamId);
+  if (closed) throw lockerClosed(closed);
+}
+
+export const lockerClosed = (locker: ClosedLocker): ScopeWriteError => new ScopeWriteError(409, closedMessage(locker.name), "locker_closed");
+
+const KEY_LOCKER_MESSAGE = "This key works with My Locker only, so it cannot use a shared locker.";
+
+/** For a script key without a team that asks for one. Saved to My Locker instead, its maker would never learn of it. */
+const keyHasNoTeam = (identity: Identity): ScopeWriteError | undefined =>
+  identity.auth?.via === "key" && !identity.companyWorkspaceIds.length ? new ScopeWriteError(403, KEY_LOCKER_MESSAGE, "key_locker") : undefined;
+
+/** The closed locker a shared save would go to when it names none: their default, or with no default any while none is open. */
+export function closedDefault(identity: Identity): ClosedLocker | undefined {
+  if (identity.defaultTeamId) return closedLocker(identity, identity.defaultTeamId);
+  return openTeams(identity).length ? undefined : identity.closedLockers?.[0];
+}
+
+/** The personal workspace of a script key for one team. No workspace has this ID, so a read finds nothing there. */
+export const KEY_HAS_NO_PERSONAL_LOCKER = "script-key-has-no-personal-locker";
+
+/** For the workspace a new memory is about to land in: a script key for one team has no My Locker to put it in. */
+export function assertKeyHasLocker(workspaceId: string, message = "This key is for one shared locker, so it cannot save to My Locker."): void {
+  if (workspaceId === KEY_HAS_NO_PERSONAL_LOCKER) throw new ScopeWriteError(403, message, "key_locker");
 }
 
 /**
@@ -184,6 +265,8 @@ export function scopeWrite(identity: Identity, target?: "personal" | "company", 
  *   2. The member's own override (users.default_share, carried on Identity).
  *   3. The org-level default (config TEAM_DEFAULT_WORKSPACE, admin-set).
  *   4. "personal" — private until shared, the shipped behaviour.
+ * A default (2 or 3) that leads to a closed locker gives "personal", and the reply says so (fellBackFrom). An explicit
+ * target never does: scopeWrite refuses it.
  * Only the resolved enum ever reaches scopeWrite, so no request value can name
  * a workspace the caller does not belong to.
  */
@@ -191,12 +274,24 @@ export function effectiveWriteTarget(
   identity: Identity,
   explicit?: unknown,
   orgDefault?: string,
+  team?: unknown,
 ): "personal" | "company" {
   if (explicit === "company" || explicit === "personal") return explicit;
+  if (fellBackFrom(identity, explicit, orgDefault, team)) return "personal";
   if (identity.defaultShare) return identity.defaultShare;
   if (orgDefault === "company") return "company";
   return "personal";
 }
+
+/** The closed locker a save that names nothing would have gone to by default. It goes to My Locker instead, unless a key has none. */
+export function fellBackFrom(identity: Identity, explicit: unknown, orgDefault?: string, team?: unknown): ClosedLocker | undefined {
+  if (explicit === "company" || explicit === "personal" || (team !== undefined && team !== null)) return undefined;
+  if ((identity.defaultShare || orgDefault) !== "company" || identity.personalWorkspaceId === KEY_HAS_NO_PERSONAL_LOCKER) return undefined;
+  return closedDefault(identity);
+}
+
+export const fellBackNote = (locker: ClosedLocker): string =>
+  `${locker.name || "Your default locker"} is closed, so this was saved to My Locker.`;
 
 /**
  * Optional team workspace id on company-layer reads and writes.
@@ -216,8 +311,12 @@ export function readTeamParam(
     return { error: 'team is only valid when workspace is "company"' };
   }
   if (!identity.companyWorkspaceIds.includes(teamId)) {
+    const refused = keyHasNoTeam(identity);
+    if (refused) throw refused;
     return { error: FOREIGN_TEAM_MESSAGE };
   }
+  const closed = closedLocker(identity, teamId);
+  if (closed) throw lockerClosed(closed);
   return { teamId };
 }
 

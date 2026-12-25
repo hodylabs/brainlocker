@@ -208,8 +208,8 @@ describe("inferEdgesOnWrite", () => {
   it("auto-links only genuinely-related neighbors, not loose keyword-overlap ones", async () => {
     present("new", "strong", "loose", "weak");
     await inferEdgesOnWrite("new", [
-      { id: "strong", score: 0.84 }, // clearly related — link
-      { id: "loose", score: 0.66 },  // shares a keyword but not really related — must NOT link
+      { id: "strong", score: 0.914 }, // clearly related: link
+      { id: "loose", score: 0.804 },  // shares a keyword but not really related: must NOT link
       { id: "weak", score: 0.4 },    // unrelated
     ], env);
     expect(db.edges).toHaveLength(1);
@@ -228,7 +228,7 @@ describe("inferEdgesOnWrite", () => {
   it("refuses a neighbour that has no entries row", async () => {
     present("new", "real");
 
-    await inferEdgesOnWrite("new", [{ id: "ghost", score: 0.95 }, { id: "real", score: 0.84 }], env);
+    await inferEdgesOnWrite("new", [{ id: "ghost", score: 0.995 }, { id: "real", score: 0.914 }], env);
 
     const linked = db.edges.flatMap((e: any) => [e.source_id, e.target_id]).filter((id: string) => id !== "new");
     expect(linked).toEqual(["real"]);
@@ -236,7 +236,7 @@ describe("inferEdgesOnWrite", () => {
 
   it("never links the new entry to itself", async () => {
     present("new", "a");
-    await inferEdgesOnWrite("new", [{ id: "new", score: 0.99 }, { id: "a", score: 0.8 }], env);
+    await inferEdgesOnWrite("new", [{ id: "new", score: 0.999 }, { id: "a", score: 0.891 }], env);
     expect(db.edges).toHaveLength(1);
     expect([db.edges[0].source_id, db.edges[0].target_id].sort()).toEqual(["a", "new"]);
   });
@@ -244,8 +244,8 @@ describe("inferEdgesOnWrite", () => {
   it("caps at the top 3 strongest neighbors", async () => {
     present("new", "a", "b", "c", "d", "e");
     await inferEdgesOnWrite("new", [
-      { id: "a", score: 0.9 }, { id: "b", score: 0.85 }, { id: "c", score: 0.8 },
-      { id: "d", score: 0.75 }, { id: "e", score: 0.7 },
+      { id: "a", score: 0.958 }, { id: "b", score: 0.92 }, { id: "c", score: 0.891 },
+      { id: "d", score: 0.861 }, { id: "e", score: 0.829 },
     ], env);
     expect(db.edges).toHaveLength(3);
     const linked = db.edges.flatMap((e: any) => [e.source_id, e.target_id]).filter((id: string) => id !== "new");
@@ -254,8 +254,8 @@ describe("inferEdgesOnWrite", () => {
 
   it("uses the similarity score as the edge weight", async () => {
     present("new", "a");
-    await inferEdgesOnWrite("new", [{ id: "a", score: 0.82 }], env);
-    expect(db.edges[0].weight).toBeCloseTo(0.82);
+    await inferEdgesOnWrite("new", [{ id: "a", score: 0.903 }], env);
+    expect(db.edges[0].weight).toBeCloseTo(0.903);
   });
 
   it("writes nothing when there are no qualifying neighbors", async () => {

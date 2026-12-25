@@ -1,11 +1,11 @@
 # Brain Locker Desktop
 
+> **Not released yet.** There is no desktop app to download, signed or unsigned. To get a Brain Locker today, use one of the other methods in the [main README](../README.md). This page is for people who work on the code.
+
 The no-terminal way to get a Brain Locker. A small desktop app (Tauri v2: Rust core + webview UI) that:
 
-1. **First run — setup.** Walks through six plain-language screens and provisions a complete Brain Locker into the **user's own Cloudflare account** using Cloudflare's REST API directly. No wrangler, no Node runtime, no git — the app bundles the exact Worker build it ships with and deploys it over HTTPS. Users who already have a Brain Locker (set up on another computer, or deployed the git way) take the **"Already have a Brain Locker?"** path instead, which offers two routes. **Sign in with Cloudflare** finds the brain for them: it reads the account's Worker list and identifies the brain from its *bindings* (a Vectorize index named `brainlocker-vectors` plus a D1 database) rather than from anything the Worker says about itself over HTTP — a Worker can forge an HTTP response, but not its own bindings, and whatever is picked is what the user's password gets sent to. **Enter the address myself** is unchanged and still involves no Cloudflare sign-in: address + password, validated against the live Worker (`/health`, falling back to `/count` for deployments that predate the health endpoint). Either way nothing in the account is written, and the user types their own password — Cloudflare secrets are write-only, so an existing `AUTH_TOKEN` can never be read back.
+1. **First run: setup.** Walks through six plain-language screens and provisions a complete Brain Locker into the **user's own Cloudflare account** using Cloudflare's REST API directly. No wrangler, no Node runtime, no git: the app bundles the exact Worker build it ships with and deploys it over HTTPS. The new Brain Locker takes no password or token: the app shows a one-time setup code, and the person makes a passkey with it at `/setup` in their normal browser. Users who already have a Brain Locker (set up on another computer, or deployed the git way) take the **"Already have a Brain Locker?"** path instead, which offers two routes. **Sign in with Cloudflare** finds the brain for them: it reads the account's Worker list and identifies the brain from its *bindings* (a Vectorize index named `brainlocker-vectors` plus a D1 database) rather than from anything the Worker says about itself over HTTP: a Worker can forge an HTTP response, but not its own bindings, and whatever is picked is what the user's password gets sent to. **Enter the address myself** is unchanged and still involves no Cloudflare sign-in: address + password, validated against the live Worker (`/health`, falling back to `/count` for deployments that predate the health endpoint). Either way nothing in the account is written, and the user types their own password: Cloudflare secrets are write-only, so an existing `AUTH_TOKEN` can never be read back. A Brain Locker with token sign-in off needs only its address.
 2. **Every run after — the app.** Boots straight into the user's own Worker-hosted dashboard in a native window, pre-authenticated from OS-secure storage, with a **Connection details** window (menu bar → Connections, or the tray icon) that always shows the two URLs they need: their dashboard address and their `/mcp` connector link.
-
-Non-technical users should download the signed installers from the [latest GitHub Release](https://github.com/hodylabs/brainlocker/releases/latest) — everything below is for developers and maintainers.
 
 ---
 
@@ -16,7 +16,7 @@ Non-technical users should download the signed installers from the [latest GitHu
 | What | Why | Install |
 | --- | --- | --- |
 | Rust (stable, 1.94+) | the app core | `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \| sh` |
-| Node.js 20+ | UI build + Worker bundling | [nodejs.org](https://nodejs.org) |
+| Node.js 22.19+ | UI build + Worker bundling | [nodejs.org](https://nodejs.org) |
 | Tauri system deps | webview toolchain | macOS: Xcode Command Line Tools (`xcode-select --install`). Windows: [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) + [WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) (preinstalled on Windows 10 1803+). |
 
 ### Run in development
@@ -74,7 +74,7 @@ Artifacts land under `src-tauri/target/release/bundle/` (`dmg`/`macos` on macOS;
 
 ## Get and add the signing certificates (one-time maintainer runbook)
 
-CI signs releases using GitHub Secrets. Until the secrets exist, tagged builds still succeed but produce unsigned artifacts labeled as testing-only in the job log.
+None of this is set up yet. CI signs releases using GitHub Secrets. A run on a tag does nothing until the repository variable `PUBLISH_DESKTOP_APP` is `true` (Settings > Secrets and variables > Actions > Variables). **Add the signing secrets before you set it:** without them a tagged build still succeeds and publishes unsigned installers, labeled as testing-only in the job log.
 
 ### macOS — Developer ID certificate + notarization
 
@@ -102,7 +102,7 @@ Tauri's bundler imports the certificate into a temporary keychain, signs, notari
 
 Choose one:
 
-- **SignPath Foundation (free for open source)** — wired into the release workflow already; see "For the SignPath route" below. [signpath.org](https://signpath.org) signs qualifying OSS projects at no cost, and prerequisites live in the root README's "Code signing policy" section. Note the signature carries SignPath Foundation's certificate, not your own identity, so Windows shows *SignPath Foundation* as the publisher.
+- **SignPath Foundation (free for open source, so not for Brain Locker from 0.6.0 on)**: wired into the release workflow already; see "For the SignPath route" below. [signpath.org](https://signpath.org) signs qualifying projects at no cost. The project needs an OSI-approved open source license and a code signing policy on its page; see [their terms](https://signpath.org/terms). Note the signature carries SignPath Foundation's certificate, not your own identity, so Windows shows *SignPath Foundation* as the publisher.
 - **OV (Organization Validation)** — cheaper and file-based, works on hosted runners as-is. Downside: SmartScreen keeps warning users until the binary earns download reputation, which takes time. Acceptable to start.
 - **EV (Extended Validation)** — clears SmartScreen immediately (best for this audience), but the private key must live on a FIPS hardware token or cloud HSM. A hardware token **cannot** be plugged into GitHub's hosted runners — you need either a cloud-signing service (e.g. Azure Artifact Signing, SSL.com eSigner, DigiCert KeyLocker — anything with a CI-callable API) wired in through `bundle.windows.signCommand` in `tauri.conf.json`, or a self-hosted runner with the token attached.
 
@@ -120,7 +120,7 @@ For the OV route:
 
 The Windows job imports the `.pfx`, points Tauri at its thumbprint, timestamps against DigiCert, and verifies with `signtool verify /pa /v` so a bad signature fails CI.
 
-For the EV/cloud route: skip those two secrets, store the provider's API credentials as secrets instead, and replace the "Enable Windows signing" step with the provider's CLI plus a `signCommand` config (e.g. `"signCommand": "artifact-signing-cli -e https://…azure.net -a Account -c Profile -d BrainLocker %1"`). Document which route is active here when you set it up.
+For the EV/cloud route: skip those two secrets, store the provider's API credentials as secrets instead, and replace the "Enable Windows signing" step with the provider's CLI plus a `signCommand` config, in the object form because the product name has a space (e.g. `"signCommand": { "cmd": "artifact-signing-cli", "args": ["-e", "https://…azure.net", "-a", "Account", "-c", "Profile", "-d", "Brain Locker", "%1"] }`). Document which route is active here when you set it up.
 
 For the SignPath route:
 
@@ -159,7 +159,7 @@ The app updates itself via `tauri-plugin-updater`. Updates are verified against 
    - `~/.tauri/brainlocker-updater.key` — **private key**, never commit or share.
    - `~/.tauri/brainlocker-updater.key.pub` — **public key**, safe to commit.
 
-2. Replace the `pubkey` value in `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`) with the **full contents** of `brainlocker-updater.key.pub`. The repo currently ships a development placeholder; CI **fails on purpose** if you enable updates without replacing it.
+2. Replace the `pubkey` value in `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`) with the **full contents** of `brainlocker-updater.key.pub`. The repo currently carries upstream's public key, not ours. CI does **not** catch it if you forget: it only looks for an older placeholder. The app would then refuse every update signed with your key.
 
    ```bash
    cat ~/.tauri/brainlocker-updater.key.pub
@@ -178,7 +178,7 @@ The release workflow enables `createUpdaterArtifacts` and uploads `latest.json` 
 
 ### Cut a release
 
-The version does **not** auto-increment. Bump it first in `src-tauri/tauri.conf.json` (`"version"`) — that value names the artifacts (`Brain Locker_X.Y.Z_….dmg`) and fills the release title. Keep `src-tauri/Cargo.toml` and `package.json` in step with it for tidiness (they don't drive the release, but drift is confusing). Then commit, and tag **matching that version** — the tag itself is what triggers the workflow, and a tag that disagrees with the config produces a release whose title and filenames don't match its tag:
+The version does **not** auto-increment. Bump it first in `src-tauri/tauri.conf.json` (`"version"`): that value names the artifacts (`Brain Locker_X.Y.Z_….dmg`) and fills the release title. Keep `src-tauri/Cargo.toml` and `package.json` in step with it for tidiness (they don't drive the release, but drift is confusing). Then commit, and tag **matching that version**: the tag itself is what triggers the workflow (once `PUBLISH_DESKTOP_APP` is `true`, see above), and a tag that disagrees with the config produces a release whose title and filenames don't match its tag:
 
 ```bash
 # 1. bump "version" in src-tauri/tauri.conf.json (+ Cargo.toml, package.json)
@@ -193,43 +193,35 @@ Two jobs build in parallel (macOS universal binary; Windows NSIS installer), eac
 
 ## Releasing
 
-npm scripts (run from the repo root) automate the mechanical parts of a release — version bumps, the PR, and the tag that triggers CI. They never auto-merge: you write the change, commit + push your branch, and click Merge yourself.
+Release from GitHub: **Actions → Release tag → Run workflow**, with the version. It checks that `main` is at that version, tags it `installer-v<version>` and starts the installer release.
 
-First: make your change on a feature branch, commit, and push it. Then:
+With `PUBLISH_DESKTOP_APP` set to `true`, pushing an `installer-vX.Y.Z` tag also publishes that version to the official MCP Registry (`io.github.hodylabs/brainlocker`). The publish workflow writes `server.json`'s `version` from the tag, then validates and publishes; a release does not edit `server.json`. It signs in with GitHub OIDC (`mcp-publisher login github-oidc`), so there is no registry token to store. The registry run is separate from the desktop build: if the registry rejects the publish, the installer release still completes. A tag that is not `installer-v` plus `x.y.z` (an `installer-v0.0.x-test` pipeline check) is not sent to the registry.
 
-| Command | For |
-| --- | --- |
-| `npm run deploy:worker -- <version\|patch\|minor\|major>` | A Worker-only change. Bumps `SB_VERSION`, commits, pushes, opens a PR. Merge it and Cloudflare-button/manual deployers get it. (App users get it in the next app release.) |
-| `npm run deploy:app -- <version\|patch\|minor\|major>` | An app change (or to ship a Worker change to app users). Bumps the installer version, commits, pushes, opens a PR — then **waits for you to merge**, and once merged tags `installer-v…` so CI builds, signs, and publishes. |
-| `npm run deploy:all -- <app-version> <worker-version>` | Both at once, in one PR. |
-| `npm run deploy:tag -- <version>` | Finisher: tag `installer-v<version>` on the current `origin/main`. Use it if you Ctrl-C'd the wait and merged later. |
-| **Actions → Release tag → Run workflow** | The same finisher without a checkout (from the browser or phone): checks `main` is at that version, tags it, and starts the installer release. |
-
-The scripts require a clean working tree (commit first), tag `origin/main`'s exact commit after fetching (never local `main`), and verify the merged version matches before tagging. Version args accept an explicit `x.y.z` or a `patch`/`minor`/`major` keyword. Prefix any command with `DRY_RUN=1` to preview without touching git or GitHub.
-
-Pushing an `installer-vX.Y.Z` tag also publishes that version to the official MCP Registry (`io.github.hodylabs/brainlocker`). The publish workflow writes `server.json`'s `version` from the tag, then validates and publishes; a release does not edit `server.json`. It signs in with GitHub OIDC (`mcp-publisher login github-oidc`), so there is no registry token to store. The registry run is separate from the desktop build: if the registry rejects the publish, the installer release still completes. A tag that is not `installer-v` plus `x.y.z` (an `installer-v0.0.x-test` pipeline check) is not sent to the registry.
-
-For a Worker change meant for everyone, `deploy:all` is the one-shot; the [Worker versioning](#worker-versioning) section below explains why app users need the app release to receive it.
+The app version files must equal `SB_VERSION`. The [Worker versioning](#worker-versioning) section below has the steps, and explains why app users need the app release to receive a Worker change.
 
 ## Worker versioning
 
-The app can update a user's deployed Worker in place (preserving their memories, password, and connections). It decides whether an update is available by comparing the version the deployed Worker reports at `GET /health` against the version this app bundles.
+The app can update a user's deployed Worker in place (preserving their memories, secrets, and connections). It decides whether an update is available by comparing the version the deployed Worker reports at `GET /health` against the version this app bundles.
 
-The source of truth is a single constant, **`SB_VERSION`** in `src/env.ts`, echoed by `/health` and by MCP initialize (`serverInfo.version`). The installer's bundle step reads that same constant into its manifest, so the Worker, a connecting AI tool, and the bundled app agree. The desktop app version files carry that same number, and `test/unit/version-consistency.test.ts` fails if they differ. No version number is repeated here on purpose: this section once said `src/index.ts` and `2.0.0` long after both had moved on, and `scripts/release.mjs` carries a comment about the invocation failures that drift caused.
+The version has two parts, both in `src/env.ts`: **`BRAINLOCKER_VERSION`**, ours, then **`SB_VERSION`**, the upstream release it is built on (see [docs/FORK.md](../docs/FORK.md#version-numbers)). `/health` sends the whole number as `product_version`, and the installer's bundle step reads the same constants into its manifest. The app compares our number first and upstream's second (`src-tauri/src/version.rs`); an install from before `product_version` reports only upstream's `version` and counts as older than any release of ours, unless its upstream number is newer than the one bundled. An update never replaces a Worker that reports a newer version than the one bundled. The dashboard's update line (`public/js/update-banner.js`) follows the same rules. The desktop app version files carry `SB_VERSION`, and `test/unit/version-consistency.test.ts` fails if they differ. No version number is repeated here on purpose: this section once said `src/index.ts` and `2.0.0` long after both had moved on, and `scripts/release.mjs` carries a comment about the invocation failures that drift caused.
 
 To ship a Worker change:
 
 1. Make the change under `src/`, on a feature branch, and merge it.
-2. Bump `SB_VERSION` (semver: patch / minor / major). `npm run deploy:worker -- <version|patch|minor|major>` does the bump, commit, push and PR for you; `npm run deploy:all` does it alongside the app bump when the change is meant for everyone. See [Releasing](#releasing) above.
-3. Squash-merge that PR to `main`.
+2. Bump `BRAINLOCKER_VERSION` by hand. `SB_VERSION` only changes with an upstream sync.
+3. Merge that PR to `main` with our merge workflow, never with the button ([docs/FORK.md](../docs/FORK.md)).
 
-There is no Worker-only tag. Earlier revisions of this section described tagging `worker-v<version>` as a marker for history; no such tag has ever been created, and the release scripts do not make one. The only tag that means anything is `installer-v<version>`, which is what triggers the build-and-publish workflow.
+Two tags mean something. `v<BRAINLOCKER_VERSION>` on `main`, published as a release, is what copies made with the Deploy button update to ([docs/FORK.md](../docs/FORK.md)). `installer-v<version>` triggers the build-and-publish workflow of the desktop app. There is no `worker-v` tag.
 
-**How each audience receives it:** Cloudflare-button and manual deployers get the change when they redeploy from `main`. **Desktop-app users get it only when a new `installer-v*` release repackages it** — the app bundles the Worker at build time and never fetches it from the repo. So a Worker change intended for app users needs both the `SB_VERSION` bump *and* a following installer release; bump the installer version too so they travel together. Once a user's app updates and thus bundles the newer Worker, the app offers to redeploy it into their Cloudflare account.
+**How each audience receives it:** Copies made with the Cloudflare button get the change from the next `v` release, and manual deployers when they redeploy from `main`. **Desktop-app users get it only when a new `installer-v*` release repackages it**: the app bundles the Worker at build time and never fetches it from the repo. So a Worker change intended for app users needs both the `BRAINLOCKER_VERSION` bump *and* a following installer release. Do not bump the app version files for it: they carry `SB_VERSION` and change only with an upstream sync (`test/unit/version-consistency.test.ts` fails otherwise). Release with **Release tag** and that number. A tag works once, so a second desktop release on the same upstream version needs a new version rule, and that test changed, first. Once a user's app updates and thus bundles the newer Worker, the app offers to redeploy it into their Cloudflare account.
 
 ## Security model
 
-- **The user's password (`AUTH_TOKEN`)** — typed on screen 2, held in Rust memory during setup, sent once to Cloudflare as the Worker secret, then stored only in the OS keychain (macOS Keychain / Windows Credential Manager) as `com.brainlocker.desktop`. Never written to disk in plaintext, never displayed again by the app.
+- **A new install** gets a one-time `SETUP_CODE` (40 random symbols from the operating system's secure random source) and no `AUTH_TOKEN`, so token sign-in is off from the start. The code lives in memory, goes to Cloudflare as a Worker secret and is shown once with a copy button. It is never logged, stored or put in an address. "Try again" in the same window makes a new code and deploys again, but only onto a Worker this window created and never showed a code for. Any other existing Brain Locker is left alone, and "Lost access?" gets a new code for it.
+- **The password (`AUTH_TOKEN`) of a Brain Locker that already has one:** typed on the connect screen, checked against that Worker, then stored only in the OS keychain (macOS Keychain / Windows Credential Manager) as `com.brainlocker.desktop`. Never written to disk in plaintext, never displayed again by the app, and never changed by it: replacing `AUTH_TOKEN` is not a way back in.
+- **Lost access** (Connections, or the link on the connect screens): after a Cloudflare sign-in the app writes a new one-time `SETUP_CODE` secret, shows it once, and opens `/setup` in the normal browser, where the person makes a new passkey. The code is never logged, stored or put in an address. It works for a `workers.dev` address and a Worker new enough to have `/setup`.
+- **Scripts** (the `brain` command and the AI tool hooks) use a script key (`sbk_...`) made in the dashboard under **Settings > Backup > Keys for scripts** and pasted into the app. The app never writes the password into their settings file.
+- **With token sign-in turned off**, the app opens the dashboard in the normal browser, because passkeys do not work in its own window, and stores no token. Notion sync, integrations and advanced settings are then done in the dashboard. Updating the Worker still works from the app, on the Cloudflare sign-in alone: the Worker then tells its version to anybody (`/sign-in/options`), so the app can say when an update is due and wait for the new version to answer. One from before that is offered the update without a claim that it is due. Moving to an index of another size, which a new search model asks for, has no other place yet: it needs token sign-in on. Once the index is right, an owner without a token can start or finish filling it in the dashboard, under Settings, Upkeep. Nor has disconnecting every AI tool at once: the setup page's box does it, but ends everything else too.
 - **The Cloudflare OAuth token** — obtained in the Rust core via PKCE; access + refresh tokens live in memory for the duration of setup and are **not persisted at all**. The wrapper app talks only to the user's Worker, never to Cloudflare's API.
 - **The webview** never receives tokens. The one deliberate exception: the wrapper window injects `sb_url`/`sb_token` into the **user's own dashboard origin** (via an origin-guarded initialization script) so the dashboard is signed in on launch — this mirrors exactly how the dashboard stores its session when the user logs in manually, and the value never touches any other origin. The wrapper window has no access to Tauri IPC.
 - **No telemetry.** The app makes requests only to `dash.cloudflare.com` / `api.cloudflare.com` (setup) and the user's own `*.workers.dev` Worker. Brain discovery adds no new hosts: it reads the Cloudflare API and contacts no Worker at all.
@@ -247,16 +239,18 @@ Everything the installer ever calls, for auditability:
 | `GET/PUT /accounts/{a}/workers/subdomain` | read / register the account's `workers.dev` address |
 | `GET/POST /accounts/{a}/d1/database` | find-or-create the `brainlocker-db` database |
 | `GET/POST /accounts/{a}/storage/kv/namespaces` | find-or-create the `brainlocker-oauth` namespace |
-| `GET/POST /accounts/{a}/vectorize/v2/indexes` | find-or-create the vector index the deploy binds (384 dims, cosine by default) |
+| `GET/POST /accounts/{a}/vectorize/v2/indexes` | find-or-create the vector index the deploy binds (size set by `VECTORIZE_DIMENSIONS` in `scripts/bundle-worker.mjs`, cosine) |
 | `GET /accounts/{a}/vectorize/v2/indexes/{i}` | read an index's real dimensions and metric, rather than trusting the manifest |
 | `GET /accounts/{a}/vectorize/v2/indexes/{i}/info` | vector count and indexing progress — how a rebuild is verified before the old index is dropped |
 | `DELETE /accounts/{a}/vectorize/v2/indexes/{i}` | delete the superseded index after an embedding-model change, only on explicit confirmation |
 | `POST /accounts/{a}/workers/scripts/brainlocker/assets-upload-session` | start the dashboard asset upload |
 | `POST /accounts/{a}/workers/assets/upload?base64=true` | upload dashboard files |
-| `PUT /accounts/{a}/workers/scripts/brainlocker` | deploy the Worker (multipart: module + metadata with D1/Vectorize/KV/AI bindings, `VECTORIZE_GRACE_MS` var, `AUTH_TOKEN` secret, assets) |
+| `PUT /accounts/{a}/workers/scripts/brainlocker` | deploy the Worker (multipart: module + metadata with D1/Vectorize/KV/AI bindings, `VECTORIZE_GRACE_MS` var, `SETUP_CODE` secret on a new install, assets) |
 | `PUT /accounts/{a}/workers/scripts/brainlocker/schedules` | nightly maintenance (`0 1 * * *`), hourly integration sync (`30 * * * *`), nightly insight candidate accrual (`45 1 * * *`), and weekly insight reasoning (`15 2 * * SUN`) crons |
 | `POST /accounts/{a}/workers/scripts/brainlocker/subdomain` | turn on the `workers.dev` URL |
-| `GET {worker}/health`, `POST {worker}/capture` | post-deploy smoke tests against the user's own Worker |
+| `PUT /accounts/{a}/workers/scripts/{s}/secrets` | "Lost access?": write a new `SETUP_CODE` |
+| `GET {worker}/setup`, `GET {worker}/sign-in/options` | whether the setup page exists, whether token sign-in is off, the running version while it is, and whether a new deploy answers |
+| `GET {worker}/health` | whether an updated Worker still accepts the stored password |
 
 OAuth: authorization-code + PKCE (S256) against `dash.cloudflare.com/oauth2/{auth,token}`, loopback redirect `http://localhost:8976/oauth/callback`. Scopes requested — `account:read user:read workers:write workers_scripts:write workers_kv:write d1:write ai:write vectorize:write offline_access`.
 

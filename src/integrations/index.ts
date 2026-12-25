@@ -19,7 +19,7 @@ export const calendarGoogle = makeCalendarProvider({
   connectLabel: "Paste your Google Calendar secret iCal URL",
   connectPlaceholder: "https://calendar.google.com/calendar/ical/…/basic.ics",
   connectHint:
-    'In Google Calendar (web): Settings → your calendar → <b>Integrate calendar</b> → copy the <b>"Secret address in iCal format"</b>. Keep it private — anyone with it can read the calendar.',
+    'In Google Calendar (web): Settings → your calendar → <b>Integrate calendar</b> → copy the <b>"Secret address in iCal format"</b>. Keep it private: anyone with it can read the calendar.',
 });
 
 export const calendarOutlook = makeCalendarProvider({

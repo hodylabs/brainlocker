@@ -25,7 +25,7 @@ vi.mock("agents/mcp", async () => {
   if (!file) throw new Error("agents/dist/handler-stateless-*.js not found");
   const real = await import(/* @vite-ignore */ resolve(dir, file));
   const make = real.createStatelessMcpHandler ?? real.t;
-  return { createMcpHandler: (server: unknown, opts?: unknown) => make(() => server, opts) };
+  return { createLegacyMcpHandler: (server: unknown, opts?: unknown) => make(() => server, opts) };
 });
 
 const mode = vi.hoisted(() => ({ guard: "real" as "real" | "bypass" | "boom" | "limit" }));
@@ -85,7 +85,7 @@ const callTool = async (name: string, args: Record<string, unknown>) => {
 };
 
 function expectActionable(text: string) {
-  expect(text).toContain("team must be one of your teams");
+  expect(text).toContain("team must be the ID of a locker you are in");
   expect(text).toContain("list_teams");
   expect(text).toContain("GET /team/workspaces");
 }

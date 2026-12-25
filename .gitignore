@@ -12,9 +12,12 @@ coverage/
 .worktrees/
 # docs/* rather than docs/ — git does not descend into an excluded
 # DIRECTORY, so a negation under `docs/` can never re-include anything.
-# The two files below are meant to be tracked.
+# The three files and the folder below are meant to be tracked.
 docs/*
 !docs/dashboard-architecture.md
+!docs/FORK.md
+!docs/reference.md
+!docs/help/
 .claude/
 # .cursor/** rather than .cursor/* so anything else added anywhere under
 # .cursor stays ignored. Only the shipped memory rule is re-included:
@@ -50,6 +53,8 @@ devharness/
 *.sql
 !db/schema.sql
 !test/fixtures/schema-3.7.0.sql
+# test/fixtures/schema-before-team-delete.sql is db/schema.sql frozen just before deleting a team came in.
+!test/fixtures/schema-before-team-delete.sql
 *.sqlite
 *.sqlite3
 *.db
@@ -59,3 +64,4 @@ devharness/
 # Recall eval caches: replay caches for large corpora, workerd D1 state, the
 # bundled CLI. Local only; a private corpus's derived data must never be tracked.
 .eval-cache/
+.upgrade-work/

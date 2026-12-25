@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { initializeDatabase, resetDatabaseInit } from "../../src/db/init";
 import { makeMemoryKV, makeTestEnv } from "../helpers/make-env";
 import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
@@ -21,7 +21,7 @@ const plan = async (sql: string) =>
   ((await d1.db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all()).results as { detail: string }[]).map(r => r.detail).join("\n");
 
 beforeEach(() => { resetDatabaseInit(); d1 = makeSqliteD1(); });
-afterEach(() => { d1.close(); });
+afterEach(() => { d1.close(); vi.useRealTimers(); });
 
 describe("entry_versions and entries_trash schema", () => {
   it("creates entry_versions and entries_trash with their indexes on a fresh brain", async () => {
@@ -135,6 +135,40 @@ describe("versions:since", () => {
     kv = makeMemoryKV();
     await initializeDatabase(envFor(d1, kv));
     expect(Number(await kv.get(VERSIONS_SINCE_KV_KEY))).toBeGreaterThan(0);
+  });
+
+  it.each([["sees the first's", true], ["does not see it yet", false]])("two first requests at once, and the later one's KV %s: never a start after the table was there", async (_, sees) => {
+    d1.close();
+    d1 = makeSqliteD1({ schema: false });
+    const kv = makeMemoryKV();
+    vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000 });
+    // The later one looks for the tables, finds none, and is then held up until the first is done.
+    let goOn!: () => void;
+    const mayGoOn = new Promise<void>((r) => { goOn = r; });
+    const slow = { ...d1.db, prepare: (sql: string) => {
+      let statement = d1.db.prepare(sql);
+      if (!sql.includes("FROM sqlite_master")) return statement;
+      const held = { bind: (...args: unknown[]) => { statement = statement.bind(...args); return held; }, all: async () => { const out = await statement.all(); await mayGoOn; return out; } };
+      return held;
+    } } as unknown as SqliteD1["db"];
+    const blind = { ...kv, get: async (key: any, type?: any) => (sees ? kv.get(key, type) : null) } as KVNamespace;
+    const later = initializeDatabase(envFor({ ...d1, db: slow }, blind));
+    vi.setSystemTime(1_000_500);
+    await initializeDatabase(envFor(d1, kv));
+    const made = Number(await kv.get(VERSIONS_SINCE_KV_KEY));
+    expect(made).toBe(1_000_500);
+    vi.setSystemTime(1_005_000);
+    goOn();
+    await later;
+    expect(Number(await kv.get(VERSIONS_SINCE_KV_KEY))).toBe(sees ? made : 1_000_000);
+  });
+
+  it("a table made anew, long after, starts its history then", async () => {
+    const kv = makeMemoryKV();
+    await d1.db.exec(`DROP TABLE entry_versions`);
+    await kv.put(VERSIONS_SINCE_KV_KEY, "123");
+    await initializeDatabase(envFor(d1, kv));
+    expect(Number(await kv.get(VERSIONS_SINCE_KV_KEY))).toBeGreaterThan(123);
   });
 
   it("a failed probe never writes versions:since", async () => {

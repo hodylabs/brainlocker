@@ -83,6 +83,9 @@ function load(opts: { admin?: boolean | null; initialResponse?: any } = {}) {
       documentElement,
     },
     fetch: async () => nextResponse,
+    // From js/notifications.js and js/cloudflare-ended.js. The limit itself is tried in cloudflare-ended.test.ts.
+    within: (_ms: number, promise: Promise<unknown>) => promise,
+    ERROR_READ_MS: 0,
   };
   ctx.globalThis = ctx;
   ctx.window = ctx;
@@ -279,6 +282,13 @@ describe("never a raw error or a generic toast for this case", () => {
       json: async () => { throw new Error("not json"); },
     });
     await expect(ctx.fetch("/append")).resolves.toBeTruthy();
+  });
+
+  it("a 403 reaches its caller before its body has come", async () => {
+    const ctx = load();
+    ctx.__setNextResponse({ ...resp({}, 403), json: () => new Promise(() => {}) });
+    const first = await Promise.race([ctx.fetch("/updates"), new Promise((done) => setTimeout(done, 50, "still waiting"))]);
+    expect(first.status).toBe(403);
   });
 
   it("the wrapped fetch still returns the real response to its caller", async () => {

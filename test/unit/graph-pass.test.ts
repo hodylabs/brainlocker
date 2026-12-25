@@ -30,7 +30,7 @@ describe("runGraphPass", () => {
       VECTORIZE: makeVectorizeMock({
         query: vi.fn().mockResolvedValue({ matches: [
           { id: "lonely", score: 1.0, metadata: { parentId: "lonely" } },
-          { id: "neighbor", score: 0.8, metadata: { parentId: "neighbor" } },
+          { id: "neighbor", score: 0.891, metadata: { parentId: "neighbor" } },
         ] }),
       }),
     });
@@ -48,7 +48,7 @@ describe("runGraphPass", () => {
     db.entries.push({ id: "linked", content: "x", tags: "[]", source: "api", created_at: 1, vector_ids: "[]" });
     db.edges.push({ id: "e", source_id: "linked", target_id: "other", type: "relates_to", weight: 0.9, provenance: "explicit", metadata: "{}", created_at: 1, updated_at: 1 });
     const env = makeTestEnv(db, {
-      VECTORIZE: makeVectorizeMock({ query: vi.fn().mockResolvedValue({ matches: [{ id: "z", score: 0.9, metadata: { parentId: "z" } }] }) }),
+      VECTORIZE: makeVectorizeMock({ query: vi.fn().mockResolvedValue({ matches: [{ id: "z", score: 0.958, metadata: { parentId: "z" } }] }) }),
     });
     const { ctx } = makeCtx();
 
@@ -90,7 +90,7 @@ describe("runGraphPass", () => {
       VECTORIZE: makeVectorizeMock({
         query: vi.fn().mockResolvedValue({ matches: [
           { id: "lonely", score: 1.0, metadata: { parentId: "lonely" } },
-          { id: "neighbor", score: 0.8, metadata: { parentId: "neighbor" } },
+          { id: "neighbor", score: 0.891, metadata: { parentId: "neighbor" } },
         ] }),
       }),
     });
@@ -115,7 +115,7 @@ describe("scheduled handler", () => {
       VECTORIZE: makeVectorizeMock({
         query: vi.fn().mockResolvedValue({ matches: [
           { id: "lonely", score: 1.0, metadata: { parentId: "lonely" } },
-          { id: "neighbor", score: 0.8, metadata: { parentId: "neighbor" } },
+          { id: "neighbor", score: 0.891, metadata: { parentId: "neighbor" } },
         ] }),
       }),
     });

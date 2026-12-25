@@ -1,28 +1,42 @@
+import { cameWithCode, NOT_WITH_A_CODE } from "../email-codes/limits";
 import type { Env } from "../env";
-import { importExportPayload, parseImportBody, parseImportLimit, parseImportOffset } from "../entries/import";
+import { noteRead } from "../access-log/log";
+import { exportedEdge, exportedEntry, exportedTeams, exportStatements } from "../entries/export";
+import { noteSign } from "../warnings/signs";
+import { importExportPayload, parseImportBody, parseImportLimit, parseImportOffset, teamPlacement } from "../entries/import";
 import { initializeDatabase } from "../db/init";
-import { json } from "../lib/http";
-import { requireIdentity } from "../lib/identity";
+import { json, readWorkspaceParam, readTeamQueryParam } from "../lib/http";
+import { teamWrittenTo } from "../lib/team-admin";
+import { requireIdentity, type Identity } from "../lib/identity";
+import { exportTokenIdentity, hasExportTokenPrefix, resolveExportToken } from "../lib/export-tokens";
 import { assertCanMutateEntry, getReadableEntry, FORBIDDEN_MSG } from "../lib/entry-access";
-import { layerOf, scopeWhere, readTeamParam } from "../lib/scope";
+import { assertTeamWrite, editRefusal, stoppedModes, teamRefusal } from "../lib/team-policy";
+import { lockerClosedSql } from "../lib/lockers";
+import { assertKeyHasLocker, assertLockerOpen, isCompanyWorkspace, layerOf, lockerClosed, openTeams, scopeWhere, scopeWhereForRead, readTeamParam } from "../lib/scope";
 import { readEntryTimeline } from "../memory/history";
 import { loadHistory } from "../memory/versions";
 import { buildEntryHistoryFromReads, readEntryVersion } from "../memory/history-view";
-import { lookupActorLabels, resolveActorLabel } from "../lib/actors";
-import { forgetEntry } from "../capture/lifecycle";
+import { actorFields, lookupActorLabels } from "../lib/actors";
+import { forgetEntry, TOO_LARGE_FOR_TRASH } from "../capture/lifecycle";
+import { KEPT_UNDONE, keptMessage } from "../hold/condition";
 import { deleteForever, getTrashedEntry, restoreEntry } from "../memory/trash";
 import { decodeTrashCursor, listTrash } from "../memory/trash-list";
 import { revertEntry, undoGroup, goneMessage, prunedMessage, restoredMessage, revertedMessage, unreadableMessage } from "../memory/undo";
 import { mirrorUndoError } from "../integrations/mirror";
 import { applyStatus } from "../capture/lifecycle";
 import { moveEntry, restampVectorWorkspace, type ShareTarget } from "../capture/share";
+import { pendingFor } from "../approvals/requests";
 import { auditEvent } from "../lib/audit";
 import { resolveConfig } from "../config";
 import { STATUS_VALUES, type MemoryStatus } from "../memory/status";
 import { parseSupersededBy, validitySummary } from "../recall/validity-view";
+import { withoutTrustTags } from "../tags/system";
 import { getTagVocabulary } from "../tags/vocabulary";
 import { projectRowsOf } from "../projects/registry";
+import { mayDecide } from "../approvals/requests";
+import { exportedSkills, exportSkillsStatements } from "../skills/backup";
 import { supersededBySql } from "../memory/validity";
+import { confirmation } from "../secrets/sensitive";
 
 /** Most entries GET /tags?counts=1 reads; matches the /projects counts cap. */
 const TAG_COUNTS_SCAN_LIMIT = 5000;
@@ -80,66 +94,72 @@ export async function handleEntriesRoutes(
   // GET /export — complete backup, entries oldest first: a restore inserts in this order and
   // rowids should follow time (the keyword AND tier reads the index newest-rowid-first).
   // POST /import re-sorts anyway, so files taken before this order still restore correctly.
-  // Complete backup: every entry plus the edges and projects tables. Single
+  // Complete backup: every entry plus the edges, projects and skills tables. Single
   // unbounded SELECTs are acceptable here: D1 handles tens of thousands of rows in
   // one read and this route runs on explicit user action only. If response size
   // ever becomes a problem, add ?after= cursor support then, not now.
   if (url.pathname === "/export" && request.method === "GET") {
-    const auth = await requireIdentity(request, env);
-    if (auth instanceof Response) return auth;
+    // An export-only token (sbx_) is checked before requireIdentity and reads as a caller who
+    // is on exactly the token's teams and has no personal memory. Not a token that resolves
+    // is a 401 for the whole request, never a smaller export.
+    const exportToken = hasExportTokenPrefix(request);
+    let auth: Identity;
+    if (exportToken) {
+      const resolved = await resolveExportToken(request, env);
+      if (!resolved) return json({ ok: false, error: "Unauthorized", code: "invalid_token" }, 401);
+      auth = exportTokenIdentity(resolved.teamIds, resolved.closedLockers);
+      // One closed locker refuses the whole export: a smaller file would look like a complete backup.
+      for (const id of resolved.teamIds) assertLockerOpen(auth, id);
+    } else {
+      const who = await requireIdentity(request, env);
+      if (who instanceof Response) return who;
+      auth = who;
+    }
     // A member's backup is their readable set — personal plus company — not the
     // whole deployment. Same unbounded-SELECT budget note as below applies.
-    const scope = scopeWhere(auth);
+    // ?workspace= and ?team= narrow it the way every other read route does.
+    const layer = readWorkspaceParam(url);
+    if (layer instanceof Response) return layer;
+    if (exportToken && layer === "personal") return json({ ok: false, error: 'workspace must be "company"' }, 400);
+    const team = readTeamQueryParam(url, auth, layer);
+    if (team instanceof Response) return team;
+    const readScope = { layer: exportToken ? "company" as const : layer, teamId: team };
+    const scope = scopeWhereForRead(auth, readScope);
 
-    const { results: entryRows } = await env.DB.prepare(
-      `SELECT id, content, tags, source, created_at, COALESCE(updated_at, created_at) AS last_updated, recall_count, importance_score, contradiction_wins, contradiction_losses, valid_from, valid_until FROM entries WHERE ${scope.clause} ORDER BY created_at ASC`
-    ).bind(...scope.bindings).all() as { results: Record<string, any>[] };
-    const { results: edgeRows } = await env.DB.prepare(
-      `SELECT source_id, target_id, type, weight, provenance, created_at FROM edges WHERE ${scope.clause}`
-    ).bind(...scope.bindings).all() as { results: Record<string, any>[] };
-    const { results: projectRows } = await env.DB.prepare(
-      `SELECT id, workspace_id, name, description, aliases, status, created_at, updated_at FROM projects WHERE ${scope.clause} ORDER BY created_at ASC, workspace_id ASC, id ASC`
-    ).bind(...scope.bindings).all();
+    // Texts of others that nobody approved yet: only for someone signed in who may decide about them, never for a token.
+    const reviews = auth.auth.via === "session" && (await mayDecide(env, auth));
 
-    // vector_ids are deliberately excluded — they're deployment-specific and an
-    // import tool re-embeds anyway. Tags are parsed so the file holds real arrays.
-    //
-    // updated_at is carried because it is load-bearing on the way back in, not for
-    // display: recall reads it as the entry's age (src/recall/search.ts) and the
-    // staleness pass selects on it (src/staleness/pass.ts). Without it a restore
-    // silently rewrites every entry's last-touched time to its creation time, so
-    // anything edited long after it was written comes back looking untouched —
-    // ranked staler than it is, and eligible for a staleness verdict sooner.
-    // Coalesced in SQL because rows written before that column existed hold NULL, and
-    // the export should carry a number the importer can use directly. Aliased to
-    // `last_updated` rather than `updated_at` so the projection is not itself a bare
-    // read of the column — see test/unit/updated-at-coalesced.test.ts.
-    const entries = entryRows.map(r => ({
-      id: r.id,
-      content: r.content,
-      tags: JSON.parse(r.tags ?? "[]"),
-      source: r.source,
-      created_at: r.created_at,
-      updated_at: r.last_updated ?? r.created_at,
-      recall_count: r.recall_count ?? 0,
-      importance_score: r.importance_score ?? 0,
-      contradiction_wins: r.contradiction_wins ?? 0,
-      contradiction_losses: r.contradiction_losses ?? 0,
-      // T-0089.2.1: the raw columns, so a restore tells a stated start from "since created_at".
-      valid_from: r.valid_from ?? null,
-      valid_until: r.valid_until ?? null,
-    }));
-    const edges = edgeRows.map(r => ({
-      source_id: r.source_id,
-      target_id: r.target_id,
-      type: r.type,
-      weight: r.weight,
-      provenance: r.provenance,
-      created_at: r.created_at,
-    }));
-    // Like entries and edges, no workspace_id: a restore lands in the caller's own workspace.
-    const projects = projectRowsOf(projectRows).map(({ workspace_id: _workspace, ...project }) => project);
-    return json({ ok: true, exported_at: Date.now(), version: 3, entries, edges, projects });
+    // One batch, so one moment: a locker that closes and opens again while this runs is in all of it or in none.
+    const [entryRead, edgeRead, projectRead, closedRead, skillRead, skillCount] = await env.DB.batch<Record<string, any>>([
+      ...exportStatements(env, scope),
+      env.DB.prepare(`SELECT w.id AS id, w.name AS name FROM json_each(?) j JOIN workspaces w ON w.id = j.value WHERE ${lockerClosedSql("w.id")}`)
+        .bind(JSON.stringify(auth.companyWorkspaceIds)),
+      ...exportSkillsStatements(env, auth, scopeWhereForRead(auth, readScope, "s.workspace_id"), exportToken, reviews),
+    ]);
+    const entryRows = entryRead.results ?? [], edgeRows = edgeRead.results ?? [], projectRows = projectRead.results ?? [];
+    const closed = (closedRead.results ?? []) as { id: string; name: string }[];
+    if (exportToken) {
+      // One that was closed at that moment: refused as above, not a smaller backup. And the token must still be good.
+      if (closed.length) throw lockerClosed(closed[0]);
+      if (!(await resolveExportToken(request, env))) return json({ ok: false, error: "Unauthorized", code: "invalid_token" }, 401);
+    }
+
+    const entries = entryRows.map(exportedEntry);
+    const edges = edgeRows.map(exportedEdge);
+    // Every row says which workspace it came from; POST /import?restore_teams=1 reads it.
+    // teams: the caller's own teams only (same list and order as GET /team/workspaces),
+    // narrowed like the rows, so the file names nothing the caller cannot read.
+    const projects = projectRowsOf(projectRows);
+    const allTeams = layer === "personal" ? [] : await exportedTeams(env, openTeams(auth).filter(id => !closed.some(c => c.id === id)), auth.teams);
+    const teams = allTeams.filter(t => !team || t.id === team);
+    const skills = exportedSkills(skillRead.results ?? [], skillCount.results?.[0]?.n ?? 0);
+    noteRead(auth, [...entryRows, ...skills.skills].map(r => ({ workspace_id: r.workspace_id })), { action: "exported" });
+    // A key's own exports are not counted: a backup makes one every night, and the key itself was a warning when it was made.
+    if (auth.auth.via !== "key" && !exportToken) {
+      const shared = [...entryRows, ...skills.skills].filter(r => isCompanyWorkspace(auth, r.workspace_id)).length;
+      if (shared) await noteSign(env, "export", auth.userId, shared);
+    }
+    return json({ ok: true, exported_at: Date.now(), version: 3, entries, edges, projects, ...skills, teams });
   }
 
   // POST /import — round-trip counterpart to GET /export (issue #217). Inserts by
@@ -149,16 +169,17 @@ export async function handleEntriesRoutes(
   //
   // Paged positionally: one call examines entries[offset .. offset+limit), then —
   // once entries are exhausted — edges[edge_offset .. edge_offset+limit) and
-  // projects[project_offset .. project_offset+limit). Clients resend the same file
-  // with the next_offset/next_edge_offset/next_project_offset from the previous
-  // response until all three remaining counts are 0. See importExportPayload for why
+  // projects[project_offset .. project_offset+limit), and skills from skill_offset, at
+  // most ten a call. Clients resend the same file with the next_offset/next_edge_offset/
+  // next_project_offset/next_skill_offset from the previous response until all four
+  // remaining counts are 0. See importExportPayload for why
   // this is what keeps a large restore inside this codebase's self-imposed D1
   // query budget (well under the platform's real per-invocation ceiling).
   if (url.pathname === "/import" && request.method === "POST") {
     const auth = await requireIdentity(request, env);
     if (auth instanceof Response) return auth;
 
-    // Awaited, not left to ensureDbReady's waitUntil: an import is often a freshly
+    // Not left to ensureDbReady, which goes on after a failed pass: an import is often a freshly
     // deployed brain's first request, which is exactly when the schema ALTERs have
     // not run yet and every insert would fail on a missing column. Latched after
     // the first call, so this costs nothing in the steady state.
@@ -169,16 +190,38 @@ export async function handleEntriesRoutes(
 
     const parsed = parseImportBody(body);
     if (!parsed.ok) return json({ ok: false, error: parsed.error }, 400);
+    // A file goes to My Locker, or back to several teams: neither is a key's one team.
+    assertKeyHasLocker(auth.personalWorkspaceId);
+    if (auth.auth.via === "key") {
+      for (const entry of parsed.payload.entries) if (Array.isArray(entry?.tags)) entry.tags = withoutTrustTags(entry.tags) as string[];
+    }
 
     const limit = parseImportLimit(url.searchParams.get("limit"));
     const offset = parseImportOffset(url.searchParams.get("offset"));
     const edgeOffset = parseImportOffset(url.searchParams.get("edge_offset"));
     const projectOffset = parseImportOffset(url.searchParams.get("project_offset"));
-    // Import always lands in the caller's own personal workspace, never the
+    const skillOffset = parseImportOffset(url.searchParams.get("skill_offset"));
+    // Only a person who is signed in writes a skill. With a token or a key the notes come back and the skills are counted.
+    const skillsFor = auth.auth.via === "session" ? auth : undefined;
+    // By default import lands in the caller's own personal workspace, never the
     // company layer: a restore is not a share, and the company layer is only
-    // ever reached through POST /share ("move, not copy").
+    // ever reached through POST /share ("move, not copy"). ?restore_teams=1 asks
+    // for the file's team rows to go back to teams the caller is on; the person
+    // importing is still the author. Checked here, before any write.
+    const placement = teamPlacement(auth, url.searchParams.get("restore_teams") === "1", parsed.payload.team_map);
+    if (!placement.ok) return json({ ok: false, error: placement.error }, 400);
+    const { resolveWorkspace } = placement;
+    if (resolveWorkspace) {
+      // The whole file, not this page, so a refused restore writes nothing. A link has no row here:
+      // `readable` below leaves out the teams this person may not add to.
+      const named = [...parsed.payload.entries, ...(parsed.payload.projects ?? []), ...(skillsFor ? parsed.payload.skills ?? [] : [])].map((r) => (r as { workspace_id?: unknown } | null)?.workspace_id);
+      for (const ws of new Set(named)) assertTeamWrite(auth, resolveWorkspace(typeof ws === "string" ? ws : undefined), "create");
+    }
     const writeCtx = { workspaceId: auth.personalWorkspaceId, actorId: auth.userId };
-    const summary = await importExportPayload(env, parsed.payload, { limit, offset, edgeOffset, projectOffset, writeCtx, ctx });
+    const summary = await importExportPayload(env, parsed.payload, {
+      limit, offset, edgeOffset, projectOffset, skillOffset, skillsFor, writeCtx, ctx, hideExistingProjects: auth.auth.saveOnly,
+      resolveWorkspace, stoppedModes: (ws) => stoppedModes(auth, ws), readable: placement.readable?.filter((ws) => teamRefusal(auth, ws, "link") === null),
+    });
     return json(summary);
   }
 
@@ -195,6 +238,8 @@ export async function handleEntriesRoutes(
     const id = body.id.trim();
 
     if ("permanent" in body) {
+      if (auth.auth.via === "key") return json({ ok: false, error: "A key can move a memory to the trash. Deleting it forever takes a person." }, 403);
+      if (cameWithCode(auth.auth)) return json({ ok: false, error: NOT_WITH_A_CODE, code: "code_not_enough" }, 403);
       if (body.permanent !== true) return json({ ok: false, error: "permanent must be true" }, 400);
       if (body.confirm !== id) return json({ ok: false, error: "confirm must equal id" }, 400);
       const nonce = body.nonce;
@@ -203,26 +248,30 @@ export async function handleEntriesRoutes(
       }
 
       const trashed = await getTrashedEntry(env, auth, id);
-      if (!trashed || trashed.nonce !== nonce) return json({ ok: false, error: `No trashed entry found with ID: ${id}` }, 404);
+      if (!trashed || trashed.nonce !== nonce) return json({ ok: false, error: `No trashed entry found with ID: ${id}`, code: "already_gone" }, 404);
       const denied = assertCanMutateEntry(auth, trashed);
-      if (denied) return json({ ok: false, error: denied.message }, 403);
+      if (denied) return json({ ok: false, error: denied.message, code: "forbidden" }, 403);
 
       const result = await deleteForever(env, id, { actorId: auth.userId, channel: "rest" }, trashed.workspace_id, nonce);
-      if (result.status === "not_found") return json({ ok: false, error: `No trashed entry found with ID: ${id}` }, 404);
+      if (result.status === "on_hold") return json({ ok: false, error: keptMessage(KEPT_UNDONE.forever), code: "on_hold" }, 409);
+      if (result.status === "not_allowed") return json({ ok: false, error: "This account cannot delete notes for good. They stay in the trash.", code: "not_allowed" }, 403);
+      if (result.status === "not_found") return json({ ok: false, error: `No trashed entry found with ID: ${id}`, code: "already_gone" }, 404);
       return json({ ok: true, id, permanent: true, deletedVectors: result.deletedVectors });
     }
 
     const row = await getReadableEntry(env, auth, id);
-    if (!row) return json({ ok: false, error: `No memory found with ID: ${id}` }, 404);
+    if (!row) return json({ ok: false, error: `No memory found with ID: ${id}`, code: "memory_gone" }, 404);
     const denied = assertCanMutateEntry(auth, row);
-    if (denied) return json({ ok: false, error: denied.message }, 403);
+    if (denied) return json({ ok: false, error: denied.message, code: "forbidden" }, 403);
 
     const cfg = await resolveConfig(env);
-    const result = await forgetEntry(id, env, { actorId: auth.userId, channel: "rest" }, { reason: "forget", config: cfg }, row.workspace_id as string, ctx);
+    const result = await forgetEntry(id, env, { actorId: auth.userId, channel: "rest" }, { reason: "forget", config: cfg, trashOnly: cameWithCode(auth.auth) }, row.workspace_id as string, ctx);
 
+    if (result.status === "on_hold") return json({ ok: false, error: keptMessage(KEPT_UNDONE.forget), code: "on_hold" }, 409);
     if (result.status === "not_found") {
-      return json({ ok: false, error: `No memory found with ID: ${id}` }, 404);
+      return json({ ok: false, error: `No memory found with ID: ${id}`, code: "memory_gone" }, 404);
     }
+    if (result.status === "not_allowed") return json({ ok: false, error: TOO_LARGE_FOR_TRASH, code: "not_allowed" }, 403);
 
     // Round 4 re-review MINOR: the tier-3 case (not trashed) already has its own reliable
     // life-end marker, written in forgetEntry's own batch (trashManyStatements) -- this
@@ -241,7 +290,7 @@ export async function handleEntriesRoutes(
     const auth = await requireIdentity(request, env);
     if (auth instanceof Response) return auth;
 
-    let body: { id?: string; nonce?: unknown };
+    let body: { id?: string; nonce?: unknown; confirm_sensitive?: unknown };
     try { body = await request.json(); } catch { return json({ ok: false, error: "Invalid JSON" }, 400); }
     if (!body.id?.trim()) return json({ ok: false, error: "id is required" }, 400);
     const id = body.id.trim();
@@ -250,14 +299,15 @@ export async function handleEntriesRoutes(
 
     const trashed = await getTrashedEntry(env, auth, id);
     // With a nonce, only that exact trash row: a stale view never restores a row that replaced it.
-    if (!trashed || (nonce !== undefined && trashed.nonce !== nonce)) return json({ ok: false, error: `No trashed entry found with ID: ${id}` }, 404);
+    if (!trashed || (nonce !== undefined && trashed.nonce !== nonce)) return json({ ok: false, error: `No trashed entry found with ID: ${id}`, code: "already_gone" }, 404);
     const denied = assertCanMutateEntry(auth, trashed);
-    if (denied) return json({ ok: false, error: denied.message }, 403);
+    if (denied) return json({ ok: false, error: denied.message, code: "forbidden" }, 403);
+    assertTeamWrite(auth, trashed.workspace_id, "restore");
 
     const cfg = await resolveConfig(env);
-    const result = await restoreEntry(env, trashed, { actorId: auth.userId, channel: "rest" }, cfg, ctx);
-    if (result.status === "not_found") return json({ ok: false, error: `No trashed entry found with ID: ${id}` }, 404);
-    if (result.status === "conflict") return json({ ok: false, error: `An entry with ID ${id} already exists` }, 409);
+    const result = await restoreEntry(env, trashed, { actorId: auth.userId, channel: "rest", confirmSensitive: confirmation(body.confirm_sensitive) }, cfg, ctx);
+    if (result.status === "not_found") return json({ ok: false, error: `No trashed entry found with ID: ${id}`, code: "already_gone" }, 404);
+    if (result.status === "conflict") return json({ ok: false, error: `An entry with ID ${id} already exists`, code: "id_taken" }, 409);
     if (result.status === "reembed_failed") return json({ ok: false, error: "Could not restore: re-indexing failed. Try again." }, 502);
 
     auditEvent(env, ctx, {
@@ -307,7 +357,7 @@ export async function handleEntriesRoutes(
     const auth = await requireIdentity(request, env);
     if (auth instanceof Response) return auth;
 
-    let body: { id?: string; to_version?: unknown; nonce?: unknown; group?: unknown };
+    let body: { id?: string; to_version?: unknown; nonce?: unknown; group?: unknown; confirm_sensitive?: unknown };
     try { body = await request.json(); } catch { return json({ ok: false, error: "Invalid JSON" }, 400); }
     // Reviewer MAJOR (server.ts's MCP undo had the same gap): a body naming both a single id and
     // a group is ambiguous about which write the caller wants; refused before any read.
@@ -336,7 +386,7 @@ export async function handleEntriesRoutes(
     const authorizedWorkspaceId = (liveRow?.workspace_id ?? trashedRow?.workspace_id) as string | undefined;
 
     const cfg = await resolveConfig(env);
-    const result = await revertEntry(env, auth, id, { actorId: auth.userId, channel: "rest" }, cfg, toVersion, authorizedWorkspaceId ?? "", nonce, ctx);
+    const result = await revertEntry(env, auth, id, { actorId: auth.userId, channel: "rest", confirmSensitive: confirmation(body.confirm_sensitive) }, cfg, toVersion, authorizedWorkspaceId ?? "", nonce, ctx);
 
     switch (result.status) {
       case "reverted":
@@ -362,20 +412,20 @@ export async function handleEntriesRoutes(
       case "unreadable":
         return json({ ok: false, error: unreadableMessage(id) }, 404);
       case "pruned":
-        return json({ ok: false, error: prunedMessage(id, toVersion!, result.oldestKept, cfg.VERSION_KEEP), oldestKept: result.oldestKept }, 404);
+        return json({ ok: false, error: prunedMessage(id, toVersion!, result.oldestKept, cfg.VERSION_KEEP), oldestKept: result.oldestKept, code: "version_gone" }, 404);
       case "not_found":
-        if (result.gone) return json({ ok: false, error: goneMessage(id, result.gone, cfg.TRASH_RETENTION_DAYS), gone: result.gone }, 404);
-        return json({ ok: false, error: `No memory found with ID: ${id}` }, 404);
+        if (result.gone) return json({ ok: false, error: goneMessage(id, result.gone, cfg.TRASH_RETENTION_DAYS), gone: result.gone, code: "memory_gone" }, 404);
+        return json({ ok: false, error: `No memory found with ID: ${id}`, code: "memory_gone" }, 404);
       case "forbidden":
-        return json({ ok: false, error: FORBIDDEN_MSG }, 403);
+        return json({ ok: false, error: FORBIDDEN_MSG, code: "forbidden" }, 403);
       case "mirrored":
-        return json({ ok: false, error: mirrorUndoError(result.source) }, 409);
+        return json({ ok: false, error: mirrorUndoError(result.source), code: "synced_note" }, 409);
       case "stale":
-        return json({ ok: false, error: "Entry changed after you looked at it; check history and try again." }, 409);
+        return json({ ok: false, error: "Entry changed after you looked at it; check history and try again.", code: "changed" }, 409);
       case "nothing_to_undo":
-        return json({ ok: false, error: `Entry ${id} has no recorded changes to undo.` }, 409);
+        return json({ ok: false, error: `Entry ${id} has no recorded changes to undo.`, code: "nothing_to_undo" }, 409);
       case "reembed_failed":
-        return json({ ok: false, error: "Couldn't update: search did not update. The memory is unchanged. Try again." }, 500);
+        return json({ ok: false, error: "Couldn't update: search did not update. The memory is unchanged. Try again.", code: "search_unavailable" }, 500);
     }
   }
 
@@ -426,7 +476,9 @@ export async function handleEntriesRoutes(
               ${supersededBySql("entries")} AS superseded_by_json
        FROM entries WHERE id = ? AND ${scope.clause}`
     ).bind(id, ...scope.bindings).first() as Record<string, any> | null;
-    if (!row) return json({ ok: false, error: `No memory found with ID: ${id}` }, 404);
+    if (!row) return json({ ok: false, error: `No memory found with ID: ${id}`, code: "memory_gone" }, 404);
+
+    noteRead(auth, [row]);
 
     let vectorIds: unknown[] = [];
     try { vectorIds = JSON.parse(row.vector_ids ?? "[]"); } catch { vectorIds = []; }
@@ -447,7 +499,7 @@ export async function handleEntriesRoutes(
       content: row.content as string, created_at: row.created_at as number, valid_until: row.valid_until as number | null,
     }, config, chain, timelineResult);
     const layer = layerOf(auth, row.workspace_id);
-    const actorName = resolveActorLabel(String(row.actor_id ?? ""), labelMap, {
+    const actor = actorFields(String(row.actor_id ?? ""), labelMap, {
       viewerId: auth.userId,
       source: row.source as string,
     });
@@ -479,8 +531,8 @@ export async function handleEntriesRoutes(
         when_at: row.when_at ?? null,
         when_kind: row.when_kind ?? null,
         when_source: row.when_source ?? null,
-        workspace: layer,
-        actor_name: actorName,
+        workspace: layer, ...(auth.companyWorkspaceIds.length > 1 && { workspace_id: row.workspace_id }),
+        ...actor,
         valid_from: validity.validFrom,
         valid_from_stated: validity.validFromStated,
         valid_until: validity.validUntil,
@@ -498,6 +550,7 @@ export async function handleEntriesRoutes(
           workspace_id: String(row.workspace_id ?? ""),
           actor_id: String(row.actor_id ?? ""),
         }) === null,
+        ...editRefusal(auth, row.workspace_id),
         timeline,
         history,
       },
@@ -525,7 +578,7 @@ export async function handleEntriesRoutes(
         no_version: `Entry ${id} has no version ${seq}.`,
       };
       return json({
-        ok: false, error: messages[result.reason], reason: result.reason,
+        ok: false, error: messages[result.reason], reason: result.reason, code: "version_gone",
         ...(result.reason === "pruned" ? { oldest_kept: result.oldestKept } : {}),
       }, 404);
     }
@@ -543,7 +596,7 @@ export async function handleEntriesRoutes(
     const auth = await requireIdentity(request, env);
     if (auth instanceof Response) return auth;
 
-    let body: { id?: string; workspace?: string; team?: unknown };
+    let body: { id?: string; workspace?: string; team?: unknown; confirm_sensitive?: unknown };
     try { body = await request.json(); } catch { return json({ ok: false, error: "Invalid JSON" }, 400); }
     if (!body.id?.trim()) return json({ ok: false, error: "id is required" }, 400);
     if (body.workspace !== undefined && body.workspace !== "personal" && body.workspace !== "company") {
@@ -554,26 +607,34 @@ export async function handleEntriesRoutes(
     if (teamRead.error) return json({ ok: false, error: teamRead.error }, 400);
 
     const id = body.id.trim();
-    const result = await moveEntry(id, target, env, auth, { actorId: auth.userId, channel: "rest" }, teamRead.teamId, ctx);
+    const result = await moveEntry(id, target, env, auth, { actorId: auth.userId, channel: "rest", confirmSensitive: confirmation(body.confirm_sensitive) }, teamRead.teamId, ctx);
 
     if (result.status === "not_found") {
-      return json({ ok: false, error: `No memory found with ID: ${id}` }, 404);
+      return json({ ok: false, error: `No memory found with ID: ${id}`, code: "memory_gone" }, 404);
     }
     if (result.status === "forbidden") {
-      return json({ ok: false, error: "Only the entry's author or an admin can un-share it" }, 403);
+      return json({ ok: false, error: "Only the entry's author or an admin can move it out of this locker", code: "forbidden" }, 403);
     }
     if (result.status === "conflict") {
-      return json({ ok: false, error: "Entry changed while saving, try again" }, 409);
+      return json({ ok: false, error: "Entry changed while saving, try again", code: "changed" }, 409);
     }
+    if (result.status === "on_hold") return json({ ok: false, error: keptMessage(KEPT_UNDONE.move), code: "on_hold" }, 409);
+    if (result.status === "pending") {
+      const pending = await pendingFor(env, result.requestId, result.workspaceId);
+      return json({ ok: true, id, status: "pending", pending, message: `It is waiting for approval to join ${pending.team.name}. It stays in My Locker until then.` }, 202);
+    }
+    // Additive, and only for someone on several teams.
+    const landedIn = target === "company" ? await teamWrittenTo(env, auth, result.workspaceId) : undefined;
+    const teamField = landedIn ? { team: landedIn } : {};
     if (result.status === "no_change") {
-      return json({ ok: true, id, status: "no_change" });
+      return json({ ok: true, id, status: "no_change", ...teamField });
     }
 
     // The shared/unshared event is written inside moveEntry's own batch (M5): no separate audit here.
     // Before the response: the D1 move is already committed, so a Vectorize outage here can only
     // cost this cosmetic ranking follow-up, never the state change itself.
     ctx.waitUntil(restampVectorWorkspace(env, result.vectorIds, result.workspaceId));
-    return json({ ok: true, id, status: result.status, workspaceId: result.workspaceId });
+    return json({ ok: true, id, status: result.status, workspaceId: result.workspaceId, fromWorkspaceId: result.fromWorkspaceId, ...teamField });
   }
 
   // POST /status — set lifecycle status, mirrors the MCP `set_status` tool
@@ -591,17 +652,18 @@ export async function handleEntriesRoutes(
     const id = body.id.trim();
     const status = body.status as MemoryStatus;
     const row = await getReadableEntry(env, auth, id);
-    if (!row) return json({ ok: false, error: `No memory found with ID: ${id}` }, 404);
+    if (!row) return json({ ok: false, error: `No memory found with ID: ${id}`, code: "memory_gone" }, 404);
     const denied = assertCanMutateEntry(auth, row);
-    if (denied) return json({ ok: false, error: denied.message }, 403);
+    if (denied) return json({ ok: false, error: denied.message, code: "forbidden" }, 403);
+    assertTeamWrite(auth, row.workspace_id, "status");
 
     const result = await applyStatus(id, status, env, { actorId: auth.userId, channel: "rest" }, await resolveConfig(env), row.workspace_id as string, ctx);
 
     if (result.status === "not_found") {
-      return json({ ok: false, error: `No memory found with ID: ${id}` }, 404);
+      return json({ ok: false, error: `No memory found with ID: ${id}`, code: "memory_gone" }, 404);
     }
     if (result.status === "reembed_failed") {
-      return json({ ok: false, error: "Could not change the status: re-indexing failed. Nothing changed. Try again." }, 502);
+      return json({ ok: false, error: "Could not change the status: re-indexing failed. Nothing changed. Try again.", code: "search_unavailable" }, 502);
     }
 
     auditEvent(env, ctx, { id: result.eventId, entryId: id, actorId: auth.userId, event: "status_changed", payload: { status, channel: "rest" } });

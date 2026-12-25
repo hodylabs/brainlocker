@@ -1,7 +1,8 @@
 import type { Env } from "../env";
+import { noteRead } from "../access-log/log";
 import { initializeDatabase } from "../db/init";
 import type { Identity } from "../lib/identity";
-import { readTeamParam, scopeWhereForRead, type ScopeClause } from "../lib/scope";
+import { readTeamParam, ScopeReadError, scopeWhereForRead, scopeWorkspaces, ScopeWriteError, type ScopeClause } from "../lib/scope";
 import { STATUS_PREFIX } from "../memory/status";
 // Codex cross-vendor review, T-0102, director follow-up MINOR (round 2 re-review): this used to
 // hand-roll its own quarantine:-prefix instr() check (a bare prefix match, the same class of bug
@@ -57,7 +58,7 @@ export type PromptCapsuleBuildResult = {
   etag: string;
 } | {
   ok: false;
-  status: 400 | 409;
+  status: number;
   body: Record<string, unknown> & { ok: false; error: string };
 };
 
@@ -121,13 +122,15 @@ function resolveCapsuleScope(
   if (teamRead.error) return invalidRequest(teamRead.error);
   let teamId = teamRead.teamId;
   if (workspace === "company" && !teamId) {
-    if (!identity.companyWorkspaceIds.length) {
-      return invalidRequest("No shared team workspace is available");
+    // Closed lockers do not count, and with none open this says which is closed.
+    const teams = scopeWorkspaces(identity, "company");
+    if (!teams.length) {
+      return invalidRequest("No shared locker is available");
     }
-    if (identity.companyWorkspaceIds.length > 1) {
-      return invalidRequest("team is required when you belong to more than one shared workspace");
+    if (teams.length > 1) {
+      return invalidRequest("team is required when you have more than one shared locker");
     }
-    teamId = identity.companyWorkspaceIds[0];
+    teamId = teams[0];
   }
 
   return { workspace, teamId, scope: scopeWhereForRead(identity, { layer: workspace, teamId }) };
@@ -147,13 +150,25 @@ export async function buildPromptCapsule(
   identity: Identity,
   request: PromptCapsuleBuildRequest,
 ): Promise<PromptCapsuleBuildResult> {
-  const resolved = resolveCapsuleScope(identity, request);
+  let resolved: ReturnType<typeof resolveCapsuleScope>;
+  try {
+    resolved = resolveCapsuleScope(identity, request);
+  } catch (e) {
+    // The callers answer any error with one sentence that says nothing. A refusal by the scope is not an error.
+    if (e instanceof ScopeReadError || e instanceof ScopeWriteError) return { ok: false, status: e.status, body: { ok: false, code: e.code, error: e.message } };
+    throw e;
+  }
   if ("ok" in resolved) return resolved;
 
   // Prompt Capsule caching depends on the D1 revision table and entry triggers.
   // The ordinary route startup initializes in waitUntil; this one read must wait
   // so no v2 cache value can be created during a partially applied migration.
   await initializeDatabase(env);
+
+  const served = (built: PromptCapsuleBuildResult) => {
+    if (built.ok) noteRead(identity, built.payload.sections.map(s => ({ id: s.source_entry_id, workspace_id: resolved.scope.bindings[0] })));
+    return built;
+  };
 
   // The cache key is the bound workspace id itself, never the layer label. A
   // scope that binds anything other than exactly one id is not cached.
@@ -167,7 +182,7 @@ export async function buildPromptCapsule(
       { workspace: resolved.workspace, team: resolved.teamId ?? null },
       request.projectId,
     );
-    if (lookup.cached) return lookup.cached;
+    if (lookup.cached) return served(lookup.cached);
     cacheRevision = lookup.revision;
   }
 
@@ -194,7 +209,7 @@ export async function buildPromptCapsule(
       snapshot.built,
     );
   }
-  return snapshot.built;
+  return served(snapshot.built);
 }
 
 async function buildPromptCapsuleFromD1(

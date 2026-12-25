@@ -11,6 +11,7 @@
  * invokes it in production (see test/unit/codex-cli-hooks.test.ts for that
  * dispatch call itself).
  */
+import { recallParams } from "../helpers/recall-params";
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
 import { spawn } from "node:child_process";
 import { createServer, type Server } from "node:http";
@@ -56,7 +57,7 @@ beforeAll(async () => {
         if (req.url?.startsWith("/health")) return reply(200, { ok: true, version: behaviour.healthVersion ?? "3.0.0" });
         if (req.url?.startsWith("/recall")) {
           if (behaviour.recallStatus && behaviour.recallStatus >= 400) return reply(behaviour.recallStatus, { ok: false, code: "unauthorized" });
-          if (behaviour.unknownProject && req.url.includes("project="))
+          if (behaviour.unknownProject && recallParams({ url: req.url, body }).has("project"))
             return reply(404, { ok: false, error: 'unknown project "x"', known_projects: [] });
           return reply(200, { ok: true, results: behaviour.recallResults ?? [{ id: "m1", content: "a remembered thing", truncated: false }], insight: null });
         }
@@ -167,7 +168,7 @@ function transcriptFor(sessionId: string) {
 const workerPayload = (sessionId = "cx1") => ({ sessionId, cwd: project, transcriptPath: transcriptFor(sessionId), reason: "close" });
 
 describe("session-start.js", () => {
-  it("makes a recall request GET /recall accepts, and prints the exact hookSpecificOutput.additionalContext shape", async () => {
+  it("makes a recall request POST /recall accepts, and prints the exact hookSpecificOutput.additionalContext shape", async () => {
     const r = await runStart(startPayload());
     expect(r.code, r.stderr).toBe(0);
 
@@ -181,11 +182,11 @@ describe("session-start.js", () => {
     expect(parsed.hookSpecificOutput.additionalContext).toContain("a remembered thing");
     expect(parsed.hookSpecificOutput.additionalContext.trimStart().startsWith("{")).toBe(false);
 
-    const recalls = captured.filter(c => c.url.startsWith("/recall?"));
+    const recalls = captured.filter(c => c.url === "/recall");
     expect(recalls.length).toBeGreaterThanOrEqual(1);
     // The project arm 404s until the project's first capture registers it,
     // so seed one capture with the same project before replaying.
-    const slug = new URL(`http://x${recalls[0].url}`).searchParams.get("project");
+    const slug = recallParams(recalls[0]).get("project");
     expect(slug).toBeTruthy();
     const seed = await worker.fetch(
       new Request("http://localhost/capture", {

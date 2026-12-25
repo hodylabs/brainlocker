@@ -124,7 +124,8 @@ export function observeRecallEnv(env: Env, diagnostics: RecallDiagnostics): Env 
     AI: observeMethods(env.AI, {
       run: (_model: unknown, input: unknown) => {
         operations.aiCalls += 1;
-        if (input && typeof input === "object" && Array.isArray((input as { text?: unknown }).text)) {
+        const { input: texts, text } = (input ?? {}) as { input?: unknown; text?: unknown };
+        if (Array.isArray(texts ?? text)) {
           operations.embeddingCalls += 1;
         }
       },

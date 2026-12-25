@@ -5,14 +5,14 @@ import type { CorpusSpec } from "./corpus/types";
 import { runVariant } from "./runner";
 import type { VariantSpec } from "./variants";
 
-/** Dry-pass stand-in for the reranker: a valid answer in the documented shape (best first by index), so the pass can walk on and list the request it would record. */
+/** Dry-pass stand-in for the reranker: a valid answer (best first by index), so the pass can walk on and list the request it would record. */
 export function dryReranker(model: string, input: unknown): unknown {
   if (model !== RERANK_MODEL) throw new Error(`no dry answer for ${model}`);
-  const contexts = (input as { contexts?: unknown[] }).contexts ?? [];
-  return { response: contexts.map((_, id) => ({ id, score: contexts.length - id })) };
+  const { passages } = JSON.parse((input as { messages: { content: string }[] }).messages[1].content) as { passages: unknown[] };
+  return { response: JSON.stringify(passages.map((_, i) => (10 * (passages.length - i)) / passages.length)) };
 }
 
-/** How long the record pass lets one local reranker call run. Production allows RERANK_TIMEOUT_MS (a Workers AI budget); local CPU inference on a busy machine can exceed it, and a fallback would record nothing. */
+/** How long the record pass lets one reranker call run. Production allows RERANK_TIMEOUT_MS; a recording goes through a tunnel under load and can exceed it, and a fallback would record nothing. */
 export const RECORD_RERANK_TIMEOUT_MS = 10 * 60_000;
 
 /**
@@ -36,8 +36,8 @@ function timeReranker(live: LiveAi, ms: number[]): LiveAi {
 const pct = (xs: number[], q: number) => [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(q * xs.length))];
 
 /**
- * The only path that runs live inference, and it is local (makeLocalAi: pinned open weights, no account, no
- * network beyond anonymous Hugging Face downloads). Three passes:
+ * The only path that runs live inference: local pinned weights (makeLocalAi) for the older models, the hosted ones through
+ * workers-ai.ts, which spends neurons on a real account. Three passes:
  *  1. dry: learn which texts are missing and what recording them would cost;
  *  2. record: only if the estimate fits --max-neurons, embed each missing text once;
  *  3. replay: prove the cache is now complete (throws on any miss).
@@ -69,9 +69,16 @@ export async function prepare(o: {
   };
 
   // every pass must read only a cache labeled with the producer that would fill it
-  const expectProducer = (m: string) => o.live.producer?.(m);
+  const unsupported = new Set<string>();
+  const expectProducer = (m: string) => {
+    // recall swallows the throw as a failed ranking, so it is noted here and read after the dry pass
+    try { return o.live.producer?.(m); } catch (e) { unsupported.add(m); throw e; }
+  };
   const dry = makeReplayAi({ store: o.store, mode: "dry", expectProducer, llmTags: o.llmTags, dryOther: dryReranker });
   await pass(dry, 1);
+  if (unsupported.size) {
+    throw new Error(`${o.model} is recorded on this machine, but variant "${o.variant.name}" also calls ${[...unsupported].join(", ")}, which has no local copy. Nothing was recorded. Use a variant without it, such as no-rerank.`);
+  }
   const missing = dry.misses.size;
   const estimatedNeurons = [...dry.misses.values()].reduce((s, m) => s + m.neurons, 0);
   o.log(`${missing} text(s) to record, estimated ${estimatedNeurons.toFixed(1)} neurons (cap ${o.maxNeurons}).`);
@@ -86,7 +93,7 @@ export async function prepare(o: {
     await pass(makeReplayAi({ store: o.store, mode: "record", live: timeReranker(o.live, rerankMs), budget, llmTags: o.llmTags }), o.concurrency, false, withRecordTimeout(o.variant));
     spentNeurons = budget.spent;
     o.log(`recorded; estimated spend ${spentNeurons.toFixed(1)} neurons.`);
-    if (rerankMs.length) o.log(`reranker: ${rerankMs.length} local model call(s), p50 ${pct(rerankMs, 0.5).toFixed(0)} ms, p95 ${pct(rerankMs, 0.95).toFixed(0)} ms (local CPU inference, NOT Workers AI latency, which is unmeasured).`);
+    if (rerankMs.length) o.log(`reranker: ${rerankMs.length} model call(s), p50 ${pct(rerankMs, 0.5).toFixed(0)} ms, p95 ${pct(rerankMs, 0.95).toFixed(0)} ms (measured here, network included: not what a Worker sees).`);
   }
 
   await pass(makeReplayAi({ store: o.store, mode: "replay", expectProducer, llmTags: o.llmTags }), 1, true);

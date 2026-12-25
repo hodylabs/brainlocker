@@ -11,7 +11,7 @@ import { resolveIdentityByUserId, type Identity } from "../../src/lib/identity";
 import { forgetEntry } from "../../src/capture/lifecycle";
 import { getTrashedEntry, restoreEntry } from "../../src/memory/trash";
 import { revertEntry } from "../../src/memory/undo";
-import { buildCasGuard, Params, pruneStatement, snapshotStatement } from "../../src/memory/versions";
+import { buildCasGuard, LOCKER_OPEN, Params, pruneStatement, snapshotStatement } from "../../src/memory/versions";
 import { DEFAULTS } from "../../src/config";
 import type { Env } from "../../src/env";
 
@@ -114,7 +114,7 @@ describe("validity in version state", () => {
 
   it("a CAS guard on valid_until compares NULL with IS", () => {
     const p = new Params();
-    expect(buildCasGuard(p, { valid_until: null })).toBe("e.valid_until IS ?1");
+    expect(buildCasGuard(p, { valid_until: null })).toBe(`e.valid_until IS ?1 AND ${LOCKER_OPEN}`);
   });
 });
 

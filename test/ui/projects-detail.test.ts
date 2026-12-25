@@ -5,6 +5,7 @@
  */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import vm from "node:vm";
 import { describe, it, expect } from "vitest";
 import { PROJECT_ROWS, PROJECT_SCRIPTS, drain, setupProjects, type ProjectRow } from "./_projects-harness";
 
@@ -70,6 +71,36 @@ describe("opening a project", () => {
     expect(h.els.get("projects-list-view").hidden).toBe(false);
     expect(h.els.get("projects-detail-view").hidden).toBe(true);
     expect(HTML).toContain('onclick="backToProjects()"');
+  });
+
+  it("opens, reads and changes the right one of two with the same short name in different shared lockers", async () => {
+    const twin = (team: string, name: string) => ({ ...PROJECT_ROWS[1], id: "launch", name, workspace_id: team });
+    const rows = [twin("t-1", "Launch A"), twin("t-2", "Launch B")];
+    const at = (c: any) => rows.find((r) => r.workspace_id === c.query.get("team"))!;
+    const h = setupProjects({
+      teamMode: true,
+      extra: { makeRecentCard: (e: any) => ({ entry: e }), openCapsuleMemory: () => {} },
+      routes: {
+        "GET /projects": () => ({ body: { projects: rows } }), "GET /list": () => ({ body: [] }), "GET /tags": () => ({ body: [] }), "GET /digest": () => ({ body: { synthesis: "s", source_count: 1 } }),
+        "PATCH /projects/launch": (c: any) => ({ body: { project: Object.assign(at(c), c.body) } }),
+        "DELETE /projects/launch": () => ({ body: { ok: true } }),
+      },
+    });
+    await h.ctx.loadProjects();
+    const press = /openProject\([^)]*t-2[^)]*\)/.exec(h.els.get("projects-list").innerHTML)![0];
+    await vm.runInContext(press, h.ctx);
+    expect(h.els.get("project-head").innerHTML).toContain("Launch B");
+    h.els.get("project-edit-name").value = "Launch C";
+    await h.ctx.saveProjectDetails();
+    await h.ctx.runProjectDigest();
+    await h.ctx.toggleProjectArchived();
+    expect(rows.map((r) => [r.name, r.status])).toEqual([["Launch A", "active"], ["Launch C", "archived"]]);
+    h.ctx.confirmDeleteProject();
+    await h.ctx.runConfirmAction();
+    const asked = h.calls.filter((c: any) => ["/list", "/digest", "/projects/launch"].includes(c.path));
+    expect(asked.length).toBeGreaterThanOrEqual(5);
+    expect(asked.at(-1)!.method).toBe("DELETE");
+    expect(asked.map((c: any) => c.query.get("team")).filter((team: any) => team !== "t-2")).toEqual([]);
   });
 
   it("moves keyboard focus to the back button, since the pressed row has left the screen", async () => {
@@ -419,6 +450,16 @@ describe("digest", () => {
     expect(h.els.get("project-digest-btn").disabled).toBe(false);
   });
 
+  it("names the teams a digest left out, and shows a team's refusal", async () => {
+    const message = "Left out because they limit who can add: Platform.";
+    const h = await open({ "GET /digest": { body: { synthesis: "x", source_count: 20, message } } });
+    await h.ctx.runProjectDigest();
+    expect(h.els.get("project-digest-result").innerHTML).toContain(message);
+    const r = await open({ "GET /digest": { status: 403, body: { ok: false, error: "Ask a team owner." } } });
+    await r.ctx.runProjectDigest();
+    expect(r.els.get("project-digest-result").innerHTML).toContain("Ask a team owner.");
+  });
+
   it("reports a network failure and lets the user retry", async () => {
     const h = await open({ "GET /digest": () => { throw new Error("offline"); } });
     await h.ctx.runProjectDigest();
@@ -524,6 +565,17 @@ describe("archive", () => {
     h.ctx.backToProjects();
     expect(h.els.get("projects-archived-list").innerHTML).toContain("Website relaunch");
     expect(h.els.get("projects-list").innerHTML).not.toContain("Website relaunch");
+  });
+
+  it("shows the server's reason when a team refuses an archive or a delete", async () => {
+    const refusal = { status: 403, body: { ok: false, error: "Ask a team owner." } };
+    const h = await open({ "PATCH /projects/website": refusal, "DELETE /projects/website": refusal });
+    await h.ctx.toggleProjectArchived();
+    expect(h.toastHtml()).toContain("Ask a team owner.");
+    h.ctx.confirmDeleteProject();
+    await h.ctx.runConfirmAction();
+    expect(h.toastHtml()).toContain("Ask a team owner.");
+    expect(h.els.get("projects-detail-view").hidden).toBe(false);
   });
 
   it("reports a refusal and leaves the project as it was", async () => {

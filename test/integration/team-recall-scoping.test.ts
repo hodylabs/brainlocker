@@ -12,6 +12,7 @@
  * candidate source. The dense-arm matrix exercises the leak-catcher directly.
  * The facade's `issued` array pins the byte-for-byte unscoped SQL contract.
  */
+import { textAtSql } from "../../src/memory/entry-columns";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { recallEntries } from "../../src/recall/search";
 import type { RecallInternalOptions } from "../../src/recall/types";
@@ -21,14 +22,15 @@ import { makeTestEnv, makeMemoryKV, makeVectorizeMock } from "../helpers/make-en
 import type { Identity } from "../../src/lib/identity";
 import type { Env } from "../../src/env";
 import { DEFAULTS } from "../../src/config";
+import { makeIdentity } from "../helpers/make-identity";
 
-const memberOf = (personal: string): Identity => ({
+const memberOf = (personal: string): Identity => (makeIdentity({
   userId: "u1",
   role: "member",
   personalWorkspaceId: personal,
   companyWorkspaceIds: ["ws-co"],
   defaultShare: "" as const,
-});
+}));
 
 function makeCtx() {
   const pending: Promise<any>[] = [];
@@ -159,7 +161,7 @@ describe("recallEntries with an Identity", () => {
     await recallEntries({ query: "alpha", topK: 10, synthesize: false }, env, ctx);
     // The keyword arm returns match levels, not text (src/recall/keyword-rows.ts): its candidate SELECT is the CTE's body.
     expect(keywordSql()).toContain(
-      `SELECT id, created_at, tags, source, lower(content) AS lc FROM entries WHERE content LIKE ? ESCAPE '\\' AND (valid_until IS NULL OR valid_until > ?) AND tags NOT LIKE '%"quarantine:instruction"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:hidden"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:burst"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:capsule"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:too\\_long"%' ESCAPE '\\' ORDER BY created_at DESC LIMIT ?`,
+      `SELECT id, created_at, ${textAtSql()} AS text_at, tags, source, lower(content) AS lc FROM entries WHERE content LIKE ? ESCAPE '\\' AND (valid_until IS NULL OR valid_until > ?) AND tags NOT LIKE '%"quarantine:instruction"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:hidden"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:burst"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:capsule"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:too\\_long"%' ESCAPE '\\' ORDER BY created_at DESC LIMIT ?`,
     );
     expect(sqlite.issued.some(s => s.includes("FROM entries") && s.includes("workspace_id IN"))).toBe(false);
 
@@ -168,7 +170,7 @@ describe("recallEntries with an Identity", () => {
     await recallEntries({ query: "alpha", topK: 10, synthesize: false }, env, ctx, undefined,
       { identity: memberOf("ws-a") });
     expect(keywordSql()).toContain(
-      `SELECT id, created_at, tags, source, lower(content) AS lc FROM entries WHERE content LIKE ? ESCAPE '\\' AND workspace_id IN (?, ?) AND (valid_until IS NULL OR valid_until > ?) AND tags NOT LIKE '%"quarantine:instruction"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:hidden"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:burst"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:capsule"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:too\\_long"%' ESCAPE '\\' ORDER BY created_at DESC LIMIT ?`,
+      `SELECT id, created_at, ${textAtSql()} AS text_at, tags, source, lower(content) AS lc FROM entries WHERE content LIKE ? ESCAPE '\\' AND workspace_id IN (?, ?) AND (valid_until IS NULL OR valid_until > ?) AND tags NOT LIKE '%"quarantine:instruction"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:hidden"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:burst"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:capsule"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:too\\_long"%' ESCAPE '\\' ORDER BY created_at DESC LIMIT ?`,
     );
     // Both hydration steps carry the clause too — the candidate-signal read is
     // the leak-catcher for unscoped vectorize hits until namespaces land (P3).
@@ -187,7 +189,7 @@ describe("recallEntries with an Identity", () => {
     // arm and keyword-only rows are not admissible. parentId metadata is what
     // lets hydration resolve the vector hits back to entry rows.
     const vectorFor = (entryId: string) => ({
-      id: `v-${entryId}`, values: new Array(384).fill(0.2), metadata: { parentId: entryId },
+      id: `v-${entryId}`, values: new Array(512).fill(0.2), metadata: { parentId: entryId },
     });
     for (const [id, ws] of [["t-own", "ws-a"], ["t-co", "ws-co"], ["t-foreign", "ws-b"]] as const) {
       sqlite.seed({ id, content: `alpha tagged ${id}`, createdAt: 1000, tags: ["proj"], vectorIds: [`v-${id}`] });
@@ -219,7 +221,7 @@ describe("recallEntries with an Identity", () => {
     await recallEntries({ query: "alpha", topK: 10, synthesize: false }, env, ctx, undefined,
       { identity: memberOf("ws-a"), workspaceFilter: "personal" });
     expect(keywordSql()).toContain(
-      `SELECT id, created_at, tags, source, lower(content) AS lc FROM entries WHERE content LIKE ? ESCAPE '\\' AND workspace_id IN (?) AND (valid_until IS NULL OR valid_until > ?) AND tags NOT LIKE '%"quarantine:instruction"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:hidden"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:burst"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:capsule"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:too\\_long"%' ESCAPE '\\' ORDER BY created_at DESC LIMIT ?`,
+      `SELECT id, created_at, ${textAtSql()} AS text_at, tags, source, lower(content) AS lc FROM entries WHERE content LIKE ? ESCAPE '\\' AND workspace_id IN (?) AND (valid_until IS NULL OR valid_until > ?) AND tags NOT LIKE '%"quarantine:instruction"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:hidden"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:burst"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:capsule"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:too\\_long"%' ESCAPE '\\' ORDER BY created_at DESC LIMIT ?`,
     );
 
     // Team filter: exactly one workspace id, and the result set is that team's row.
@@ -227,7 +229,7 @@ describe("recallEntries with an Identity", () => {
     const res = await recallEntries({ query: "alpha", topK: 10, synthesize: false }, env, ctx, undefined,
       { identity: memberOf("ws-a"), teamId: "ws-co" });
     expect(keywordSql()).toContain(
-      `SELECT id, created_at, tags, source, lower(content) AS lc FROM entries WHERE content LIKE ? ESCAPE '\\' AND workspace_id = ? AND (valid_until IS NULL OR valid_until > ?) AND tags NOT LIKE '%"quarantine:instruction"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:hidden"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:burst"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:capsule"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:too\\_long"%' ESCAPE '\\' ORDER BY created_at DESC LIMIT ?`,
+      `SELECT id, created_at, ${textAtSql()} AS text_at, tags, source, lower(content) AS lc FROM entries WHERE content LIKE ? ESCAPE '\\' AND workspace_id = ? AND (valid_until IS NULL OR valid_until > ?) AND tags NOT LIKE '%"quarantine:instruction"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:hidden"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:burst"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:capsule"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:too\\_long"%' ESCAPE '\\' ORDER BY created_at DESC LIMIT ?`,
     );
     expect(res.matches.map(m => m.id)).toEqual(["co"]);
   });

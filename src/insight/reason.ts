@@ -18,6 +18,7 @@ import type { Env } from "../env";
 import { DEFAULTS, type Config } from "../config";
 import { INSIGHT_PASS_MAX_TOKENS } from "../constants";
 import { readStreamText } from "../lib/ai";
+import { AiPausedError, runLlm } from "../lib/ai-budget";
 
 export type InsightShape = "contradiction" | "throughline" | "connection";
 
@@ -48,7 +49,9 @@ export interface ReasonedInsight {
 export type ReasonOutcome =
   | { outcome: "insight"; shape: InsightShape; text: string; relationship?: TypedRelationship }
   | { outcome: "declined"; relationship?: TypedRelationship }
-  | { outcome: "failed" };
+  | { outcome: "failed" }
+  // The daily AI limit: not asked. The caller stops and the pair stays pending.
+  | { outcome: "paused" };
 
 /** How the model says the pair relates, and which side the edge points FROM. */
 export interface TypedRelationship {
@@ -59,10 +62,10 @@ export interface TypedRelationship {
 /**
  * The types the insight call is allowed to propose.
  *
- * `supersedes` is deliberately absent though it is a real edge type. It is
- * welded to deprecation semantics — the thing it points at is treated as
- * retired — and a model volunteering it here would retire a memory nobody
- * asked to retire, from a call whose actual job was to write a sentence.
+ * `supersedes` is deliberately absent though it is a real edge type. The edge
+ * alone retires nothing, but it says that one memory replaces another, and
+ * history shows it as such. That is not for a model to volunteer from a call
+ * whose actual job was to write a sentence.
  */
 const RELATIONSHIP_TYPES: ReadonlySet<string> = new Set(["caused_by", "decided", "follows"]);
 
@@ -369,13 +372,14 @@ Answer this even when you answered {"insight": false}. If none of the three fit,
     // a stronger model. See the cost comment on constants.INSIGHT_LLM_MODEL
     // for why that does not also change classification, contradiction
     // detection, smart merge, digests or recall synthesis.
-    const stream = await (env.AI as any).run(config.INSIGHT_LLM_MODEL as any, {
+    const stream = await runLlm(env, config, "insights", config.INSIGHT_LLM_MODEL, {
       messages: [{ role: "user", content: prompt }],
       max_tokens: INSIGHT_PASS_MAX_TOKENS,
       stream: true,
     });
-    raw = await readStreamText(stream as ReadableStream);
+    raw = await readStreamText(stream);
   } catch (e) {
+    if (e instanceof AiPausedError) return { outcome: "paused" };
     // The call never produced an answer to judge — nothing was decided, so the
     // pair must stay eligible to be asked again rather than being marked as a
     // considered refusal.

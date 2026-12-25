@@ -63,8 +63,8 @@ describe("a replaced standing instruction in the cache build", () => {
     seed("s-live", ["standing:active"], null, '["c-live"]');
     seed("s-ended", ["standing:active"], 4000, '["c-ended"]');
 
-    const cfg = { STANDING_MAX: 50, EMBEDDING_DIM: 384, EMBEDDING_MODEL: DEFAULTS.EMBEDDING_MODEL };
-    const vec = new Array(384).fill(0.01);
+    const cfg = { STANDING_MAX: 50, EMBEDDING_DIM: 512, EMBEDDING_MODEL: DEFAULTS.EMBEDDING_MODEL };
+    const vec = new Array(512).fill(0.01);
     standingTouched(env, ctx, cfg, [workspaceId], [
       { id: "s-live", vector: vec },
       { id: "s-ended", vector: vec },

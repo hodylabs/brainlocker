@@ -1,0 +1,135 @@
+<!doctype html>
+<!-- Made from docs/help/git-backup.md by npm run help:build. Do not edit it here. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="This is an optional extra. A git repository is a folder on a site like GitHub that remembers every earlier version of its files. Once set up, that site fetches your shared notes every day and keeps them there, outside Cloudflare." />
+  <title>A daily copy in git · Brain Locker help</title>
+  <link rel="icon" href="/sb-mark-square.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/help/help.css" />
+  <script src="/help/help.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<header>
+  <a class="brand" href="/help/"><img class="light" src="/brand-lockup.png" alt="Brain Locker" width="864" height="86" /><img class="dark" src="/brand-lockup-reverse.png" alt="Brain Locker" width="864" height="86" /> <span>Help</span></a>
+  <a class="open" href="/">Open Brain Locker</a>
+</header>
+<div class="columns">
+<main id="main" tabindex="-1">
+<h1 id="a-daily-copy-in-git">A daily copy in git</h1>
+<p>This is an optional extra. A git repository is a folder on a site like GitHub that remembers every earlier version of its files. Once set up, that site fetches your shared notes every day and keeps them there, outside Cloudflare.</p>
+<ul>
+  <li>You need to be an admin, and to have a free account at GitHub (or GitLab, Forgejo or Gitea).</li>
+  <li>It copies <strong>shared lockers only</strong>, the ones you pick. My Locker is never in it: <a href="/help/backup-and-restore#download-everything-now">download that yourself</a>.</li>
+  <li>Whoever can open the repository can read every note in it, also notes deleted later. Keep it <strong>private</strong>.</li>
+</ul>
+<h2 id="set-it-up-on-github">Set it up on GitHub</h2>
+<ol>
+  <li>In Brain Locker, open <strong>Settings &gt; Backup &gt; A daily copy in git</strong>, press <strong>Make a backup token</strong>, and pick the lockers you want. Keep that page open: the token is shown once. It can read those notes and do nothing else.</li>
+  <li>On GitHub, create a new repository. Choose <strong>Private</strong>, and tick the box that adds a README file.</li>
+  <li>Download <a href="/help/files/backup.mjs" download>backup.mjs</a>. In the repository, press <strong>Add file</strong>, then <strong>Upload files</strong>, choose it, and press <strong>Commit changes</strong>.</li>
+  <li>Download <a href="/help/files/github.yml" download>github.yml</a> and open it in a text editor. In the repository, press <strong>Add file</strong>, then <strong>Create new file</strong>. As the name, type <code>.github/workflows/brainlocker-backup.yml</code>, paste the text, and press <strong>Commit changes</strong>.</li>
+  <li>In the repository, open <strong>Settings &gt; Secrets and variables &gt; Actions</strong>. On the <strong>Secrets</strong> tab, add <code>SB_EXPORT_TOKEN</code> with the token. On the <strong>Variables</strong> tab, add <code>SB_URL</code> with the address of your Brain Locker, starting with <code>https://</code>.</li>
+  <li>Open the <strong>Actions</strong> tab, choose <strong>Brain Locker backup</strong>, and press <strong>Run workflow</strong>.</li>
+</ol>
+<p>After a minute you should see a file <code>export.json</code> and a folder <code>teams</code>. Published <a href="/help/skills">skills</a> are there too, each as a <code>SKILL.md</code> file in the folder of its locker. Drafts, and skills that wait or were refused, are not. From then on it runs every day by itself. GitHub shows a red cross when a run failed.</p>
+<p><strong>Set up before version 0.4.0?</strong> Download <a href="/help/files/backup.mjs" download>backup.mjs</a> again and replace the file in your repository. The older one does not stop when many skills are missing at once. One from before 0.3.0 makes no <code>SKILL.md</code> files either.</p>
+<h2 id="another-site">Another site</h2>
+<p>Use <code>backup.mjs</code> and the same two values, with the file for your site. Each file starts with its own steps.</p>
+<ul>
+  <li><strong>GitLab:</strong> <a href="/help/files/gitlab.yml" download>gitlab.yml</a>, saved as <code>.gitlab-ci.yml</code></li>
+  <li><strong>Forgejo or Gitea:</strong> <a href="/help/files/forgejo.yml" download>forgejo.yml</a>, saved as <code>.forgejo/workflows/brainlocker-backup.yml</code>, or on Gitea as <code>.gitea/workflows/brainlocker-backup.yml</code></li>
+</ul>
+<h2 id="when-it-stops">When it stops</h2>
+<ul>
+  <li><strong>It says the export is much smaller.</strong> It stops when more than 20 in 100 notes are gone, in case something went wrong. If you removed them on purpose, or moved many notes, press <strong>Run workflow</strong> again with &quot;Accept a much smaller export&quot; set to yes.</li>
+  <li><strong>It says 401.</strong> The token no longer works. That happens when it was revoked, or when the admin who made it left one of its lockers, was suspended, or is no longer an admin. Make a new token and replace the secret.</li>
+  <li><strong>It says 409.</strong> One of its lockers is off. It goes on when the locker is on again. To copy the others meanwhile, make a new token without that one.</li>
+  <li><strong>It says the server does not report skills or projects.</strong> Your Brain Locker probably went back to an older version. Update it, and the next run goes on. The copy you have keeps them until then.</li>
+</ul>
+<p>A failed run changes nothing: the last good copy stays.</p>
+<h2 id="restore-into-lockers">Restore into lockers</h2>
+<p>In the same Brain Locker, the <strong>Restore from backup</strong> button puts notes back in the lockers they came from: see <a href="/help/backup-and-restore#bring-notes-back-from-a-file">Bring notes back from a file</a>. To put them in the lockers of another Brain Locker, run this on a computer with Node.js 20 or newer. Those lockers must be on, and you must be allowed to add to them.</p>
+<ol>
+  <li>Make a <a href="/help/script-keys">script key</a> with <strong>Add and change notes</strong>, for everything you can see. A key cannot add to a locker where new notes wait for approval, even if you can: send those to <code>&quot;personal&quot;</code> in step 3.</li>
+  <li>Save the text below as <code>restore.mjs</code>, next to your <code>export.json</code>.</li>
+  <li>The lockers in another Brain Locker have other IDs. In these files a shared locker is called a team. Fill in <code>team_map</code>, from old to new. The old ones are in the <code>teams</code> list in <code>export.json</code>.</li>
+  <li>Run <code>SB_URL=https://YOUR-ADDRESS SB_TOKEN=YOUR-KEY node restore.mjs</code></li>
+</ol>
+<pre tabindex="0"><code>import { readFileSync } from &quot;node:fs&quot;;
+const file = JSON.parse(readFileSync(&quot;export.json&quot;, &quot;utf8&quot;));
+file.team_map = { /* &quot;old ID&quot;: &quot;new ID&quot; */ };
+let q = &quot;limit=200&amp;offset=0&amp;edge_offset=0&amp;project_offset=0&quot;;
+const missing = [];
+let links = 0;
+for (;;) {
+  const r = await fetch(`${process.env.SB_URL}/import?restore_teams=1&amp;${q}`, {
+    method: &quot;POST&quot;,
+    headers: { Authorization: `Bearer ${process.env.SB_TOKEN}`, &quot;Content-Type&quot;: &quot;application/json&quot; },
+    body: JSON.stringify(file),
+  });
+  const s = await r.json();
+  if (!r.ok) throw new Error(JSON.stringify(s));
+  console.log(s.imported, &quot;imported,&quot;, s.skipped, &quot;skipped,&quot;, s.failed + s.edges_failed + s.projects_failed, &quot;failed,&quot;, s.redirected_to_personal, &quot;to My Locker&quot;);
+  links += s.edges_skipped;
+  missing.push(...s.results.filter((x) =&gt; x.status === &quot;failed&quot; || [&quot;sensitive&quot;, &quot;credential&quot;, &quot;in_trash&quot;].includes(x.reason)));
+  if (s.remaining_entries + s.remaining_edges + s.remaining_projects === 0) break;
+  q = `limit=200&amp;offset=${s.next_offset}&amp;edge_offset=${s.next_edge_offset}&amp;project_offset=${s.next_project_offset}`;
+}
+if (links) console.log(`${links} links not added: they are there already, or they do not fit there: the two notes are not in one locker, or not of the kind that link needs.`);
+if (missing.length) {
+  console.error(`NOT RESTORED: ${missing.length}`);
+  for (const x of missing) {
+    const what = x.source_id ? `link ${x.source_id} to ${x.target_id}` : x.project_id !== undefined ? `project ${x.project_id || &quot;(its ID is not shown)&quot;}` : `note ${x.id || &quot;(its ID is not shown)&quot;}`;
+    console.error(`- ${what}: ${x.reason}`);
+  }
+  process.exitCode = 1;
+}</code></pre>
+<p>A note goes to My Locker instead when its locker is not known, or you are not in it. Correct the map before you run it: a note that is already back is skipped the next time.</p>
+<p><strong>If something is left out</strong>, the script lists it at the end and stops with an error. The rest did come back. The word at the end of each line says why:</p>
+<ul>
+  <li><code>sensitive</code>: it looks like it holds a card or ID number, and the other Brain Locker <a href="/help/security#sensitive-data-check">blocks those in shared lockers</a>.</li>
+  <li><code>credential</code>: it looks like it holds a password or key.</li>
+  <li><code>in_trash</code>: it is in the trash of the other Brain Locker. Bring it back from the trash there. The script never does that.</li>
+</ul>
+<p>Any other word means that it could not be saved. For anything but <code>in_trash</code>, correct the note in <code>export.json</code> and run the script again. A <code>sensitive</code> one can also go to <code>&quot;personal&quot;</code>, where that check does not look.</p>
+<p><strong>Links that were not added</strong> are only counted, in a line of their own, and do not make the script stop with an error. The first time you run it, they are links between notes that did not end up in one locker, for example because one of the two was left out or went to My Locker. In a shared locker, a link such as <code>follows</code> or <code>decided</code> is also left out if one of its notes is not of the kind it needs. When you run it again, the links that are there already count too.</p>
+<p><strong>This script does not bring <a href="/help/skills">skills</a> back.</strong> For those, sign in and use <strong>Restore from backup</strong> with the same <code>export.json</code>: notes that are already back are skipped. In another Brain Locker, the skills of a shared locker come back in My Locker as drafts. Publish each one there, then copy it to its locker.</p>
+<h2 id="remove-a-note-from-the-copies-too">Remove a note from the copies too</h2>
+<p>Deleting a note removes it from the next copy, but the earlier copies still hold it. To erase it there as well:</p>
+<ol>
+  <li>Delete the note in Brain Locker first, or the next run brings it back.</li>
+  <li>The simplest way: delete the whole repository and set up a new one.</li>
+  <li>To keep the rest of the history, use <a href="https://github.com/newren/git-filter-repo" rel="noopener noreferrer">git filter-repo</a> to remove both the note&#39;s own file under <code>teams</code> and <code>export.json</code>, and push the result with force. Then run the backup once with &quot;Accept a much smaller export&quot; set to yes.</li>
+  <li>Ask everyone who has a copy of the repository to delete it.</li>
+</ol>
+</main>
+<nav aria-labelledby="all-help">
+<h2 id="all-help">All help pages</h2>
+<ul>
+  <li><a href="/help/getting-started">Getting started</a></li>
+  <li><a href="/help/signing-in">Signing in</a></li>
+  <li><a href="/help/connect-ai-apps">Connecting your AI apps</a></li>
+  <li><a href="/help/saving-and-finding">Saving and finding</a></li>
+  <li><a href="/help/lockers">Lockers: who can see what</a></li>
+  <li><a href="/help/teams-and-approvals">People and approvals</a></li>
+  <li><a href="/help/skills">Skills</a></li>
+  <li><a href="/help/connected-apps">Connected apps</a></li>
+  <li><a href="/help/backup-and-restore">Backup and restore</a></li>
+  <li><a href="/help/git-backup" aria-current="page">A daily copy in git</a></li>
+  <li><a href="/help/ai-limit-and-costs">AI limit and costs</a></li>
+  <li><a href="/help/updating">Updating</a></li>
+  <li><a href="/help/privacy">Privacy</a></li>
+  <li><a href="/help/license">License for companies</a></li>
+  <li><a href="/help/logs">Logs</a></li>
+  <li><a href="/help/security">Security</a></li>
+  <li><a href="/help/script-keys">Script keys</a></li>
+  <li><a href="/help/troubleshooting">Troubleshooting</a></li>
+</ul>
+</nav>
+</div>
+</body>
+</html>

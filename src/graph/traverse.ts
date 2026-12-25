@@ -1,11 +1,12 @@
 import type { Env } from "../env";
+import { noteRead } from "../access-log/log";
 import { DEFAULTS, type Config } from "../config";
 import { D1_MAX_BOUND_PARAMS, WRITE_PATH_TOPK } from "../constants";
 import { nearestParents } from "../vectorize/parents";
 import { getKind } from "../memory/kind";
 import { getStatus } from "../memory/status";
 import { layerOf, scopeWhereForIdRead, scopeWhereForRead } from "../lib/scope";
-import { resolveActorLabel } from "../lib/actors";
+import { actorFields } from "../lib/actors";
 import type { Identity } from "../lib/identity";
 import { projectFilterSql } from "../projects/filter";
 import type { ProjectRow } from "../projects/registry";
@@ -92,7 +93,7 @@ const GRAPH_MAX_NODES = 50;
 // IS PINNED by "costs exactly this many subrequests at GRAPH_VIEW_MAX_NODES"
 // in test/integration/graph-team-aware.test.ts — change it deliberately or
 // not at all, and remember a cold isolate still pays initializeDatabase's DDL
-// on top (#282).
+// on top (#282), and once a minute an isolate reads the access log's settings after the answer.
 //
 // 47 is the WARM figure for the identity-less path. On a cold isolate the
 // budget is shared with initializeDatabase, which fires under waitUntil and spends about 12 more on
@@ -328,7 +329,7 @@ async function hydrateGraphEntries(ids: string[], env: Env, identity?: Identity,
     // scope-checked: scopeSql applies the caller's clause through scopeWhereForIdRead above; the lexer cannot see the leading AND inside that JS fragment. Empty only for an identity-less caller
     // validity: any: a graph-relationship view, not a current-facts answer (5.5)
     const { results } = await env.DB.prepare(
-      `SELECT id, content, tags, source, created_at, valid_until FROM entries WHERE id IN (${ph})${scopeSql} AND ${NOT_HELD_SQL}`
+      `SELECT id, content, tags, source, created_at, valid_until, workspace_id FROM entries WHERE id IN (${ph})${scopeSql} AND ${NOT_HELD_SQL}`
     ).bind(...batch, ...(scope?.bindings ?? [])).all() as { results: Record<string, any>[] };
     for (const r of results) map.set(r.id as string, r);
   }
@@ -361,6 +362,7 @@ export async function getConnections(id: string, type: string | undefined, env: 
       validUntil: (row.valid_until as number | null | undefined) ?? null,
     });
   }
+  noteRead(identity, [...rows.values()]);
   return out;
 }
 
@@ -396,18 +398,21 @@ export async function buildGraph(opts: { seed?: string; limit?: number; only?: "
     // the patterns bind once, and both its read and the edge scan carry the caller's scope.
     // Needs an identity: the route always has one, the identity-less cron callers never pass a project.
     const project = scope && opts.project ? projectFilterSql(opts.project) : null;
+    // Numbered after the project's names, so both uses share one set of bound workspace ids: D1 takes 100 values in all.
+    const numbered = project && scope ? scope.clause.replace(/\?/g, (i => () => `?${i++}`)(project.bindings.length + 1)) : "";
     // validity: any: member ids only, feeding the same node hydration below that carries valid_until (5.5)
+    // scope-checked: `numbered` is scope.clause with its placeholders numbered, applied to the member read and to the edge scan
     const { results } = await env.DB.prepare(
       project && scope
-        ? `WITH member AS (SELECT id FROM entries WHERE ${project.clause} AND ${scope.clause})
+        ? `WITH member AS (SELECT id FROM entries WHERE ${project.clause} AND ${numbered})
            SELECT source_id, target_id FROM edges
-            WHERE ${scope.clause} AND (source_id IN (SELECT id FROM member) OR target_id IN (SELECT id FROM member))
+            WHERE ${numbered} AND (source_id IN (SELECT id FROM member) OR target_id IN (SELECT id FROM member))
             ORDER BY weight DESC LIMIT ${limit * 4}`
         : scope
         ? `SELECT source_id, target_id FROM edges WHERE ${scope.clause} ORDER BY weight DESC LIMIT ${limit * 4}`
         // scope-exempt: identity-less branch: pre-tenancy callers; the scoped arm is the line above
         : `SELECT source_id, target_id FROM edges ORDER BY weight DESC LIMIT ${limit * 4}`
-    ).bind(...(project && scope ? [...project.bindings, ...scope.bindings] : []), ...(scope?.bindings ?? [])).all() as { results: { source_id: string; target_id: string }[] };
+    ).bind(...(project?.bindings ?? []), ...(scope?.bindings ?? [])).all() as { results: { source_id: string; target_id: string }[] };
     const ids: string[] = [];
     const seenIds = new Set<string>();
     for (const r of results) {
@@ -496,18 +501,20 @@ export async function buildGraph(opts: { seed?: string; limit?: number; only?: "
       // including `source`, so a row the pipeline wrote reads SYSTEM_ACTOR_LABEL
       // on the canvas exactly as it does in the list. Only company-layer nodes have an
       // author to name; `viewerId` is what turns the caller's own into "You".
-      actor_name: workspace === "company"
-        ? resolveActorLabel(String(r.actor_id ?? ""), actorNames, {
+      ...(workspace === "company"
+        ? actorFields(String(r.actor_id ?? ""), actorNames, {
             viewerId: identity?.userId,
             source: String(r.source ?? ""),
           })
-        : null,
+        : { actor_name: null }),
       validUntil: (r.valid_until as number | null | undefined) ?? null,
     });
   }
 
   const nodeIdSet = new Set(nodes.map(n => n.id));
   if (!nodeIdSet.size) return { nodes: [], edges: [] };
+
+  noteRead(identity, nodes.map(n => nodeRows.get(n.id)!));
 
   const presentIds = [...nodeIdSet];
   const edgeSeen = new Set<string>();

@@ -9,8 +9,8 @@ const ctx = { waitUntil: (_: Promise<unknown>) => {} } as ExecutionContext;
 // Clients such as OpenDots run a tool without asking the user only when the server marks it
 // readOnlyHint; everything else lands behind an approval card. recall bumps recall_count on the
 // rows it shows, which is ranking telemetry, not a change the caller can observe, so it is read-only.
-const READ_TOOLS = ["list_teams", "list_projects", "brief", "digest", "history", "get_prompt_capsule", "recall", "list_recent", "get", "connections", "explore_memory"];
-const WRITE_TOOLS = ["remember", "append", "update", "set_status", "share", "resolve", "forget", "undo", "link", "unlink"];
+const READ_TOOLS = ["list_teams", "list_projects", "list_skills", "get_skill", "brief", "digest", "history", "get_prompt_capsule", "recall", "list_recent", "get", "connections", "explore_memory"];
+const WRITE_TOOLS = ["remember", "append", "update", "set_status", "share", "resolve", "forget", "undo", "link", "unlink", "save_skill"];
 
 async function listTools() {
   const env = makeTestEnv(makeTestDb());
@@ -40,6 +40,22 @@ describe("tool annotations", () => {
       expect(tools.has(name), name).toBe(true);
       expect(tools.get(name)?.annotations?.readOnlyHint, name).not.toBe(true);
     }
+  });
+
+  it("says that save_skill destroys nothing: a client takes a missing hint for yes", async () => {
+    expect((await listTools()).get("save_skill")?.annotations).toEqual({ readOnlyHint: false, destructiveHint: false });
+  });
+
+  // Before a tool joins this list: check that history or undo brings back every text it can remove or overwrite.
+  it("pins the tools that say they destroy nothing", async () => {
+    const tools = await listTools();
+    const says = [...tools.values()].filter(t => t.annotations?.destructiveHint === false).map(t => t.name).sort();
+    expect(says).toEqual(["append", "explore_memory", "link", "save_skill"]);
+    for (const name of ["append", "link"]) {
+      expect(tools.get(name)?.annotations, name).toEqual({ readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false });
+    }
+    // With AUTO_REWRITE_SIMILAR on it can replace an older note's text, so it promises nothing.
+    expect(tools.get("remember")?.annotations).toEqual({ readOnlyHint: false, idempotentHint: false, openWorldHint: false });
   });
 
   // Clients pick a display name as title, then annotations.title, then name. Without a title they

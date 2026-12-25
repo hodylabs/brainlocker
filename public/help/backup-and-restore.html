@@ -1,0 +1,132 @@
+<!doctype html>
+<!-- Made from docs/help/backup-and-restore.md by npm run help:build. Do not edit it here. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="There are four ways to be safe: Cloudflare&#39;s own history, a file you download, a scheduled backup to your own storage, and a daily copy in git. Each protects against something else." />
+  <title>Backup and restore · Brain Locker help</title>
+  <link rel="icon" href="/sb-mark-square.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/help/help.css" />
+  <script src="/help/help.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<header>
+  <a class="brand" href="/help/"><img class="light" src="/brand-lockup.png" alt="Brain Locker" width="864" height="86" /><img class="dark" src="/brand-lockup-reverse.png" alt="Brain Locker" width="864" height="86" /> <span>Help</span></a>
+  <a class="open" href="/">Open Brain Locker</a>
+</header>
+<div class="columns">
+<main id="main" tabindex="-1">
+<h1 id="backup-and-restore">Backup and restore</h1>
+<p>There are four ways to be safe: Cloudflare&#39;s own history, a file you download, a scheduled backup to your own storage, and a daily copy in git. Each protects against something else.</p>
+<h2 id="download-everything-now">Download everything now</h2>
+<ol>
+  <li>Open <strong>Settings &gt; Backup &gt; Download everything</strong>.</li>
+  <li>Press <strong>Back up as JSON</strong>. This is the file you can restore from.</li>
+  <li>Keep it somewhere private. Everything in it can be read by whoever has it.</li>
+</ol>
+<p><strong>Export as Markdown</strong> makes a file that is pleasant to read, but it cannot be restored.</p>
+<p>The file holds what you can see: My Locker and the shared lockers you are in. A locker that is off is left out. It does not hold other people&#39;s own lockers, so each person makes their own backup. The <a href="/help/skills">skills</a> in those lockers are in it too, with their versions. Your drafts, and skills that wait or were refused, are in it only when you signed in with single sign-on or a passkey. With a token they are left out, and the page says how many.</p>
+<p><strong>Not in the file:</strong> earlier versions of notes, the trash, people and roles, settings, saved keys and sign-ins, and the <a href="/help/license#if-you-set-up-brain-locker-anew">license</a> of a company. You can always download a backup, with or without a license.</p>
+<h2 id="bring-notes-back-from-a-file">Bring notes back from a file</h2>
+<ol>
+  <li>Open <strong>Settings &gt; Backup &gt; Bring memories back</strong> and press <strong>Restore from backup</strong>.</li>
+  <li>Choose the JSON file. Brain Locker shows how many notes go to each locker, and which ones go to My Locker instead and why. Press <strong>Restore</strong> to start, or <strong>Cancel</strong> to change nothing.</li>
+  <li>If Brain Locker offers <strong>Make searchable</strong>, press it. Until then the notes are there, but search by meaning does not find them.</li>
+</ol>
+<p>What to expect:</p>
+<ul>
+  <li>Only what is missing is added. A note that still exists, or is in the trash, is skipped, so it is safe to do it twice. It does not undo changes: use the note&#39;s own history for that.</li>
+  <li><strong>Notes go back to the locker they came from</strong>, if it is still here, is on, and you may add to it. The others go to My Locker: move them yourself later. Notes from a file that does not name their locker go to My Locker too.</li>
+  <li>A second restore does not move notes that are already here. If a note went to My Locker because its locker was off, use <strong>Move to</strong> once it is on again.</li>
+  <li>In a different Brain Locker, shared notes go to My Locker, because the lockers there are not the same ones. To put many notes in lockers there, see <a href="/help/git-backup#restore-into-lockers">restoring into lockers</a>.</li>
+  <li>A restored skill is never more published than it was in the file.</li>
+  <li>In a shared locker where others approve too, one text of each skill comes back and waits for approval: the newest that was published or waited. A skill that only had a draft or a refused version in the file, or that was archived, comes back as your draft. The others in the locker do not see it until you send it for approval. The page says how many versions were left out, a newer draft among them. Restoring again does not bring those back, but they are still in the file.</li>
+  <li>If you already have 20 skill drafts in a locker, more drafts do not fit and are left out. The page says how many. Publish or discard some, then restore the same file again.</li>
+  <li>You become the author of the restored notes, and standing instructions come back as ordinary notes.</li>
+</ul>
+<h2 id="go-back-to-an-earlier-moment">Go back to an earlier moment</h2>
+<p>Cloudflare keeps the history of your database by itself, at no extra cost. You can go back to any minute of the last <strong>7 days</strong> on Cloudflare&#39;s free plan, or <strong>30 days</strong> on the Workers Paid plan (read on <a href="https://developers.cloudflare.com/d1/reference/time-travel/" rel="noopener noreferrer">Cloudflare&#39;s page</a> on 2026-12-22).</p>
+<p>This is for a disaster, not for one lost note:</p>
+<ul>
+  <li>It turns back <strong>everything, for everyone</strong>. Every note and change made since then is gone, and people, passkeys and keys are as they were. A key you switched off since then works again.</li>
+  <li>It needs the owner of the Cloudflare account, and a computer with the command line.</li>
+</ul>
+<ol>
+  <li>Download a backup first, so you keep what is there now.</li>
+  <li>Delete the <code>SETUP_CODE</code> secret in Cloudflare, if it is still there: open your Worker, then <strong>Settings &gt; Variables and Secrets</strong>. Do this also if you used the code already. Going back can make a used code work again for a while.</li>
+  <li>Choose a moment just before the problem began, and write it in UTC like this: <code>2026-01-31T09:00:00Z</code>. Put that same moment in place of <code>YOUR-MOMENT</code> in the next two steps.</li>
+  <li>Check that Cloudflare still has that moment (this shows its bookmark, not your notes): <code>npx wrangler d1 time-travel info brainlocker-db --timestamp=&quot;YOUR-MOMENT&quot;</code></li>
+  <li>Go back: <code>npx wrangler d1 time-travel restore brainlocker-db --timestamp=&quot;YOUR-MOMENT&quot;</code>. Write down the bookmark it prints: with it you can undo this.</li>
+  <li>Right after that, switch off old keys and sign-ins again, if you had done so since that moment. Until you do, they work. If that moment was before you made your passkey, you need a new setup code: see <a href="/help/signing-in#if-you-lost-every-passkey">Signing in</a>.</li>
+  <li>In the folder with the Brain Locker code, run <code>npm run deploy</code>.</li>
+</ol>
+<p>If your database has another name, use that one. The search index is separate and is not turned back, so some notes may be found by their words only. A connected app may ask you to connect it again: do that on its card, without disconnecting first. What is already synced stays. The steps to rebuild it are in <a href="/help/updating#rebuild-the-search-index">Updating</a>.</p>
+<h2 id="a-copy-outside-cloudflare-every-day">A copy outside Cloudflare, every day</h2>
+<p>If you lost the Cloudflare account, its history would be gone too. A download protects you, but only if you remember to make one. <a href="#a-scheduled-backup-to-your-own-storage">A scheduled backup</a> does it for you, and so does <a href="/help/git-backup">a daily copy in git</a>, for the shared lockers.</p>
+<h2 id="a-scheduled-backup-to-your-own-storage">A scheduled backup to your own storage</h2>
+<p>Brain Locker can write a backup to a storage bucket of yours once a day or once a week. It is made for storage that speaks the S3 API: Amazon S3, Cloudflare R2, Backblaze B2, Wasabi, or your own server if it is on the public internet. It is off until the owner sets it up, and only the owner can change it. Admins can see how it is doing, and an Auditor when the last one was.</p>
+<p><strong>What is in it:</strong> the lockers the owner picks, and the owner&#39;s own My Locker if they tick it. <strong>Nobody else&#39;s My Locker is ever in it</strong>, so everybody else still makes their own backup. Drafts, and skills that nobody approved yet, are left out.</p>
+<p><strong>Whoever can read the bucket can read the notes.</strong> The files are not encrypted by Brain Locker. Keep the bucket private.</p>
+<h3 id="set-it-up">Set it up</h3>
+<ol>
+  <li>Make a private bucket at your storage provider, only for this.</li>
+  <li>Make a key for that bucket alone. Brain Locker only ever writes: it never lists, reads or deletes anything there. So give the key the right to write and nothing else, where your provider can do that. For Amazon S3 that is <code>s3:PutObject</code>, for Backblaze B2 <code>writeFiles</code>. Cloudflare R2 has no such key: pick <strong>Object Read &amp; Write</strong>, for this one bucket.</li>
+  <li>In Brain Locker, open <strong>Settings &gt; Backup &gt; Backup to your own storage</strong> and press <strong>Set up</strong>. Enter the endpoint, region, bucket and both parts of the key. Pick the lockers, and press <strong>Save</strong>.</li>
+  <li>Press <strong>Test</strong>. It writes one small file, <code>brainlocker-test.txt</code>, which you can delete.</li>
+</ol>
+<p>The first backup starts within the hour. <strong>Back up now</strong> starts one right away.</p>
+<p><strong>Not tried for real yet:</strong> this was built from what the storage providers describe, but not with a real bucket. So do press <strong>Test</strong>, and look in the bucket after the first backup. Then try <a href="#restore-from-it">to restore from it</a> once.</p>
+<p>What to enter, with the region of your own bucket:</p>
+<ul>
+  <li><strong>Amazon S3:</strong> endpoint <code>s3.eu-central-1.amazonaws.com</code>, region <code>eu-central-1</code></li>
+  <li><strong>Cloudflare R2:</strong> endpoint <code>YOUR-ACCOUNT-ID.r2.cloudflarestorage.com</code>, region <code>auto</code></li>
+  <li><strong>Backblaze B2:</strong> endpoint <code>s3.eu-central-003.backblazeb2.com</code>, region <code>eu-central-003</code></li>
+  <li><strong>Wasabi:</strong> endpoint <code>s3.eu-central-1.wasabisys.com</code>, region <code>eu-central-1</code></li>
+</ul>
+<p>Do not use an Amazon bucket with Object Lock switched on by default: Amazon then asks for something Brain Locker does not send. A bucket in the same Cloudflare account as Brain Locker does not help you if you lose that account.</p>
+<h3 id="how-it-runs">How it runs</h3>
+<ul>
+  <li>It runs with the hourly work, a part at a time. A small Brain Locker is done in one go. A very large one takes many hours, and on Cloudflare&#39;s free plan it can take days: with 50,000 notes, about a week. The next one starts after it.</li>
+  <li>Each backup has a folder of its own, named after its date. It holds numbered parts and, written last, <code>manifest.json</code>, which lists every part with its size, its counts and its SHA-256. **A folder without a <code>manifest.json</code> is not a complete backup.**</li>
+  <li>If the owner leaves a picked locker, or one is closed, the backup waits and says so. It does not go on with less, except when you merge a picked locker into one that you did not pick: then the backup goes on without those notes, and the screen says so before you merge. If it was the only locker in the backup, the whole backup stops until you pick lockers again. Pick the other locker first if you want to keep them in the backup.</li>
+  <li>When you turn it off or save other settings, a backup under way stops. One file that is on its way at that moment can still arrive in the old bucket. If that is <code>manifest.json</code>, that folder is a complete backup.</li>
+  <li>If two backups in a row do not get through, the owner is told once.</li>
+</ul>
+<h3 id="old-backups">Old backups</h3>
+<p>Brain Locker never replaces or deletes an older backup, so they add up. Use your provider&#39;s own lifecycle rule to delete files after, for example, 90 days. <strong>A note you delete in Brain Locker stays in the older backups until then.</strong></p>
+<h3 id="restore-from-it">Restore from it</h3>
+<ol>
+  <li>Download all the parts of one folder that has a <code>manifest.json</code>.</li>
+  <li>Bring them back with <a href="#bring-notes-back-from-a-file">Restore from backup</a>, one after another, **beginning with <code>part-0001.json</code>**. Each part is a normal backup file. The order matters for links: a link comes back only when both of its notes are already here.</li>
+  <li>If you stopped halfway, go on with the first part that did not finish, and then do every part after it in order, also the ones you did before. If you are not sure, begin again with <code>part-0001.json</code>. What is already here is skipped.</li>
+</ol>
+</main>
+<nav aria-labelledby="all-help">
+<h2 id="all-help">All help pages</h2>
+<ul>
+  <li><a href="/help/getting-started">Getting started</a></li>
+  <li><a href="/help/signing-in">Signing in</a></li>
+  <li><a href="/help/connect-ai-apps">Connecting your AI apps</a></li>
+  <li><a href="/help/saving-and-finding">Saving and finding</a></li>
+  <li><a href="/help/lockers">Lockers: who can see what</a></li>
+  <li><a href="/help/teams-and-approvals">People and approvals</a></li>
+  <li><a href="/help/skills">Skills</a></li>
+  <li><a href="/help/connected-apps">Connected apps</a></li>
+  <li><a href="/help/backup-and-restore" aria-current="page">Backup and restore</a></li>
+  <li><a href="/help/git-backup">A daily copy in git</a></li>
+  <li><a href="/help/ai-limit-and-costs">AI limit and costs</a></li>
+  <li><a href="/help/updating">Updating</a></li>
+  <li><a href="/help/privacy">Privacy</a></li>
+  <li><a href="/help/license">License for companies</a></li>
+  <li><a href="/help/logs">Logs</a></li>
+  <li><a href="/help/security">Security</a></li>
+  <li><a href="/help/script-keys">Script keys</a></li>
+  <li><a href="/help/troubleshooting">Troubleshooting</a></li>
+</ul>
+</nav>
+</div>
+</body>
+</html>

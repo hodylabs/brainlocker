@@ -1,0 +1,134 @@
+data: {"choices":[{"delta":{"content":"","role":"assistant"},"finish_reason":null,"index":0,"logprobs":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":"","tool_calls":[],"usage":{"prompt_tokens":415,"completion_tokens":0,"total_tokens":415,"prompt_tokens_details":{"cached_tokens":0},"neurons":10.18636417388916}}
+
+data: {"choices":[{"delta":{"content":"{\""},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":"{\"","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"action"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":"action","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"\":\""},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":":","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"merge"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":"merge","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"\",\""},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":",","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"target"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":"target","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"_id"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":"_id","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"\":\""},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":":","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"1"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":1,"tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"f"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":"f","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"622"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":622,"tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"6"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":6,"tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"c"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":"c","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"0"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":0,"tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"-"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":"-","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"56"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":56,"tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"b"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":"b","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"9"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":9,"tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"-"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":"-","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"442"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":442,"tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"b"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":"b","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"-"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":"-","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"907"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":907,"tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"0"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":0,"tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"-d"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":"-d","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"ac"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":"ac","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"9"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":9,"tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"d"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":"d","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"9"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":9,"tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"d"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":"d","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"2"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":2,"tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"e"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":"e","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"907"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":907,"tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"\",\""},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":",","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"merged"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":"merged","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"_content"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":"_content","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"\":\""},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":":","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"Office"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":"Office","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":" coffee"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":" coffee","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":" order"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":" order","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":":"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":":","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":" two"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":" two","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":" kilos"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":" kilos","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":" of"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":" of","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":" the"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":" the","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":" dark"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":" dark","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":" roast"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":" roast","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":" every"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":" every","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":" month"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":" month","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":" from"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":" from","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":" Penn"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":" Penn","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"ine"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":"ine","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":" Ro"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":" Ro","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"asters"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":"asters","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":","},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":",","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":" delivered"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":" delivered","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":" on"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":" on","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":" the"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":" the","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":" first"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":" first","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":" Monday"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":" Monday","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":".\""},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":".\"","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{"content":"}"},"finish_reason":null,"index":0,"logprobs":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","response":"}","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[{"delta":{},"finish_reason":"stop","index":0,"logprobs":null,"stop_reason":null,"token_ids":null}],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1,"prompt_tokens_details":{"cached_tokens":0},"neurons":0.07727272808551788}}
+
+data: {"choices":[],"model":"@cf/meta/llama-4-scout-17b-16e-instruct","object":"chat.completion.chunk","tool_calls":[],"usage":{"prompt_tokens":0,"completion_tokens":0,"total_tokens":0,"prompt_tokens_details":{"cached_tokens":0},"neurons":0}}
+
+data: {"response":"","usage":{"prompt_tokens":415,"completion_tokens":63,"total_tokens":478,"prompt_tokens_details":{"cached_tokens":0},"neurons":15.054546043276787}}
+
+data: [DONE]
+

@@ -1268,7 +1268,7 @@ describe("the checker over the real source tree", () => {
   // annotations) against Design "Who can read history" (D-SH) and the trash/purge/removal flows:
   // none is a caller-reachable read with no scope. All 25 exemptions and the 1 checked marker
   // hold up; nothing here needed a code fix beyond the annotations themselves.
-  it("reports the checker's pinned totals (244 queries, 119 exceptions, 38 scope-checked, 1 outer-join)", () => {
+  it("reports the checker's pinned totals (346 queries, 179 exceptions, 41 scope-checked, 2 outer-join)", () => {
     const run = spawnSync("node", [resolve(ROOT, "scripts/check-scope.mjs")], {
       cwd: ROOT,
       encoding: "utf8",
@@ -1563,7 +1563,85 @@ describe("the checker over the real source tree", () => {
     // Deliberate: +2 queries, +2 scope-checked (242/119/36 -> 244/119/38) for distillation's combined df statement
     // (src/recall/distill.ts dfCountsStmt): its per-term FTS count fragment and the statement holding the entries pass,
     // both scoped through scope.clause with numbered placeholders.
-    ).toEqual({ queries: 244, exempt: 119, checked: 38, outerJoin: 1 });
+    //
+    // Deliberate: +1 query, +1 documented exception (244/119/38 -> 245/120/38) for the team pick
+    // (src/insight/weekly.ts nextInsightTeam): a cron with no caller, reading company workspace ids and a has-work flag.
+    //
+    // Deliberate: +1 query, +1 documented exception (245/120/38 -> 246/121/38) for the mirror store's deleteEntry fallback
+    // (src/integrations/mirror.ts): a by-id read of where a mirrored row now sits, after a target change left it outside the new target.
+    //
+    // Deliberate: +5 queries, +3 documented exceptions, +1 scope-outer-join (246/121/38/1 -> 251/124/38/2) for requests to a
+    // team that reviews what it is given (src/approvals/requests.ts): the memory read when someone asks (scoped), the insert and
+    // the claim by id, the queue's shared FROM, and the caller's own requests with their memory's text LEFT JOINed under their scope.
+    //
+    // Deliberate: +2 queries, +1 documented exception (251/124 -> 253/125) for the links an approver is shown: the far ends of the
+    // waiting memory's links (by id, never returned as text), and the first lines of those the approver may read (scoped).
+    //
+    // Deliberate: +1 query, +1 documented exception (253/125 -> 254/126) for who hears of a waiting memory (src/notify/sources.ts):
+    // its author is read by id, only to leave them out.
+    //
+    // Deliberate: +1 query, +1 documented exception (254/126 -> 255/127) for deleting a team (src/teams/delete.ts): the audit
+    // row counts the memories in the team being claimed, by id, never their text.
+    //
+    // Deliberate: +10 queries, +2 documented exceptions (255/127 -> 265/129) for the drain that empties a deleted team
+    // (src/teams/delete.ts, plan 14 Task 2): its reads of the team, its trash and its history restamps, its leftover
+    // edge delete, its count of what is left for a failed chunk's 202, and its re-read of memories it moved, all on a team nobody can read any more or on rows it just
+    // moved by id. Those that name the team's workspace_id pass on it; the other two spend their scope-exempt comment.
+    //
+    // Deliberate: +1 query, +1 documented exception (265/129 -> 266/130) for the drain's reconcile before the finish
+    // (src/teams/delete.ts): memories the deletion moved, found by its own move events, restamped where they are now.
+    //
+    // Deliberate: +1 query, +1 documented exception (266/130 -> 267/131) for the nightly catch-up over recent unsorted
+    // notes (src/capture/classify.ts): a cron over every workspace, each note judged alone, only its own tags change.
+    //
+    // Deliberate: +2 queries, +2 documented exceptions (267/131 -> 269/133) for the locker switches (src/lockers/switches.ts):
+    // whether the company locker holds anything (yes or no, for the switch's first value), and how many memories the
+    // lockers an admin is about to close hold. Neither returns content.
+    //
+    // Deliberate: +1 query, +1 documented exception (269/133 -> 270/134) for whether search needs rebuilding
+    // (src/migration/embedding.ts): the owner's question over every locker, vector ids only, answered with yes or no.
+    // Deliberate: +3 queries, +3 documented exceptions (270/134 -> 273/137) for the activity log to a SIEM (src/siem/events.ts):
+    // which locker a note is in now, and which of the notes somebody read are in a shared one. Neither reads a note's text.
+    // Deliberate: +1 query, +1 documented exception (273/137 -> 274/138) for the access log leaving out notes that are in a My Locker now.
+    // Deliberate: +1 query, +1 documented exception (274/138 -> 275/139) for a share pinned to the text that was checked
+    // for card numbers (src/capture/share.ts): the row the caller just read under its own scope, by id, answered yes or no.
+    // Deliberate: +3 queries, +1 scope-checked (275/38 -> 278/39) for the scheduled backup reading the export a page at a time
+    // (src/entries/export.ts): notes, links and whether each end of a link is in the scope, each with the scope of the backup.
+    // Deliberate: +7 queries, +2 documented exceptions (278/139 -> 285/141) for Family Controls (src/family/): a parent's reads of one
+    // child's My Locker, each held in its own statement to the locker openLockerSql gives, and the text an alert looks at.
+    // Deliberate: +6 queries, +5 documented exceptions (285/141 -> 291/146) for the legal hold: the condition's own look at
+    // a note, its history and its locker (src/hold/condition.ts), and the removals still pending (src/lib/team-admin.ts).
+    // Deliberate: +6 queries, +4 documented exceptions (291/146 -> 297/150) for keeping notes for a set time (src/retention/):
+    // its condition and its look for an old copy in the trash, the two reads of one locker, and which notes of a batch reached the trash (also src/memory/trash.ts).
+    // Deliberate: -1 documented exception (297/150 -> 297/149): what a person wrote in a locker is its own condition now
+    // (wroteInSql, src/hold/condition.ts), which names the locker, so the checker passes it without an exception.
+    // Deliberate: +6 queries, +7 documented exceptions (297/149 -> 303/156) for a child's history: whether a note's versions are a child's
+    // (src/family/sql.ts), and a parent's list of earlier versions, the text of one, and one to bring back (src/family/locker.ts).
+    // Deliberate: +20 queries, +7 documented exceptions (303/156 -> 323/163) for merging lockers (src/moves/): counts and ids of two lockers the person merging manages, and the notes one
+    // merge moved. No text reaches a response.
+    // Deliberate: +3 queries, +2 documented exceptions (323/163 -> 326/165) for the My Locker of removed people (src/leavers/): how much one holds, how
+    // many notes stayed in it, and whether a step moved all it chose (scoped to the one locker).
+    // Deliberate: +1 query (326 -> 327, scoped to one locker): which vectors a returned My Locker listed, after the index was built again without it.
+    // Deliberate: +1 query, +1 documented exception (327/165 -> 328/166) for the first version of a synced note that a person wrote (src/memory/versions.ts).
+    // Deliberate: +1 scope-checked for the graph of a project (src/graph/traverse.ts). Its scope is still applied to the member
+    // read and to the edge scan, with numbered placeholders so that the workspace ids are bound once.
+    // Deliberate: +1 query (328 -> 329) for whether a digest is found under its topic
+    // (src/compression/digest.ts): the row the capture just wrote, by id in its own locker, answered yes or no.
+    // Deliberate: +4 queries, +4 documented exceptions (329/166 -> 333/170) so that an ended run leaves nothing behind: the vectors of one
+    // trash row before it is deleted for good (src/memory/trash.ts), which queued vectors a live note still lists (src/vectorize/batch.ts,
+    // IDs only), and the two log events of notes past their locker's time, in the batch that puts them in the trash (src/retention/run.ts).
+    // Deliberate: +1 query (333 -> 334) for whether the digest a batch saves is there (src/compression/digest.ts), by id in one locker.
+    // Deliberate: +2 queries, +2 exceptions (334 -> 336, 170 -> 172) for whether the note a sync adds or deletes is there, asked in the
+    // batch that does it (src/integrations/mirror.ts), by id and existence only.
+    // Deliberate: +1 query, +1 exception (336/172 -> 337/173) for whether notes without a writer arrived in the owner's My Locker
+    // (src/teams/delete.ts), by id and existence only.
+    // Deliberate: +1 query, +2 exceptions (337/173 -> 338/175) because a merge reads a history in parts (src/moves/drain.ts): the part,
+    // and the text it goes on from, both by id.
+    // Deliberate: +7 queries, +4 exceptions (338/175 -> 345/179): whether a note or trash row a locker's end moves is still as it was
+    // checked (src/teams/delete.ts), and when two notes with the same text began, whether either was ever another text or replaced a note,
+    // and which one an undo gives its start back to (src/moves/drain.ts). All by id, dates and existence only.
+    // MOVED 345/179/40/2 -> 346/179/41/2: the day of a note's last edit up to a past day (textAtThenSql), a date read by the row's id and locker.
+    ).toEqual({ queries: 346, exempt: 179, checked: 41, outerJoin: 2 });
   });
 
   it("is wired into package.json and CI, or nothing runs it", () => {

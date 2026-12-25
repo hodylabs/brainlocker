@@ -14,8 +14,8 @@
  * screens, pickers and guards resolve to the step they belong to and mark the
  * rail paused rather than adding a position of their own - which is why this
  * whole module is a pair of pure lookups over plain data, exported for
- * `test/unit/steps.test.ts` the same way `ridge.ts` and `rotation-state.ts`
- * export theirs. `main.ts` supplies the screen name and the path; nothing here
+ * `test/unit/steps.test.ts` the same way `ridge.ts`
+ * exports its own. `main.ts` supplies the screen name and the path; nothing here
  * touches the DOM or the wizard's mutable state.
  */
 
@@ -51,7 +51,7 @@ export type PathId = "new" | "existing" | "token";
  * down while the user moved forward.
  */
 export const SPINES: Record<PathId, readonly StepId[]> = {
-  new: ["start", "protect", "connect", "build", "tools", "details"],
+  new: ["start", "connect", "build", "protect", "tools", "details"],
   existing: ["start", "signIn", "find", "connect", "tools", "details"],
   token: ["start", "connect", "tools", "details"],
 };
@@ -80,12 +80,12 @@ export type ScreenName =
   // Creating a new brain.
   | "welcome"
   | "audience"
-  | "password"
   | "cloudflare"
   | "cloudflareWaiting"
   | "accountPickerProvision"
   | "progress"
   | "progressFailed"
+  | "setupCode"
   | "existingBrainGuard"
   | "resourceConflictGuard"
   // Connecting to a brain that already exists.
@@ -121,7 +121,7 @@ interface ScreenMapping {
  * Screen to step. `null` means the rail does not belong on that screen at all.
  *
  * The three `null`s are all launch modes rather than onboarding: changing or
- * recovering a password (`rotation`), updating a deployed Worker
+ * getting back in (`rotation`), updating a deployed Worker
  * (`workerUpdate`), and re-entering a password this computer no longer has
  * (`stalePassword`). None of them starts at the welcome screen and none of
  * them ends at the tools list, so a six-step onboarding rail on any of them
@@ -130,12 +130,12 @@ interface ScreenMapping {
 export const SCREEN_STEPS: Record<ScreenName, ScreenMapping | null> = {
   welcome: { step: "start" },
   audience: { step: "start" },
-  password: { step: "protect" },
   cloudflare: { step: "connect" },
   cloudflareWaiting: { step: "connect", paused: true },
   accountPickerProvision: { step: "connect" },
   progress: { step: "build", running: true },
   progressFailed: { step: "build", paused: true },
+  setupCode: { step: "protect" },
   existingBrainGuard: { step: "build", paused: true },
   resourceConflictGuard: { step: "build", paused: true },
   connectExisting: { step: "signIn" },
@@ -205,7 +205,7 @@ export function railFor(screen: ScreenName, path: PathId): RailModel | null {
  * past that line rather than inventing a reset that the Back buttons never
  * needed to have.
  */
-export const POINT_OF_NO_RETURN: readonly StepId[] = ["build", "tools", "details"];
+export const POINT_OF_NO_RETURN: readonly StepId[] = ["build", "protect", "tools", "details"];
 
 /**
  * Steps that have a screen function safe to re-enter from anywhere ahead of
@@ -213,13 +213,11 @@ export const POINT_OF_NO_RETURN: readonly StepId[] = ["build", "tools", "details
  * the brain-unlock step, and re-entering either from further along would need
  * state resets that no existing Back button performs.
  */
-const JUMPABLE: readonly StepId[] = ["start", "protect", "signIn", "find"];
+const JUMPABLE: readonly StepId[] = ["start", "signIn", "find"];
 
 export interface JumpContext {
   /** An await is in flight on the current screen (a connect, a check). */
   busy?: boolean;
-  /** `connect_cloudflare` has already succeeded in this window. */
-  signedIn?: boolean;
   /** A discovery result is still held, so the picker can be re-opened. */
   hasFound?: boolean;
 }
@@ -240,22 +238,9 @@ export function allowedBackSteps(
     .map((s) => s.id)
     .filter((id) => {
       if (!JUMPABLE.includes(id)) return false;
-      // The password step is only re-enterable while it is still only in
-      // memory. Once Cloudflare has been signed in to, the way back to it is
-      // two screens long and no single Back button makes that jump.
-      if (id === "protect") return ctx.signedIn !== true;
       // "Back to Find" re-opens the picker the scan produced. With no scan
       // held there is nothing to re-open.
       if (id === "find") return ctx.hasFound === true;
       return true;
     });
-}
-
-export function canJumpBack(
-  screen: ScreenName,
-  path: PathId,
-  target: StepId,
-  ctx: JumpContext = {},
-): boolean {
-  return allowedBackSteps(screen, path, ctx).includes(target);
 }

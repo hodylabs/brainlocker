@@ -111,7 +111,7 @@ describe("R2-2: a lost update does not delete the row's own live vector", () => 
       deleteByIds: vi.fn(async (ids: string[]) => { for (const i of ids) store.delete(i); return { mutationId: "m" } as any; }),
     });
     const e = makeTestEnv(undefined, { DB: sqlite.db as unknown as Env["DB"], OAUTH_KV: makeMemoryKV(), VECTORIZE: vec,
-      AI: { run: vi.fn(async () => ({ data: [new Array(384).fill(0.1)] })) } as any }) as Env;
+      AI: { run: vi.fn(async () => ({ data: [new Array(512).fill(0.1)] })) } as any }) as Env;
     await seed("v1", { content: "Bob's company note", workspaceId: companyWs, actorId: author.userId, vectorIds: ["v1"] });
     store.set("v1", { id: "v1", values: [0.1], metadata: { content: "Bob's company note", parentId: "v1" } });
     const raw = e.DB as any;
@@ -345,7 +345,7 @@ describe("R3-3: restoreRowVectors does not orphan the chunks of the appends that
       deleteByIds: vi.fn(async (ids: string[]) => { for (const i of ids) store.delete(i); return { mutationId: "m" } as any; }),
     });
     const e = makeTestEnv(undefined, { DB: sqlite.db as unknown as Env["DB"], OAUTH_KV: makeMemoryKV(), VECTORIZE: vec,
-      AI: { run: vi.fn(async () => ({ data: [new Array(384).fill(0.1)] })) } as any }) as Env;
+      AI: { run: vi.fn(async () => ({ data: [new Array(512).fill(0.1)] })) } as any }) as Env;
     const ws = owner.personalWorkspaceId;
     const wctx = { workspaceId: ws, actorId: owner.userId };
     const change = { actorId: owner.userId, channel: "rest" as const };

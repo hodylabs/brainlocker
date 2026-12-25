@@ -1,6 +1,10 @@
-name: Feature request
-description: A change that would make Brain Locker more useful
+name: Idea
+description: Something that would make Brain Locker more useful
 body:
+  - type: markdown
+    attributes:
+      value: |
+        **Everybody can read this.** Leave out your notes, keys, the address of your Brain Locker, and names or email addresses.
   - type: textarea
     id: problem
     attributes:
@@ -12,6 +16,6 @@ body:
     id: change
     attributes:
       label: What should change
-      description: The behavior you want. Note if it touches recall, the Worker, the dashboard, or the desktop app.
+      description: How it should work instead.
     validations:
       required: true

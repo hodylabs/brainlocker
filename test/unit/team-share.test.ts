@@ -8,6 +8,7 @@ import { hashToken } from "../../src/lib/identity";
 import { ensureTenantBootstrap } from "../../src/lib/tenancy";
 import { captureEntry } from "../../src/capture/entry";
 import { moveEntry } from "../../src/capture/share";
+import { makeIdentity } from "../helpers/make-identity";
 
 /** A second member with their own personal workspace and a membership in company. */
 async function seedMember(env: Env, id: string, token: string, companyId: string) {
@@ -38,13 +39,13 @@ describe("share semantics", () => {
   it("moves an entry and its edges to the company workspace and back", async ({ }) => {
     const { env, ctx } = await makeEnv();
     const roots = await ensureTenantBootstrap(env);
-    const owner = {
+    const owner = makeIdentity({
       userId: roots.ownerUserId,
       role: "admin" as const,
       personalWorkspaceId: roots.ownerPersonalWorkspaceId,
       companyWorkspaceIds: [roots.companyWorkspaceId],
       defaultShare: "" as const,
-    };
+    });
     await captureEntry("Q3 pricing decision", ["work"], "api", env, ctx, undefined, {
       workspaceId: owner.personalWorkspaceId,
       actorId: owner.userId,
@@ -76,13 +77,13 @@ describe("share semantics", () => {
     const { env, ctx } = await makeEnv();
     const roots = await ensureTenantBootstrap(env);
     await seedMember(env, "u-b", "b-token", roots.companyWorkspaceId);
-    const memberB = {
+    const memberB = makeIdentity({
       userId: "u-b",
       role: "member" as const,
       personalWorkspaceId: "ws-u-b",
       companyWorkspaceIds: [roots.companyWorkspaceId],
       defaultShare: "" as const,
-    };
+    });
 
     // B captures privately...
     const result = await captureEntry("B's private note", [], "api", env, ctx, undefined, {
@@ -101,23 +102,23 @@ describe("share semantics", () => {
     // Now simulate authorship by someone else: actor field rewritten to u-a.
     await env.DB.prepare(`UPDATE entries SET actor_id = 'u-a', workspace_id = ? WHERE id = ?`)
       .bind(roots.companyWorkspaceId, id!).run();
-    const memberC = {
+    const memberC = makeIdentity({
       userId: "u-c",
       role: "member" as const,
       personalWorkspaceId: "ws-u-c",
       companyWorkspaceIds: [roots.companyWorkspaceId],
       defaultShare: "" as const,
-    };
+    });
     await seedMember(env, "u-c", "c-token", roots.companyWorkspaceId);
     expect((await moveEntry(id!, "personal", env, memberC, { actorId: memberC.userId, channel: "rest" })).status).toBe("forbidden");
 
-    const owner = {
+    const owner = makeIdentity({
       userId: roots.ownerUserId,
       role: "admin" as const,
       personalWorkspaceId: roots.ownerPersonalWorkspaceId,
       companyWorkspaceIds: [roots.companyWorkspaceId],
       defaultShare: "" as const,
-    };
+    });
     const byAdmin = await moveEntry(id!, "personal", env, owner, { actorId: owner.userId, channel: "rest" });
     expect(byAdmin.status).toBe("unshared");
     // The admin moved it into THEIR personal workspace, per scopeWrite.
@@ -135,13 +136,13 @@ describe("share semantics", () => {
       actorId: "u-c",
     });
     const { id } = await env.DB.prepare(`SELECT id FROM entries LIMIT 1`).first<{ id: string }>() ?? {};
-    const memberB = {
+    const memberB = makeIdentity({
       userId: "u-b",
       role: "member" as const,
       personalWorkspaceId: "ws-u-b",
       companyWorkspaceIds: [roots.companyWorkspaceId],
       defaultShare: "" as const,
-    };
+    });
     // Invisible ids read as absent — existence is not leaked through the error.
     expect((await moveEntry(id!, "company", env, memberB, { actorId: memberB.userId, channel: "rest" })).status).toBe("not_found");
   });
@@ -149,13 +150,13 @@ describe("share semantics", () => {
   it("audits shares as immutable events", async () => {
     const { env, ctx } = await makeEnv();
     const roots = await ensureTenantBootstrap(env);
-    const owner = {
+    const owner = makeIdentity({
       userId: roots.ownerUserId,
       role: "admin" as const,
       personalWorkspaceId: roots.ownerPersonalWorkspaceId,
       companyWorkspaceIds: [roots.companyWorkspaceId],
       defaultShare: "" as const,
-    };
+    });
     await captureEntry("to be shared", [], "api", env, ctx, undefined, {
       workspaceId: owner.personalWorkspaceId,
       actorId: owner.userId,
@@ -175,13 +176,13 @@ describe("share semantics", () => {
   it("moves the D1 row even when vector_ids is malformed, and returns an empty vectorIds rather than throwing", async () => {
     const { env } = await makeEnv();
     const roots = await ensureTenantBootstrap(env);
-    const owner = {
+    const owner = makeIdentity({
       userId: roots.ownerUserId,
       role: "admin" as const,
       personalWorkspaceId: roots.ownerPersonalWorkspaceId,
       companyWorkspaceIds: [roots.companyWorkspaceId],
       defaultShare: "" as const,
-    };
+    });
     // Unreachable via captureEntry (vector_ids is NOT NULL DEFAULT '[]' and
     // always written as a JSON array) — this simulates a corrupted row
     // directly, the case the try/catch around the parse exists for.
@@ -217,13 +218,13 @@ describe("a share carries every edge the entry is an endpoint of", () => {
   async function ownerBrain() {
     const { env, ctx } = await makeEnv();
     const roots = await ensureTenantBootstrap(env);
-    const owner = {
+    const owner = makeIdentity({
       userId: roots.ownerUserId,
       role: "admin" as const,
       personalWorkspaceId: roots.ownerPersonalWorkspaceId,
       companyWorkspaceIds: [roots.companyWorkspaceId],
       defaultShare: "" as const,
-    };
+    });
     const put = async (id: string, content: string) => {
       await env.DB.prepare(
         `INSERT INTO entries (id, content, tags, source, created_at, updated_at, vector_ids, workspace_id, actor_id)

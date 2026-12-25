@@ -26,7 +26,8 @@ let loopsTotal = 0
 let loopsDirection = 'out'
 
 function openLoopsSheet() {
-  closeMenu()
+  // Opened from the page, over whatever was up: Settings closes, as the old menu did.
+  if (typeof closeSettings === 'function') closeSettings({ restoreFocus: false })
   loadedLoops = []
   loopsDirection = 'out'
   updateLoopsTabs()

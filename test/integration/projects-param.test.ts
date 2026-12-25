@@ -118,7 +118,7 @@ beforeEach(async () => {
     // The tag-first recall branch fetches stored vectors by id and scores them locally.
     VECTORIZE: makeVectorizeMock({
       getByIds: (async (ids: string[]) =>
-        ids.map(id => ({ id, values: new Array(384).fill(0.1), metadata: { parentId: id.replace(/^v-/, "") } }))) as unknown as VectorizeIndex["getByIds"],
+        ids.map(id => ({ id, values: new Array(512).fill(0.1), metadata: { parentId: id.replace(/^v-/, "") } }))) as unknown as VectorizeIndex["getByIds"],
     }),
   });
   await initializeDatabase(env);
@@ -221,10 +221,10 @@ describe("POST /capture with project", () => {
       DB: sqlite.db as unknown as Env["DB"],
       OAUTH_KV: makeMemoryKV(),
       VECTORIZE: makeVectorizeMock({
-        query: (async () => ({ matches: [{ id: "existing", score: 0.99, metadata: { parentId: "existing" } }] })) as unknown as VectorizeIndex["query"],
+        query: (async () => ({ matches: [{ id: "existing", score: 0.999, metadata: { parentId: "existing" } }] })) as unknown as VectorizeIndex["query"],
       }),
     });
-    seed("existing", aliceWs, []);
+    seed("existing", aliceWs, [], { content: "Duplicate note" });
 
     const res = await call("POST", "/capture", ALICE, { content: "Duplicate note", project: "ghost" });
 

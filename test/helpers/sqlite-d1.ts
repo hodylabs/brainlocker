@@ -71,21 +71,54 @@ function enqueue<T>(db: DatabaseSync, fn: () => T | Promise<T>): Promise<T> {
 const currentBatchToken = new WeakMap<DatabaseSync, object>();
 
 /**
+ * The limits D1 sets, which node:sqlite can set too (Node 24 and later, as the CI has; an older one leaves this out). From Cloudflare's
+ * list of D1 limits and workerd's src/workerd/util/sqlite.c++. A text of 2 MB is the documented limit of the real D1;
+ * the local one lets 8 MB through. SQLITE_LIMIT_VARIABLE_NUMBER is not here, because positionalParams() repeats values.
+ */
+const D1_LIMITS = { length: 2_000_000, column: 100, exprDepth: 100, compoundSelect: 5, functionArg: 127, likePatternLength: 50, triggerDepth: 10, attach: 0 };
+const D1_MAX_SQL_BYTES = 100_000;
+/** What SQLite has and D1 does not: functions, SQL transactions and most PRAGMAs. */
+const NOT_IN_D1 = new RegExp([
+  String.raw`\b(?:ceiling|fts5_\w+|if|json_error_position|json_pretty|jsonb?_array_insert|log10|median|offsets|optimize|percentile\w*|power|sqlite_\w+|subtype|unistr\w*)\s*\(`,
+  String.raw`^\s*(?:BEGIN|COMMIT|END|ROLLBACK|SAVEPOINT|RELEASE|ATTACH|DETACH|VACUUM)\b`,
+  String.raw`^\s*CREATE\s+TEMP`,
+  String.raw`^\s*PRAGMA\s+(?!data_version|case_sensitive_like|(?:defer_)?foreign_key|ignore_check|legacy_alter|recursive_trig|reverse_unord|index_|table_|quick_check|optimize)`,
+].join("|"), "i");
+
+/** Refuses a statement that D1 would refuse and node:sqlite would run. */
+function checkSql(sql: string): void {
+  if (Buffer.byteLength(sql) > D1_MAX_SQL_BYTES) throw new Error("D1_ERROR: statement too long: SQLITE_TOOBIG");
+  const found = NOT_IN_D1.exec(sql.replace(/'(?:[^']|'')*'/g, "''"));
+  if (found) throw new Error(`D1_ERROR: not authorized: ${found[0].trim()}`);
+}
+
+/** A bound value as D1 takes it: a boolean becomes a number, and what D1 cannot store is refused instead of saved as null. */
+function bindable(value: unknown): unknown {
+  if (typeof value === "boolean") return Number(value);
+  if (value === null || typeof value === "number" || typeof value === "string" || value instanceof ArrayBuffer || ArrayBuffer.isView(value)) return value;
+  throw new Error(`D1_TYPE_ERROR: Type '${typeof value}' not supported for value '${String(value)}'`);
+}
+
+/**
  * D1 accepts numbered placeholders (`?3`, referenced more than once); some `node:sqlite` builds reject them ("column index out of
  * range"). Rewrite to plain `?` with the bound values expanded in order, which every build takes and SQLite reads the same way:
  * a bare `?` is one past the highest number so far. Quoted text is left alone.
  */
 export function positionalParams(sql: string, args: unknown[]): { sql: string; args: unknown[] } {
-  if (!/\?\d/.test(sql)) return { sql, args };
   const out: unknown[] = [];
   let highest = 0;
-  const rewritten = sql.replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|\?(\d+)?/g, (m, n?: string) => {
+  const rewritten = sql.replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|\?(\d+)?/g, (m, n: string | undefined, at: number) => {
     if (m[0] !== "?") return m;
     const idx = n ? Number(n) : highest + 1;
     highest = Math.max(highest, idx);
     out.push(args[idx - 1]);
+    // D1_LIMITS says this too, but Node 22 cannot set limits.
+    if (/\b(?:LIKE|GLOB)\s+$/i.test(sql.slice(Math.max(0, at - 12), at)) && Buffer.byteLength(String(args[idx - 1])) > D1_LIMITS.likePatternLength) throw new Error("D1_ERROR: LIKE or GLOB pattern too complex: SQLITE_ERROR");
     return "?";
   });
+  // As D1 does: node:sqlite would take a value that no placeholder uses, and a placeholder that no value fills.
+  if (highest > 100) throw new Error("D1_ERROR: too many SQL variables: SQLITE_ERROR");
+  if (highest !== args.length) throw new Error("D1_ERROR: Wrong number of parameter bindings for SQL query.");
   return { sql: rewritten, args: out };
 }
 
@@ -97,7 +130,7 @@ class SqliteStatement {
   ) {}
 
   bind(...args: unknown[]): SqliteStatement {
-    return new SqliteStatement(this.db, this.sql, args);
+    return new SqliteStatement(this.db, this.sql, args.map(bindable));
   }
 
   /** SQL text retained so batch-aware assertions can inspect its members. */
@@ -106,6 +139,7 @@ class SqliteStatement {
   }
 
   private allOnce(): { results: unknown[]; success: true; meta: { rows_written: 0 } } {
+    checkSql(this.sql);
     const q = positionalParams(this.sql, this.args);
     const rows = this.db.prepare(q.sql).all(...(q.args as never[]));
     // SQLite can prove that this SELECT wrote no rows, but it cannot reproduce
@@ -115,6 +149,7 @@ class SqliteStatement {
   }
 
   private firstOnce(): unknown | null {
+    checkSql(this.sql);
     const q = positionalParams(this.sql, this.args);
     const row = this.db.prepare(q.sql).get(...(q.args as never[]));
     return row ?? null;
@@ -132,6 +167,7 @@ class SqliteStatement {
    * simply absent where there are no rows to report.
    */
   private runOnce(): { results?: unknown[]; success: true; meta: { rows_written: number } } {
+    checkSql(this.sql);
     const q = positionalParams(this.sql, this.args);
     const statement = this.db.prepare(q.sql);
     if (/^\s*(SELECT|WITH)\b/i.test(this.sql)) {
@@ -245,8 +281,15 @@ export function splitSchemaStatements(sql: string): string[] {
   return statements;
 }
 
-export function makeSqliteD1({ schema: applySchema = true }: { schema?: boolean } = {}): SqliteD1 {
-  const raw = new DatabaseSync(":memory:");
+/**
+ * `lockers`: the two locker switches (src/lockers/switches.ts) start "on", as on an installation whose shared lockers are
+ * in use, so a test may add people and shared memories by hand after the first request. "unset" leaves them to that
+ * first request, as on a new or upgraded installation.
+ *
+ * `vectorOwners: false` where nobody asks __vectorOwners: it reads all entries before each write, 9 s of loading the search corpus.
+ */
+export function makeSqliteD1({ schema: applySchema = true, lockers = "on", vectorOwners = true }: { schema?: boolean; lockers?: "on" | "unset"; vectorOwners?: boolean } = {}): SqliteD1 {
+  const raw = new DatabaseSync(":memory:", { limits: D1_LIMITS } as object);
   // The schema uses D1-flavoured DDL; execute it statement by statement so one
   // unsupported pragma cannot take the whole file down silently.
   const schema = applySchema ? readFileSync(SCHEMA, "utf8") : "";
@@ -272,6 +315,12 @@ export function makeSqliteD1({ schema: applySchema = true }: { schema?: boolean 
       }
     }
   }
+  if (applySchema && lockers === "on") {
+    // Not in a schema from before sign_in_state (a test that loads its own).
+    try { raw.exec(`INSERT INTO sign_in_state (name, value, updated_by, updated_at) VALUES ('COMPANY_LOCKER', 'on', '', 0), ('TEAM_LOCKERS', 'on', '', 0)`); } catch (e) {
+      if (!/no such table/.test(String(e))) throw e;
+    }
+  }
 
   const issued: string[] = [];
   const batches: string[][] = [];
@@ -295,7 +344,7 @@ export function makeSqliteD1({ schema: applySchema = true }: { schema?: boolean 
     batches,
     db: {
       prepare: (sql: string) => {
-        if (/^\s*(UPDATE entries|DELETE FROM entries|INSERT INTO entries_trash)/i.test(sql)) rememberListed();
+        if (vectorOwners && /^\s*(UPDATE entries|DELETE FROM entries|INSERT INTO entries_trash)/i.test(sql)) rememberListed();
         issued.push(sql);
         return new SqliteStatement(raw, sql);
       },
@@ -307,7 +356,8 @@ export function makeSqliteD1({ schema: applySchema = true }: { schema?: boolean 
       // raise the same "duplicate column name" D1 does, which init.ts expects.
       exec: async (sql: string) => {
         issued.push(sql);
-        raw.exec(sql);
+        // D1's exec() takes one statement a line.
+        for (const line of sql.split("\n")) if (line.trim()) { checkSql(line); raw.exec(line); }
       },
       // A batch is ONE subrequest whatever it carries, which is the whole reason
       // production uses it — so it must count as one entry in `issued`, or the
@@ -318,6 +368,7 @@ export function makeSqliteD1({ schema: applySchema = true }: { schema?: boolean 
       // last `statements.length` entries are therefore exactly this batch's, so
       // they are replaced by the single entry the platform actually charges for.
       batch: async (statements: SqliteStatement[]) => {
+        if (!statements.length) throw new Error("D1_ERROR: No SQL statements detected.");
         issued.splice(Math.max(0, issued.length - statements.length), statements.length, "BATCH");
         // Some tests wrap a prepared statement to instrument run(). Preserve
         // compatibility with those D1-shaped wrappers while retaining SQL when

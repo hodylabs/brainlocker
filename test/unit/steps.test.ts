@@ -19,8 +19,7 @@ import {
   POINT_OF_NO_RETURN,
   railFor,
   allowedBackSteps,
-  canJumpBack,
-  type PathId,
+    type PathId,
   type ScreenName,
   type StepId,
 } from "../../installer/src/steps";
@@ -70,12 +69,12 @@ describe("every screen's step", () => {
   const newPath: [ScreenName, StepId][] = [
     ["welcome", "start"],
     ["audience", "start"],
-    ["password", "protect"],
     ["cloudflare", "connect"],
     ["cloudflareWaiting", "connect"],
     ["accountPickerProvision", "connect"],
     ["progress", "build"],
     ["progressFailed", "build"],
+    ["setupCode", "protect"],
     ["existingBrainGuard", "build"],
     ["resourceConflictGuard", "build"],
     ["tools", "tools"],
@@ -180,12 +179,12 @@ describe("the step marks", () => {
     expect(model.steps.map((s) => s.state)).toEqual([
       "done",
       "done",
-      "done",
       "current",
       "todo",
       "todo",
+      "todo",
     ]);
-    expect(model.index).toBe(4);
+    expect(model.index).toBe(3);
     expect(model.total).toBe(6);
   });
 
@@ -195,26 +194,9 @@ describe("the step marks", () => {
 });
 
 describe("back-jumps before the Build boundary", () => {
-  it("lets the password screen go back to the start", () => {
-    expect(allowedBackSteps("password", "new")).toEqual(["start"]);
-  });
-
-  it("lets the Cloudflare screen go back to the password, before it signs in", () => {
-    expect(allowedBackSteps("cloudflare", "new", { signedIn: false })).toEqual([
-      "start",
-      "protect",
-    ]);
-  });
-
-  it("closes the password step once Cloudflare has been signed in to", () => {
-    // No single Back button makes that jump: the way back from the account
-    // picker is the sign-in screen, and only from there the password screen.
-    expect(allowedBackSteps("accountPickerProvision", "new", { signedIn: true })).toEqual([
-      "start",
-    ]);
-    expect(canJumpBack("accountPickerProvision", "new", "protect", { signedIn: true })).toBe(
-      false,
-    );
+  it("lets the Cloudflare screens go back to the start", () => {
+    expect(allowedBackSteps("cloudflare", "new")).toEqual(["start"]);
+    expect(allowedBackSteps("accountPickerProvision", "new")).toEqual(["start"]);
   });
 
   it("lets the unlock screen go back to the picker it came from", () => {
@@ -254,7 +236,7 @@ describe("back-jumps before the Build boundary", () => {
 
 describe("the Build boundary", () => {
   it("refuses every jump from provisioning and everything after it", () => {
-    for (const screen of ["progress", "progressFailed", "tools", "details"] as ScreenName[]) {
+    for (const screen of ["progress", "progressFailed", "setupCode", "tools", "details"] as ScreenName[]) {
       expect(allowedBackSteps(screen, "new", { hasFound: true }), screen).toEqual([]);
     }
   });
@@ -273,15 +255,15 @@ describe("the Build boundary", () => {
     }
   });
 
-  it("states the boundary as the last three steps of every spine", () => {
-    expect([...POINT_OF_NO_RETURN]).toEqual(["build", "tools", "details"]);
+  it("states the boundary as Build and every step after it", () => {
+    expect([...POINT_OF_NO_RETURN]).toEqual(SPINES.new.slice(SPINES.new.indexOf("build")));
   });
 
   it("offers nothing while a request is in flight", () => {
     expect(allowedBackSteps("unlockBrain", "existing", { hasFound: true, busy: true })).toEqual(
       [],
     );
-    expect(allowedBackSteps("password", "new", { busy: true })).toEqual([]);
+    expect(allowedBackSteps("cloudflare", "new", { busy: true })).toEqual([]);
   });
 
   it("offers nothing while a guard or a scan is up", () => {
@@ -295,7 +277,7 @@ describe("the Build boundary", () => {
     // Connect is a sign-in on one path and a stored credential on another.
     for (const path of Object.keys(SPINES) as PathId[]) {
       for (const screen of Object.keys(SCREEN_STEPS) as ScreenName[]) {
-        const allowed = allowedBackSteps(screen, path, { hasFound: true, signedIn: false });
+        const allowed = allowedBackSteps(screen, path, { hasFound: true });
         expect(allowed, `${path}/${screen}`).not.toContain("connect");
         expect(allowed, `${path}/${screen}`).not.toContain("build");
       }

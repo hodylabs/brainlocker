@@ -30,6 +30,7 @@ import { resolve } from "node:path";
 import vm from "node:vm";
 import { describe, it, expect } from "vitest";
 import { installI18n } from "./_i18n-harness";
+import { COMPANY, lockersCode } from "./_lockers-stub";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 
@@ -97,6 +98,7 @@ function load(teamMode: boolean, admin: boolean, locale: "en" | "it" = "en") {
   for (const f of [
     "public/utils.js",
     "public/js/state.js",
+    "public/js/teams.js",
     "public/js/toast.js",
     "public/js/confirm-sheet.js",
     "public/js/integrations.js",
@@ -104,9 +106,10 @@ function load(teamMode: boolean, admin: boolean, locale: "en" | "it" = "en") {
     vm.runInContext(readFileSync(resolve(ROOT, f), "utf8"), ctx);
   }
   vm.runInContext(
-    `WORKER_URL = "https://example.test"; AUTH_TOKEN = "tok"; var TEAM_MODE = ${teamMode}; integrationsAdmin = ${admin}`,
+    `WORKER_URL = "https://example.test"; AUTH_TOKEN = "tok"; TEAM_MODE = ${teamMode}; integrationsAdmin = ${admin}; integrationsTeams = ['ws-company']`,
     ctx,
   );
+  vm.runInContext(lockersCode([COMPANY]), ctx);
   ctx.__els = els;
   return ctx;
 }
@@ -123,11 +126,11 @@ const BASE = {
 describe("connected-row mirror-layer control", () => {
   it("renders the select for a team admin, preselected to the current layer, with a new-syncs-only note", () => {
     const ctx = load(true, true);
-    const html = ctx.renderIntegrationCard({ ...BASE, mirrorWorkspace: "company" });
+    const html = ctx.renderIntegrationCard({ ...BASE, mirrorWorkspace: "company", mirrorTeam: { id: COMPANY.id, name: COMPANY.name, onTeam: true } });
 
     expect(html).toContain(`id="ws-notion"`);
     // Preselected to the record's own layer, not a default.
-    expect(html).toMatch(/<option value="company"[^>]*selected[^>]*>/);
+    expect(html).toMatch(/<option value="team:ws-company"[^>]*selected[^>]*>/);
     expect(html).not.toMatch(/<option value="personal"[^>]*selected[^>]*>/);
     // The scope-boundary copy: this changes where FUTURE syncs land, not what
     // is already mirrored (#347). Naming the exact key here is deliberate —
@@ -138,9 +141,9 @@ describe("connected-row mirror-layer control", () => {
 
   it("gives a member the read-only layer text but no select", () => {
     const ctx = load(true, false);
-    const html = ctx.renderIntegrationCard({ ...BASE, mirrorWorkspace: "company" });
+    const html = ctx.renderIntegrationCard({ ...BASE, mirrorWorkspace: "company", mirrorTeam: { id: COMPANY.id, name: COMPANY.name, onTeam: true } });
     expect(html).not.toContain("<select");
-    expect(html).toContain("New memories from this source go to the shared team layer");
+    expect(html).toContain("New memories go to: Company Locker");
   });
 
   it("shows no layer control at all on a solo brain", () => {
@@ -175,5 +178,37 @@ describe("connected-row mirror-layer control", () => {
     expect(wsEl.value).toBe("personal");
     const errEl = ctx.document.getElementById("err-notion");
     expect(errEl.textContent.length).toBeGreaterThan(0);
+  });
+
+  it("shows the server's own message when it refuses a change", async () => {
+    const ctx = load(true, true);
+    const wsEl = ctx.document.getElementById("ws-notion");
+    wsEl.value = "company";
+    ctx.fetch = async () => ({ ok: false, status: 400, json: async () => ({ ok: false, error: "team must be one of your teams" }) });
+    await ctx.changeIntegrationLayer("notion", wsEl, "personal");
+    expect(ctx.document.getElementById("err-notion").textContent).toBe("team must be one of your teams");
+  });
+
+  it("shows the server's reason when a move stops because the owner left the team", async () => {
+    const ctx = load(true, true);
+    ctx.fetch = async () => ({ ok: false, status: 409, json: async () => ({ ok: false, error: "The connection's owner is no longer on this team", code: "owner_left" }) });
+    await ctx.moveIntegrationMemories("notion", ctx.document.getElementById("move-notion"), "company", "ws-b");
+    expect(ctx.document.getElementById("move-note-notion").textContent).toBe("The connection's owner is no longer on this team");
+  });
+
+  it("names the team to someone on it, and says only that one is set to someone who is not", () => {
+    const ctx = load(true, true);
+    const on = ctx.renderIntegrationCard({ ...BASE, mirrorWorkspace: "company", mirrorTeam: { id: "ws-b", name: "Platform", onTeam: true } });
+    expect(on).toContain("New memories go to: Platform");
+    const off = ctx.renderIntegrationCard({ ...BASE, mirrorWorkspace: "company", mirrorTeam: { onTeam: false } });
+    expect(off).toContain("New memories go to a locker you are not in");
+    expect(off).not.toContain("ws-b");
+  });
+
+  it("a move names the team it confirmed, so a team change mid-drain stops it", async () => {
+    const ctx = load(true, true);
+    await ctx.moveIntegrationMemories("notion", ctx.document.getElementById("move-notion"), "company", "ws-b");
+    const body = JSON.parse(ctx.calls.find((c: Call) => c.url.includes("/move"))!.init.body);
+    expect(body).toEqual({ expectedTarget: "company", expectedTeam: "ws-b" });
   });
 });

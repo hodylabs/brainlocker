@@ -8,7 +8,7 @@ import { makeTestEnv } from "../helpers/make-env";
 // The probe harness: pins how the schema probe is called so the doubles that answer it
 // cannot drift from the real call shape and pass through a TypeError by accident.
 
-const BINDS = 12;
+const BINDS = 26;
 const OLD_PROBE_PREFIX = "SELECT type AS kind, name, sql AS definition FROM sqlite_master";
 const WARN_MSG = "Schema probe failed; applying the full schema instead:";
 
@@ -81,7 +81,7 @@ beforeEach(() => { resetDatabaseInit(); });
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe("schema probe harness", () => {
-  it("[CP1-T01] the probe is one prepared statement, bound with 12 values, ended with .all()", async () => {
+  it("[CP1-T01] the probe is one prepared statement, bound with 26 values, ended with .all()", async () => {
     const s = makeSqliteD1({ schema: false });
     const rec = recordingDb(s.db);
     await initializeDatabase(makeTestEnv(undefined, { DB: rec.db }));
@@ -140,7 +140,7 @@ describe("schema probe harness", () => {
 
     const s = makeSqliteD1();
     const guarded = withFtsWriteGuard(makeTestEnv(undefined, { DB: s.db as unknown as D1Database }));
-    const viaGuard: any = await guarded.DB.prepare(sql).bind(...(["column", "entries", "edge_column", "edges", "user_column", "users", "admin_event_column", "admin_events", "entry_version_column", "entry_versions", "entries_trash_column", "entries_trash"])).all();
+    const viaGuard: any = await guarded.DB.prepare(sql).bind(...(["column", "entries", "edge_column", "edges", "user_column", "users", "admin_event_column", "admin_events", "entry_version_column", "entry_versions", "entries_trash_column", "entries_trash", "workspace_column", "workspaces", "team_webhook_column", "team_webhooks", "export_token_column", "export_tokens", "skill_version_column", "skill_versions", "membership_column", "memberships", "scim_user_column", "scim_users", "user_identity_column", "user_identities"])).all();
     expect(Array.isArray(viaGuard.results)).toBe(true);
     expect(viaGuard.results.some((r: any) => r.kind === "table" && r.name === "entries")).toBe(true);
 
@@ -288,7 +288,7 @@ describe("[CP1-X02] the probe doubles answer the real recorded call", () => {
     for (let i = 0; i < binds.length; i += 2) {
       const [kind, table] = [binds[i] as string, binds[i + 1] as string];
       expect(rows.some(r => r.kind === "table" && r.name === table), table).toBe(true);
-      expect(rows.some(r => r.kind === kind && r.name === "id"), kind).toBe(true);
+      expect(rows.some(r => r.kind === kind && r.name === (table === "skill_versions" ? "skill_id" : table === "memberships" || table === "scim_users" || table === "user_identities" ? "user_id" : "id")), kind).toBe(true);
     }
   });
 });

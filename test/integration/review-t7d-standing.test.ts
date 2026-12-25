@@ -46,7 +46,7 @@ async function setup() {
       // The rebuilt cache only differs (and so is only written) if the edited row's NEW chunk
       // resolves to a different vector than the primed one: "v" is the old chunk's.
       getByIds: vi.fn(async (ids: string[]) =>
-        ids.map(id => ({ id, values: id === "v" ? [1, 0, 0] : [0, 1, 0] })) as any),
+        ids.map(id => ({ id, values: Array.from({ length: 512 }, (_, i) => (i === (id === "v" ? 0 : 1) ? 1 : 0)) })) as any),
     }),
   });
   await initializeDatabase(env);
@@ -67,7 +67,7 @@ describe("standing cache invalidation gaps (spec 15 2.6)", () => {
     insertStanding(sqlite, "s1");
     standingTouched(env, ctx, DEFAULTS, ["ws-a"]);
     await Promise.all(deferred);
-    expect(readCache(kv, "ws-a").then(c => c?.items.map(i => i.id))).resolves.toContain("s1");
+    await expect(readCache(kv, "ws-a").then(c => c?.items.map(i => i.id))).resolves.toContain("s1");
 
     const putSpy = vi.spyOn(kv, "put");
     deferred = [];

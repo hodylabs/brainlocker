@@ -36,7 +36,7 @@ const PROTECTED_ROUTES: Array<[string, string, unknown?]> = [
   ["POST", "/mcp", undefined],
 ];
 
-/** The two surfaces still guarded by the legacy AUTH_TOKEN-only requireAuth. */
+/** The two surfaces for the owner only (requireOwner). */
 const LEGACY_AUTH_ROUTES: Array<[string, string, unknown?]> = [
   ["GET", "/migration/status", undefined],
   ["POST", "/migration/reset", undefined],

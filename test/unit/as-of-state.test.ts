@@ -13,6 +13,7 @@ import { initializeDatabase, resetDatabaseInit } from "../../src/db/init";
 import type { Identity } from "../../src/lib/identity";
 import type { Env } from "../../src/env";
 import type { RecallMatch } from "../../src/recall/types";
+import { makeIdentity } from "../helpers/make-identity";
 
 async function migrated(): Promise<SqliteD1> {
   const s = makeSqliteD1();
@@ -35,7 +36,7 @@ function matchOf(over: Partial<RecallMatch> & { id: string; content: string; cre
 }
 
 const identityIn = (personal: string, company: string[]): Identity =>
-  ({ userId: "u1", role: "member", personalWorkspaceId: personal, companyWorkspaceIds: company, defaultShare: "" });
+  (makeIdentity({ userId: "u1", role: "member", personalWorkspaceId: personal, companyWorkspaceIds: company, defaultShare: "" }));
 
 const DAY = 86400000;
 const NOW = Date.now();

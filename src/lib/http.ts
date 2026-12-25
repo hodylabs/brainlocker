@@ -1,5 +1,5 @@
 import type { Env } from "../env";
-import type { AuthFailureCode, Identity } from "./identity";
+import type { Identity } from "./identity";
 import { readTeamParam } from "./scope";
 
 export const CORS_HEADERS = {
@@ -14,6 +14,25 @@ export function json(data: unknown, status = 200): Response {
     status,
     headers: { "Content-Type": "application/json", ...CORS_HEADERS },
   });
+}
+
+// X-SB-Session (src/lib/session.ts) is deliberately not in Access-Control-Allow-Headers above:
+// another site's preflight for it has to fail.
+
+export function readCookie(request: Request, name: string): string | null {
+  for (const part of (request.headers.get("Cookie") ?? "").split(";")) {
+    const at = part.indexOf("=");
+    if (at > 0 && part.slice(0, at).trim() === name) return part.slice(at + 1).trim() || null;
+  }
+  return null;
+}
+
+/**
+ * A Set-Cookie value for a `__Host-` name, which browsers accept only with Secure, Path=/ and no
+ * Domain. Lax, not Strict: the browser comes back from the identity provider with a top-level GET.
+ */
+export function hostCookie(name: `__Host-${string}`, value: string, maxAgeSeconds: number): string {
+  return `${name}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}`;
 }
 
 /**
@@ -47,8 +66,12 @@ export function readTeamQueryParam(
   return result.teamId;
 }
 
+/** AUTH_TOKEN, or null when there is none. An empty one is none: it must never match a request, nor count as a changed password. */
+export const ownerSecret = (env: Env): string | null => (env.AUTH_TOKEN?.trim() ? env.AUTH_TOKEN : null);
+
 /**
- * The legacy AUTH_TOKEN check: `Authorization: Bearer <token>` and nothing else.
+ * Whether the request carries AUTH_TOKEN: `Authorization: Bearer <token>` and nothing else. That alone
+ * proves nothing about who is asking, because the person who had it may have left: see ownerByPassword.
  *
  * The `?token=` query form was removed in v3 for the reason extractToken
  * (src/lib/identity.ts) gives — a URL is copied into browser history, proxy and
@@ -58,22 +81,8 @@ export function readTeamQueryParam(
  * deployment-wide AUTH_TOKEN rather than one member's.
  */
 export function isAuthorized(request: Request, env: Env): boolean {
-  return request.headers.get("Authorization") === `Bearer ${env.AUTH_TOKEN}`;
-}
-
-// Returns a 401 Response if the request lacks a valid token, otherwise null —
-// lets routes early-return with `const authErr = requireAuth(...); if (authErr) return authErr;`
-//
-// Carries the same `code` field requireIdentity's 401s do, so a client can read
-// one shape across every surface. Always "invalid_token": this guard compares
-// against the AUTH_TOKEN binding and has no users row to classify, so there is
-// no suspension or removal for it to report. The type import is erased at
-// compile time, so naming AuthFailureCode here costs no runtime cycle with
-// identity.ts (which imports json from this file).
-export function requireAuth(request: Request, env: Env): Response | null {
-  if (isAuthorized(request, env)) return null;
-  const code: AuthFailureCode = "invalid_token";
-  return json({ ok: false, error: "Unauthorized", code }, 401);
+  const secret = ownerSecret(env);
+  return secret !== null && request.headers.get("Authorization") === `Bearer ${secret}`;
 }
 
 // Anchored so the whole value has to be an integer. parseInt stops at the first
@@ -109,7 +118,7 @@ const INTEGER = /^[+-]?\d+$/;
  * not.
  *
  * Used as `const n = intParam(url, "n", …); if (n instanceof Response) return n;`
- * — the same early-return shape as requireAuth above.
+ * This is the same early-return shape as requireIdentity's.
  */
 export function intParam(url: URL, name: string, opts: { fallback: number; min?: number; max?: number }): number | Response;
 export function intParam(url: URL, name: string, opts?: { min?: number; max?: number }): number | undefined | Response;

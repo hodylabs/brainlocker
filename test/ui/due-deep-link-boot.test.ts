@@ -4,7 +4,7 @@
  * already set and a saved session in localStorage — the same shape a real
  * "tap notification -> browser opens/focuses the PWA" does — and checks that
  * the due sheet ends up the visible surface with the row rendered, not the
- * menu sheet left over from wherever the tab was before.
+ * Settings popup (once the "Your brain" menu) left over from wherever the tab was before.
  *
  * Full boot rather than due.js in isolation: the bug this pins is an
  * interaction between showApp()'s call order and which sheet ends up
@@ -174,14 +174,14 @@ const overdueFixture = (id: string) => ({
 });
 
 describe("booting straight into a #due/<id> deep link", () => {
-  it("renders the due sheet as the visible surface with the row expanded, menu closed", async () => {
+  it("renders the due sheet as the visible surface with the row expanded, Settings closed", async () => {
     const { els } = boot("#due/e1", overdueFixture("e1"));
     // showApp()'s handlers include unawaited fetches (loadDueQueue among them).
     await new Promise((r) => setTimeout(r, 0));
     await new Promise((r) => setTimeout(r, 0));
 
     expect(els.get("due-sheet")?.classList.contains("open")).toBe(true);
-    expect(els.get("menu-sheet")?.classList.contains("open")).toBe(false);
+    expect(els.get("settings-sheet")?.classList.contains("open")).toBe(false);
     expect(els.get("due-list")?.innerHTML).toContain("due-row-e1");
     expect(els.get("due-list")?.innerHTML).toContain("File the annual report in full");
   });
@@ -216,20 +216,21 @@ describe("booting straight into a #due/<id> deep link", () => {
 
   /**
    * The real-world shape a notification tap usually takes: the PWA tab is
-   * already open (backgrounded, or left on the menu after enabling
+   * already open (backgrounded, or left on Settings after enabling
    * notifications there) and public/sw.js's notificationclick focuses it and
    * calls client.navigate(targetUrl) rather than opening a fresh document.
    * That changes window.location.hash WITHOUT re-running init()/showApp(),
    * so handleDueLink — wired only into showApp() — never fires and the due
-   * sheet never opens, leaving whatever was on screen (here: the menu, left
+   * sheet never opens, leaving whatever was on screen (here: Settings, left
    * open from the Notifications card) in front.
    */
   it("also opens the due sheet when the hash changes after boot, not only during it", async () => {
     const { sandbox, els, fireWindowEvent } = boot("", { ok: true, overdue: [], upcoming: [], counts: { overdue: 0, upcoming: 0 } });
     await new Promise((r) => setTimeout(r, 0));
-    // The menu was left open from an earlier interaction (e.g. enabling
-    // notifications), same as the live report's "Your brain" screen.
-    els.get("menu-sheet")?.classList.add("open");
+    // Settings was left open from an earlier interaction (e.g. enabling
+    // notifications in its Notifications section), as in the live report,
+    // where it was then the "Your brain" menu.
+    els.get("settings-sheet")?.classList.add("open");
 
     sandbox.window.location.hash = "#due/e1";
     sandbox.fetch = async (url: string) => {
@@ -240,7 +241,7 @@ describe("booting straight into a #due/<id> deep link", () => {
     await new Promise((r) => setTimeout(r, 0));
 
     expect(els.get("due-sheet")?.classList.contains("open")).toBe(true);
-    expect(els.get("menu-sheet")?.classList.contains("open")).toBe(false);
+    expect(els.get("settings-sheet")?.classList.contains("open")).toBe(false);
     expect(els.get("due-list")?.innerHTML).toContain("due-row-e1");
   });
 

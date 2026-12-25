@@ -62,19 +62,19 @@ describe("seam: compression eligibility (eligibility.ts)", () => {
 
 describe("seam: embedding model (ai.ts)", () => {
   it("embeds with the configured model", async () => {
-    const run = vi.fn().mockResolvedValue({ data: [[0.1, 0.2]] });
+    const run = vi.fn().mockResolvedValue({ data: [new Array(DEFAULTS.EMBEDDING_DIM).fill(0.1)] });
     const env = makeTestEnv(undefined, { AI: { run } as never });
 
-    await embed("hello", env, { ...DEFAULTS, EMBEDDING_MODEL: "@cf/some/other-model" });
+    await embed("hello", "query", env, { ...DEFAULTS, EMBEDDING_MODEL: "@cf/some/other-model" });
 
     expect(run.mock.calls[0][0]).toBe("@cf/some/other-model");
   });
 
   it("falls back to the shipped model when no config is passed", async () => {
-    const run = vi.fn().mockResolvedValue({ data: [[0.1]] });
+    const run = vi.fn().mockResolvedValue({ data: [new Array(DEFAULTS.EMBEDDING_DIM).fill(0.1)] });
     const env = makeTestEnv(undefined, { AI: { run } as never });
 
-    await embed("hello", env);
+    await embed("hello", "query", env);
 
     expect(run.mock.calls[0][0]).toBe(DEFAULTS.EMBEDDING_MODEL);
   });
@@ -130,7 +130,7 @@ describe("seam: duplicate detection (duplicate.ts)", () => {
     // The verdict only counts a match whose row the writer's workspace holds.
     db.entries.push({ id: "dup", content: "x", tags: "[]", source: "api", created_at: 1, vector_ids: '["dup"]', recall_count: 0, importance_score: 0 });
     return makeTestEnv(db, {
-      AI: { run: vi.fn().mockResolvedValue({ data: [[0.1]] }) } as never,
+      AI: { run: vi.fn().mockResolvedValue({ data: [new Array(DEFAULTS.EMBEDDING_DIM).fill(0.1)] }) } as never,
       VECTORIZE: makeVectorizeMock({
         query: vi.fn().mockResolvedValue({
           matches: [{ id: "dup", score, metadata: { parentId: "dup" } }],

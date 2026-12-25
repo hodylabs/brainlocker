@@ -14,6 +14,7 @@ import { makeSqliteD1 } from "../helpers/sqlite-d1";
 import { makeMemoryKV } from "../helpers/make-env";
 import type { Identity } from "../../src/lib/identity";
 import type { Env } from "../../src/env";
+import { makeIdentity } from "../helpers/make-identity";
 
 const ctx = { waitUntil: () => {} } as unknown as ExecutionContext;
 
@@ -73,7 +74,7 @@ describe("recall topK never reorders the head (T-0081)", () => {
  * filter recall takes. Real SQLite, real vector values, topK 1-20 compared pairwise.
  */
 describe("recall topK prefix, randomized sweep (T-0081)", () => {
-  const member: Identity = { userId: "u1", role: "member", personalWorkspaceId: "ws-p", companyWorkspaceIds: ["ws-co"], defaultShare: "" as const };
+  const member: Identity = makeIdentity({ userId: "u1", role: "member", personalWorkspaceId: "ws-p", companyWorkspaceIds: ["ws-co"], defaultShare: "" as const });
   const KINDS = ["kind:episodic", "kind:semantic"];
 
   async function corpus(seed: number, hiddenShare: number) {

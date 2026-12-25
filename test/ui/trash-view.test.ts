@@ -60,7 +60,6 @@ function load(pages: any[] = [], opts: { teamMode?: boolean; teamIsAdmin?: boole
     TEAM_MODE: opts.teamMode ?? false,
     teamIsAdmin: opts.teamIsAdmin ?? null,
     URLSearchParams,
-    closeMenu: () => {},
     refreshAll: () => {},
     setTimeout: (fn: () => void) => fn(),
     clearTimeout: () => {},
@@ -114,7 +113,6 @@ function loadWithCrud(pages: any[] = []) {
     teamIsAdmin: null,
     URLSearchParams,
     allEntries: [],
-    closeMenu: () => {},
     refreshAll: () => {},
     setTimeout: (fn: () => void) => fn(),
     clearTimeout: () => {},
@@ -184,12 +182,13 @@ function item(overrides: Partial<Record<string, any>> = {}) {
 }
 
 describe("both entry points open the sheet", () => {
-  it("the Memories foot and the menu Data group both wire to openTrashSheet", () => {
+  it("the Memories foot and Settings, Data and retention, History and trash both wire to openTrashSheet", () => {
     const html = readFileSync(resolve(ROOT, "public/index.html"), "utf8");
+    const data = html.slice(html.indexOf('id="settings-section-data"'), html.indexOf('id="settings-section-activity"'));
     const footMatch = html.match(/id="mem-trash-link"[^>]*onclick="openTrashSheet\(\)"/);
-    const menuMatch = html.match(/id="menu-trash-btn"[^>]*onclick="openTrashSheet\(\)"/);
+    const menuMatch = data.match(/id="menu-trash-btn"[^>]*onclick="openTrashSheet\(\)"/);
     expect(footMatch, "Memories foot link calls openTrashSheet()").not.toBeNull();
-    expect(menuMatch, "menu Data group button calls openTrashSheet()").not.toBeNull();
+    expect(menuMatch, "the Data and retention button calls openTrashSheet()").not.toBeNull();
   });
 
   it("opening loads the first page and shows the sheet", async () => {
@@ -203,9 +202,15 @@ describe("both entry points open the sheet", () => {
 
 describe("rows render who, date and days left for each reason and channel", () => {
   it("a dashboard forget on a solo brain reads 'by you'", async () => {
-    const ctx = load([{ ok: true, items: [item({ channel: "rest", client: null, deleted_by_name: "You" })], next_cursor: null, retention_days: 14 }]);
+    const ctx = load([{ ok: true, items: [item({ channel: "rest", client: null, deleted_by_name: "You", deleted_by_is_you: true })], next_cursor: null, retention_days: 14 }]);
     await ctx.loadTrashPage();
     expect(el(ctx, "trash-list").innerHTML).toContain("by you");
+  });
+
+  it("a colleague called \"You\" is a name, not the viewer", async () => {
+    const ctx = load([{ ok: true, items: [item({ deleted_by_name: "You" })], next_cursor: null, retention_days: 14 }], { teamMode: true });
+    await ctx.loadTrashPage();
+    expect(el(ctx, "trash-list").innerHTML).toContain("by You");
   });
 
   it("an MCP forget names the client", async () => {
@@ -505,7 +510,7 @@ describe("empty state", () => {
 
 describe("both locales", () => {
   it("speaks Italian when the page does", async () => {
-    const ctx = load([{ ok: true, items: [item({ channel: "rest", deleted_by_name: "You" })], next_cursor: null, retention_days: 14 }]);
+    const ctx = load([{ ok: true, items: [item({ channel: "rest", deleted_by_name: "You", deleted_by_is_you: true })], next_cursor: null, retention_days: 14 }]);
     ctx.initI18n("it");
     await ctx.loadTrashPage();
     const html = el(ctx, "trash-list").innerHTML;

@@ -3,7 +3,7 @@
 // Usage: node scripts/eval-run-ts.mjs <entry.ts> [args...]
 import { build } from "esbuild";
 import { spawnSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { basename, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
@@ -14,7 +14,8 @@ if (!entry) {
 }
 const outDir = resolve(root, ".eval-cache/bundles");
 mkdirSync(outDir, { recursive: true });
-const outfile = resolve(outDir, `${basename(entry, ".ts")}.mjs`);
+// A name of its own: the variants of a replay run side by side, and one must not read the bundle another is still writing.
+const outfile = resolve(outDir, `${basename(entry, ".ts")}.${process.pid}.mjs`);
 await build({
   entryPoints: [resolve(root, entry)],
   outfile,
@@ -26,6 +27,8 @@ await build({
   logLevel: "error",
   // The local embedding runtime is native (onnxruntime-node) and loads from node_modules at run time.
   external: ["wrangler", "node:*", "@huggingface/transformers", "onnxruntime-*", "sharp"],
+  // The IMAP client is only imported here, never called: node has no cloudflare:sockets.
+  alias: { "cloudflare:sockets": resolve(root, "scripts/ux-harness/stubs/cloudflare-sockets.ts") },
   banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" },
 });
 const run = spawnSync(process.execPath, ["--enable-source-maps", outfile, ...args], {
@@ -33,4 +36,5 @@ const run = spawnSync(process.execPath, ["--enable-source-maps", outfile, ...arg
   cwd: root,
   env: { ...process.env, SB_EVAL_ROOT: root },
 });
+rmSync(outfile, { force: true });
 process.exit(run.status ?? 2);

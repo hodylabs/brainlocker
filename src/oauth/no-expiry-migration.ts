@@ -2,7 +2,7 @@
  * One-time rescue for OAuth records written with an expiry (4.0.4).
  *
  * Before 4.0.4, `OAuthProvider` in src/index.ts ran on the library defaults of
- * `@cloudflare/workers-oauth-provider@0.8.x`:
+ * `@cloudflare/workers-oauth-provider` (0.8 and 1.5 store them the same way):
  *
  * - `clientRegistrationTTL` = 90 days. Each `client:<clientId>` written by
  *   `/oauth/register` got a KV `expirationTtl` of 90 days. When it lapses, KV
@@ -17,7 +17,7 @@
  * permanent. This pass rewrites the records written before that, so the
  * connections people already made survive too:
  *
- * - `client:*` with a KV expiration: rewritten unchanged, without one.
+ * - `client:*` with a KV expiration: rewritten unchanged, without one. Not one marked `unapproved`.
  * - `grant:*` whose record has an `expiresAt` still in the future: rewritten
  *   without `expiresAt` and without a KV expiration. A grant whose `expiresAt`
  *   has already passed is left to expire: it was already refused, and the
@@ -94,7 +94,7 @@ export interface OAuthNoExpiryMigrationResult {
   complete: boolean;
 }
 
-type ListedKey = { name: string; expiration?: number };
+type ListedKey = { name: string; expiration?: number; metadata?: { unapproved?: boolean } };
 type GrantRecord = { expiresAt?: number; refreshTokenId?: string };
 
 async function* listKeys(kv: KVNamespace, prefix: string): AsyncGenerator<ListedKey> {
@@ -137,6 +137,8 @@ export async function migrateOAuthRecordsToNoExpiry(env: Env, now = Date.now()):
     for await (const key of listKeys(kv, prefix)) {
       // Already permanent: nothing to do, and no read spent finding that out.
       if (key.expiration === undefined) continue;
+      // An app nobody approved yet: meant to lapse, and kept once it is approved (src/oauth/register.ts).
+      if (key.metadata?.unapproved) continue;
       if (budget <= 0) { result.complete = false; break outer; }
       try {
         const raw = await kv.get(key.name);
@@ -180,14 +182,14 @@ export async function migrateOAuthRecordsToNoExpiry(env: Env, now = Date.now()):
 }
 
 /** Per-isolate latch: once the marker has been seen (or written), skip even the
- * marker read for the rest of this isolate's life. A run in flight is shared. */
-let latch: "done" | Promise<void> | undefined;
-/** No new run in this isolate before this time (ms), after a run that left records behind. */
+ * marker read for the rest of this isolate's life. */
+let done = false;
+/** No new run in this isolate before this time (ms): one has started, or left records behind. */
 let retryAfter = 0;
 
 /** Test-only: forget the latch and backoff so a test can exercise a fresh isolate. */
 export function resetOAuthNoExpiryMigrationLatch(): void {
-  latch = undefined;
+  done = false;
   retryAfter = 0;
 }
 
@@ -201,51 +203,45 @@ async function readAttempts(kv: KVNamespace): Promise<number> {
  * Run the pass if this brain has not completed it yet. Never throws: a failure
  * is logged and retried after RETRY_BACKOFF_MS, at most MAX_FAILED_RUNS times.
  */
-export function ensureOAuthNoExpiryMigration(env: Env): Promise<void> {
-  if (latch === "done") return Promise.resolve();
-  if (latch) return latch;
-  if (Date.now() < retryAfter) return Promise.resolve();
+export async function ensureOAuthNoExpiryMigration(env: Env): Promise<void> {
+  if (done || Date.now() < retryAfter) return;
+  // Others skip a run in progress and never wait for it: it can end with its own request, and is then tried again later.
+  retryAfter = Date.now() + RETRY_BACKOFF_MS;
   const kv = env.OAUTH_KV;
-  const run = (async () => {
-    try {
-      if (await kv.get(OAUTH_NO_EXPIRY_MIGRATION_KEY)) { latch = "done"; return; }
-      const r = await migrateOAuthRecordsToNoExpiry(env);
-      const leftBehind = r.failed + r.changedDuringRewrite;
-      console.log(
-        `OAuth no-expiry migration: updated ${r.clients} client and ${r.grants} grant record(s)` +
-          (r.expiredGrantsSkipped ? `, left ${r.expiredGrantsSkipped} already-expired grant(s)` : "") +
-          (r.changedDuringRewrite ? `, ${r.changedDuringRewrite} changed by a refresh mid-rewrite (retrying later)` : "") +
-          (r.failed ? `, ${r.failed} failed` : "") +
-          (r.complete ? "" : "; more remain, continuing on the next run"),
-      );
+  try {
+    if (await kv.get(OAUTH_NO_EXPIRY_MIGRATION_KEY)) { done = true; return; }
+    const r = await migrateOAuthRecordsToNoExpiry(env);
+    const leftBehind = r.failed + r.changedDuringRewrite;
+    console.log(
+      `OAuth no-expiry migration: updated ${r.clients} client and ${r.grants} grant record(s)` +
+        (r.expiredGrantsSkipped ? `, left ${r.expiredGrantsSkipped} already-expired grant(s)` : "") +
+        (r.changedDuringRewrite ? `, ${r.changedDuringRewrite} changed by a refresh mid-rewrite (retrying later)` : "") +
+        (r.failed ? `, ${r.failed} failed` : "") +
+        (r.complete ? "" : "; more remain, continuing on the next run"),
+    );
 
-      if (leftBehind === 0) {
-        if (!r.complete) { latch = undefined; return; } // per-run cap only: carry on next request
-        await kv.put(OAUTH_NO_EXPIRY_MIGRATION_KEY, JSON.stringify({ at: Date.now(), clients: r.clients, grants: r.grants }));
-        latch = "done";
-        return;
-      }
-
-      const attempts = (await readAttempts(kv)) + 1;
-      if (attempts >= MAX_FAILED_RUNS) {
-        console.error(
-          `OAuth no-expiry migration: giving up after ${attempts} runs with records left behind. ` +
-            `These keys still carry an expiry and their connections may need reconnecting: ${r.leftoverKeys.join(", ")}`,
-        );
-        await kv.put(OAUTH_NO_EXPIRY_MIGRATION_KEY, JSON.stringify({ at: Date.now(), gaveUp: true, attempts, leftoverKeys: r.leftoverKeys }));
-        latch = "done";
-        return;
-      }
-      // Best effort: if KV refuses writes, this isolate's backoff still holds.
-      await kv.put(OAUTH_NO_EXPIRY_ATTEMPTS_KEY, String(attempts), { expirationTtl: 7 * 86_400 }).catch(() => {});
-      retryAfter = Date.now() + RETRY_BACKOFF_MS;
-      latch = undefined;
-    } catch (e) {
-      console.error("OAuth no-expiry migration failed (will retry later):", e);
-      retryAfter = Date.now() + RETRY_BACKOFF_MS;
-      latch = undefined;
+    if (leftBehind === 0) {
+      if (!r.complete) { retryAfter = 0; return; } // per-run cap only: carry on next request
+      await kv.put(OAUTH_NO_EXPIRY_MIGRATION_KEY, JSON.stringify({ at: Date.now(), clients: r.clients, grants: r.grants }));
+      done = true;
+      return;
     }
-  })();
-  latch = run;
-  return run;
+
+    const attempts = (await readAttempts(kv)) + 1;
+    if (attempts >= MAX_FAILED_RUNS) {
+      console.error(
+        `OAuth no-expiry migration: giving up after ${attempts} runs with records left behind. ` +
+          `These keys still carry an expiry and their connections may need reconnecting: ${r.leftoverKeys.join(", ")}`,
+      );
+      await kv.put(OAUTH_NO_EXPIRY_MIGRATION_KEY, JSON.stringify({ at: Date.now(), gaveUp: true, attempts, leftoverKeys: r.leftoverKeys }));
+      done = true;
+      return;
+    }
+    // Best effort: if KV refuses writes, this isolate's backoff still holds.
+    await kv.put(OAUTH_NO_EXPIRY_ATTEMPTS_KEY, String(attempts), { expirationTtl: 7 * 86_400 }).catch(() => {});
+    retryAfter = Date.now() + RETRY_BACKOFF_MS;
+  } catch (e) {
+    console.error("OAuth no-expiry migration failed (will retry later):", e);
+    retryAfter = Date.now() + RETRY_BACKOFF_MS;
+  }
 }

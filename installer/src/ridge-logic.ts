@@ -8,7 +8,7 @@
 // and the repo-root `tsc` (Worker-typed: `lib: ["ES2022"]`, no DOM) follows
 // imports regardless of its `include`. So a test importing this logic from
 // `ridge.ts` broke the root typecheck. Same arrangement, and same reason, as
-// `rotation-state.ts` and `connection-role.ts`.
+// `connection-role.ts`.
 
 export type RidgeLineKind = "tour" | "reaction";
 

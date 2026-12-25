@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it, expect } from "vitest";
 import { PROJECT_ROWS, drain, setupProjects } from "./_projects-harness";
+import { COMPANY } from "./_lockers-stub";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 const HTML = readFileSync(resolve(ROOT, "public/index.html"), "utf8");
@@ -19,6 +20,7 @@ const SCRIPTS = [
   "public/js/coach.js",
   "public/js/confirm-sheet.js",
   "public/js/api.js",
+  "public/js/teams.js",
   "public/js/ui-chat.js",
   "public/js/recall.js",
   "public/js/recent.js",
@@ -37,7 +39,7 @@ function world(over: Record<string, any> = {}) {
     "GET /projects": { body: { projects: ACTIVE } },
     "GET /list": { body: [] },
     "POST /capture": { body: { ok: true, id: "e1", tags: ["project:website"] } },
-    "GET /recall": { body: { ok: true, results: [] } },
+    "POST /recall": { body: { ok: true, results: [] } },
     ...over,
   } as Record<string, any>;
 }
@@ -232,13 +234,14 @@ describe("capturing into a project", () => {
   });
 
   it("on a team brain, a project pins the capture to its own workspace", async () => {
-    const h = boot({}, { teamMode: true });
+    const h = boot({ "GET /team/workspaces": { body: { teams: [{ ...COMPANY, id: "company" }] } } }, { teamMode: true });
+    await h.ctx.loadTeams();
     await h.ctx.loadComposerProjects();
     h.els.get("home-project").value = "trip-rome";
     h.ctx.onHomeProjectChange("trip-rome");
-    expect(h.els.get("home-layer").value).toBe("company");
+    expect(h.els.get("home-layer").value).toBe("team:company");
     await capture(h);
-    expect(post(h).body.workspace).toBe("company");
+    expect(post(h).body).toMatchObject({ workspace: "company", team: "company" });
     expect(post(h).body.project).toBe("trip-rome");
   });
 
@@ -261,7 +264,8 @@ describe("capturing into a project", () => {
     await capture(h, draft);
     expect(h.els.get("home-field").value).toBe(draft);
     expect(h.els.get("home-field").disabled).toBe(false);
-    expect(h.els.get("home-more").innerHTML).toContain("could not save");
+    // Ours says why; upstream says only "could not save".
+    expect(h.els.get("home-more").innerHTML).toContain(error);
     expect(h.appended).toHaveLength(0);
   });
 
@@ -317,6 +321,69 @@ describe("capturing into a project", () => {
       const h = boot();
       await capture(h, "Decided to ship on Friday");
       expect(h.els.get("home-field").value).toBe("");
+    });
+  });
+
+  /**
+   * Any other ok:false that stored nothing. Before this the composer cleared the
+   * text and showed the "stored" receipt for all of them, so a refused save
+   * looked like a kept one and the words were gone.
+   */
+  describe("a refused save", () => {
+    const TEAM_REQUIRED = "You are on more than one team. Name one, or set a default team. Call list_teams (MCP) or GET /team/workspaces to see them.";
+    const refusals: Array<[string, any]> = [
+      ["400 with the server's message", { status: 400, body: { ok: false, error: TEAM_REQUIRED } }],
+      ["500 with an error", { status: 500, body: { ok: false, error: "Storage is unavailable" } }],
+      ["429 with an error", { status: 429, body: { ok: false, error: "Slow down and try again" } }],
+    ];
+
+    for (const [name, reply] of refusals) {
+      it(`keeps the text and shows the message: ${name}`, async () => {
+        const h = boot({ "POST /capture": reply });
+        await capture(h, "Decided to ship on Friday");
+        expect(h.els.get("home-field").value).toBe("Decided to ship on Friday");
+        const html = h.els.get("home-more").innerHTML as string;
+        expect(html).toContain('class="inline-error"');
+        expect(html).toContain(reply.body.error);
+        expect(html).not.toContain("receipt-headline");
+        expect(h.appended).toHaveLength(0);
+      });
+    }
+
+    it("prefers the readable message over a raw code (the real 429 daily_limit body)", async () => {
+      const message = "Cloudflare\u2019s free daily database limit is used up, so nothing was saved. It resets at midnight UTC.";
+      const h = boot({ "POST /capture": { status: 429, body: { ok: false, error: "daily_limit", limit: "d1_rows_written", resets_at: "2026-12-17T00:00:00.000Z", message } } });
+      await capture(h, "keep me");
+      expect(h.els.get("home-field").value).toBe("keep me");
+      expect(h.els.get("home-more").innerHTML).toContain("free daily database limit");
+      expect(h.els.get("home-more").innerHTML).not.toContain("daily_limit");
+    });
+
+    it("keeps the text when an error body has no ok at all", async () => {
+      const h = boot({ "POST /capture": { status: 500, body: { error: "boom" } } });
+      await capture(h, "keep me");
+      expect(h.els.get("home-field").value).toBe("keep me");
+      expect(h.els.get("home-more").innerHTML).toContain("boom");
+    });
+
+    it("escapes the message", async () => {
+      const h = boot({ "POST /capture": { status: 400, body: { ok: false, error: "<img src=x onerror=y()>" } } });
+      await capture(h);
+      expect(h.els.get("home-more").innerHTML).not.toContain("<img");
+    });
+
+    it("falls back to the could-not-save copy when there is no message", async () => {
+      const h = boot({ "POST /capture": { status: 500, body: { ok: false } } });
+      await capture(h, "keep me");
+      expect(h.els.get("home-field").value).toBe("keep me");
+      expect(h.els.get("home-more").innerHTML).toContain("could not save");
+    });
+
+    it("a duplicate still clears the field and says it was already kept", async () => {
+      const h = boot({ "POST /capture": { body: { ok: false, duplicate: true, matchId: "e0", score: 99, message: "Exact duplicate detected. Not stored." } } });
+      await capture(h);
+      expect(h.els.get("home-field").value).toBe("");
+      expect(h.els.get("home-more").innerHTML).toContain("receipt-headline");
     });
   });
 });
@@ -503,18 +570,18 @@ describe("project filter", () => {
     h.els.get("recall-input").value = "what did we decide about hosting?";
     await h.ctx.sendRecall();
     const recall = h.calls.find((c) => c.path === "/recall")!;
-    expect(recall.query.get("project")).toBe("website");
+    expect(recall.body.project).toBe("website");
   });
 
   it("does not add project= to a recall when none is chosen", async () => {
     const h = boot({}, { lenient: true });
     h.els.get("recall-input").value = "anything";
     await h.ctx.sendRecall();
-    expect(h.calls.find((c) => c.path === "/recall")!.query.has("project")).toBe(false);
+    expect(h.calls.find((c) => c.path === "/recall")!.body).not.toHaveProperty("project");
   });
 
   it("clears a project the Worker no longer knows when a recall is refused", async () => {
-    const h = boot({ "GET /recall": { status: 404, body: { ok: false, error: 'unknown project "website"', known_projects: [] } } }, { lenient: true });
+    const h = boot({ "POST /recall": { status: 404, body: { ok: false, error: 'unknown project "website"', known_projects: [] } } }, { lenient: true });
     await h.ctx.loadComposerProjects();
     h.ctx.onProjectFilterChange("website");
     await drain();

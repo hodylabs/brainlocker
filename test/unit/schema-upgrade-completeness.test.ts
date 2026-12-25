@@ -57,14 +57,66 @@ const LEGACY_SHAPES: Record<string, string> = {
   // target_user_id and workspace_id a release later.
   admin_events: `CREATE TABLE admin_events (id TEXT PRIMARY KEY, actor_id TEXT NOT NULL DEFAULT '', event TEXT NOT NULL, payload TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL)`,
   maintenance_cursor: `CREATE TABLE maintenance_cursor (id INTEGER PRIMARY KEY CHECK (id = 1), workspace_id TEXT NOT NULL DEFAULT '', advanced_at INTEGER NOT NULL DEFAULT 0)`,
+  // Dashboard sessions. Never widened since it shipped.
+  sessions: `CREATE TABLE sessions (id_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, method TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL)`,
+  // OIDC sign-in. Never widened since they shipped.
+  passkeys: `CREATE TABLE passkeys (id TEXT PRIMARY KEY, credential_id TEXT NOT NULL UNIQUE, user_id TEXT NOT NULL, rp_id TEXT NOT NULL, public_key TEXT NOT NULL, counter INTEGER NOT NULL, transports TEXT NOT NULL DEFAULT '[]', name TEXT NOT NULL, created_at INTEGER NOT NULL, last_used_at INTEGER)`,
+  user_identities: `CREATE TABLE user_identities (issuer TEXT NOT NULL, subject TEXT NOT NULL, user_id TEXT NOT NULL, label TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, PRIMARY KEY(issuer, subject))`,
+  sign_in_invites: `CREATE TABLE sign_in_invites (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_by TEXT NOT NULL, expires_at INTEGER NOT NULL, used_at INTEGER)`,
+  sign_in_attempts: `CREATE TABLE sign_in_attempts (state_hash TEXT PRIMARY KEY, payload TEXT NOT NULL, expires_at INTEGER NOT NULL)`,
+  // Daily AI use. Never widened since it shipped.
+  ai_usage: `CREATE TABLE ai_usage (day TEXT NOT NULL, job TEXT NOT NULL, units REAL NOT NULL, PRIMARY KEY(day, job))`,
   // Projects registry. Never widened since it shipped.
   projects: `CREATE TABLE projects (id TEXT NOT NULL, workspace_id TEXT NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', aliases TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'active', created_at INTEGER NOT NULL, updated_at INTEGER, PRIMARY KEY (workspace_id, id))`,
+  // Skills, as made before AI apps could save them: skill_versions had no client.
+  skills: `CREATE TABLE skills (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, name TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, archived_at INTEGER, decision TEXT NOT NULL DEFAULT '', UNIQUE (workspace_id, name))`,
+  skill_versions: `CREATE TABLE skill_versions (skill_id TEXT NOT NULL, number INTEGER NOT NULL, description TEXT NOT NULL, text TEXT NOT NULL, hash TEXT NOT NULL, state TEXT NOT NULL, base_version INTEGER NOT NULL DEFAULT 0, author_id TEXT NOT NULL, created_at INTEGER NOT NULL, decided_by TEXT, decided_at INTEGER, reason TEXT, PRIMARY KEY (skill_id, number))`,
+  skills_off: `CREATE TABLE skills_off (user_id TEXT NOT NULL, skill_id TEXT NOT NULL, PRIMARY KEY (user_id, skill_id))`,
+  // Activity log delivery and the log of who read what. Never widened since they shipped.
+  log_streams: `CREATE TABLE log_streams (id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', host TEXT NOT NULL, target_sealed TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, admin_cursor INTEGER NOT NULL DEFAULT 0, note_cursor INTEGER NOT NULL DEFAULT 0, access_cursor INTEGER NOT NULL DEFAULT 0, lease_until INTEGER, last_ok_at INTEGER, failing_since INTEGER, last_error TEXT, created_by TEXT NOT NULL, created_at INTEGER NOT NULL)`,
+  access_events: `CREATE TABLE access_events (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER NOT NULL, actor_id TEXT NOT NULL, action TEXT NOT NULL, channel TEXT NOT NULL, client TEXT NOT NULL DEFAULT '', workspace_ids TEXT NOT NULL DEFAULT '[]', entry_ids TEXT NOT NULL DEFAULT '[]', words TEXT NOT NULL DEFAULT '', count INTEGER NOT NULL DEFAULT 0)`,
+  // Legal holds. Never widened since they shipped.
+  holds: `CREATE TABLE holds (id TEXT PRIMARY KEY, name TEXT NOT NULL, reason TEXT NOT NULL, scope TEXT NOT NULL, target_id TEXT NOT NULL DEFAULT '', started_at INTEGER NOT NULL, started_by TEXT NOT NULL, ended_at INTEGER, ended_by TEXT)`,
+  // Which AI app each person used. Never widened since it shipped.
+  app_use: `CREATE TABLE app_use (user_id TEXT NOT NULL, app TEXT NOT NULL, last_used_at INTEGER NOT NULL, PRIMARY KEY (user_id, app))`,
+  // The scheduled backup. Never widened since it shipped.
+  backup_storage: `CREATE TABLE backup_storage (id TEXT PRIMARY KEY, host TEXT NOT NULL, region TEXT NOT NULL, bucket TEXT NOT NULL, folder TEXT NOT NULL DEFAULT '', keys_sealed TEXT NOT NULL, team_ids TEXT NOT NULL DEFAULT '[]', my_locker INTEGER NOT NULL DEFAULT 0, every TEXT NOT NULL DEFAULT 'day', set_by TEXT NOT NULL, saved_at INTEGER NOT NULL, next_at INTEGER NOT NULL, lease_until INTEGER, run_id TEXT NOT NULL DEFAULT '', run_started_at INTEGER, phase TEXT NOT NULL DEFAULT '', place INTEGER NOT NULL DEFAULT 0, parts TEXT NOT NULL DEFAULT '[]', progress_at INTEGER NOT NULL DEFAULT 0, room INTEGER NOT NULL, grow INTEGER NOT NULL DEFAULT 1, deaths INTEGER NOT NULL DEFAULT 0, last_backup TEXT NOT NULL DEFAULT '', problem TEXT NOT NULL DEFAULT '', problem_at INTEGER, missed INTEGER NOT NULL DEFAULT 0, told INTEGER NOT NULL DEFAULT 0)`,
+  // Family Controls. Never widened since it shipped.
+  family_members: `CREATE TABLE family_members (user_id TEXT PRIMARY KEY, kind TEXT NOT NULL, marked_by TEXT NOT NULL, marked_at INTEGER NOT NULL, decision TEXT NOT NULL DEFAULT '', by_invite INTEGER NOT NULL DEFAULT 0, confirmed_at INTEGER, open_to_parents INTEGER NOT NULL DEFAULT 0)`,
+  // Counts for warnings about odd activity. Never widened since it shipped.
+  warning_signs: `CREATE TABLE warning_signs (kind TEXT NOT NULL, person_id TEXT NOT NULL, hour INTEGER NOT NULL, at INTEGER NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (kind, person_id, hour))`,
   // Web Push subscriptions. Never widened since it shipped.
   push_subscriptions: `CREATE TABLE push_subscriptions (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL DEFAULT '', endpoint_hash TEXT NOT NULL, subscription_json TEXT NOT NULL, content_free INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, last_ok_at INTEGER, fail_count INTEGER NOT NULL DEFAULT 0, UNIQUE(endpoint_hash))`,
   // Sampled recall log (T-0089.5.2). Never widened since it shipped.
   recall_log: `CREATE TABLE recall_log (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, created_at INTEGER NOT NULL, channel TEXT NOT NULL, query TEXT NOT NULL, params TEXT NOT NULL, returned_ids TEXT NOT NULL, followed_ids TEXT NOT NULL DEFAULT '[]')`,
   // Content history (4.0). Gained prior_length_utf16 a release later (T-0089.1.1, ADV-10).
   entry_versions: `CREATE TABLE entry_versions (id INTEGER PRIMARY KEY, entry_id TEXT NOT NULL, workspace_id TEXT NOT NULL DEFAULT '', seq INTEGER NOT NULL, content TEXT, prior_length INTEGER, tags TEXT NOT NULL, state TEXT NOT NULL DEFAULT '{}', actor_id TEXT NOT NULL DEFAULT '', channel TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL, meta TEXT NOT NULL DEFAULT '{}', valid_from INTEGER, created_at INTEGER NOT NULL, CHECK ((content IS NULL) <> (prior_length IS NULL)))`,
+  // Whose password each AUTH_TOKEN was. Never widened since it shipped.
+  owner_secrets: `CREATE TABLE owner_secrets (hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL)`,
+  // Settings saved from the dashboard. Never widened since it shipped.
+  app_secrets: `CREATE TABLE app_secrets (name TEXT PRIMARY KEY, ciphertext TEXT NOT NULL, iv TEXT NOT NULL, key_id TEXT NOT NULL, updated_by TEXT NOT NULL, updated_at INTEGER NOT NULL)`,
+  // Which settings key is current. Never widened since it shipped.
+  app_settings_key: `CREATE TABLE app_settings_key (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL)`,
+  // Token sign-in's switch, and the setup codes already used. New with the switch.
+  sign_in_state: `CREATE TABLE sign_in_state (name TEXT PRIMARY KEY, value TEXT NOT NULL, updated_by TEXT NOT NULL, updated_at INTEGER NOT NULL)`,
+  setup_codes_used: `CREATE TABLE setup_codes_used (hash TEXT PRIMARY KEY, used_at INTEGER NOT NULL, user_id TEXT NOT NULL)`,
+  // Account sync. Never widened since they shipped.
+  scim_token: `CREATE TABLE scim_token (id TEXT PRIMARY KEY, token_hash TEXT NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, last_used_at INTEGER)`,
+  scim_users: `CREATE TABLE scim_users (user_id TEXT PRIMARY KEY, user_name TEXT NOT NULL, external_id TEXT, profile TEXT NOT NULL DEFAULT '{}', suspended_by_sync INTEGER NOT NULL DEFAULT 0, deleted_at INTEGER, synced_at INTEGER NOT NULL)`,
+  // Directory groups. Never widened since they shipped.
+  scim_groups: `CREATE TABLE scim_groups (id TEXT PRIMARY KEY, external_id TEXT, name TEXT NOT NULL, workspace_id TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT 'member', synced_at INTEGER NOT NULL)`,
+  scim_group_members: `CREATE TABLE scim_group_members (group_id TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY (group_id, user_id))`,
+  // Merging lockers. Never widened since they shipped.
+  locker_moves: `CREATE TABLE locker_moves (id TEXT PRIMARY KEY, from_id TEXT NOT NULL, to_id TEXT NOT NULL, from_name TEXT NOT NULL, to_name TEXT NOT NULL, moved_by TEXT NOT NULL, moved_at INTEGER NOT NULL, until INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'moving', detail TEXT NOT NULL DEFAULT '{}', leaver TEXT NOT NULL DEFAULT '')`,
+  locker_move_twins: `CREATE TABLE locker_move_twins (move_id TEXT NOT NULL, entry_id TEXT NOT NULL, kept_id TEXT NOT NULL, PRIMARY KEY (move_id, entry_id))`,
+  // Export-only tokens for the git backup, before script keys shared the table.
+  export_tokens: `CREATE TABLE export_tokens (id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, team_ids TEXT NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, last_used_at INTEGER, revoked_at INTEGER)`,
+  // Notices waiting to be sent. Never widened since it shipped.
+  notification_outbox: `CREATE TABLE notification_outbox (id TEXT PRIMARY KEY, dedupe_key TEXT NOT NULL UNIQUE, channel TEXT NOT NULL, target TEXT NOT NULL, payload TEXT NOT NULL, status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL, lease_until INTEGER, last_error TEXT, created_at INTEGER NOT NULL)`,
+  // A team's webhooks, as made before they had a name.
+  team_webhooks: `CREATE TABLE team_webhooks (id TEXT PRIMARY KEY, team_id TEXT NOT NULL, format TEXT NOT NULL, url_sealed TEXT NOT NULL, url_hint TEXT NOT NULL, signing_key_sealed TEXT NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL)`,
+  // Requests waiting for an approver. Never widened since it shipped.
+  share_requests: `CREATE TABLE share_requests (id TEXT PRIMARY KEY, kind TEXT NOT NULL, entry_id TEXT NOT NULL, team_id TEXT NOT NULL, requester_id TEXT NOT NULL, content TEXT NOT NULL, tag_changes TEXT, base_hash TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', decided_by TEXT, decision_id TEXT, reason TEXT, created_at INTEGER NOT NULL, decided_at INTEGER, CHECK (status = 'pending' OR (tag_changes IS NULL AND base_hash = '' AND (content = '' OR (kind = 'edit' AND (status = 'rejected' OR (status = 'withdrawn' AND decided_by IS NULL)))))))`,
   // Soft delete (4.0). Never widened since it shipped.
   entries_trash: `CREATE TABLE entries_trash (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL DEFAULT '', actor_id TEXT NOT NULL DEFAULT '', content TEXT NOT NULL, row_json TEXT NOT NULL, edges_json TEXT NOT NULL DEFAULT '[]', vector_ids TEXT NOT NULL DEFAULT '[]', deleted_at INTEGER NOT NULL, deleted_by TEXT NOT NULL DEFAULT '', channel TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT 'forget')`,
 };
@@ -134,7 +186,9 @@ const sampleFor = (type: string, index: number): string | number =>
  * stay NULL right alongside it.
  */
 const sampleForColumn = (table: string, column: string, type: string, index: number): string | number | null =>
-  table === "entry_versions" && (column === "prior_length" || column === "prior_length_utf16") ? null : sampleFor(type, index);
+  table === "entry_versions" && (column === "prior_length" || column === "prior_length_utf16") ? null
+    // Its CHECK allows text only while a request is pending.
+    : table === "share_requests" && column === "status" ? "pending" : sampleFor(type, index);
 
 describe("an existing database gains every column db/schema.sql declares", () => {
   let d1: SqliteD1;

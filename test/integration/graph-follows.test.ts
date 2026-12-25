@@ -65,7 +65,7 @@ describe("follows edges", () => {
   it("types the edge as follows when one episodic neighbour precedes it in the window", async () => {
     seedPair({ neighbors: [{ id: "earlier", agoMs: 5 * 60_000 }] });
 
-    await inferEdgesOnWrite("new", [{ id: "earlier", score: 0.85 }], env, { newKind: "episodic" });
+    await inferEdgesOnWrite("new", [{ id: "earlier", score: 0.92 }], env, { newKind: "episodic" });
 
     expect(await edges()).toEqual([{ source_id: "new", target_id: "earlier", type: "follows" }]);
   });
@@ -76,7 +76,7 @@ describe("follows edges", () => {
   it("leaves the edge generic when the neighbour is two hours old", async () => {
     seedPair({ neighbors: [{ id: "earlier", agoMs: 2 * 60 * 60_000 }] });
 
-    await inferEdgesOnWrite("new", [{ id: "earlier", score: 0.85 }], env, { newKind: "episodic" });
+    await inferEdgesOnWrite("new", [{ id: "earlier", score: 0.92 }], env, { newKind: "episodic" });
 
     expect((await edges()).map(e => e.type)).toEqual(["relates_to"]);
   });
@@ -89,7 +89,7 @@ describe("follows edges", () => {
       ],
     });
 
-    await inferEdgesOnWrite("new", [{ id: "burst-a", score: 0.85 }, { id: "burst-b", score: 0.84 }], env, { newKind: "episodic" });
+    await inferEdgesOnWrite("new", [{ id: "burst-a", score: 0.92 }, { id: "burst-b", score: 0.914 }], env, { newKind: "episodic" });
 
     const types = (await edges()).map(e => e.type);
     expect(types).not.toContain("follows");
@@ -99,7 +99,7 @@ describe("follows edges", () => {
   it("refuses follows when the neighbour is semantic, because the type is episodic-only", async () => {
     seedPair({ neighbors: [{ id: "earlier", agoMs: 5 * 60_000, tags: SEMANTIC }] });
 
-    await inferEdgesOnWrite("new", [{ id: "earlier", score: 0.85 }], env, { newKind: "episodic" });
+    await inferEdgesOnWrite("new", [{ id: "earlier", score: 0.92 }], env, { newKind: "episodic" });
 
     expect((await edges()).map(e => e.type)).toEqual(["relates_to"]);
   });
@@ -107,7 +107,7 @@ describe("follows edges", () => {
   it("refuses follows when the new entry is semantic", async () => {
     seedPair({ newKindTags: SEMANTIC, neighbors: [{ id: "earlier", agoMs: 5 * 60_000 }] });
 
-    await inferEdgesOnWrite("new", [{ id: "earlier", score: 0.85 }], env, { newKind: "semantic" });
+    await inferEdgesOnWrite("new", [{ id: "earlier", score: 0.92 }], env, { newKind: "semantic" });
 
     expect((await edges()).map(e => e.type)).toEqual(["relates_to"]);
   });
@@ -115,7 +115,7 @@ describe("follows edges", () => {
   it("degrades to a generic edge when the kind is unknown", async () => {
     seedPair({ newKindTags: [], neighbors: [{ id: "earlier", agoMs: 5 * 60_000 }] });
 
-    await inferEdgesOnWrite("new", [{ id: "earlier", score: 0.85 }], env, { newKind: null });
+    await inferEdgesOnWrite("new", [{ id: "earlier", score: 0.92 }], env, { newKind: null });
 
     expect((await edges()).map(e => e.type)).toEqual(["relates_to"]);
   });
@@ -128,7 +128,7 @@ describe("follows edges", () => {
        VALUES ('old', 'earlier', 'new', 'relates_to', 0.8, 'inferred', '{}', 0, 0, '')`,
     ).run();
 
-    await inferEdgesOnWrite("new", [{ id: "earlier", score: 0.85 }], env, { newKind: "episodic" });
+    await inferEdgesOnWrite("new", [{ id: "earlier", score: 0.92 }], env, { newKind: "episodic" });
 
     expect(await edges()).toEqual([{ source_id: "new", target_id: "earlier", type: "follows" }]);
   });
@@ -140,7 +140,7 @@ describe("follows edges", () => {
        VALUES ('mine', 'earlier', 'new', 'relates_to', 0.9, 'explicit', '{}', 0, 0, '')`,
     ).run();
 
-    await inferEdgesOnWrite("new", [{ id: "earlier", score: 0.85 }], env, { newKind: "episodic" });
+    await inferEdgesOnWrite("new", [{ id: "earlier", score: 0.92 }], env, { newKind: "episodic" });
 
     const kept = (await edges()).filter(e => e.type === "relates_to");
     expect(kept).toHaveLength(1);
@@ -151,11 +151,11 @@ describe("follows edges", () => {
   // above needs. Without this the feature is dead code — inference would keep
   // being handed `undefined`.
   describe("the capture path", () => {
-    /** Embeddings for bge-*, one classification JSON for the LLM call. */
+    /** Embeddings for the search model, one classification JSON for the LLM call. */
     function aiReturningKind(kind: string) {
       return {
         run: vi.fn().mockImplementation(async (model: string) => {
-          if (model.startsWith("@cf/baai/bge")) return { data: [new Array(384).fill(0.1)] };
+          if (model.startsWith("@cf/google/embeddinggemma")) return { data: [new Array(512).fill(0.1)] };
           const payload = JSON.stringify({
             response: `{"importance": 4, "canonical": false, "kind": "${kind}"}`,
           });
@@ -177,7 +177,7 @@ describe("follows edges", () => {
         OAUTH_KV: makeMemoryKV(),
         AI: ai,
         VECTORIZE: {
-          query: async () => ({ matches: [{ id: "earlier", score: 0.82, metadata: { parentId: "earlier" } }] }),
+          query: async () => ({ matches: [{ id: "earlier", score: 0.903, metadata: { parentId: "earlier" } }] }),
           insert: async () => ({}), upsert: async () => ({}), deleteByIds: async () => ({}), getByIds: async () => [],
         } as any,
       });
@@ -226,7 +226,7 @@ describe("follows edges", () => {
           // Answers with whatever has already been written, so the second
           // capture sees the first as a neighbour without it being seeded.
           query: async () => ({
-            matches: seen.map(id => ({ id, score: 0.82, metadata: { parentId: id } })),
+            matches: seen.map(id => ({ id, score: 0.903, metadata: { parentId: id } })),
           }),
           insert: async () => ({}), upsert: async () => ({}), deleteByIds: async () => ({}), getByIds: async () => [],
         } as any,
@@ -279,7 +279,7 @@ describe("follows edges", () => {
       let classifyCalls = 0;
       const ai = {
         run: vi.fn().mockImplementation(async (model: string, opts: any) => {
-          if (model.startsWith("@cf/baai/bge")) return { data: [new Array(384).fill(0.1)] };
+          if (model.startsWith("@cf/google/embeddinggemma")) return { data: [new Array(512).fill(0.1)] };
           // Counted by PROMPT, not by call: capture also runs a pre-existing
           // contradiction check on this path, which is not what is being
           // constrained here and would make a raw call count read as 2.
@@ -327,7 +327,7 @@ describe("follows edges", () => {
         OAUTH_KV: makeMemoryKV(),
         AI: aiReturningKind("episodic"),
         VECTORIZE: {
-          query: async () => ({ matches: [{ id: "earlier", score: 0.82, metadata: { parentId: "earlier" } }] }),
+          query: async () => ({ matches: [{ id: "earlier", score: 0.903, metadata: { parentId: "earlier" } }] }),
           insert: async () => ({}), upsert: async () => ({}), deleteByIds: async () => ({}), getByIds: async () => [],
         } as any,
       });
@@ -345,7 +345,7 @@ describe("follows edges", () => {
     it("still infers an edge when classification fails outright", async () => {
       const ai = {
         run: vi.fn().mockImplementation(async (model: string) => {
-          if (model.startsWith("@cf/baai/bge")) return { data: [new Array(384).fill(0.1)] };
+          if (model.startsWith("@cf/google/embeddinggemma")) return { data: [new Array(512).fill(0.1)] };
           throw new Error("model unavailable");
         }),
       } as any;
@@ -407,9 +407,9 @@ describe("follows edges", () => {
 
     const before = sqlite.issued.length;
     await inferEdgesOnWrite("new", [
-      { id: "earlier", score: 0.9 },
-      { id: "other-a", score: 0.85 },
-      { id: "other-b", score: 0.8 },
+      { id: "earlier", score: 0.958 },
+      { id: "other-a", score: 0.92 },
+      { id: "other-b", score: 0.891 },
     ], env, { newKind: "episodic" });
 
     // One endpoint SELECT, then one batch carrying the DELETE and all three
@@ -438,7 +438,7 @@ describe("follows edges", () => {
 
       // An edit re-runs inference with no kind, so `follows` cannot be re-emitted
       // and the pair falls to the generic branch.
-      await inferEdgesOnWrite("new", [{ id: "earlier", score: 0.85 }], env, {});
+      await inferEdgesOnWrite("new", [{ id: "earlier", score: 0.92 }], env, {});
 
       expect((await edges()).map(e => e.type)).toEqual(["follows"]);
     });
@@ -450,7 +450,7 @@ describe("follows edges", () => {
       // to the row's own classifier kind.
       seedPair({ neighbors: [{ id: "earlier", agoMs: 2 * 60 * 60_000 }] });
 
-      await inferEdgesOnWrite("new", [{ id: "earlier", score: 0.85 }], env, {});
+      await inferEdgesOnWrite("new", [{ id: "earlier", score: 0.92 }], env, {});
 
       expect((await edges()).map(e => e.type)).toEqual(["relates_to"]);
     });
@@ -465,8 +465,8 @@ describe("follows edges", () => {
       await createEdge("new", "earlier", "follows", { weight: 0.85, provenance: "inferred", workspaceId: "", readableWorkspaceIds: [""] }, env);
 
       await inferEdgesOnWrite("new", [
-        { id: "earlier", score: 0.9 },
-        { id: "unrelated", score: 0.85 },
+        { id: "earlier", score: 0.958 },
+        { id: "unrelated", score: 0.92 },
       ], env, {});
 
       const rows = await edges();
@@ -495,7 +495,7 @@ describe("follows edges", () => {
     it("types the edge when the caller passes no kind at all", async () => {
       seedPair({ neighbors: [{ id: "earlier", agoMs: 5 * 60_000 }] });
 
-      await inferEdgesOnWrite("new", [{ id: "earlier", score: 0.85 }], env, {});
+      await inferEdgesOnWrite("new", [{ id: "earlier", score: 0.92 }], env, {});
 
       expect((await edges()).map(e => e.type)).toEqual(["follows"]);
     });
@@ -505,7 +505,7 @@ describe("follows edges", () => {
 
       // The capture path passes what the classifier returned. `null` there means
       // classification failed, which must not be second-guessed from the tags.
-      await inferEdgesOnWrite("new", [{ id: "earlier", score: 0.85 }], env, { newKind: null });
+      await inferEdgesOnWrite("new", [{ id: "earlier", score: 0.92 }], env, { newKind: null });
 
       expect((await edges()).map(e => e.type)).toEqual(["relates_to"]);
     });
@@ -523,7 +523,7 @@ describe("follows edges", () => {
         neighbors: [{ id: "earlier", agoMs: 5 * 60_000, source: "email-gmail" }],
       });
 
-      await inferEdgesOnWrite("new", [{ id: "earlier", score: 0.85 }], env, {});
+      await inferEdgesOnWrite("new", [{ id: "earlier", score: 0.92 }], env, {});
 
       expect((await edges()).map(e => e.type)).toEqual(["relates_to"]);
     });
@@ -531,7 +531,7 @@ describe("follows edges", () => {
     it("refuses follows when only one side is a mirrored record", async () => {
       seedPair({ neighbors: [{ id: "earlier", agoMs: 5 * 60_000, source: "calendar-google" }] });
 
-      await inferEdgesOnWrite("new", [{ id: "earlier", score: 0.85 }], env, {});
+      await inferEdgesOnWrite("new", [{ id: "earlier", score: 0.92 }], env, {});
 
       expect((await edges()).map(e => e.type)).toEqual(["relates_to"]);
     });

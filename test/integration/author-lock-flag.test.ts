@@ -23,7 +23,7 @@ import type { Env } from "../../src/env";
 
 const ctx = { waitUntil: (_: Promise<any>) => {} } as ExecutionContext;
 const BASE = "http://localhost";
-const FORBIDDEN = "Only the entry's author or an admin can modify a shared company memory";
+const FORBIDDEN = "Only the entry's author or an admin can change a memory in a shared locker";
 
 let sqlite: SqliteD1;
 let env: Env;
@@ -176,6 +176,48 @@ describe("GET /list — can_edit", () => {
     // shared row already required before can_edit existed.
     expect(statements).toHaveLength(4);
     expect(statements.filter(s => /FROM entries/.test(s))).toHaveLength(1);
+  });
+});
+
+describe("edit_refusal, the team's own rule", () => {
+  const restrict = () => sqlite.db.prepare(`UPDATE workspaces SET share_mode = 'restricted' WHERE id = ?`).bind(companyWorkspaceId).run();
+  const listed = async (id: string, token: string) => (await jsonOf(await call("GET", "/list?n=50", token))).find((r: any) => r.id === id);
+
+  it("is absent while the team lets everyone add", async () => {
+    const id = await capture(aliceToken, "Company: releases ship behind a flag", "company");
+    expect("edit_refusal" in await entryOf(id, aliceToken)).toBe(false);
+    expect("edit_refusal" in await listed(id, aliceToken)).toBe(false);
+  });
+
+  it("carries the words /update refuses with, and the author may still forget the memory", async () => {
+    const id = await capture(aliceToken, "Company: releases ship behind a flag", "company");
+    const mine = await capture(aliceToken, "Alice private: sabbatical plan");
+    await restrict();
+
+    for (const row of [await entryOf(id, aliceToken), await listed(id, aliceToken)]) {
+      expect(row.can_edit).toBe(true);
+      const refused = await call("POST", "/update", aliceToken, { id, content: "Company: changed" });
+      expect(refused.status).toBe(403);
+      expect(row.edit_refusal).toBe((await jsonOf(refused)).error);
+    }
+    expect("edit_refusal" in await entryOf(mine, aliceToken)).toBe(false);
+    expect("edit_refusal" in await entryOf(id, ADMIN)).toBe(false);
+    expect((await call("POST", "/forget", aliceToken, { id })).status).toBe(200);
+  });
+});
+
+describe("edit_refusal on a search result", () => {
+  const found = async (token: string) => (await jsonOf(await call("GET", "/recall?query=zeppelin&synthesize=0", token))).results[0];
+
+  it("is there only where the team limits this person", async () => {
+    await capture(aliceToken, "zeppelin hangar rules", "company");
+    expect("edit_refusal" in await found(bobToken)).toBe(false);
+    await sqlite.db.prepare(`UPDATE workspaces SET share_mode = 'restricted' WHERE id = ?`).bind(companyWorkspaceId).run();
+    const row = await found(bobToken);
+    const refused = await call("POST", "/append", bobToken, { id: row.id, addition: "more" });
+    expect(refused.status).toBe(403);
+    expect(row.edit_refusal).toBe("This locker limits who can add to it. Ask one of its owners.");
+    expect("edit_refusal" in await found(ADMIN)).toBe(false);
   });
 });
 

@@ -125,8 +125,17 @@ describe("push wording by kind", () => {
     expect(payload.body).toBe("Due Sep 1. From your Brain Locker.");
   });
 
+  it("holds no web address to link in a title", async () => {
+    sq = await migrated();
+    seedDue(sq, "e1", "Pay at example.com/bill", Date.UTC(2026, 8, 1), null, ["task"]);
+    seedSubscription(sq, "sub-1", "", "https://push.example.com/s1");
+    expect((await sentPayload(sq)).title).toBe("Pay at example.\u2060com/bill");
+  });
+
   it("says 'today' when the due date is today in the brain's timezone, with no year or month/day", async () => {
     sq = await migrated();
+    // Noon: in the first minute after midnight, a minute ago is yesterday.
+    vi.spyOn(Date, "now").mockReturnValue(new Date().setUTCHours(12, 0, 0, 0));
     seedDue(sq, "e1", "File the report", Date.now() - 60_000, "File the report", ["task"]);
     seedSubscription(sq, "sub-1", "", "https://push.example.com/s1");
 

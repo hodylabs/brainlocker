@@ -197,6 +197,14 @@ export function stripNewReservedTags(tags: readonly string[]): { kept: string[];
   return { kept, ignored };
 }
 
+/**
+ * What a script key may not say about a memory: that it is trusted (`status:canonical`), or that it belongs in a
+ * prompt (the capsule tags). The rest of the trust tags are already dropped for every caller, see above.
+ */
+export function withoutTrustTags(tags: readonly unknown[]): unknown[] {
+  return tags.filter(tag => typeof tag !== "string" || !(isCapsuleTag(tag) || tag.trim().toLowerCase() === "status:canonical"));
+}
+
 /** One plain line naming what was not saved; empty when nothing was dropped. */
 export function reservedTagsNote(ignored: readonly string[]): string {
   if (!ignored.length) return "";

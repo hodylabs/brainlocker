@@ -49,6 +49,7 @@ import { resolve } from "node:path";
 import vm from "node:vm";
 import { describe, it, expect } from "vitest";
 import { installI18n } from "./_i18n-harness";
+import { COMPANY, lockersCode } from "./_lockers-stub";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 
@@ -114,6 +115,7 @@ function load(teamMode: boolean, admin: boolean, owner: boolean, fetchImpl?: (ur
   for (const f of [
     "public/utils.js",
     "public/js/state.js",
+    "public/js/teams.js",
     "public/js/toast.js",
     "public/js/confirm-sheet.js",
     "public/js/integrations.js",
@@ -121,9 +123,10 @@ function load(teamMode: boolean, admin: boolean, owner: boolean, fetchImpl?: (ur
     vm.runInContext(readFileSync(resolve(ROOT, f), "utf8"), ctx);
   }
   vm.runInContext(
-    `WORKER_URL = "https://example.test"; AUTH_TOKEN = "tok"; var TEAM_MODE = ${teamMode}; integrationsAdmin = ${admin}; integrationsOwner = ${owner};`,
+    `WORKER_URL = "https://example.test"; AUTH_TOKEN = "tok"; TEAM_MODE = ${teamMode}; integrationsAdmin = ${admin}; integrationsOwner = ${owner};`,
     ctx,
   );
+  vm.runInContext(lockersCode([COMPANY]), ctx);
   // `integrationsInfo` is the same module-level array disconnectIntegration
   // already reads its `info` from (test/ui/disconnect-sheet.test.ts's own
   // harness) — confirmMoveIntegrationMemories needs it for the confirmation
@@ -194,7 +197,7 @@ describe("connected-row move-already-synced action", () => {
   describe("confirmation gate (locked decision 11)", () => {
     function loadWithInfo(fetchImpl?: (url: string, init?: any) => Promise<any>, itemCount = 12, mirrorWorkspace: "company" | "personal" = "company") {
       const ctx = load(true, true, true, fetchImpl);
-      ctx.__setIntegrations([{ provider: "notion", name: "Notion", itemCount, mirrorWorkspace }]);
+      ctx.__setIntegrations([{ provider: "notion", name: "Notion", itemCount, mirrorWorkspace, mirrorTeam: mirrorWorkspace === "company" ? { id: COMPANY.id, name: COMPANY.name, onTeam: true } : null }]);
       return ctx;
     }
 
@@ -210,8 +213,8 @@ describe("connected-row move-already-synced action", () => {
       // means the team can read them — the exact confusion a silent one-click
       // move would cause.
       expect(body).toMatch(/12/);
-      expect(body).toMatch(/company|shared team layer/i);
-      expect(body).toMatch(/team|everyone|colleague/i);
+      expect(body).toContain("Company Locker");
+      expect(body).toMatch(/Company Locker/);
       expect(body).toMatch(/read|see|access|visible/i);
       // Nothing has happened yet — the sheet is the question, not the answer.
       expect(ctx.calls.length).toBe(0);
@@ -225,7 +228,7 @@ describe("connected-row move-already-synced action", () => {
 
       const body = ctx.__els.get("confirm-body").textContent as string;
       expect(body).toMatch(/5/);
-      expect(body).toMatch(/personal/i);
+      expect(body).toMatch(/My Locker/);
     });
 
     it("makes no request at all if the confirmation is dismissed", () => {
@@ -439,7 +442,7 @@ describe("connected-row move-already-synced action", () => {
       await ctx.runConfirmAction();
 
       const note = ctx.document.getElementById("move-note-notion");
-      expect(note.textContent).toMatch(/layer/i);
+      expect(note.textContent).toMatch(/locker/i);
       // Distinct from the ordinary "stopped partway, safe to resume" copy:
       // blindly resuming here would move into a layer the user never agreed
       // to, so the honest copy asks for a fresh confirmation instead.
@@ -499,7 +502,7 @@ describe("connected-row move-already-synced action", () => {
       await ctx.runConfirmAction();
 
       const note = ctx.document.getElementById("move-note-notion");
-      expect(note.textContent).toBe("The layer changed since this move was confirmed. Reconfirm to continue.");
+      expect(note.textContent).toBe("The locker changed since this move was confirmed. Reconfirm to continue.");
       expect(note.textContent).not.toMatch(/\d/);
     });
   });
@@ -639,6 +642,20 @@ describe("connected-row move-already-synced action", () => {
 
       expect(btn.innerHTML).not.toMatch(/ti-check/);
     });
+
+    it.each([
+      [{ moved: 0, refused: 2, kept: 2, errored: 0 }, "2 stay where they are because of a legal hold."],
+      [{ moved: 0, refused: 2, kept: 1, errored: 0 }, /^1 .*try again.* 1 stays where it is because of a legal hold\.$/i],
+      [{ moved: 3, refused: 2, kept: 1, errored: 0 }, "3 moved · 1 refused · 1 stays where it is because of a legal hold."],
+    ])("says what a legal hold keeps, apart from the other refusals: %o", async (counts, said) => {
+      const ctx = load(true, true, true, async (url: string) => url.includes("/integrations/notion/move")
+        ? { ok: true, status: 200, json: async () => ({ ok: true, alreadyThere: 0, missing: 0, vectorFailures: 0, remaining: 0, cursor: null, ...counts }) }
+        : { ok: true, status: 200, json: async () => ({ ok: true, integrations: [], admin: true, owner: true }) });
+      await ctx.moveIntegrationMemories("notion", ctx.document.getElementById("move-notion"));
+      const text = ctx.document.getElementById("move-note-notion").textContent;
+      if (typeof said === "string") expect(text).toBe(said);
+      else expect(text).toMatch(said);
+    });
   });
 
   // ─── Repair passes must not double-count what the user sees (#347) ──────
@@ -727,6 +744,6 @@ function loadWithInfoHelper(
   mirrorWorkspace: "company" | "personal" = "company",
 ) {
   const ctx = load(true, true, true, fetchImpl);
-  ctx.__setIntegrations([{ provider: "notion", name: "Notion", itemCount, mirrorWorkspace }]);
+  ctx.__setIntegrations([{ provider: "notion", name: "Notion", itemCount, mirrorWorkspace, mirrorTeam: mirrorWorkspace === "company" ? { id: COMPANY.id, name: COMPANY.name, onTeam: true } : null }]);
   return ctx;
 }

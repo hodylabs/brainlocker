@@ -1,7 +1,10 @@
+import { lockerClosedSql, unreadLockerSql, WAITING_LOCKERS_SQL } from "../../src/lib/lockers";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { COMPRESSION_IMPORTANCE_THRESHOLD, COMPRESSION_MIN_RECALL, isTopicTag } from "../../src/compression/eligibility";
+import { ENTRY_TEXT_CHANGED_TRIGGER_DDL } from "../../src/memory/entry-columns";
 import { NOT_HELD_SQL } from "../../src/quarantine/tags";
+import { makeSqliteD1 } from "./sqlite-d1";
 
 /**
  * Decode a `%"tag"%` bind parameter back to the tag, undoing tagLikePattern's escaping.
@@ -40,32 +43,37 @@ export const isSchemaProbe = (sql: string): boolean =>
   /^\s*WITH probe\(kind, tbl\)/.test(sql) && sql.includes("sqlite_master") && sql.includes("pragma_table_info");
 
 /** What src/db/init.ts's probe sees on a migrated brain — see the handler in all(). */
-const TRIGGER_DDL = new Map([...readFileSync(resolve(import.meta.dirname, "../../db/schema.sql"), "utf8").matchAll(/CREATE TRIGGER IF NOT EXISTS (\w+)[\s\S]*?END;/g)].map(m => [m[1], m[0].slice(0, -1)]));
+const TRIGGER_DDL = new Map([...readFileSync(resolve(import.meta.dirname, "../../db/schema.sql"), "utf8").matchAll(/CREATE TRIGGER IF NOT EXISTS (\w+)[\s\S]*?END;/g)].map(m => [m[1], m[0].slice(0, -1)]))
+  .set("entries_text_changed", ENTRY_TEXT_CHANGED_TRIGGER_DDL); // reads a runtime ALTER column, so it is not in schema.sql
 // Index DDL as stored, so the capsule index's definition check sees a match and does not rebuild.
 const INDEX_DDL = new Map([...readFileSync(resolve(import.meta.dirname, "../../db/schema.sql"), "utf8").matchAll(/CREATE (?:UNIQUE )?INDEX IF NOT EXISTS (\w+)[\s\S]*?;/g)].map(m => [m[1], m[0].slice(0, -1).replace(/\bIF NOT EXISTS\s+/i, "")]));
 const SCHEMA_PROBE_RESULTS = [
   ...["entries", "edges", "insight_candidates", "workspaces", "users", "memberships",
     "entry_events", "admin_events", "maintenance_cursor", "prompt_capsule_revisions", "projects",
-    "push_subscriptions", "recall_log", "entry_versions", "entries_trash", "entries_fts", "entries_fts_vocab", "entry_counts"]
+    "push_subscriptions", "recall_log", "entry_versions", "entries_trash", "entries_fts", "entries_fts_vocab", "entry_counts", "export_tokens", "scim_token", "scim_users", "owner_secrets", "app_secrets", "app_settings_key", "sign_in_state", "setup_codes_used", "notification_outbox", "team_webhooks", "share_requests", "sessions", "passkeys", "user_identities", "sign_in_invites", "sign_in_attempts", "ai_usage", "skills", "skill_versions", "skills_off", "log_streams", "access_events", "holds", "warning_signs", "app_use", "locker_moves", "locker_move_twins", "backup_storage", "scim_groups", "scim_group_members", "family_members"]
     .map(name => ({ kind: "table", name })),
   ...["idx_entries_created_at", "idx_entries_source", "idx_entries_workspace_created", "idx_entries_capsule",
     "idx_edges_source", "idx_edges_target", "idx_edges_weight", "idx_insight_candidates_queue",
     "idx_workspaces_kind", "idx_users_token_hash", "idx_users_email", "idx_memberships_workspace",
-    "idx_entry_events_entry", "idx_entry_events_created", "idx_entry_events_actor", "idx_entry_events_held", "idx_entry_events_life_end", "idx_admin_events_created",
+    "idx_entry_events_entry", "idx_entry_events_created", "idx_entry_events_actor", "idx_entry_events_held", "idx_entry_events_life_end", "idx_admin_events_created", "idx_admin_events_owner_visits",
     "idx_projects_workspace", "idx_entries_project", "idx_entries_conflict_held", "idx_push_subscriptions_workspace",
-    "idx_recall_log_ws",
+    "idx_recall_log_ws", "idx_notification_outbox_due",
+    "idx_share_requests_entry", "idx_share_requests_team", "idx_share_requests_requester", "idx_share_requests_kept", "idx_scim_users_name",
     "idx_entries_when", "idx_entries_task", "idx_entries_insight", "idx_entries_stale",
     "idx_entries_ledger", "idx_entries_standing",
-    "idx_entry_versions_entry", "idx_entries_trash_deleted", "idx_entries_trash_workspace_deleted"]
+    "idx_passkeys_user", "idx_user_identities_user", "idx_sessions_expires", "idx_sign_in_invites_expires", "idx_sign_in_attempts_expires",
+    "idx_entry_versions_entry", "idx_entries_trash_deleted", "idx_entries_trash_workspace_deleted",
+    "idx_skill_versions_published", "idx_skill_versions_waiting", "idx_skill_versions_draft", "idx_access_events_created", "idx_scim_groups_name", "idx_scim_group_members_user"]
     .map(name => ({ kind: "index", name, definition: INDEX_DDL.get(name) })),
   ...["prompt_capsule_entry_insert", "prompt_capsule_entry_update",
-    "prompt_capsule_entry_delete", "prompt_capsule_workspace_delete",
+    "prompt_capsule_entry_delete", "prompt_capsule_workspace_delete", "team_webhooks_workspace_delete",
+    "share_requests_entry_update", "share_requests_entry_delete", "share_requests_team_leave", "share_requests_person", "share_requests_workspace_delete",
     "entries_fts_insert", "entries_fts_update", "entries_fts_delete",
-    "entry_counts_insert", "entry_counts_update", "entry_counts_delete"]
+    "entry_counts_insert", "entry_counts_update", "entry_counts_delete", "entries_text_changed", "address_confirmation_person", "address_confirmation_link", "address_confirmation_passkey", "address_confirmation_session", "first_sign_in_passkey", "first_sign_in_link", "skills_delete", "skills_workspace_delete", "scim_groups_locker_delete"]
     .map(name => ({ kind: "trigger", name, definition: TRIGGER_DDL.get(name) })),
   ...["id", "content", "tags", "source", "created_at", "vector_ids", "recall_count",
     "importance_score", "contradiction_wins", "contradiction_losses", "updated_at",
-    "staleness_checked_at", "when_at", "when_kind", "when_source", "when_label", "valid_from", "valid_until"].map(name => ({ kind: "column", name })),
+    "staleness_checked_at", "when_at", "when_kind", "when_source", "when_label", "valid_from", "valid_until", "text_changed_at"].map(name => ({ kind: "column", name })),
   ...["workspace_id", "actor_id"].map(name => ({ kind: "column", name })),
   // edges.workspace_id arrives by ALTER on upgraded brains and lives in the base
   // CREATE on fresh ones — either way a migrated brain reports it.
@@ -73,6 +81,25 @@ const SCHEMA_PROBE_RESULTS = [
   { kind: "user_column", name: "default_share" },
   { kind: "user_column", name: "removed_at" },
   { kind: "user_column", name: "last_used_at" },
+  { kind: "user_column", name: "default_team" },
+  { kind: "user_column", name: "email_notices" },
+  { kind: "user_column", name: "email_confirmed" },
+  { kind: "user_column", name: "email_confirmed_at" },
+  { kind: "user_column", name: "never_signed_in" },
+  { kind: "user_column", name: "added_by" },
+  { kind: "workspace_column", name: "share_mode" },
+  { kind: "workspace_column", name: "deleting" },
+  { kind: "workspace_column", name: "retention_days" },
+  { kind: "workspace_column", name: "retention_from" },
+  { kind: "workspace_column", name: "retention_ran_at" },
+  { kind: "team_webhook_column", name: "name" },
+  { kind: "export_token_column", name: "scopes" },
+  { kind: "export_token_column", name: "locker" },
+  { kind: "export_token_column", name: "expires_at" },
+  { kind: "skill_version_column", name: "client" },
+  { kind: "membership_column", name: "by_group" },
+  { kind: "scim_user_column", name: "trust" },
+  { kind: "user_identity_column", name: "hd" },
   // admin_events' subject columns arrive by ALTER on brains created before they
   // existed and live in the base CREATE on fresh ones — a migrated brain reports
   // both either way. Omitting them here would make this double claim a brain
@@ -128,7 +155,13 @@ export class D1Mock {
   }
   __vectorOwners(): Map<string, string> { this.rememberListed(); return this.listedVectors; }
 
-  prepare(sql: string) {
+  /** Saved secrets and the count of new AI apps are not modelled: their statements run on real SQLite, made when the first one comes. */
+  private secrets: ReturnType<typeof makeSqliteD1> | null = null;
+
+  prepare(sql: string): any {
+    if (/^\s*(SELECT|INSERT|UPDATE|DELETE)\b/.test(sql) && (/\b(app_secrets|app_settings_key)\b/.test(sql) || sql.includes("'APPS_REGISTERED'"))) {
+      return (this.secrets ??= makeSqliteD1()).db.prepare(sql);
+    }
     if (/^\s*(UPDATE entries|DELETE FROM entries|INSERT INTO entries_trash)/i.test(sql)) this.rememberListed();
     let s = sql.replace(/\s+/g, " ").trim();
 
@@ -139,6 +172,14 @@ export class D1Mock {
     // query a statement IS. Held exclusion itself is covered against real
     // SQLite in test/integration/recall-held.test.ts.
     s = s.replace(new RegExp(` AND ${NOT_HELD_SQL.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "g"), "");
+
+    // Closed lockers, and those that wait: this double has neither, so the clauses change nothing.
+    // Covered against real SQLite in test/integration/lockers.test.ts and leavers.test.ts.
+    s = s.replaceAll(` AND workspace_id NOT IN ${WAITING_LOCKERS_SQL}`, "");
+    for (const id of ["e.workspace_id", "entries.workspace_id", "workspace_id", "es.workspace_id", "et.workspace_id"]) {
+      s = s.replaceAll(` AND NOT ${unreadLockerSql(id).replace(/\s+/g, " ")}`, "");
+      s = s.replaceAll(` AND NOT ${lockerClosedSql(id).replace(/\s+/g, " ")}`, "");
+    }
 
     // Team-edition workspace scoping. Production appends `AND workspace_id IN (?, ?)`
     // (or a bare `WHERE` form) whenever an Identity is in play. Every integration test
@@ -166,6 +207,12 @@ export class D1Mock {
         .replace(/^WHERE\s+(?=ORDER\b|LIMIT\b|GROUP\b|$)/i, "")
         .replace(/\bAND\s+\)/g, ")")
         .replace(/WHERE\s*\)/gi, ")");
+    }
+
+    // The caller's own waiting request on a GET /list row: this double has no requests. Covered in test/integration/approval-routes.test.ts.
+    if (s.includes("AS waiting_json")) {
+      scopeDrop.add(0);
+      s = s.replace(/, \(SELECT json_object\('id', sr\.id.*? AS waiting_json/, "");
     }
 
     // Round 6 (T-0089.1.1): writers that replace vector_ids also compare-and-set the vector_ids they
@@ -267,7 +314,8 @@ export class D1Mock {
           const colMatch = s.match(/INSERT INTO entries \(([^)]+)\)/i);
           if (!colMatch) throw new Error("INSERT INTO entries missing column list");
           const cols = colMatch[1].split(",").map(c => c.trim());
-          if (cols.length !== args.length) {
+          // An INSERT ... SELECT ... WHERE binds its guard's values after the columns' (the guard itself is not modelled).
+          if (cols.length !== args.length && !(cols.length < args.length && /\bSELECT\b[\s\S]*\bWHERE\b/i.test(s))) {
             throw new Error(`INSERT INTO entries column/bind mismatch: ${cols.length} vs ${args.length}`);
           }
           const row: Record<string, any> = {
@@ -294,7 +342,7 @@ export class D1Mock {
           return { meta: { changes: row ? 1 : 0 } };
         }
         // Short append (T-0089.9/ADV-1/ADV-2, buildCasGuard/Params, dense-numbered): content is
-        // concatenated in SQL, guarded on tags AND workspace_id (the row this call is authorized
+        // concatenated in SQL, guarded on content, tags AND workspace_id (the row this call is authorized
         // for). updated_at is clamped strictly past its own previous value, a bare row reference
         // with no placeholder of its own (MAX(?N, COALESCE(e.updated_at, e.created_at) + 1)).
         if (s.startsWith("UPDATE entries AS e SET content = content || ")) {
@@ -302,8 +350,8 @@ export class D1Mock {
           const hasWhen = /when_at = \?\d+/.test(s);
           const [suffix, indexed, chunk, tags, updated_at, ...rest] = args2;
           const when = hasWhen ? rest.splice(0, 2) : [];
-          const [id, readTags, workspace_id] = rest;
-          const row = db.entries.find((e: any) => e.id === id && (e.tags ?? "[]") === readTags && (e.workspace_id ?? "") === workspace_id);
+          const [id, readContent, readTags, workspace_id] = rest;
+          const row = db.entries.find((e: any) => e.id === id && e.content === readContent && (e.tags ?? "[]") === readTags && (e.workspace_id ?? "") === workspace_id);
           if (row) {
             row.content = row.content + suffix;
             if (indexed === 1) row.vector_ids = JSON.stringify([...JSON.parse(row.vector_ids ?? "[]"), chunk]);
@@ -532,10 +580,11 @@ export class D1Mock {
           return { meta: { changes: row ? 1 : 0 } };
         }
         if (s.startsWith("UPDATE entries SET tags = json_insert(tags, '$[#]', 'rolled-up'), content = content ||")) {
-          // digest.ts's markSourcesRolledUp (many-row, guarded on workspace_id + each source's own
+          // digest.ts's rolledUpStatements (many-row, guarded on workspace_id + each source's own
           // (rowVersion = COALESCE(updated_at, created_at), byte length of content) — a JSON tuple
           // list, not a literal id per statement.
-          const [addition, now, workspaceId, tuplesJson] = args;
+          const [addition, now, workspaceId, tuplesJson, digestId, digestText, topicPattern] = args;
+          if (!db.entries.some((e: any) => e.id === digestId && e.content === digestText && topicPattern.includes(JSON.parse(e.tags ?? "[]").at(-1)))) return { meta: { changes: 0 } };
           const tuples = JSON.parse(tuplesJson) as [string, number, number][];
           let changes = 0;
           for (const [id, rowVersion, contentBytes] of tuples) {
@@ -734,12 +783,12 @@ export class D1Mock {
       },
       async first() {
         // ── ensureTenantBootstrap / resolveIdentity (tenancy) ──
-        if (s.startsWith("SELECT id FROM workspaces WHERE kind")) {
+        if (s.startsWith("SELECT (SELECT id FROM workspaces WHERE kind") && s.includes("AS switches")) {
           const kind = s.match(/kind = '(\w+)'/)?.[1];
           const row = db.workspaces
             .filter((w: any) => w.kind === kind)
             .sort((a: any, b: any) => a.created_at - b.created_at)[0];
-          return row ? { id: row.id } : null;
+          return { id: row?.id ?? null, switches: 2 };
         }
         if (s.includes("(SELECT count(*) FROM entries_fts) AS f")) {
           // src/db/fts-backfill.ts's nightly count parity (Task 5), which
@@ -754,6 +803,8 @@ export class D1Mock {
           // test/unit/fts-backfill.test.ts, which the mock cannot simulate.
           return { f: db.entries.length, mx: db.entries.length };
         }
+        // A script key: this double has none. Its read asks who the owner is too, so it goes before the next one.
+        if (s.includes("FROM export_tokens k JOIN users u")) return null;
         if (s.includes("u.role = 'admin'")) {
           // findOwner: oldest admin plus their personal workspace.
           const admin = db.users
@@ -782,14 +833,14 @@ export class D1Mock {
             .filter(Boolean);
           const personalWorkspaceId = wsAll("personal")[0]?.id ?? null;
           // The real query aggregates every company membership into one packed
-          // `id@created_at` list, because a user may belong to more than one team
+          // `id@created_at@role@mode` list, because a user may belong to more than one team
           // (memberships is many-to-many). Returning a single id here would have
           // let a mock-backed identity read as a member of one arbitrary team
           // while the real one reads all of them — and the scope bindings that
           // fall out of that list size the D1 batches, so the difference shows up
           // as a subrequest count, not as a wrong row.
           const companyWorkspaces = wsAll("company")
-            .map((w: any) => `${w.id}@${w.created_at ?? 0}`)
+            .map((w: any) => `${w.id}@${w.created_at ?? 0}@member@open`)
             .join(",");
           // Personal membership is what authenticates; a team is not required.
           if (!personalWorkspaceId) return null;
@@ -1069,6 +1120,10 @@ export class D1Mock {
           }));
           return { results };
         }
+        // POST /import's endpoint read: which ids exist and which workspace each is in (the scope clause is stripped above).
+        if (s.startsWith("SELECT id, workspace_id, tags FROM entries WHERE id IN") && s.includes("json_each")) {
+          return { results: db.entries.filter((e: any) => args.includes(e.id)).map((e: any) => ({ id: e.id, workspace_id: e.workspace_id ?? "", tags: e.tags })) };
+        }
         if (s.includes("SELECT id FROM entries WHERE id IN")) {
           const results = db.entries
             .filter((e: any) => args.includes(e.id))
@@ -1131,13 +1186,13 @@ export class D1Mock {
             .map((e: any) => ({ id: e.id, tags: e.tags, valid_from: e.valid_from ?? null, valid_until: e.valid_until ?? null, created_at: e.created_at }));
           return { results };
         }
-        if (s.includes("SELECT id, content, tags, source, created_at, valid_until FROM entries WHERE id IN") && !s.includes("tags NOT LIKE")) {
+        if (s.includes("SELECT id, content, tags, source, created_at, valid_until, workspace_id FROM entries WHERE id IN") && !s.includes("tags NOT LIKE")) {
           // Graph node hydration (/connections, /graph). The `tags NOT LIKE` guard
           // keeps this from shadowing recall's hydration query (same columns, but it
           // applies the auto-pattern/deprecated/kind filters itself further down).
           const results = db.entries
             .filter((e: any) => args.includes(e.id))
-            .map((e: any) => ({ id: e.id, content: e.content, tags: e.tags, source: e.source, created_at: e.created_at, valid_until: e.valid_until ?? null }));
+            .map((e: any) => ({ id: e.id, content: e.content, tags: e.tags, source: e.source, created_at: e.created_at, valid_until: e.valid_until ?? null, workspace_id: e.workspace_id }));
           return { results };
         }
         if (s.includes("recall_count, importance_score") && s.includes("WHERE id IN")) {
@@ -1148,8 +1203,9 @@ export class D1Mock {
             .map((e: any) => ({
               id: e.id,
               ...(includesContent ? { content: e.content } : {}),
+              ...(s.includes("substr(content, 1, 400) AS opening") ? { opening: e.content.slice(0, 400) } : {}),
+              ...(/^SELECT [^()]*\bsource\b/.test(s) ? { source: e.source } : {}),
               ...(includesHydrationFields ? {
-                source: e.source,
                 created_at: e.created_at,
                 last_updated: e.updated_at ?? e.created_at,
               } : {}),
@@ -1172,6 +1228,16 @@ export class D1Mock {
             .filter((e: any) => args.includes(e.id))
             .map((e: any) => ({ id: e.id, tags: e.tags, content: e.content }));
           return { results };
+        }
+        // The daily AI count (src/lib/ai-budget.ts) and the nightly catch-up for unsorted notes (src/capture/classify.ts).
+        if (s.includes("FROM ai_usage")) return { results: [] };
+        if (s.startsWith("SELECT id, content, tags FROM entries WHERE created_at > ?")) {
+          return {
+            results: db.entries
+              .filter((e: any) => e.created_at > args[0] && !/"(status:|kind:|synthesized"|auto-|quarantine:)/.test(e.tags ?? "[]"))
+              .sort((a: any, b: any) => b.created_at - a.created_at).slice(0, 10)
+              .map((e: any) => ({ id: e.id, content: e.content, tags: e.tags })),
+          };
         }
         if (s.includes("COALESCE(updated_at, created_at) < ?") && s.includes("SELECT id, content, tags FROM entries")) {
           // Bind order (spec 14 5.8, T-0089.2.3): volatileCutoff, now (when_at), stateCutoff,
@@ -1391,7 +1457,7 @@ export class D1Mock {
             .map((e: any) => ({ id: e.id, content: e.content, tags: e.tags, source: e.source, created_at: e.created_at }));
           return { results: rows };
         }
-        if (s.startsWith("SELECT id, content, tags, source, created_at, COALESCE(updated_at, created_at) AS last_updated, recall_count, importance_score, contradiction_wins, contradiction_losses") && s.includes(" FROM entries") && s.includes("ORDER BY created_at ASC") && !s.includes("WHERE id = ?")) {
+        if (s.startsWith("SELECT id, workspace_id, content, tags, source, created_at, COALESCE(updated_at, created_at) AS last_updated, recall_count, importance_score, contradiction_wins, contradiction_losses") && s.includes(" FROM entries") && s.includes("ORDER BY created_at ASC") && !s.includes("WHERE id = ?")) {
           // GET /export: the caller's readable set, oldest first, no LIMIT. The
           // route appends `WHERE workspace_id IN (?, ?)` (bound to args), so
           // rows outside those workspaces are withheld here too. `last_updated`
@@ -1402,10 +1468,19 @@ export class D1Mock {
             .filter((e: any) => !workspaces.length || workspaces.includes(e.workspace_id ?? ""))
             .sort((a: any, b: any) => a.created_at - b.created_at)
             .map((e: any) => ({
-              id: e.id, content: e.content, tags: e.tags, source: e.source, created_at: e.created_at,
+              id: e.id, workspace_id: e.workspace_id ?? "", content: e.content, tags: e.tags, source: e.source, created_at: e.created_at,
               last_updated: e.updated_at ?? e.created_at,
               recall_count: e.recall_count ?? 0, importance_score: e.importance_score ?? 0,
               contradiction_wins: e.contradiction_wins ?? 0, contradiction_losses: e.contradiction_losses ?? 0,
+            }));
+          return { results };
+        }
+        if (s.includes("SELECT source_id, target_id, type, weight, provenance, created_at, workspace_id FROM edges") && !s.includes("WHERE source_id IN")) {
+          // GET /export (stamps each edge with its workspace). Scope clause stripped above; isolation is covered against real SQLite.
+          const results = db.edges
+            .map((e: any) => ({
+              source_id: e.source_id, target_id: e.target_id, type: e.type,
+              weight: e.weight, provenance: e.provenance, created_at: e.created_at, workspace_id: e.workspace_id ?? "",
             }));
           return { results };
         }
@@ -1413,7 +1488,7 @@ export class D1Mock {
           s.startsWith("SELECT source_id, target_id, type, weight, provenance, created_at FROM edges") &&
           !s.includes("WHERE source_id IN")
         ) {
-          // GET /export: the readable set's edges. The scope clause (if any) has been
+          // The graph walk's edge read (src/graph/traverse.ts). The scope clause (if any) has been
           // stripped above along with its bindings; owner-scoped tests see the whole
           // edge set either way, and isolation is covered against real SQLite.
           const results = db.edges
@@ -1464,5 +1539,6 @@ export class D1Mock {
     this.users = [];
     this.workspaces = [];
     this.memberships = [];
+    this.secrets = null;
   }
 }

@@ -119,7 +119,7 @@ describe("calendar sync vs a concurrent layer change", () => {
     expect(out.ok).toBe(false);
     expect(rec.config.mirrorWorkspace).toBe("company");
     expect(rec.status).toBe("error");
-    expect(rec.lastSyncError).toContain("feed unreachable");
+    expect(rec.lastSyncError).toContain("no answer from that address");
   });
 });
 

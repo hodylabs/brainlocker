@@ -1,0 +1,89 @@
+<!doctype html>
+<!-- Made from docs/help/privacy.md by npm run help:build. Do not edit it here. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="Your notes are in your own Cloudflare account, or in the account of whoever runs your Brain Locker. Nothing in them is sent to the makers of Brain Locker." />
+  <title>Privacy · Brain Locker help</title>
+  <link rel="icon" href="/sb-mark-square.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/help/help.css" />
+  <script src="/help/help.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<header>
+  <a class="brand" href="/help/"><img class="light" src="/brand-lockup.png" alt="Brain Locker" width="864" height="86" /><img class="dark" src="/brand-lockup-reverse.png" alt="Brain Locker" width="864" height="86" /> <span>Help</span></a>
+  <a class="open" href="/">Open Brain Locker</a>
+</header>
+<div class="columns">
+<main id="main" tabindex="-1">
+<h1 id="privacy">Privacy</h1>
+<p>Your notes are in your own Cloudflare account, or in the account of whoever runs your Brain Locker. Nothing in them is sent to the makers of Brain Locker.</p>
+<h2 id="where-things-are">Where things are</h2>
+<ul>
+  <li><strong>Notes, people and history</strong> are in a database at Cloudflare (D1).</li>
+  <li><strong>Search by meaning</strong> uses a second store at Cloudflare (Vectorize), with the notes turned into numbers and some of their text.</li>
+  <li><strong>AI work</strong> such as sorting and chat runs at Cloudflare too (Workers AI).</li>
+  <li><strong>Cloudflare&#39;s own logs</strong> of requests, if they are on, do not keep your notes. Since 0.6.0 they do not keep what you search for in the dashboard either. A few words can still be in the text of an error: see <a href="/help/logs#cloudflares-own-logs">Cloudflare&#39;s own logs</a>.</li>
+  <li><strong>Keys you save in Settings</strong> for Google sign-in, single sign-on and email, the addresses of webhooks, the keys of your backup storage and security system, and the secrets of connected apps (Notion, calendars, mail) are encrypted, and the key is kept in a different store at Cloudflare. None of them is ever in an export. An app you connected before this was added is encrypted the next time it syncs.</li>
+</ul>
+<h2 id="who-can-read-what">Who can read what</h2>
+<ul>
+  <li>What you put in a shared <a href="/help/lockers">locker</a>, the people in it see.</li>
+  <li>An admin who is not in a shared locker cannot read it. They see its name if it has <a href="/help/security#keep-notes-for-a-set-time">a set time</a> or <a href="/help/security#legal-hold">a legal hold</a>. The owner can see <a href="/help/lockers#all-shared-lockers">which shared lockers there are</a> and join one, and can then read everything in it. The people in it are told, and the locker&#39;s page keeps a line about it.</li>
+  <li>An <a href="/help/teams-and-approvals#what-an-auditor-sees">Auditor</a> sees the names of all shared lockers, and who changed or read something in them. No note, title or search word, and no number of notes in anybody&#39;s My Locker.</li>
+  <li>Nobody else here can open an adult&#39;s My Locker in Brain Locker, not even an admin. In a family, a parent can let the other parents read theirs.</li>
+  <li>The owner and admins see on the <strong>People</strong> screen how many memories each person has in My Locker. It is only a number, with no title or text.</li>
+  <li>In a company, the owner can choose that the My Locker of a person who is removed waits, and an admin can then share its notes. My Locker says so beforehand. See <a href="/help/teams-and-approvals#keep-my-locker-of-people-you-remove">Keep My Locker of people you remove</a>.</li>
+  <li>In a family, parents can open the My Locker of a child account, change what is in it, and get alerts about it. See <a href="/help/lockers#family-controls">Family Controls</a>.</li>
+  <li><strong>Whoever controls the Cloudflare account can read everything in the database</strong>, My Locker included, and can get at the saved keys. Nothing is encrypted against that person.</li>
+  <li>An admin can take back a person&#39;s account, and could then sign in as that person. That never works for the owner. For another admin only the owner can do it.</li>
+  <li>Only the owner can change the owner&#39;s account.</li>
+  <li>The owner can turn on <a href="/help/logs#log-who-reads-and-searches">a log of who reads and searches</a>. While it is on, a line at My Locker in Memories says so. For My Locker it says only that something was read and how much, never what. <a href="/help/logs#odd-activity-warnings">Warnings about odd activity</a> tell the owner who did something unusual and how often, never which note.</li>
+  <li>An AI app you connect sees what it looks up, and its maker&#39;s rules apply to that. Connect only apps you trust.</li>
+</ul>
+<h2 id="what-goes-elsewhere">What goes elsewhere</h2>
+<ul>
+  <li><strong>Connected apps:</strong> Brain Locker contacts only the services an admin connected, and only reads from them.</li>
+  <li><strong>Your browser</strong> looks for a new version at GitHub. No notes are sent with that. These help pages load nothing from elsewhere.</li>
+  <li><strong>The license of a company</strong> is checked here, in your own Brain Locker. Nothing about it is sent to us or anybody else. See <a href="/help/license#what-we-learn-about-you">What we learn about you</a>.</li>
+  <li><strong>Company sign-in</strong>, if the owner set it up, sends you to that company&#39;s sign-in page, and Brain Locker checks the answer with it.</li>
+  <li><strong>Notifications</strong> on your device travel through the maker of your browser. You can hide the text of notes in them, in <strong>Settings &gt; Notifications</strong>.</li>
+  <li><strong>Emails</strong> go through the email service the owner chose, if any. They never hold a note.</li>
+  <li><strong>Webhooks</strong>, if a locker has one, post in a channel (Teams, Google Chat, Discord or your own address) that a note waits for approval: who sent it, which locker and how many. The note itself is never in it.</li>
+  <li><strong>Your own storage</strong>, if the owner set up <a href="/help/backup-and-restore#a-scheduled-backup-to-your-own-storage">a scheduled backup</a>, gets copies of the lockers the owner picked, and of the owner&#39;s own My Locker if they ticked it. Never of anybody else&#39;s My Locker. Whoever can read that storage can read them.</li>
+  <li><strong>Your own security system</strong>, if the owner set one up, gets <a href="/help/logs#what-is-sent-and-what-is-not">the activity log</a>: who did what, when and where. Never the text of a note. If <a href="/help/logs#log-who-reads-and-searches">reads and searches are logged</a>, it also gets who read or searched in My Locker, when, with which app and how many notes. Never which note, or what was searched.</li>
+  <li><strong>Your own Sentry project</strong>, if the owner set one up, gets <a href="/help/logs#error-reports">error reports</a>: the kind of error and its place in our code. Never a note or a search.</li>
+  <li><strong>Your company&#39;s directory</strong>, if the owner set up <a href="/help/signing-in#account-sync">account sync</a>, sends names, email addresses and groups here. It can also read the names and email addresses of the people here, but no notes.</li>
+</ul>
+<h2 id="delete-for-good">Delete for good</h2>
+<p>A deleted note first waits in the trash. After that it is gone from Brain Locker, but it can still be in backups you made, and for up to 7 or 30 days in <a href="/help/backup-and-restore#go-back-to-an-earlier-moment">Cloudflare&#39;s history</a>.</p>
+</main>
+<nav aria-labelledby="all-help">
+<h2 id="all-help">All help pages</h2>
+<ul>
+  <li><a href="/help/getting-started">Getting started</a></li>
+  <li><a href="/help/signing-in">Signing in</a></li>
+  <li><a href="/help/connect-ai-apps">Connecting your AI apps</a></li>
+  <li><a href="/help/saving-and-finding">Saving and finding</a></li>
+  <li><a href="/help/lockers">Lockers: who can see what</a></li>
+  <li><a href="/help/teams-and-approvals">People and approvals</a></li>
+  <li><a href="/help/skills">Skills</a></li>
+  <li><a href="/help/connected-apps">Connected apps</a></li>
+  <li><a href="/help/backup-and-restore">Backup and restore</a></li>
+  <li><a href="/help/git-backup">A daily copy in git</a></li>
+  <li><a href="/help/ai-limit-and-costs">AI limit and costs</a></li>
+  <li><a href="/help/updating">Updating</a></li>
+  <li><a href="/help/privacy" aria-current="page">Privacy</a></li>
+  <li><a href="/help/license">License for companies</a></li>
+  <li><a href="/help/logs">Logs</a></li>
+  <li><a href="/help/security">Security</a></li>
+  <li><a href="/help/script-keys">Script keys</a></li>
+  <li><a href="/help/troubleshooting">Troubleshooting</a></li>
+</ul>
+</nav>
+</div>
+</body>
+</html>

@@ -3,7 +3,7 @@
 # VS Code GitHub Copilot's Local harness user-level hooks file
 # (~/.copilot/hooks/brainlocker.json).
 #
-#   bash install.sh https://your-worker.workers.dev your-token   install or upgrade
+#   bash install.sh https://your-worker.workers.dev your-key     install or upgrade
 #   bash install.sh                                              reuse ~/.config/brainlocker/config.json, or prompt
 #   bash install.sh --check                                      prove the hook reaches the Worker
 #   bash install.sh --uninstall                                  remove only our entry
@@ -54,7 +54,7 @@ const { loadCredentials, fetchWithTimeout, CONFIG_PATH } = require(process.env.C
     process.exit(1);
   }
   if (!res.ok) {
-    console.error(`GET /health -> HTTP ${res.status}. Token or URL is wrong.`);
+    console.error(`GET /health -> HTTP ${res.status}. The URL is wrong, or the key is: it may be switched off or past its end date.`);
     process.exit(1);
   }
   const health = await res.json();
@@ -82,15 +82,20 @@ if [[ "$MODE" == "install" ]]; then
   else
     if [[ -z "$WORKER_URL" || -z "$TOKEN" ]]; then
       if [[ ! -t 0 ]]; then
-        echo "Usage: bash install.sh <worker-url> <auth-token>   (no TTY to prompt on)" >&2
+        echo "Usage: bash install.sh <worker-url> <key>   (no TTY to prompt on)" >&2
         exit 2
       fi
       [[ -z "$WORKER_URL" ]] && read -rp "Enter your Brain Locker worker URL (e.g. https://your-worker.workers.dev): " WORKER_URL
-      [[ -z "$TOKEN" ]] && { read -rsp "Enter your AUTH_TOKEN: " TOKEN; echo; }
+      if [[ -z "$TOKEN" ]]; then
+        echo "Make a key in the Brain Locker dashboard: Settings, Backup, Keys for scripts."
+        echo "Tick: Read notes. Other Brain Locker hooks on this computer use the same key, so tick what they need too."
+        read -rsp "Paste your key (sbk_...): " TOKEN; echo
+      fi
     fi
     while [[ "$WORKER_URL" == */ ]]; do WORKER_URL="${WORKER_URL%/}"; done
-    if [[ ! "$WORKER_URL" =~ ^https?:// ]]; then
-      echo "Error: worker URL must start with http:// or https://" >&2
+    HTTPS_OR_LOCAL='^(https://|http://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?(/|$))'
+    if [[ ! "$WORKER_URL" =~ $HTTPS_OR_LOCAL ]]; then
+      echo "Error: worker URL must start with https://" >&2
       exit 1
     fi
     mkdir -p "$CONFIG_DIR"

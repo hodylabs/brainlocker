@@ -21,6 +21,7 @@ import { resolve } from "node:path";
 import vm from "node:vm";
 import { describe, it, expect } from "vitest";
 import { installI18n } from "./_i18n-harness";
+import { COMPANY, lockersCode } from "./_lockers-stub";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 
@@ -89,13 +90,15 @@ function load(teamMode: boolean, locale: "en" | "it" = "en") {
   for (const f of [
     "public/utils.js",
     "public/js/state.js",
+    "public/js/teams.js",
     "public/js/toast.js",
     "public/js/confirm-sheet.js",
     "public/js/integrations.js",
   ]) {
     vm.runInContext(readFileSync(resolve(ROOT, f), "utf8"), ctx);
   }
-  vm.runInContext(`WORKER_URL = "https://example.test"; AUTH_TOKEN = "tok"; var TEAM_MODE = ${teamMode}`, ctx);
+  vm.runInContext(`WORKER_URL = "https://example.test"; AUTH_TOKEN = "tok"; TEAM_MODE = ${teamMode}`, ctx);
+  vm.runInContext(lockersCode([COMPANY]), ctx);
   return ctx;
 }
 
@@ -114,27 +117,27 @@ describe("integrations sheet: connection provenance", () => {
     const html = ctx.renderIntegrationCard({
       ...BASE,
       connectedBy: "Alice",
-      mirrorWorkspace: "company",
+      mirrorWorkspace: "company", mirrorTeam: { id: COMPANY.id, name: COMPANY.name, onTeam: true },
       connectedAt: 1772000000000,
     });
     expect(html).toContain("Connected by Alice");
-    expect(html).toContain("New memories from this source go to the shared team layer");
+    expect(html).toContain("New memories go to: Company Locker");
   });
 
-  it("says personal, not shared, when the mirror workspace is personal — both branches", () => {
+  it("says My Locker, not the shared one, when the mirror workspace is personal, on both branches", () => {
     const ctx = load(true);
     const personalHtml = ctx.renderIntegrationCard({ ...BASE, mirrorWorkspace: "personal" });
-    expect(personalHtml).toContain("New memories from this source go to the personal layer");
-    expect(personalHtml).not.toContain("New memories from this source go to the shared team layer");
+    expect(personalHtml).toContain("New memories go to: My Locker");
+    expect(personalHtml).not.toContain("New memories go to: Company Locker");
 
-    const sharedHtml = ctx.renderIntegrationCard({ ...BASE, mirrorWorkspace: "company" });
-    expect(sharedHtml).toContain("New memories from this source go to the shared team layer");
-    expect(sharedHtml).not.toContain("New memories from this source go to the personal layer");
+    const sharedHtml = ctx.renderIntegrationCard({ ...BASE, mirrorWorkspace: "company", mirrorTeam: { id: COMPANY.id, name: COMPANY.name, onTeam: true } });
+    expect(sharedHtml).toContain("New memories go to: Company Locker");
+    expect(sharedHtml).not.toContain("New memories go to: My Locker");
   });
 
   it("names no one and writes no literal 'null' when connectedBy is null", () => {
     const ctx = load(true);
-    const html = ctx.renderIntegrationCard({ ...BASE, connectedBy: null, mirrorWorkspace: "company" });
+    const html = ctx.renderIntegrationCard({ ...BASE, connectedBy: null, mirrorWorkspace: "company", mirrorTeam: { id: COMPANY.id, name: COMPANY.name, onTeam: true } });
     expect(html).not.toContain("Connected by");
     expect(html).not.toContain("null");
   });
@@ -145,7 +148,7 @@ describe("integrations sheet: connection provenance", () => {
   // from rendering "Connected by " with nothing after it.
   it("names no one, and leaves no dangling label, when connectedBy is the empty string", () => {
     const ctx = load(true);
-    const html = ctx.renderIntegrationCard({ ...BASE, connectedBy: "", mirrorWorkspace: "company" });
+    const html = ctx.renderIntegrationCard({ ...BASE, connectedBy: "", mirrorWorkspace: "company", mirrorTeam: { id: COMPANY.id, name: COMPANY.name, onTeam: true } });
     expect(html).not.toContain("Connected by");
   });
 
@@ -155,11 +158,11 @@ describe("integrations sheet: connection provenance", () => {
     const html = ctx.renderIntegrationCard({
       ...BASE,
       connectedBy: "Alice",
-      mirrorWorkspace: "company",
+      mirrorWorkspace: "company", mirrorTeam: { id: COMPANY.id, name: COMPANY.name, onTeam: true },
       connectedAt: 1772000000000,
     });
     expect(html).toContain("Connected by Alice");
-    expect(html).toContain("New memories from this source go to the shared team layer");
+    expect(html).toContain("New memories go to: Company Locker");
     expect(html).toContain(ctx.t("integrations.adminsOnly"));
     // The provenance line reads before the reason the member cannot act on it.
     expect(html.indexOf("Connected by Alice")).toBeLessThan(html.indexOf("Only workspace admins"));
@@ -175,8 +178,8 @@ describe("integrations sheet: connection provenance", () => {
     const ctx = load(false);
     const html = ctx.renderIntegrationCard({ ...BASE, connectedBy: "Owner", mirrorWorkspace: "personal" });
     expect(html).not.toContain("Connected by Owner");
-    expect(html).not.toContain("New memories from this source go to the personal layer");
-    expect(html).not.toContain("New memories from this source go to the shared team layer");
+    expect(html).not.toContain("New memories go to: My Locker");
+    expect(html).not.toContain("New memories go to: Company Locker");
   });
 
   // NOT "byte-identical to the pre-task render": this task's provenance slot
@@ -191,13 +194,13 @@ describe("integrations sheet: connection provenance", () => {
     // (A real solo brain's connectedBy is the owner's name, not this — see
     // above. This fixture is the "field never existed" case, not "solo brain".)
     const html = ctx.renderIntegrationCard({ ...BASE });
-    expect(html).not.toContain("New memories from this source go to the personal layer");
-    expect(html).not.toContain("New memories from this source go to the shared team layer");
+    expect(html).not.toContain("New memories go to: My Locker");
+    expect(html).not.toContain("New memories go to: Company Locker");
     const nonBlankLines = (html as string).split("\n").map((l: string) => l.trim()).filter(Boolean);
     expect(nonBlankLines).toEqual([
       '<div class="integration-row">',
       '<div class="integration-head"><i class="ti ti-brand-notion"></i><span>Notion</span><span class="integration-state connected">Acme Notion</span></div>',
-      `<p class="digest-note" id="note-notion">5 items synced &middot; Last sync: ${new Date(BASE.lastSyncedAt).toLocaleString(ctx.localeTag())}</p>`,
+      `<p class="digest-note" id="note-notion">5 items synced &middot; Last sync: ${ctx.formatDateUI(BASE.lastSyncedAt, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</p>`,
       '<div class="integration-actions">',
       '<button class="digest-btn" onclick="syncIntegration(\'notion\', this)"><i class="ti ti-refresh"></i> Sync now</button>',
       '<button class="digest-btn danger" onclick="disconnectIntegration(\'notion\', this)">Disconnect</button>',
@@ -232,7 +235,7 @@ describe("integrations sheet: connection provenance", () => {
     expect(nonBlankLines).toEqual([
       '<div class="integration-row">',
       '<div class="integration-head"><i class="ti ti-brand-notion"></i><span>Notion</span><span class="integration-state connected">Acme Notion</span></div>',
-      `<p class="digest-note" id="note-notion">5 items synced &middot; Last sync: ${new Date(BASE.lastSyncedAt).toLocaleString(ctx.localeTag())}</p>`,
+      `<p class="digest-note" id="note-notion">5 items synced &middot; Last sync: ${ctx.formatDateUI(BASE.lastSyncedAt, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</p>`,
       '<div class="integration-actions">',
       '<button class="digest-btn" onclick="syncIntegration(\'notion\', this)"><i class="ti ti-refresh"></i> Sync now</button>',
       '<button class="digest-btn danger" onclick="disconnectIntegration(\'notion\', this)">Disconnect</button>',
@@ -248,11 +251,11 @@ describe("integrations sheet: connection provenance", () => {
     const html = ctx.renderIntegrationCard({
       ...BASE,
       connectedBy: "Alice",
-      mirrorWorkspace: "company",
+      mirrorWorkspace: "company", mirrorTeam: { id: COMPANY.id, name: COMPANY.name, onTeam: true },
       connectedAt: 1772000000000,
     });
     expect(html).toContain("Connected by Alice");
-    expect(html).toContain("New memories from this source go to the shared team layer");
+    expect(html).toContain("New memories go to: Company Locker");
     expect(html).toContain(
       ctx.t("integrations.connectedOn", {
         when: new Date(1772000000000).toLocaleDateString(ctx.localeTag()),
@@ -265,10 +268,48 @@ describe("integrations sheet: connection provenance", () => {
     const html = ctx.renderIntegrationCard({
       ...BASE,
       connectedBy: "Alice",
-      mirrorWorkspace: "company",
+      mirrorWorkspace: "company", mirrorTeam: { id: COMPANY.id, name: COMPANY.name, onTeam: true },
       connectedAt: 1772000000000,
     });
     expect(html).toContain("Collegata da Alice");
-    expect(html).toContain("I nuovi ricordi da questa fonte vanno nel livello condiviso del team");
+    expect(html).toContain("I nuovi ricordi vanno in: Locker aziendale");
+  });
+});
+
+describe("integrations sheet: a saved secret that can no longer be read", () => {
+  const LOST = { ...BASE, connectAgain: true, lastSyncError: "raw English text", mirrorWorkspace: "personal" };
+
+  it("asks an admin to connect again, on the card itself, with one place for errors, solo and on a team", () => {
+    for (const team of [false, true]) {
+      const ctx = load(team);
+      vm.runInContext("integrationsAdmin = true", ctx);
+      const html = ctx.renderIntegrationCard(LOST);
+      expect(html).toContain("The saved secret can no longer be read. Connect again; what is already synced stays.");
+      expect(html).not.toContain("raw English text");
+      expect(html).toContain('id="tok-notion"');
+      expect(html.match(/id="err-notion"/g)).toHaveLength(1);
+      expect(ctx.renderIntegrationCard({ ...LOST, provider: "email-gmail" })).toContain('id="email-email-gmail"');
+      expect(ctx.renderIntegrationCard({ ...LOST, connectAgain: undefined })).not.toContain('id="tok-notion"');
+    }
+  });
+
+  it("a member sees why, in their language, and no field", () => {
+    const ctx = load(true, "it");
+    vm.runInContext("integrationsAdmin = false", ctx);
+    const html = ctx.renderIntegrationCard(LOST);
+    expect(html).toContain("Collega di nuovo");
+    expect(html).not.toContain('id="tok-notion"');
+  });
+
+  it("names no place when it connects again, so the stored one is kept; a first connect still names one", async () => {
+    for (const connected of [true, false]) {
+      const ctx = load(false);
+      const sent: any[] = [];
+      ctx.fetch = async (_url: string, init: any) => { sent.push(JSON.parse(init.body)); return { ok: false, json: async () => ({ ok: false, error: "stop" }) }; };
+      ctx.document.getElementById("tok-notion").value = "ntn_x";
+      vm.runInContext(`integrationsInfo = [{ provider: "notion", connected: ${connected} }]`, ctx);
+      await ctx.connectIntegration("notion", makeEl());
+      expect(sent).toEqual([connected ? { token: "ntn_x" } : { token: "ntn_x", workspace: "personal" }]);
+    }
   });
 });

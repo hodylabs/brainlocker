@@ -15,6 +15,7 @@
  * assertions are not true in situ.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { resetSettingsKeyCache } from "../../src/settings/secrets";
 import worker from "../../src/index";
 import { resetDatabaseInit } from "../../src/db/init";
 import { SYNC_EVENT_BATCH } from "../../src/integrations/calendar";
@@ -27,7 +28,8 @@ import { INTEGRATION_PROVIDERS } from "../../src/integrations";
 import { INSIGHT_ACCRUAL_CRON, INSIGHT_TEAM_WEEKLY_CRON, INSIGHT_WEEKLY_CRON } from "../../src/insight/schedule";
 import { CONFIG_KEY } from "../../src/config";
 import { ACCRUAL_CURSOR_KEY } from "../../src/insight/candidates";
-import { FTS_READY_KV_KEY } from "../../src/constants";
+import { FTS_READY_KV_KEY, VECTORIZE_PENDING_DELETE_KEYS_PER_DRAIN } from "../../src/constants";
+import { drainPendingVectorDeletes } from "../../src/vectorize/batch";
 
 // This is a self-imposed D1 cost budget, NOT the platform's subrequest
 // ceiling. Cloudflare's actual free-plan subrequest limits per invocation are:
@@ -91,7 +93,22 @@ import { FTS_READY_KV_KEY } from "../../src/constants";
 // see the ready-night pin below, which measures exactly that shape. The
 // honest worst case (a rebuild night, or a ready night with drift) stays
 // well inside this ceiling, so the constant itself does not move.
-const NIGHTLY_D1_STATEMENT_BUDGET = 61;
+// MOVED 61 -> 64 (daily AI limit): one read of today's AI use before the first text-model call, one read for
+// recent notes that still need sorting, and one batch that saves the AI use at the end. The integration sync
+// pays the first and the last.
+const NIGHTLY_D1_STATEMENT_BUDGET = 64;
+// What a night pays so that one that is ended goes on where it was (src/runtime/night.ts): its place read once, written
+// before each of its 11 parts, and deleted at the end.
+const NIGHT_PLACE_STATEMENTS = 13;
+// Once per connection from before its secret was encrypted: its first write moves the secret from KV to D1. Is it an
+// old copy, which key, the key from KV, the first key ever made (one insert, two KV puts), the sealed secret, reading it
+// back, the record again, and blanking what it replaced. MOVED 9 -> 11: the write that moves the rotation on asks too
+// whether its record is an old copy (one read of D1, one of KV). The nights after stay under the ordinary budget.
+const SECRET_MOVE_STATEMENTS = 11;
+// What a sync pays so that a run that ends halfway is not done again (src/integrations/mirror.ts): the read of what an ended
+// run had done and its removal at the end, and with several connections whose turn has begun, a read and a write.
+const SYNC_PROGRESS_STATEMENTS = 2;
+const SYNC_TURN_STATEMENTS = 2;
 // The weekly dangling-edge sweep (GRAPH_SWEEP_WEEKDAY_UTC in src/graph/pass.ts)
 // adds exactly one DELETE on top of an ordinary night. That is still nowhere
 // near the platform's real 1,000-subrequest ceiling, so the honest worst-case
@@ -146,6 +163,7 @@ function countingEnv(db: D1Mock, overrides: Partial<Env> = {}) {
     ...baseKV,
     get: (...a: Parameters<KVNamespace["get"]>) => { bill(`KV GET ${a[0]}`); return (baseKV.get as any)(...a); },
     put: (...a: Parameters<KVNamespace["put"]>) => { bill(`KV PUT ${a[0]}`); return (baseKV.put as any)(...a); },
+    list: (...a: Parameters<KVNamespace["list"]>) => { bill(`KV LIST ${a[0]?.prefix ?? ""}`); return (baseKV.list as any)(...a); },
   } as unknown as KVNamespace;
 
   return { env: makeTestEnv(db, { DB, VECTORIZE: makeVectorizeMock(), ...overrides, OAUTH_KV }), statements, prepared };
@@ -298,7 +316,7 @@ describe("nightly cron D1 subrequest cost", () => {
 
     expect(db.entries.filter(e => JSON.parse(e.tags).includes("synthesized")).length).toBeGreaterThan(0);
     expect(db.entries.filter(e => e.staleness_checked_at != null)).toHaveLength(25);
-    expect(statements.length).toBeLessThanOrEqual(SWEEP_NIGHT_D1_STATEMENT_BUDGET + HELD_DIGEST_D1_WORST_CASE + VECTORIZE_PENDING_D1_WORST_CASE);
+    expect(statements.length).toBeLessThanOrEqual(SWEEP_NIGHT_D1_STATEMENT_BUDGET + HELD_DIGEST_D1_WORST_CASE + VECTORIZE_PENDING_D1_WORST_CASE + NIGHT_PLACE_STATEMENTS);
   });
 
   // The exact-pin tests below fix the clock rather than trusting the real
@@ -351,9 +369,17 @@ describe("nightly cron D1 subrequest cost", () => {
     // MOVED 26 -> 27 (FX3 finding 2): runNightlyCleanup now reads PENDING_DELETES_KV_KEY once,
     // unconditionally, at the top of every run, to drain whatever a capped deleteEntryVectors
     // call queued; nothing queued on this fixture, so it costs exactly the one read.
+    // Unchanged count: that read is now one KV LIST of the queue prefix (per-batch keys), billed above.
     // MOVED 27 -> 26 (PR #386 probe): d1-mock's migrated brain now reports index DDL, so the
     // capsule index's definition check matches and its phantom rebuild BATCH is gone.
-    expect(statements.length).toBe(26);
+    // MOVED 26 -> 27: the sign-in cleanup reads the saved settings to learn single sign-on is off (src/settings/secrets.ts).
+    // MOVED 27 -> 29 (daily AI limit): today's AI use, and the read for recent unsorted notes.
+    // MOVED 29 -> 30: the graph pass's embeddings are counted now, so the night ends by saving the AI use.
+    // MOVED 30 -> 27: this double names no locker, and a night without one skips the when pass (2 KV reads and its
+    // SELECT). The whole night with a locker, that pass included, is pinned in adv-r4-budgets.test.ts.
+    // MOVED 27 -> 40: the night writes its place down before each of its 11 parts, reads it at the start and
+    // deletes it at the end (src/runtime/night.ts), so that an ended night goes on in the hourly runs.
+    expect(statements.length).toBe(40);
   });
 
   it("keeps a sweep night (the weekly dangling-edge sweep runs) inside the free-plan D1 budget", async () => {
@@ -380,10 +406,16 @@ describe("nightly cron D1 subrequest cost", () => {
     // pass's own resolveConfig KV read plus its candidate SELECT, added then removed with
     // rescan.ts itself.
     // MOVED 26 -> 27 (T-0089.2.3): the staleness pass now resolves config every night.
-    // MOVED 27 -> 28 (FX3 finding 2): runNightlyCleanup's unconditional PENDING_DELETES_KV_KEY read.
+    // MOVED 27 -> 28 (FX3 finding 2): runNightlyCleanup's unconditional PENDING_DELETES_KV_KEY read (now a KV LIST).
     // MOVED 28 -> 27 (PR #386 probe): d1-mock's migrated brain now reports index DDL, so the
     // capsule index's definition check matches and its phantom rebuild BATCH is gone.
-    expect(statements.length).toBe(27);
+    // MOVED 27 -> 28: the sign-in cleanup reads the saved settings to learn single sign-on is off (src/settings/secrets.ts).
+    // MOVED 28 -> 30 (daily AI limit): the same two reads.
+    // MOVED 30 -> 31: the graph pass's embeddings are counted now, so the night ends by saving the AI use.
+    // MOVED 31 -> 28: no when pass on a night without a locker, as above.
+    // MOVED 28 -> 41: the night writes its place down before each of its 11 parts, reads it at the start and
+    // deletes it at the end (src/runtime/night.ts), so that an ended night goes on in the hourly runs.
+    expect(statements.length).toBe(41);
   });
 
   // The other FTS night shape: ready already latched, so the backfill is
@@ -429,10 +461,42 @@ describe("nightly cron D1 subrequest cost", () => {
     // pass's own resolveConfig KV read plus its candidate SELECT, added then removed with
     // rescan.ts itself.
     // MOVED 27 -> 28 (T-0089.2.3): the staleness pass now resolves config every night.
-    // MOVED 28 -> 29 (FX3 finding 2): runNightlyCleanup's unconditional PENDING_DELETES_KV_KEY read.
+    // MOVED 28 -> 29 (FX3 finding 2): runNightlyCleanup's unconditional PENDING_DELETES_KV_KEY read (now a KV LIST).
     // MOVED 29 -> 28 (PR #386 probe): d1-mock's migrated brain now reports index DDL, so the
     // capsule index's definition check matches and its phantom rebuild BATCH is gone.
-    expect(statements.length).toBe(28);
+    // MOVED 28 -> 29: the sign-in cleanup reads the saved settings to learn single sign-on is off (src/settings/secrets.ts).
+    // MOVED 29 -> 31 (daily AI limit): the same two reads.
+    // MOVED 31 -> 32: the graph pass's embeddings are counted now, so the night ends by saving the AI use.
+    // MOVED 32 -> 29: no when pass on a night without a locker, as above.
+    // MOVED 29 -> 42: the night writes its place down before each of its 11 parts, reads it at the start and
+    // deletes it at the end (src/runtime/night.ts), so that an ended night goes on in the hourly runs.
+    expect(statements.length).toBe(42);
+  });
+
+  it("pins the pending-delete drain's worst night: one list, then at most VECTORIZE_PENDING_DELETE_KEYS_PER_DRAIN keys", async () => {
+    const kv = makeMemoryKV();
+    // More keys than one night reads, each small enough that the key cap, not the id cap, is what stops it.
+    for (let i = 0; i < VECTORIZE_PENDING_DELETE_KEYS_PER_DRAIN + 5; i++) {
+      await kv.put(`vectorize:pending-deletes:${String(i).padStart(2, "0")}`, JSON.stringify([{ entryId: `e${i}`, vectorIds: [`e${i}:0`] }]));
+    }
+    const { env, statements } = countingEnv(makeTestDb(), { OAUTH_KV: kv });
+    const vec = env.VECTORIZE as any;
+    let vectorize = 0;
+    const getByIds = vec.getByIds;
+    vec.getByIds = (ids: string[]) => { vectorize++; return getByIds(ids); };
+    vec.deleteByIds = async () => { vectorize++; return {}; };
+    let deletes = 0;
+    const del = kv.delete;
+    (env.OAUTH_KV as any).delete = (k: string) => { deletes++; return del(k); };
+
+    await drainPendingVectorDeletes(env);
+
+    // KV: the list plus one get per key read; one delete per key finished. Vectorize: one getByIds per key, and
+    // a deleteByIds only for ids the index still holds (none here). If this number moves, say why.
+    expect(statements).toEqual(["KV LIST vectorize:pending-deletes", ...Array.from({ length: VECTORIZE_PENDING_DELETE_KEYS_PER_DRAIN }, (_, i) => `KV GET vectorize:pending-deletes:${String(i).padStart(2, "0")}`)]);
+    expect(deletes).toBe(VECTORIZE_PENDING_DELETE_KEYS_PER_DRAIN);
+    expect(vectorize).toBe(VECTORIZE_PENDING_DELETE_KEYS_PER_DRAIN);
+    expect((await kv.list({ prefix: "vectorize:pending-deletes" })).keys).toHaveLength(5);
   });
 
   it("still leaves the staleness pass room to run after the other jobs", async () => {
@@ -533,7 +597,19 @@ describe("nightly cron D1 subrequest cost", () => {
       await runCron(env, INTEGRATION_SYNC_CRON);
 
       expect(db.entries.filter(e => e.source === "calendar-google")).toHaveLength(SYNC_EVENT_BATCH);
-      expect(statements.length).toBeLessThanOrEqual(NIGHTLY_D1_STATEMENT_BUDGET);
+      expect(statements.length).toBeLessThanOrEqual(NIGHTLY_D1_STATEMENT_BUDGET + SECRET_MOVE_STATEMENTS + SYNC_PROGRESS_STATEMENTS);
+
+      // The next night: moved, and a new isolate, so the key comes from KV again.
+      resetSettingsKeyCache();
+      fetchMock.mockClear();
+      statements.length = 0;
+      await runCron(env, INTEGRATION_SYNC_CRON);
+      expect(db.entries.filter(e => e.source === "calendar-google")).toHaveLength(2 * SYNC_EVENT_BATCH);
+      expect(statements.length).toBeLessThanOrEqual(NIGHTLY_D1_STATEMENT_BUDGET + SYNC_PROGRESS_STATEMENTS);
+      // MOVED 1 -> 3: one for the secret, and one before each of the two writes of the record, so an old copy of it
+      // that KV still shows is never written over a newer connection.
+      expect(statements.filter(s => s.includes("app_secrets"))).toHaveLength(3);
+      expect(statements.filter(s => s.startsWith("KV GET settings:key"))).toHaveLength(1);
       // The integration sync is the only caller in this codebase that makes an
       // actual fetch() — the one thing the platform's 50-per-invocation
       // external-subrequest ceiling governs. One feed fetch, nowhere near it.
@@ -553,7 +629,7 @@ describe("nightly cron D1 subrequest cost", () => {
 
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(db.entries.filter(e => e.source.startsWith("calendar-"))).toHaveLength(SYNC_EVENT_BATCH);
-      expect(statements.length).toBeLessThanOrEqual(NIGHTLY_D1_STATEMENT_BUDGET);
+      expect(statements.length).toBeLessThanOrEqual(NIGHTLY_D1_STATEMENT_BUDGET + SECRET_MOVE_STATEMENTS + SYNC_PROGRESS_STATEMENTS + SYNC_TURN_STATEMENTS);
     });
 
     it("rotates to the least recently attempted provider on the next run", async () => {
@@ -766,7 +842,7 @@ describe("nightly cron D1 subrequest cost", () => {
 
       const tags: string[] = JSON.parse(db.entries.find(e => e.id === "job")!.tags);
       expect(tags).not.toContain("stale:as-of");
-      expect(prepared.some(s => s.includes("FROM workspaces WHERE kind = 'company'"))).toBe(true);
+      expect(prepared.some(s => s.includes("FROM workspaces w WHERE w.kind = 'company'"))).toBe(true);
     });
   });
 });

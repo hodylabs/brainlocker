@@ -15,9 +15,14 @@ import { describe, it, expect, vi } from "vitest";
 import { recallEntries } from "../../src/recall/search";
 import { captureEntry } from "../../src/capture/entry";
 import { CONFIG_KEY, DEFAULTS } from "../../src/config";
+import { RERANK_MODEL } from "../../src/constants";
 import { makeTestEnv, makeTestDb, makeVectorizeMock, makeMemoryKV } from "../helpers/make-env";
 
-const OVERRIDE_MODEL = "@cf/baai/bge-base-en-v1.5";
+const OVERRIDE_MODEL = "@cf/some/embedding-model";
+
+/** Every other model a capture or a recall may call. Anything not named here counts as an embedding call. */
+const TEXT_MODELS: string[] = [DEFAULTS.LLM_MODEL, DEFAULTS.INSIGHT_LLM_MODEL, DEFAULTS.WHEN_LLM_MODEL, RERANK_MODEL];
+const embeddingCallsOf = (models: string[]) => models.filter(m => !TEXT_MODELS.includes(m));
 
 function envRecordingModels() {
   const models: string[] = [];
@@ -30,7 +35,7 @@ function envRecordingModels() {
         models.push(model);
         // Embedding models return data[]; text models return a stream. Only the
         // embedding shape is needed here.
-        return { data: [[0.1, 0.2, 0.3]] };
+        return { data: [new Array(DEFAULTS.EMBEDDING_DIM).fill(0.1)] };
       }),
     } as never,
     VECTORIZE: makeVectorizeMock({
@@ -50,8 +55,7 @@ describe("embedding model consistency (#245)", () => {
 
     await recallEntries({ query: "anything", topK: 5 }, env, ctx);
 
-    expect(models.length).toBeGreaterThan(0);
-    expect(models).not.toContain(DEFAULTS.EMBEDDING_MODEL);
+    expect(new Set(embeddingCallsOf(models))).toEqual(new Set([OVERRIDE_MODEL]));
   });
 
   it("capture embeds with the configured model", async () => {
@@ -60,9 +64,7 @@ describe("embedding model consistency (#245)", () => {
 
     await captureEntry("a memory worth storing", ["test"], "api", env, ctx);
 
-    const embeddingCalls = models.filter(m => m.includes("bge"));
-    expect(embeddingCalls.length).toBeGreaterThan(0);
-    expect(embeddingCalls).not.toContain(DEFAULTS.EMBEDDING_MODEL);
+    expect(new Set(embeddingCallsOf(models))).toEqual(new Set([OVERRIDE_MODEL]));
   });
 
   it("both paths agree on the model, so vectors stay comparable", async () => {
@@ -74,9 +76,10 @@ describe("embedding model consistency (#245)", () => {
     await recall.kv.put(CONFIG_KEY, JSON.stringify({ EMBEDDING_MODEL: OVERRIDE_MODEL }));
     await recallEntries({ query: "anything", topK: 5 }, recall.env, ctx);
 
-    const captureModels = new Set(capture.models.filter(m => m.includes("bge")));
-    const recallModels = new Set(recall.models.filter(m => m.includes("bge")));
+    const captureModels = new Set(embeddingCallsOf(capture.models));
+    const recallModels = new Set(embeddingCallsOf(recall.models));
 
-    expect([...captureModels]).toEqual([...recallModels]);
+    expect(captureModels).toEqual(new Set([OVERRIDE_MODEL]));
+    expect(recallModels).toEqual(captureModels);
   });
 });

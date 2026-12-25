@@ -1,7 +1,9 @@
+import { cameWithCode } from "../email-codes/limits";
 import type { Env } from "../env";
+import { noteRead } from "../access-log/log";
 import type { Identity } from "../lib/identity";
 import { scopeWorkspaces, layerOf } from "../lib/scope";
-import { lookupActorLabels, resolveActorLabel } from "../lib/actors";
+import { actorFields, lookupActorLabels, type ActorFields } from "../lib/actors";
 import type { Config } from "../config";
 import { Params } from "./params";
 import type { TrashReason } from "./trash";
@@ -16,6 +18,9 @@ export interface TrashListItem {
   channel: string | null;
   client: string | null;
   deleted_by_name: string;
+  /** Only on what the reader deleted (see actorFields). */
+  deleted_by_is_you?: true;
+  deleted_by_kind?: ActorFields["actor_kind"];
   source: string | null;
   layer: "personal" | "company" | "system";
   can_restore: boolean;
@@ -193,6 +198,7 @@ export async function listTrash(
   const nextCursor = hasMore ? encodeTrashCursor(page[page.length - 1].deleted_at, page[page.length - 1].id) : null;
 
   if (!page.length) return { items: [], nextCursor: null };
+  noteRead(identity, page);
 
   // The newest `deleted` event per id — client and channel live only in its
   // payload (BE-5), never on the trash row itself. One statement.
@@ -225,6 +231,7 @@ export async function listTrash(
   const now = Date.now();
   const retentionMs = opts.config.TRASH_RETENTION_DAYS * DAY_MS;
   const items: TrashListItem[] = page.map((row) => {
+    const by = actorFields(row.deleted_by, labels, { viewerId: identity.userId });
     const event = eventByEntry.get(row.id);
     const held = isHeld(trashRowTags(row.tags_json));
     return {
@@ -235,11 +242,11 @@ export async function listTrash(
       reason: row.reason,
       channel: event?.channel ?? null,
       client: event?.client ?? null,
-      deleted_by_name: resolveActorLabel(row.deleted_by, labels, { viewerId: identity.userId }),
+      deleted_by_name: by.actor_name, ...(by.actor_is_you && { deleted_by_is_you: true }), ...(by.actor_kind && { deleted_by_kind: by.actor_kind }),
       source: row.source,
       layer: layerOfRow(row),
       can_restore: true,
-      can_delete_forever: true,
+      can_delete_forever: !cameWithCode(identity.auth),
       held,
       nonce: row.nonce,
     };

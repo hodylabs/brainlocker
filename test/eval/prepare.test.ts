@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi, afterEach } from "vitest";
@@ -9,6 +9,7 @@ import { RERANK_MODEL, RERANK_TIMEOUT_MS } from "../../src/constants";
 import { hashVector } from "./vectors";
 import { getVariant, registerVariant, unregisterVariant } from "./variants";
 import { cleanTemp } from "../helpers/tmp";
+import { passagesOf, scoreReply } from "../helpers/rerank";
 
 afterEach(cleanTemp);
 
@@ -77,6 +78,16 @@ describe("prepare", () => {
     expect(l.run).not.toHaveBeenCalled();
   });
 
+  it("stops before recording anything when the variant also calls a model the provider does not have", async () => {
+    const { root, file } = scratch();
+    const l = live();
+    l.producer = (m: string) => { if (m === RERANK_MODEL) throw new Error(`no local model for ${m}`); return PRODUCER; };
+    const run = prepare({ ...args(new ReplayStore([], file, { root }), l), variant: getVariant("rerank") });
+    await expect(run).rejects.toThrow(/gpt-oss-20b, which has no local copy. Nothing was recorded/);
+    expect(l.run).not.toHaveBeenCalled();
+    expect(existsSync(file)).toBe(false);
+  });
+
   it("exports exactly the keys a replay run used, with the producer, as a layer another process can read", async () => {
     const { root, file } = scratch();
     const store = new ReplayStore([], file, { root });
@@ -106,8 +117,8 @@ describe("prepare", () => {
       run: vi.fn(async (model: string, input: unknown) => {
         if (model === RERANK_MODEL) {
           await new Promise(r => setTimeout(r, ms));
-          const n = (input as { contexts: unknown[] }).contexts.length;
-          return { response: Array.from({ length: n }, (_, id) => ({ id, score: n - id })), usage: { prompt_tokens: 12, total_tokens: 12 } };
+          const n = passagesOf(input).length;
+          return { ...scoreReply(Array.from({ length: n }, (_, i) => (10 * (n - i)) / n)), usage: { prompt_tokens: 12, completion_tokens: 8, total_tokens: 20 } };
         }
         return { data: (input as { text: string[] }).text.map(t => hashVector(t, 384)), usage: { prompt_tokens: 4, total_tokens: 4 } };
       }),

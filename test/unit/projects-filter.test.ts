@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { expandProjectFilter, projectFilterSql } from "../../src/projects/filter";
 import type { ProjectRow } from "../../src/projects/registry";
-import { TAG_LIKE_ESCAPE, tagLikePattern } from "../../src/memory/tag-sql";
+import { LIKE_ESCAPE as TAG_LIKE_ESCAPE } from "../../src/constants";
+import { tagLikePattern } from "../../src/memory/tag-sql";
 import { makeSqliteD1 } from "../helpers/sqlite-d1";
 
 const row = (over: Partial<ProjectRow> = {}): ProjectRow => ({

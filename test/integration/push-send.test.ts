@@ -12,6 +12,7 @@ import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
 import { makeTestEnv, makeMemoryKV } from "../helpers/make-env";
 import { initializeDatabase, resetDatabaseInit } from "../../src/db/init";
 import type { Env } from "../../src/env";
+import { endedAfter } from "../helpers/ended";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -420,5 +421,24 @@ describe("sendTestNotification", () => {
 
     expect(result.sent).toBe(1);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a run that Cloudflare ends", () => {
+  it("does not keep the later runs of its isolate from sending", async () => {
+    sq = await migrated();
+    seedDue(sq, "e1", "File the report", Date.now() - DAY);
+    seedSubscription(sq, "sub-1", "", "https://push.example.com/s1");
+    const env = makeTestEnv(dbOf(sq) as any, { OAUTH_KV: makeMemoryKV() });
+    mockFetchAlways(201);
+    const run = (e: unknown) => pushDueItems(e as Env, "");
+    const { calls } = await endedAfter(env, Infinity, run);
+    await env.OAUTH_KV.delete("pushed:"); // as if nothing had been sent yet
+    // Up to the lease, and not to the record of what is being sent.
+    expect((await endedAfter(env, calls.indexOf("kv.put") + 1, run)).ended).toBe(true);
+    expect((await pushDueItems(env, "")).skipped).toBe("busy");
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
+    await env.OAUTH_KV.delete("push:lease"); // its time is up in KV as well
+    expect((await pushDueItems(env, "")).sent).toBe(1);
   });
 });

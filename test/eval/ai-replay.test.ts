@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import type { EmbeddingProducer } from "./types";
-import { describe, expect, it, vi, afterEach } from "vitest";
+import { describe, expect, it, vi, afterEach, onTestFinished } from "vitest";
 import {
   NEURON_RATES, NeuronBudget, ReplayMissError, ReplayStore, estimateNeurons, estimateTokens, makeReplayAi, producerId, replayKey, stableStringify,
 } from "./ai-replay";
@@ -16,6 +16,7 @@ import type { RecallDiagnostics } from "../../src/recall/types";
 afterEach(cleanTemp);
 
 const MODEL = "@cf/baai/bge-small-en-v1.5";
+const RERANKER = "@cf/openai/gpt-oss-20b"; // the shipped chat reranker, kind "other"
 const LLM = "@cf/meta/llama-4-scout-17b-16e-instruct";
 // A throwaway repo root: working caches live in <root>/.eval-cache, the committed layer in <root>/test/eval/data/core.
 const tmp = () => {
@@ -286,14 +287,18 @@ describe("lock lease and fence", () => {
   it("renews the lease during a slow live call, so a short stale time still gives one live call and one row", async () => {
     const root = tmp();
     // The live call outlasts the lease, so a holder that never renews loses the lock to the contender.
-    // 600ms still covers a coverage-run stall between renewals; the old 90ms lease did not.
+    // On a clock of its own: on a slow machine a real one can stall for longer than the lease between two renewals.
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
     const live = { run: vi.fn(async () => { await sleep(1_800); return { data: [[1]] }; }) };
     const a = makeReplayAi({ store: store(root, "s.jsonl", { lockStaleMs: 600 }), mode: "record", live });
     const b = makeReplayAi({ store: store(root, "s.jsonl", { lockStaleMs: 600 }), mode: "record", live });
     const first = a.ai.run(MODEL as never, embedInput("x") as never);
-    await sleep(250);
-    const second = b.ai.run(MODEL as never, embedInput("x") as never);
-    const [ra, rb] = await Promise.all([first, second]);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(live.run).toHaveBeenCalledTimes(1);
+    const both = Promise.all([first, b.ai.run(MODEL as never, embedInput("x") as never)]);
+    await vi.advanceTimersByTimeAsync(5_000);
+    const [ra, rb] = await both;
     expect(rb).toEqual(ra);
     expect(live.run).toHaveBeenCalledTimes(1);
     expect(rows(join(cacheOf(root), "s.jsonl"))).toHaveLength(1);
@@ -428,6 +433,8 @@ describe("NEURON_RATES", () => {
       "@cf/baai/bge-large-en-v1.5": { inputPerMillionTokens: 18582 },
       "@cf/baai/bge-m3": { inputPerMillionTokens: 1075 },
       "@cf/baai/bge-reranker-base": { inputPerMillionTokens: 283 },
+      "@cf/google/embeddinggemma-2": { inputPerMillionTokens: 154 },
+      "@cf/openai/gpt-oss-20b": { inputPerMillionTokens: 18182, outputPerMillionTokens: 27273 },
       "@cf/meta/llama-4-scout-17b-16e-instruct": { inputPerMillionTokens: 24545, outputPerMillionTokens: 77273 },
     });
   });
@@ -650,6 +657,27 @@ describe("pricing and token estimates", () => {
     const replay = makeReplayAi({ store: new ReplayStore([join(cacheOf(root), "llm-usage.jsonl")], undefined, { root }), mode: "replay" });
     await replay.ai.run(LLM as never, input as never);
     expect(replay.drainCalls()).toMatchObject([{ neurons: expected, neuronsEstimated: false }]);
+  });
+
+  it.each([
+    ["no usage", undefined, true, 100 * 27273],
+    ["only the prompt count", { prompt_tokens: 9 }, true, 100 * 27273],
+    ["complete usage", { prompt_tokens: 9, completion_tokens: 13 }, false, 13 * 27273],
+  ])("counts a chat reranker's stored answer when it came with %s", async (_label, usage, estimated, output) => {
+    const root = tmp();
+    const input = { messages: [{ content: "hello" }], stream: false };
+    const live = { run: async () => ({ choices: [{ message: { content: "7".repeat(400) } }], ...(usage && { usage }) }), producer: () => PRODUCER };
+    const record = makeReplayAi({ store: store(root, "rerank.jsonl"), mode: "record", live });
+    await record.ai.run(RERANKER as never, input as never);
+    const [recorded] = record.drainCalls();
+    expect(recorded).toMatchObject({ kind: "other", neuronsEstimated: estimated });
+    const inputTokens = estimated ? recorded.neurons * 1_000_000 - output : 9 * 18182;
+    expect(inputTokens).toBeGreaterThan(0);
+    expect(inputTokens).toBeLessThan(100 * 18182);
+    expect(recorded.neurons).toBeCloseTo((inputTokens + output) / 1_000_000, 9);
+    const replay = makeReplayAi({ store: new ReplayStore([join(cacheOf(root), "rerank.jsonl")], undefined, { root }), mode: "replay" });
+    await replay.ai.run(RERANKER as never, input as never);
+    expect(replay.drainCalls()).toMatchObject([{ neurons: recorded.neurons, neuronsEstimated: estimated }]);
   });
 
   it("labels a cache entry without usage as estimated and uses realistic Latin pricing", async () => {

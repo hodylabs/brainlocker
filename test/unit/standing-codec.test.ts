@@ -10,8 +10,8 @@ describe("encodeVector / decodeVector", () => {
     for (let i = 0; i < values.length; i++) expect(decoded[i]).toBeCloseTo(values[i], 5);
   });
 
-  it("round-trips a full 384-dimension vector", () => {
-    const values = Array.from({ length: 384 }, (_, i) => Math.sin(i) * 0.5);
+  it("round-trips a full 512-dimension vector", () => {
+    const values = Array.from({ length: 512 }, (_, i) => Math.sin(i) * 0.5);
     const decoded = decodeVector(encodeVector(values));
     for (let i = 0; i < values.length; i++) expect(decoded[i]).toBeCloseTo(values[i], 5);
   });
@@ -22,14 +22,14 @@ describe("encodeVector / decodeVector", () => {
 });
 
 describe("parseStandingCache", () => {
-  const valid: StandingCacheV1 = { v: 1, model: "@cf/baai/bge-small-en-v1.5", dim: 384, builtAt: 1000, items: [] };
+  const valid: StandingCacheV1 = { v: 1, model: "@cf/google/embeddinggemma-2", dim: 512, builtAt: 1000, items: [] };
 
   it("accepts a value matching the expected model and dim", () => {
     expect(parseStandingCache(valid, { model: valid.model, dim: valid.dim })).toEqual(valid);
   });
 
   it("rejects a value with another model", () => {
-    expect(parseStandingCache(valid, { model: "@cf/baai/bge-base-en-v1.5", dim: 384 })).toBeNull();
+    expect(parseStandingCache(valid, { model: "@cf/some/embedding-model", dim: 512 })).toBeNull();
   });
 
   it("rejects a value with another dim", () => {

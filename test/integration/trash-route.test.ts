@@ -6,7 +6,8 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import worker from "../../src/index";
-import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
+import { openTestD1 } from "../helpers/open-test-d1";
+import type { SqliteD1 } from "../helpers/sqlite-d1";
 import { makeTestEnv, makeMemoryKV } from "../helpers/make-env";
 import { resetDatabaseInit, initializeDatabase } from "../../src/db/init";
 import { ensureTenantBootstrap } from "../../src/lib/tenancy";
@@ -42,12 +43,12 @@ function seedTrash(id: string, workspaceId: string, actorId: string, deletedAt: 
 
 beforeEach(async () => {
   resetDatabaseInit();
-  sqlite = makeSqliteD1();
+  sqlite = await openTestD1();
   env = makeTestEnv(undefined, { DB: sqlite.db as unknown as Env["DB"], OAUTH_KV: makeMemoryKV() });
   await initializeDatabase(env);
 
   const roots = await ensureTenantBootstrap(env);
-  ownerToken = env.AUTH_TOKEN;
+  ownerToken = env.AUTH_TOKEN!;
   ownerUserId = roots.ownerUserId;
   ownerWorkspaceId = roots.ownerPersonalWorkspaceId;
   companyWorkspaceId = roots.companyWorkspaceId;

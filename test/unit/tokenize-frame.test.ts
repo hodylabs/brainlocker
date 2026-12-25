@@ -8,9 +8,14 @@ describe("tokenizeQuery: the scaffolding an agent wraps around a subject", () =>
     for (const frame of ["user", "wants", "tried", "have"]) expect(tokens).not.toContain(frame);
   });
 
+  it("drops the small words of a plain question, which are rare in notes and would outweigh the subject", () => {
+    expect(tokenizeQuery("How do I fix Uptime Kuma when it goes down?")).toEqual(["fix", "uptime", "kuma", "down"]);
+    expect(tokenizeQuery("How do I get into the homelab servers?")).toEqual(["homelab", "servers"]);
+  });
+
   it("reduces the named shapes to the name", () => {
     expect(tokenizeQuery("Tell me all about dana")).toEqual(["all", "dana"]);
-    expect(tokenizeQuery("User wants to prepare for a meeting with Dana — what should I know about her?")).toEqual(["prepare", "meeting", "dana", "her"]);
+    expect(tokenizeQuery("User wants to prepare for a meeting with Dana — what should I know about her?")).toEqual(["prepare", "meeting", "dana"]);
     expect(tokenizeQuery("help me find the reranker decision")).toEqual(["reranker", "decision"]);
   });
 

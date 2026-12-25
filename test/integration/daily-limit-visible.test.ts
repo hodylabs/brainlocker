@@ -15,6 +15,11 @@ import { resetFtsReadyMemo } from "../../src/recall/fts";
 import { makeMemoryKV, makeTestEnv } from "../helpers/make-env";
 import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
 import { req } from "../helpers/make-request";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { resolveIdentityFromToken } from "../../src/lib/identity";
+import { rewriteDailyLimitToolErrors } from "../../src/mcp/daily-limit-response";
+import { buildMcpServer } from "../../src/mcp/server";
 
 const READ_CAP = "D1_ERROR: Your account has exceeded D1's free tier daily row read limit. Upgrade to a paid plan or wait until tomorrow (midnight UTC) to continue.";
 const WRITE_CAP = "D1_ERROR: Your account has exceeded D1's free tier daily row write limit. Upgrade to a paid plan or wait until tomorrow (midnight UTC) to continue.";
@@ -119,6 +124,28 @@ describe("a spent D1 daily cap is a clear, visible limit", () => {
     expect(body.error).toBe("daily_limit");
   });
 
+  it("append over MCP names the limit when it is spent in the middle, instead of asking to try again in a few minutes", async () => {
+    const { env } = await brain(db => db);
+    const identity = (await resolveIdentityFromToken("test-token", env))!;
+    const prepare = env.DB.prepare.bind(env.DB);
+    const server = buildMcpServer(env, ctx, identity);
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "t", version: "1" });
+    await Promise.all([client.connect(ct), server.connect(st)]);
+    try {
+      await client.callTool({ name: "remember", arguments: { content: "Rent is 900 a month" } });
+      const { id } = (await prepare(`SELECT id FROM entries WHERE content LIKE 'Rent%'`).first<{ id: string }>())!;
+      env.DB.batch = async () => { throw new Error(WRITE_CAP); };
+      env.DB.prepare = (sql: string) => { if (/^\s*UPDATE entries/.test(sql)) throw new Error(WRITE_CAP); return prepare(sql); };
+      const result = await client.callTool({ name: "append", arguments: { id, addition: "It rises in March" } });
+      // As src/mcp/handler.ts sends it.
+      const sent = await (await rewriteDailyLimitToolErrors(Response.json({ result }))).json() as any;
+      expect(sent.result.content[0].text).toMatch(/^Not saved\..*midnight UTC/);
+      const rest = await worker.fetch(req("POST", "/append", { body: { id, addition: "It rises in March" } }), env, ctx);
+      expect([rest.status, (await rest.json() as any).limit]).toEqual([429, "d1_rows_written"]);
+    } finally { await client.close(); }
+  });
+
   it("the MCP surface (identity resolution capped) answers the MCP sentence, not the REST message", async () => {
     const { env } = await brain(db => capped(db, READ_CAP));
     const res = await worker.fetch(
@@ -134,5 +161,40 @@ describe("a spent D1 daily cap is a clear, visible limit", () => {
     const body = await res.json() as any;
     expect(body.error).toBe("daily_limit");
     expect(body.message.startsWith("Could not load memories.")).toBe(true);
+  });
+});
+
+describe("a schema pass that failed", () => {
+  const ctx = { waitUntil: (p: Promise<unknown>) => void p.catch(() => {}) } as unknown as ExecutionContext;
+  const refused = async (message: string, path = "/count") => {
+    resetDatabaseInit();
+    const sqlite = makeSqliteD1();
+    const env = makeTestEnv(undefined, { DB: capped(sqlite.db as unknown as D1Database, message), OAUTH_KV: makeMemoryKV() });
+    try { return await worker.fetch(req(path === "/mcp" ? "POST" : "GET", path), env, ctx); } finally { sqlite.close(); resetDatabaseInit(); }
+  };
+
+  it("is an answer in plain words with a time to come back, and not a crash", async () => {
+    for (const path of ["/count", "/mcp"]) {
+      const res = await refused("D1_ERROR: internal error; reference = 0a1b2c", path);
+      expect([path, res.status, res.headers.get("Retry-After")]).toEqual([path, 503, "10"]);
+      const body = await res.json() as any;
+      expect(body).toMatchObject({ ok: false, code: "database_not_ready" });
+      expect(JSON.stringify(body)).not.toContain("0a1b2c");
+    }
+  });
+
+  it("is still the daily limit when that is why", async () => {
+    expect((await refused(READ_CAP)).status).toBe(429);
+  });
+
+  it("goes on by itself once the database answers", async () => {
+    resetDatabaseInit();
+    const sqlite = makeSqliteD1();
+    const good = sqlite.db as unknown as D1Database;
+    const env = makeTestEnv(undefined, { DB: capped(good, "D1_ERROR: network connection lost"), OAUTH_KV: makeMemoryKV() });
+    expect((await worker.fetch(req("GET", "/count"), env, ctx)).status).toBe(503);
+    env.DB = good;
+    expect((await worker.fetch(req("GET", "/count"), env, ctx)).status).toBe(200);
+    sqlite.close();
   });
 });

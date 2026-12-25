@@ -13,7 +13,7 @@ import type { Identity } from "../lib/identity";
 import { scopeWhereForIdRead, scopeWhereForRead } from "../lib/scope";
 import { ensureTenantBootstrap } from "../lib/tenancy";
 import { getStatus, type MemoryStatus } from "../memory/status";
-import { buildChain, workspaceReadable, textHeldAt, wasReleasedContent, type VersionRow } from "../memory/versions";
+import { buildChain, MAX_CHAIN, workspaceReadable, textHeldAt, wasReleasedContent, type VersionRow } from "../memory/versions";
 import { currentValidityAt, EFFECTIVE_FROM } from "../memory/validity";
 import { NOT_HELD_SQL } from "../quarantine/tags";
 import type { RecallMatch, RetractedBelief } from "./types";
@@ -169,6 +169,7 @@ export async function enrichWithAsOf(
     // scope-checked: entry_id comes from trueMatches, recall's own already-scoped hydration; D-SH (workspaceReadable) gates every row below, not a workspace clause here — the same shape loadHistory uses
     `SELECT entry_id, seq, workspace_id, content, prior_length, prior_length_utf16, tags, state, actor_id, channel, reason, meta, valid_from, created_at
        FROM entry_versions WHERE entry_id IN (SELECT value FROM json_each(?))
+        AND seq > (SELECT MAX(x.seq) FROM entry_versions x WHERE x.entry_id = entry_versions.entry_id) - ${MAX_CHAIN}
       ORDER BY entry_id, seq DESC`,
   ).bind(JSON.stringify(trueIds));
   const beliefsStmt = env.DB.prepare(beliefsSql).bind(
@@ -196,6 +197,7 @@ export async function enrichWithAsOf(
       content: resolved.content,
       tags: resolved.tags,
       asOfTextChangedAt: resolved.changedAt,
+      textAt: undefined, // the last edit may be later than the day asked about
       statusAt: resolved.statusAt,
       recordedAfterAsOf: match.createdAt > asOf,
       asOfPruned: resolved.pruned,
@@ -231,6 +233,7 @@ export async function enrichWithAsOf(
       }),
       content: belief.content,
       tags,
+      textAt: undefined,
       retractedBelief,
     });
   }

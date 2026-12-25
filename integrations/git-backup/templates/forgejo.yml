@@ -1,0 +1,67 @@
+# Brain Locker backup for Forgejo or Gitea Actions (self-hosted runners included).
+# Save as .forgejo/workflows/brainlocker-backup.yml (on Gitea: .gitea/workflows/brainlocker-backup.yml) in the
+# PRIVATE backup repo, next to backup.mjs.
+#   Repository Settings > Actions > Secrets:    SB_EXPORT_TOKEN   the sbx_ token (see README)
+#   Repository Settings > Actions > Variables:  SB_URL            https://your-brain.example.com
+# Runs on the default branch even when started by hand.
+# The runner has to be a recent one, with Node 24 or newer (the checkout step asks for it) and git. Change runs-on to a label your runner has declared.
+name: Brain Locker backup
+
+on:
+  schedule:
+    - cron: "17 3 * * *" # daily, 03:17 UTC; only runs from the default branch
+  workflow_dispatch:
+    inputs:
+      allow_shrink:
+        description: "Accept a much smaller export for this one run (you removed teams or memories on purpose)"
+        type: choice
+        options: ["no", "yes"]
+        default: "no"
+
+# Write access to this repository for the workflow's own token.
+permissions:
+  contents: write
+
+concurrency:
+  group: brainlocker-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: docker
+    timeout-minutes: 15
+    steps:
+      # Resolved against the instance's default actions source (data.forgejo.org on Forgejo).
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch || github.ref_name }}
+
+      - name: Back up
+        env:
+          SB_URL: ${{ vars.SB_URL }}
+          SB_EXPORT_TOKEN: ${{ secrets.SB_EXPORT_TOKEN }}
+          ALLOW_SHRINK: ${{ inputs.allow_shrink == 'yes' && '1' || '' }}
+        run: |
+          set -eu
+          node --version
+          node backup.mjs
+
+      # The checkout step leaves the workflow's own token in git, scoped to this repository.
+      - name: Commit and push if something changed
+        env:
+          BRANCH: ${{ github.event.repository.default_branch || github.ref_name }}
+        run: |
+          set -eu
+          git config user.name "brainlocker-backup"
+          git config user.email "brainlocker-backup@noreply.invalid"
+          git add -A -- export.json teams
+          if git diff --cached --quiet; then
+            echo "Nothing changed."
+            exit 0
+          fi
+          git commit -m "backup: $(date -u +%Y-%m-%d)"
+          for attempt in 1 2 3; do
+            if git push origin "HEAD:refs/heads/${BRANCH}"; then exit 0; fi
+            git pull --rebase origin "${BRANCH}" || { git rebase --abort || true; exit 1; }
+          done
+          exit 1

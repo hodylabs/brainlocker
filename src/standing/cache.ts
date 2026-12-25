@@ -4,6 +4,7 @@ import type { Env } from "../env";
 import { encodeVector, parseStandingCache, type StandingCacheItem, type StandingCacheV1 } from "./codec";
 import { currentValidityAt } from "../memory/validity";
 import { NOT_HELD_SQL } from "../quarantine/tags";
+import { onceInRequest } from "../runtime/in-request";
 
 /** The config keys this module needs. Passed explicitly (Task 3: "no config.ts edit is needed yet"); STANDING_MAX and EMBEDDING_DIM are Task 6 additions to DEFAULTS, EMBEDDING_MODEL already exists there today. */
 export type StandingCacheConfig = { STANDING_MAX: number; EMBEDDING_DIM: number } & Pick<Config, "EMBEDDING_MODEL">;
@@ -32,6 +33,12 @@ export const standingKvKey = (workspaceId: string): string => `${STANDING_KV_PRE
 const projectsOf = (tags: readonly string[]): string[] =>
   tags.filter(t => t.startsWith("project:")).map(t => t.slice("project:".length).toLowerCase());
 
+/** `throwOnWriteFailure`: for a caller that must know the cache was saved (the index rebuild), because no read repairs an absent one. */
+type BuildOpts = { retryDelayMs?: number; now?: number; throwOnWriteFailure?: boolean };
+
+/** A first chunk's vector a write just made. `vectorId`: it counts only while the row still lists it, so not after an edit in between. */
+export type KnownVector = { id: string; vector: number[]; vectorId?: string };
+
 interface EntryRow { id: string; tags: string; vector_ids: string; created_at: number }
 
 /**
@@ -39,31 +46,25 @@ interface EntryRow { id: string; tags: string; vector_ids: string; created_at: n
  * `getByIds` calls, and at most one KV write (with one retry on failure), skipped entirely when the result
  * matches what is already stored. Always runs off the response path (the caller's `ctx.waitUntil`), never here.
  *
- * Single-flight per key within this isolate (budget audit dab677a5): concurrent calls for the same workspace
+ * Single-flight per key within one request (budget audit dab677a5): concurrent calls for the same workspace
  * share one build, so its D1 and Vectorize cost is paid once, not once per caller. A caller's own `known`
  * vector is used only if it is the one that starts the shared build; a caller who loses the race to an
  * in-flight build simply does not contribute its `known` vector to that round, which P7.4 already tolerates
- * (a miss only delays a new fire, bounded by the next revalidation).
+ * (a miss only delays a new fire, bounded by the next revalidation). Two requests may build at once, as two
+ * isolates always could (src/runtime/in-request.ts says why they share nothing).
  */
 export function buildStandingCache(
   env: Env, cfg: StandingCacheConfig, workspaceId: string,
-  known: readonly { id: string; vector: number[] }[] = [],
-  opts: { retryDelayMs?: number; now?: number } = {},
+  known: readonly KnownVector[] = [],
+  opts: BuildOpts = {},
 ): Promise<StandingCacheV1> {
-  const key = standingKvKey(workspaceId);
-  const existing = inFlightBuilds.get(key);
-  if (existing) return existing;
-  const promise = buildStandingCacheNow(env, cfg, workspaceId, known, opts)
-    .finally(() => { if (inFlightBuilds.get(key) === promise) inFlightBuilds.delete(key); });
-  inFlightBuilds.set(key, promise);
-  return promise;
+  return onceInRequest(env, standingKvKey(workspaceId), () => buildStandingCacheNow(env, cfg, workspaceId, known, opts));
 }
-const inFlightBuilds = new Map<string, Promise<StandingCacheV1>>();
 
 async function buildStandingCacheNow(
   env: Env, cfg: StandingCacheConfig, workspaceId: string,
-  known: readonly { id: string; vector: number[] }[],
-  opts: { retryDelayMs?: number; now?: number },
+  known: readonly KnownVector[],
+  opts: BuildOpts,
 ): Promise<StandingCacheV1> {
   const now = opts.now ?? Date.now();
   const { results } = await env.DB.prepare(
@@ -80,12 +81,13 @@ async function buildStandingCacheNow(
   ).bind(workspaceId, cfg.STANDING_MAX, now).all<EntryRow>();
   const rows = results ?? [];
 
-  const knownFirstChunk = new Map(known.map(k => [k.id, k.vector]));
   const prevRaw = await env.OAUTH_KV.get(standingKvKey(workspaceId), "json");
   const prev = parseStandingCache(prevRaw, { model: cfg.EMBEDDING_MODEL, dim: cfg.EMBEDDING_DIM });
   const prevItemById = new Map((prev?.items ?? []).map(i => [i.id, i]));
 
   const rowChunks = rows.map(row => ({ row, chunkIds: (JSON.parse(row.vector_ids || "[]") as string[]).slice(0, 2) }));
+  const firstChunkOf = new Map(rowChunks.map(({ row, chunkIds }) => [row.id, chunkIds[0]]));
+  const knownFirstChunk = new Map(known.filter(k => !k.vectorId || k.vectorId === firstChunkOf.get(k.id)).map(k => [k.id, k.vector]));
 
   // Chunks that need a Vectorize fetch: every chunk except a row's first one when a just-written value is known.
   const toFetch: string[] = [];
@@ -99,7 +101,7 @@ async function buildStandingCacheNow(
   for (let i = 0; i < toFetch.length; i += VECTORIZE_GET_BY_IDS_BATCH) {
     const batch = toFetch.slice(i, i + VECTORIZE_GET_BY_IDS_BATCH);
     if (!batch.length) continue;
-    for (const v of await env.VECTORIZE.getByIds(batch)) if (v.values) fetched.set(v.id, v.values);
+    for (const v of await env.VECTORIZE.getByIds(batch)) if (v.values?.length === cfg.EMBEDDING_DIM) fetched.set(v.id, v.values);
   }
 
   const droppedAges: number[] = [];
@@ -144,7 +146,8 @@ async function buildStandingCacheNow(
       await env.OAUTH_KV.put(key, value);
     } catch {
       await new Promise(resolve => setTimeout(resolve, opts.retryDelayMs ?? KV_WRITE_RETRY_DELAY_MS));
-      try { await env.OAUTH_KV.put(key, value); } catch { /* give up; the next revalidation repairs it (P7.4) */ }
+      try { await env.OAUTH_KV.put(key, value); }
+      catch (e) { if (opts.throwOnWriteFailure) throw e; /* else give up; the next revalidation repairs it (P7.4) */ }
     }
   }
   return cache;
@@ -159,7 +162,6 @@ const lastScheduledBuild = new Map<string, number>();
 export function resetStandingIsolateState(): void {
   isolateMemo.clear();
   lastScheduledBuild.clear();
-  inFlightBuilds.clear();
 }
 
 function clearStandingMemo(workspaceIds: readonly string[]): void {

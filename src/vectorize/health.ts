@@ -1,3 +1,4 @@
+import { DEFAULTS, type Config } from "../config";
 import type { Env } from "../env";
 
 /**
@@ -19,12 +20,16 @@ export interface VectorizeHealth {
   dimensions?: number;
   /** Records containing vectors in the bound index. Omitted when describe() does not report a numeric count. */
   vectorCount?: number;
+  /** The configured EMBEDDING_DIM, set only when the index has a different size: it is reachable but useless until they agree. */
+  expectedDimensions?: number;
+  /** Set with it when the index does fit the shipped model: an older one is left in the settings, and Rebuild search drops it. */
+  rebuildFixes?: true;
   error?: string;
 }
 
 /**
- * True when Vectorize itself is unreachable — binding absent, index not created,
- * or the deploying token lacks Vectorize permission. This is a supported
+ * True when Vectorize itself is unusable: binding absent, index not created, the wrong size for
+ * the configured model, or the deploying token lacks Vectorize permission. This is a supported
  * keyword-only deployment, so write paths degrade rather than fail.
  *
  * Deliberately distinct from "this one embed failed" (#212): a transient
@@ -32,21 +37,28 @@ export interface VectorizeHealth {
  * content against stale vectors and report success. Only called on an error
  * path, so the extra describe() costs nothing in the healthy case.
  */
-export async function isVectorizeUnavailable(env: Env): Promise<boolean> {
+export async function isVectorizeUnavailable(env: Env, config: Readonly<Config>): Promise<boolean> {
   if (!env.VECTORIZE) return true;
-  return !(await checkVectorizeHealth(env)).ok;
+  return !(await checkVectorizeHealth(env, config)).ok;
 }
 
-export async function checkVectorizeHealth(env: Env): Promise<VectorizeHealth> {
+export async function checkVectorizeHealth(env: Env, config: Readonly<Config>): Promise<VectorizeHealth> {
   try {
     const info = (await env.VECTORIZE.describe()) as any;
     // `vectorsCount` is the beta spelling of V2's `vectorCount`; accept either.
     const count = info?.vectorCount ?? info?.vectorsCount;
     const name = info?.name;
+    const dimensions = info?.dimensions ?? info?.config?.dimensions;
+    const mismatch = typeof dimensions === "number" && dimensions !== config.EMBEDDING_DIM;
     return {
-      ok: true,
+      ok: !mismatch,
       indexName: typeof name === "string" && name ? name : FALLBACK_VECTORIZE_INDEX_NAME,
-      dimensions: info?.dimensions ?? info?.config?.dimensions,
+      dimensions,
+      ...(mismatch && {
+        expectedDimensions: config.EMBEDDING_DIM,
+        ...(dimensions === DEFAULTS.EMBEDDING_DIM && { rebuildFixes: true as const }),
+        error: `the bound index has ${dimensions} dimensions but ${config.EMBEDDING_MODEL} is configured for ${config.EMBEDDING_DIM}`,
+      }),
       vectorCount: typeof count === "number" ? count : undefined,
     };
   } catch (e) {

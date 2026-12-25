@@ -10,6 +10,7 @@ import { makeTestEnv, makeMemoryKV, makeVectorizeMock } from "../helpers/make-en
 import worker from "../../src/index";
 import type { Identity } from "../../src/lib/identity";
 import type { Env } from "../../src/env";
+import { makeIdentity } from "../helpers/make-identity";
 
 type Query = { name: string; sql: string; args: unknown[] };
 
@@ -19,7 +20,7 @@ describe("scoped entry id reads", () => {
 
   it("uses the entries primary key for every hydration shape and keeps the workspace filter", async () => {
     sqlite = makeSqliteD1();
-    const identity: Identity = { userId: "u1", role: "member", personalWorkspaceId: "mine", companyWorkspaceIds: ["team"], defaultShare: "" };
+    const identity: Identity = makeIdentity({ userId: "u1", role: "member", personalWorkspaceId: "mine", companyWorkspaceIds: ["team"], defaultShare: "" });
     const scope = scopeWhereForIdRead(scopeWhereForRead(identity));
     const aliased = scopeWhereForIdRead(scopeWhereForRead(identity, undefined, "e.workspace_id"));
     const ids = ["target", "foreign", ...Array.from({ length: 48 }, (_, i) => `missing-${i}`)];
@@ -72,7 +73,7 @@ describe("scoped entry id reads", () => {
     const env = makeTestEnv(undefined, { DB: sqlite.db as unknown as Env["DB"], OAUTH_KV: makeMemoryKV() });
     await initializeDatabase(env);
     const roots = await ensureTenantBootstrap(env);
-    const identity: Identity = { userId: "u1", role: "member", personalWorkspaceId: "mine", companyWorkspaceIds: ["team"], defaultShare: "" };
+    const identity: Identity = makeIdentity({ userId: "u1", role: "member", personalWorkspaceId: "mine", companyWorkspaceIds: ["team"], defaultShare: "" });
     const ctx = { waitUntil: (_: Promise<unknown>) => {} } as ExecutionContext;
 
     for (const [id, workspace] of [["target", "mine"], ["neighbor", "mine"], ["foreign", "elsewhere"]] as const) {
@@ -105,7 +106,7 @@ describe("scoped entry id reads", () => {
       ["recall signals", "SELECT id, source, recall_count, importance_score"],
       ["recall final", "SELECT id, content, tags, source, created_at, updated_at"],
       ["graph readability", "SELECT id, tags, valid_from, valid_until, created_at FROM entries WHERE"],
-      ["graph hydration", "SELECT id, content, tags, source, created_at, valid_until FROM entries WHERE"],
+      ["graph hydration", "SELECT id, content, tags, source, created_at, valid_until, workspace_id FROM entries WHERE"],
       ["graph view hydration", "FROM entries e"],
       ["admin resolution", "SELECT id, tags, vector_ids, workspace_id FROM entries WHERE"],
       ["capture duplicate", "SELECT id, content, tags, valid_until FROM entries WHERE"],

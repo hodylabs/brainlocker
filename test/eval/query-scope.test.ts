@@ -89,11 +89,12 @@ describe("QueryScopes", () => {
   });
 
   it("does not wait for a timer that was cleared", async () => {
-    const scopes = new QueryScopes(200);
-    await scopes.run("q1", async () => { clearTimeout(setTimeout(() => {}, 5_000)); });
+    // Waiting for it would take until settle() gives up, after a minute.
+    const scopes = new QueryScopes(60_000);
+    await scopes.run("q1", async () => { clearTimeout(setTimeout(() => {}, 120_000)); });
     const started = performance.now();
     await scopes.settle("q1");
-    expect(performance.now() - started).toBeLessThan(150);
+    expect(performance.now() - started).toBeLessThan(10_000);
   });
 
   it("gives up on a repeating timer the scope never cleared, rather than waiting forever", async () => {

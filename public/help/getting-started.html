@@ -1,0 +1,90 @@
+<!doctype html>
+<!-- Made from docs/help/getting-started.md by npm run help:build. Do not edit it here. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="If someone invited you, you only need the invite link: open it, create your passkey, and go to step 3. If this will be your own Brain Locker, start at step 1." />
+  <title>Getting started · Brain Locker help</title>
+  <link rel="icon" href="/sb-mark-square.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/help/help.css" />
+  <script src="/help/help.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<header>
+  <a class="brand" href="/help/"><img class="light" src="/brand-lockup.png" alt="Brain Locker" width="864" height="86" /><img class="dark" src="/brand-lockup-reverse.png" alt="Brain Locker" width="864" height="86" /> <span>Help</span></a>
+  <a class="open" href="/">Open Brain Locker</a>
+</header>
+<div class="columns">
+<main id="main" tabindex="-1">
+<h1 id="getting-started">Getting started</h1>
+<p>If someone invited you, you only need the invite link: open it, create your passkey, and go to step 3. If this will be your own Brain Locker, start at step 1.</p>
+<h2 id="1-put-it-online">1. Put it online</h2>
+<p>You need a Cloudflare account, and a GitHub or GitLab account to hold your copy of the code. Press <strong>Deploy to Cloudflare</strong> on <a href="https://github.com/hodylabs/brainlocker#put-it-online" rel="noopener noreferrer">the project page</a> and follow Cloudflare&#39;s page.</p>
+<ul>
+  <li>The first time, Cloudflare sends you to GitHub to give it access. After that it may show a page called &quot;Select a repository&quot;. Go back to the project page and press <strong>Deploy to Cloudflare</strong> again.</li>
+  <li>If you have several Cloudflare accounts, choose the one to use.</li>
+</ul>
+<p>On the form, choose your Git account at the top. Then scroll down to these three fields, and leave the rest as it is:</p>
+<ul>
+  <li><strong>Dimensions:</strong> <code>512</code></li>
+  <li><strong>Metric:</strong> <code>cosine</code></li>
+  <li><strong>SETUP_CODE:</strong> let your password manager make a random password of 40 characters and keep it there. This is your <strong>setup code</strong>.</li>
+</ul>
+<p>Press <strong>Deploy</strong>. It takes about a minute. Then open your new address and go to step 2.</p>
+<h3 id="if-the-deploy-does-not-start">If the deploy does not start</h3>
+<ul>
+  <li><strong>You are back on the form.</strong> Scroll to the top of it: the error is there, in red.</li>
+  <li><strong>&quot;You can create no more than 50 tokens&quot;.</strong> Your Cloudflare user already has 50 API tokens. In Cloudflare, open <strong>My Profile &gt; API Tokens</strong> and delete one you do not use. Then press <strong>Deploy</strong> again with another project name, because the first try left an almost empty repository in your Git account. You can delete that one.</li>
+</ul>
+<h3 id="from-your-own-computer-instead">From your own computer instead</h3>
+<p>You need a Cloudflare account, the <a href="https://github.com/hodylabs/brainlocker" rel="noopener noreferrer">Brain Locker code</a> on your computer, and Node.js 22.19 or newer. In the folder with the code, run these one at a time. Cloudflare asks you to sign in the first time.</p>
+<pre tabindex="0"><code>npm install
+npm run vectors:create
+openssl rand -base64 32
+npx wrangler secret put SETUP_CODE
+npm run deploy</code></pre>
+<p>The third line prints your <strong>setup code</strong>. Keep it for a moment, and paste it when the fourth line asks for a value. If that line asks whether to create a new Worker, answer yes. The last line prints the address of your Brain Locker.</p>
+<h2 id="2-create-your-passkey">2. Create your passkey</h2>
+<ol>
+  <li>Open your address with <code>/setup</code> at the end.</li>
+  <li>Enter the setup code and create a passkey. You now sign in with your fingerprint, face or screen lock.</li>
+  <li>In <strong>Settings &gt; Sign-in &gt; Your passkeys</strong>, add a second passkey on another device. It is your way back in if you lose the first.</li>
+</ol>
+<p>The code works once. You do not have to delete it in Cloudflare, unless the page after creating your passkey asks you to.</p>
+<p>On an address that was only just made, Cloudflare may say &quot;There is nothing here yet&quot; for about a minute. Wait, then open it again.</p>
+<h2 id="3-save-your-first-note">3. Save your first note</h2>
+<p>Type something on the <strong>Home</strong> screen and save it. Then ask for it in your own words, not the exact ones. A new note can take a moment before it is found by meaning.</p>
+<h2 id="4-connect-an-ai-app">4. Connect an AI app</h2>
+<p>This is where it becomes useful: see <a href="/help/connect-ai-apps">Connecting your AI apps</a>.</p>
+<h2 id="5-put-it-on-your-phone">5. Put it on your phone</h2>
+<p>Open your address in the phone&#39;s browser and add it to the home screen. On an iPhone, tap the share icon, then <strong>Add to Home Screen</strong>. On Android, open the menu, then <strong>Install</strong> or <strong>Add to Home screen</strong>. Reminders on an iPhone need this step.</p>
+</main>
+<nav aria-labelledby="all-help">
+<h2 id="all-help">All help pages</h2>
+<ul>
+  <li><a href="/help/getting-started" aria-current="page">Getting started</a></li>
+  <li><a href="/help/signing-in">Signing in</a></li>
+  <li><a href="/help/connect-ai-apps">Connecting your AI apps</a></li>
+  <li><a href="/help/saving-and-finding">Saving and finding</a></li>
+  <li><a href="/help/lockers">Lockers: who can see what</a></li>
+  <li><a href="/help/teams-and-approvals">People and approvals</a></li>
+  <li><a href="/help/skills">Skills</a></li>
+  <li><a href="/help/connected-apps">Connected apps</a></li>
+  <li><a href="/help/backup-and-restore">Backup and restore</a></li>
+  <li><a href="/help/git-backup">A daily copy in git</a></li>
+  <li><a href="/help/ai-limit-and-costs">AI limit and costs</a></li>
+  <li><a href="/help/updating">Updating</a></li>
+  <li><a href="/help/privacy">Privacy</a></li>
+  <li><a href="/help/license">License for companies</a></li>
+  <li><a href="/help/logs">Logs</a></li>
+  <li><a href="/help/security">Security</a></li>
+  <li><a href="/help/script-keys">Script keys</a></li>
+  <li><a href="/help/troubleshooting">Troubleshooting</a></li>
+</ul>
+</nav>
+</div>
+</body>
+</html>

@@ -21,6 +21,7 @@ import { setDbReady } from "../../src/runtime/state";
 import type { Env } from "../../src/env";
 import { computeAgentBrief, computeLeanBrief } from "../../src/brief/compute";
 import type { Identity } from "../../src/lib/identity";
+import { makeIdentity } from "../helpers/make-identity";
 
 let sq: SqliteD1 | null = null;
 afterEach(() => { sq?.close(); sq = null; setDbReady(false); });
@@ -386,7 +387,7 @@ describe("GET /brief", () => {
  * against real SQLite, counting every D1 call. The legacy '' workspace matches sq.seed()'s
  * default, and an admin identity reads it the same way a pre-tenancy owner does. */
 describe("MCP and lean briefs (S2)", () => {
-  const identity: Identity = { userId: "u1", role: "admin", personalWorkspaceId: "", companyWorkspaceIds: [], defaultShare: "" };
+  const identity: Identity = makeIdentity({ userId: "u1", role: "admin", personalWorkspaceId: "", companyWorkspaceIds: [], defaultShare: "" });
 
   it("MCP brief prints the block without held previews", async () => {
     sq = await migrated();

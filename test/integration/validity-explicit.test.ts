@@ -2,6 +2,7 @@
  * Track 2 Task A4 (T-0089.2.1, D2.2): agents set valid_from and valid_until from what the user says,
  * on remember / POST /capture and update / POST /update (spec 14 5.4, P5, P6).
  */
+import "../helpers/auto-rewrite-on";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -28,8 +29,8 @@ let decision = `{"contradicts": false}`;
 
 function ai() {
   return {
-    run: vi.fn(async (model: string) => model.startsWith("@cf/baai/bge")
-      ? { data: [new Array(384).fill(0.1)] }
+    run: vi.fn(async (model: string) => model.startsWith("@cf/google/embeddinggemma")
+      ? { data: [new Array(512).fill(0.1)] }
       : new ReadableStream({ start(c) {
         c.enqueue(new TextEncoder().encode(`data: {"response":${JSON.stringify(decision)}}\n\n`));
         c.enqueue(new TextEncoder().encode("data: [DONE]\n\n")); c.close();
@@ -199,6 +200,37 @@ describe("update and POST /update", () => {
   });
 });
 
+describe("retiring an older memory", () => {
+  const DAY = 86_400_000;
+  const found = async (args: Record<string, unknown> = {}) => (await mcp("recall", { query: "content", ...args })).includes("content older");
+  beforeEach(async () => {
+    await seed("older");
+    await seed("newer", { createdAt: Date.now() - DAY });
+    matches = [{ id: "newer", score: 0.95 }, { id: "older", score: 0.9 }];
+  });
+
+  it("a supersedes link leaves the older memory current: only the link is added", async () => {
+    const before = await row("older");
+    expect(await mcp("link", { source_id: "newer", target_id: "older", type: "supersedes" })).toBe("Linked newer \u2192 older (Supersedes).");
+    expect(await row("older")).toEqual(before);
+    expect(await versions("older")).toEqual([]);
+    expect(await found()).toBe(true);
+  });
+
+  it("update with valid_until retires it, and as_of still finds it", async () => {
+    await mcp("update", { id: "older", valid_until: "2026-05" });
+    expect(await found()).toBe(false);
+    expect(await found({ as_of: "2026-03" })).toBe(true);
+  });
+
+  it("set_status deprecated retires it as wrong, also for the time before", async () => {
+    await mcp("set_status", { id: "older", status: "deprecated" });
+    expect(await found()).toBe(false);
+    expect((await row("older")).valid_until).toBeNull();
+    expect(await mcp("recall", { query: "content", as_of: "2026-03" })).toMatch(/not the answer\): ID older/);
+  });
+});
+
 describe("descriptions", () => {
   it("the tool descriptions contain the approved text", async () => {
     const server = buildMcpServer(env, ctx, owner);
@@ -212,6 +244,7 @@ describe("descriptions", () => {
     expect(prop("remember", "valid_until")).toBe("When this stopped being true, for a fact that is already over ('I lived in Boston until 2020' = 2020). Omit it for anything still true.");
     expect(prop("update", "valid_until")).toBe("When the memory stopped being true ('that ended in May' = 2026-05). Pass null if the user says it is true again. It stays in history and is left out of current answers. valid_until only for a date that has already passed; for future dates use when.");
     expect(prop("update", "valid_from")).toBe("Corrects when this memory's current content became true. Cannot be combined with new content.");
+    expect(prop("link", "type")).toContain("supersedes: the source replaces the target. This only records the link: the target stays current and recall still returns it. To retire it, call update on the target with valid_until (when it stopped being true), or set_status deprecated if it was wrong.");
     for (const t of tools) expect(JSON.stringify(t), t.name).not.toMatch(/valid_[a-z]+[^"]*—/);
   });
 });

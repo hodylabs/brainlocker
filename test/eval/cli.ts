@@ -12,7 +12,7 @@ import { evaluateGate, findLosers, formatGate, formatLosers, type GateResult, ty
 import { LockRefused, applyLock } from "./lock";
 import { summarize, type Summary } from "./metrics";
 import { assertIgnored, isAllowedDataFile } from "./privacy";
-import { makeLocalAi } from "./local-ai";
+import { MODEL_PINS, makeLocalAi } from "./local-ai";
 import { producerFromCache, stampCache } from "./stamp";
 import { COMMITTED_LAYER_VARIANTS, dryReranker, exportCache, prepare } from "./prepare";
 import { PUBLIC_CORPORA } from "./public/neutral";
@@ -22,6 +22,7 @@ import { MONTH_DAY_CONTROL_ACCEPTANCE_MRR, MONTH_DAY_CONTROL_GAP_TAG } from "./c
 import { ALL_QUERY_CATEGORIES, type QueryCategory, type VariantReport } from "./types";
 import { excludeNeedles } from "./corpus/exclude";
 import { VARIANTS, getVariant, type VariantSpec } from "./variants";
+import { makeWorkersAi } from "./workers-ai";
 
 export class UsageError extends Error {}
 
@@ -307,7 +308,7 @@ async function runPrepare(cmd: CliCommand & { kind: "prepare" }): Promise<number
   guardWrite(paths.write); // the cache is the one thing prepare writes
   await prepare({
     spec, variant: getVariant(cmd.variant), backend: cmd.d1, model: cmd.model,
-    store: new ReplayStore(paths.read, paths.write), live: makeLocalAi(),
+    store: new ReplayStore(paths.read, paths.write), live: MODEL_PINS[cmd.model] ? makeLocalAi() : makeWorkersAi(),
     llmTags: cmd.llmTags, maxNeurons: cmd.maxNeurons, concurrency: cmd.concurrency, log: line => console.log(line),
   });
   return 0;

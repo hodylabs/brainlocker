@@ -51,20 +51,25 @@ function scan(): Hit[] {
  * fragment of the statement (not by line, which other lanes shift), each with the reason it is "any".
  */
 const ANY_READERS: { file: string; has: string; why: string }[] = [
+  { file: "src/capture/classify.ts", has: "tags NOT LIKE '%\"status:%'", why: "the nightly catch-up for unsorted notes: maintenance over a note's own tags, no answer is built from it" },
   { file: "src/capture/lifecycle.ts", has: "tags NOT LIKE '%\"status:deprecated\"%'", why: "INDEXABLE_SQL: superseded rows keep their vectors and must be re-indexed (P11)" },
   { file: "src/capture/lifecycle.ts", has: "x.tags NOT LIKE", why: "the un-retraction hook's landed guard over the retracted row itself, not a reader" },
   { file: "src/memory/trash.ts", has: "x.tags NOT LIKE", why: "restore's un-retraction landed guard over the restored row itself, not a reader" },
   { file: "src/compression/digest.ts", has: "INDEXED BY idx_entries_conflict_held", why: "held digests are bookkeeping for the digest writer, whatever their window" },
   { file: "src/decisions/queries.ts", has: "tags LIKE '%\"outcome:%'", why: "calibration scores every decision that had an outcome, including one later replaced" },
-  { file: "src/graph/traverse.ts", has: "SELECT id, content, tags, source, created_at, valid_until FROM entries WHERE id IN", why: "graph node hydration for connections and GET /graph (5.5: any); recall's hops drop replaced nodes in expandGraph from the valid_until it projects" },
+  { file: "src/graph/traverse.ts", has: "SELECT id, content, tags, source, created_at, valid_until, workspace_id FROM entries WHERE id IN", why: "graph node hydration for connections and GET /graph (5.5: any); recall's hops drop replaced nodes in expandGraph from the valid_until it projects" },
   { file: "src/graph/traverse.ts", has: "e.source, e.valid_until, u.name AS actor_display_name", why: "GET /graph view hydration: the graph shows replaced memories, dimmed (5.5: any)" },
   { file: "src/memory/validity.ts", has: "CASE WHEN ${outer}.valid_until IS NULL THEN NULL ELSE", why: "supersededBySql: the replacing memory may itself be replaced later; it only has to be live and not wrong" },
   { file: "src/graph/pass.ts", has: "id NOT IN (SELECT source_id FROM edges)", why: "nightly edge backfill links history too (spec 4.5: any)" },
   { file: "src/insight/candidates.ts", has: "WHERE (created_at > ? OR (created_at = ? AND id > ?)) AND ${NOT_HELD_SQL}", why: "seed scan fragment; isCurrent() drops replaced rows in JS on the rows it returns" },
   { file: "src/insight/candidates.ts", has: "WHERE ${NOT_HELD_SQL}", why: "seed scan fragment; isCurrent() drops replaced rows in JS on the rows it returns" },
+  { file: "src/moves/drain.ts", has: "source NOT IN (${[...MIRRORED_SOURCES]", why: "locker merge: a note is the same note whatever its dates, which twinsSql wants to be the same too" },
+  { file: "src/recall/distill.ts", has: '${likeSql("content", t, like[i])} AND ${NOT_HELD_SQL}', why: "how many notes hold a word, a number only; past notes count as they do in the total" },
+  { file: "src/recall/distill.ts", has: '${likeSql("content", t)} AND ${NOT_HELD_SQL}', why: "the same count, by sample and by scan" },
   { file: "src/recall/search.ts", has: "${tagScopeSql} AND ${NOT_HELD_SQL}", why: "tag/project member ids; the final hydration's d1Filters is the current-only predicate" },
   { file: "src/staleness/pass.ts", has: "tags NOT LIKE '%\"status:deprecated\"%'", why: "SYSTEM_TAG_EXCLUSIONS fragment; the candidate query adds currentValidityAt itself" },
   { file: "src/recall/as-of.ts", has: "v.tags NOT LIKE '%\"status:deprecated\"%'", why: "retracted_at: the newest version whose PRIOR tags were not deprecated, i.e. when a belief was last marked wrong (5.7 item 5) — a version-history lookup, not a current-facts reader" },
+  { file: "src/approvals/requests.ts", has: "substr(content, 1, 500) AS start", why: "names the memories a waiting one links to, for its approver; the link is shown whatever their dates" },
   { file: "src/brief/compute.ts", has: "AND tags LIKE '%\"standing:active\"%' AND tags NOT LIKE '%\"status:deprecated\"%'", why: "hydrates ids readStandingCaches already picked with its own currentValidityAt filter (Design 2.x); nothing here can be replaced" },
 ];
 

@@ -14,28 +14,38 @@ function init() {
   if (typeof renderDownloadButton === 'function') renderDownloadButton()
   // Auto-populate URL from the current page origin (UI is hosted on the same Worker)
   const origin = window.location.origin
+  // These files are also served over plain http, where nobody can sign in (src/index.ts): go to https, except on this computer.
+  if (/^http:/.test(origin) && !/^(localhost|.+\.localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(window.location.hostname)) {
+    const { hostname, pathname, search, hash } = window.location
+    window.location.replace(`https://${hostname}${pathname}${search}${hash}`)
+    return
+  }
   document.getElementById('auth-url').value = origin
 
+  if (window.SB_DESKTOP) takeFromReload()
   const url = localStorage.getItem('sb_url') || origin
-  const tok = localStorage.getItem('sb_token')
-  if (tok) {
+  // A token is never sent to a stored address that is not https (auth.js workerAddressAllowed): connect again instead.
+  const tok = workerAddressAllowed(url) ? localStorage.getItem('sb_token') : null
+  const justSignedIn = window.location.hash === '#signed-in'
+  if (justSignedIn) history.replaceState(null, '', window.location.pathname)
+  if (tok && justSignedIn && !window.SB_DESKTOP) {
+    openBesideSession(url, tok)
+  } else if (tok) {
     WORKER_URL = url
     AUTH_TOKEN = tok
     showApp()
+  } else {
+    resumeSession()
   }
 }
+
+window.addEventListener?.('pageshow', recheckSession)
 
 document.getElementById('confirm-dialog').addEventListener('click', (e) => {
   if (e.target === document.getElementById('confirm-dialog')) closeConfirm()
 })
 document.getElementById('append-sheet').addEventListener('click', (e) => {
   if (e.target === document.getElementById('append-sheet')) closeAppend()
-})
-document.getElementById('menu-sheet').addEventListener('click', (e) => {
-  if (e.target === document.getElementById('menu-sheet')) closeMenu()
-})
-document.getElementById('integrations-sheet').addEventListener('click', (e) => {
-  if (e.target === document.getElementById('integrations-sheet')) closeIntegrations()
 })
 document.getElementById('view-sheet').addEventListener('click', (e) => {
   if (e.target === document.getElementById('view-sheet')) closeView()
@@ -52,5 +62,8 @@ document.getElementById('due-sheet').addEventListener('click', (e) => {
 document.getElementById('install-guide-sheet').addEventListener('click', (e) => {
   if (e.target === document.getElementById('install-guide-sheet')) closeInstallGuide()
 })
+
+// Keeps a copy of the help pages for when there is no connection. Its scope is /help/: the app itself is not kept (sw.js).
+window.navigator?.serviceWorker?.register('/help/sw.js')?.catch(() => {})
 
 init()

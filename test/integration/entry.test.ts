@@ -58,6 +58,7 @@ describe("GET /entry", () => {
       when_source: null,
       workspace: "personal",
       actor_name: "Owner",
+      actor_kind: "owner",
       // Whether this caller may edit or forget it. True here and on every row of
       // a solo brain: the author lock only ever engages on the company layer.
       can_edit: true,

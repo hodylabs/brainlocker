@@ -21,6 +21,14 @@ export interface RerankOptions {
   d1Sources?: Map<string, string>;
   /** The query's classified intent (spec 14 5.8/B6): stale_penalty applies only under "current". */
   intent?: RecallIntent;
+  /** The question asks how things stand (QueryProfile.newest): the newest text counts for more. */
+  newest?: boolean;
+  /** Notes that only mention the subject (subjectMentions). They never gain from "newest", and nothing from being new when a question asks for a fact. */
+  mentions?: ReadonlySet<string>;
+  /** When the text of one of the person's own notes last changed, from D1, keyed by parentId. A vector's own created_at only says when it was last written. */
+  textAt?: Map<string, number>;
+  /** The date a note's text gives for itself ("As of September 3, 2026"), keyed by parentId: it is no newer than that, whenever it was saved. */
+  statedAt?: Map<string, number>;
   /**
    * The query tags the person typed as `#hashtags` (inferQueryTagSignals' `typed`).
    * Only these may match a row through their pre-4.2.1 spelling (queryTagOverlap);
@@ -45,6 +53,16 @@ export const RECENCY_FLOOR_VOLATILE = 0.15;
 // more relevance-focused, lower = more diverse. 0.7 keeps the top hit intact while
 // stopping near-duplicate (usually recent) memories from taking every slot.
 export const MMR_LAMBDA = 0.7;
+
+// What a brand new volatile note gains when the question is about now. It fades with the note's age like recency
+// does, so an old volatile note gains nothing and keeps its low floor.
+export const CURRENT_STATE_LIFT = 0.5;
+// What a note written this moment gains when the question asks how things stand: half of it after a day, a quarter after three.
+// The half-lives below are weeks long, so to them today and yesterday are the same, and one earlier recall fills the cap
+// whatever the age. This comes on top of the cap, and only as far as the note matches as well as the best one does: a fresh
+// note that shares a word with the question must not pass the old one that answers it.
+export const NEWEST_LIFT = 0.5;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function getRecencyFloor(tags: string[], imp: number, config: Readonly<Config> = DEFAULTS): number {
   if (getStatus(tags) === "canonical" || imp >= 4) return config.RECENCY_FLOOR_DURABLE;
@@ -80,7 +98,7 @@ export function cosineSim(a: ArrayLike<number>, b: ArrayLike<number>): number {
 export interface RankMultipliers {
   recency: number;
   frequency: number;
-  /** min(1, recency x frequency), the cap the score actually used. */
+  /** min(1, recency x frequency), the cap the score actually used; a fresh note may pass 1 under a "current" intent. */
   combined: number;
   importance: number;
   tag_boost: number;
@@ -185,6 +203,21 @@ export function queryTagOverlap(tags: readonly string[], queryTags: readonly str
   return overlap;
 }
 
+/**
+ * May the newest-first lift raise this match? Not a mere mention, nor copied text (mail, calendar, a synced page), which
+ * others write.
+ */
+function canLift(match: VectorizeMatch, d1Tags: Map<string, string[]>, options: Readonly<RerankOptions>): boolean {
+  const meta = match.metadata as any;
+  const id = (meta?.parentId ?? match.id) as string;
+  return options.newest === true && options.mentions?.has(id) !== true && typeof (options.textAt?.get(id) ?? meta?.created_at) === "number"
+    && sourceClass(options.d1Sources?.get(id) ?? (typeof meta?.source === "string" ? meta.source : undefined), d1Tags.get(id) ?? (Array.isArray(meta?.tags) ? meta.tags : [])) === "direct";
+}
+
+/** The best score among the notes the lift may raise: another note's score says nothing about how near these are to the best. */
+const bestLiftable = (matches: VectorizeMatch[], d1Tags: Map<string, string[]>, options: Readonly<RerankOptions>) =>
+  options.newest ? matches.reduce((b, m) => m.score > b && canLift(m, d1Tags, options) ? m.score : b, Number.MIN_VALUE) : 1;
+
 /** The multiplier the score actually applied, plus the age-known flag `why` reports: shared by both entry points below. */
 function scoredMultiplier(
   match: VectorizeMatch,
@@ -196,12 +229,15 @@ function scoredMultiplier(
   d1Tags: Map<string, string[]>,
   config: Readonly<Config>,
   options: Readonly<RerankOptions>,
+  bestScore: number,
 ) {
   const now = Date.now();
   const meta = match.metadata as any;
-  const ageKnown = typeof meta?.created_at === "number";
-  const createdAt = meta?.created_at ?? now;
   const parentId = (meta?.parentId ?? match.id) as string;
+  const ageKnown = typeof (options.textAt?.get(parentId) ?? meta?.created_at) === "number";
+  // An appended update is newer than the date its note opens with.
+  const statedAt = meta?.isUpdate === true ? undefined : options.statedAt?.get(parentId);
+  const createdAt = Math.min(options.textAt?.get(parentId) ?? meta?.created_at ?? now, statedAt ?? Infinity, now);
   const metaTags: string[] = Array.isArray(meta?.tags) ? meta.tags : [];
   const tags: string[] = d1Tags.get(parentId) ?? metaTags;
   const ageMs = now - createdAt;
@@ -211,12 +247,22 @@ function scoredMultiplier(
   const imp = importanceScores.get(parentId) ?? 0;
 
   const recencyFloor = getRecencyFloor(tags, imp, config);
-  const recency = recencyFloor + (1 - recencyFloor) * Math.exp(-ageMs / halfLifeMs);
+  const mention = options.mentions?.has(parentId) === true;
+  const decay = mention && options.intent !== "current" ? 0 : Math.exp(-ageMs / halfLifeMs);
+  const source = options.d1Sources?.get(parentId) ?? (typeof meta?.source === "string" ? meta.source : undefined);
+  const cls = sourceClass(source, tags);
+  const newest = canLift(match, d1Tags, options)
+    ? 1 + NEWEST_LIFT / (1 + ageMs / DAY_MS) * (match.score / bestScore) ** 2 : 1;
+  const lift = options.intent === "current" && cls === "direct" && getVolatility(tags) === "volatile" ? 1 + CURRENT_STATE_LIFT * decay : 1;
+  const recency = (recencyFloor + (1 - recencyFloor) * decay) * lift;
   const frequency = options.useRecallFrequency === false ? 1 : 1 + Math.log1p(rc);
-  const combined = Math.min(1.0, recency * frequency);
+  const combined = Math.min(lift, recency * frequency) * newest;
   // metadata.isUpdate marks an append's own chunk; "-update-" is 3.7's deterministic id for one.
+  // Short text sits close to any question, so an update alone counts little; but the score is the whole note's, so not when
+  // the note's own text was found too, nor when the question is about now, which is what an update answers.
   const isShortAppend = (meta?.isUpdate === true || match.id.includes("-update-")) &&
-    typeof meta?.content === "string" && meta.content.length < CHUNK_OVERLAP_CHARS;
+    typeof meta?.content === "string" && meta.content.length < CHUNK_OVERLAP_CHARS &&
+    meta.ownTextFound !== true && options.intent !== "current";
   const appendPenalty = isShortAppend ? 0.2 : 1.0;
   const rolledUpPenalty = tags.includes("rolled-up") ? 0.4 : 1.0;
 
@@ -236,8 +282,7 @@ function scoredMultiplier(
   const overlap = queryTagOverlap(tags, queryTags, options.typedHashtags);
   const tagBoost = overlap ? Math.min(config.TAG_BOOST_MAX, 1 + overlap * config.TAG_BOOST_STEP) : 1.0;
 
-  const source = options.d1Sources?.get(parentId) ?? (typeof meta?.source === "string" ? meta.source : undefined);
-  const srcWeight = getStatus(tags) === "canonical" ? 1.0 : sourceWeight(sourceClass(source, tags), config);
+  const srcWeight = getStatus(tags) === "canonical" ? 1.0 : sourceWeight(cls, config);
 
   const stalePenalty = options.intent === "current" && hasStaleAsOf(tags) && !tags.includes(RETRACTED_SOURCE_TAG)
     ? config.STALE_PENALTY
@@ -255,9 +300,10 @@ function scoredMultiplier(
  */
 export function rerankWithTimeDecay(...args: Partial<RerankArgs>): VectorizeMatch[] {
   const [matches, recallCounts, importanceScores, queryTags, contradictionWins, contradictionLosses, d1Tags, config, options] = rerankDefaults(args);
+  const best = bestLiftable(matches, d1Tags, options);
   return matches
     .map(match => {
-      const { factor } = scoredMultiplier(match, recallCounts, importanceScores, queryTags, contradictionWins, contradictionLosses, d1Tags, config, options);
+      const { factor } = scoredMultiplier(match, recallCounts, importanceScores, queryTags, contradictionWins, contradictionLosses, d1Tags, config, options, best);
       return { ...match, score: match.score * factor };
     })
     .sort((a, b) => b.score - a.score);
@@ -266,9 +312,10 @@ export function rerankWithTimeDecay(...args: Partial<RerankArgs>): VectorizeMatc
 /** Same ordering and scores as rerankWithTimeDecay, with the multipliers that shaped each score alongside it. */
 export function rerankWithTimeDecayTraced(...args: Partial<RerankArgs>): { match: VectorizeMatch; multipliers: RankMultipliers; ageKnown: boolean }[] {
   const [matches, recallCounts, importanceScores, queryTags, contradictionWins, contradictionLosses, d1Tags, config, options] = rerankDefaults(args);
+  const best = bestLiftable(matches, d1Tags, options);
   return matches
     .map(match => {
-      const m = scoredMultiplier(match, recallCounts, importanceScores, queryTags, contradictionWins, contradictionLosses, d1Tags, config, options);
+      const m = scoredMultiplier(match, recallCounts, importanceScores, queryTags, contradictionWins, contradictionLosses, d1Tags, config, options, best);
       return {
         match: { ...match, score: match.score * m.factor },
         multipliers: { recency: m.recency, frequency: m.frequency, combined: m.combined, importance: m.importance, tag_boost: m.tagBoost, append_penalty: m.appendPenalty, rolled_up_penalty: m.rolledUpPenalty, source_weight: m.srcWeight, stale_penalty: m.stalePenalty },

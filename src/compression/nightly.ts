@@ -1,6 +1,8 @@
+import { unreadLockerSql } from "../lib/lockers";
 import type { Env } from "../env";
 import { resolveConfig } from "../config";
 import { initializeDatabase } from "../db/init";
+import { AiPausedError, aiPause } from "../lib/ai-budget";
 import { COMPRESSION_MIN_AGE_MS, compressionEligibilitySql, isTopicTagSql } from "./eligibility";
 import { compressTag, HELD_DIGESTS_READ_LIMIT, heldSetFrom, prepareHeldDigests } from "./digest";
 import { prepareActiveProjects, projectRowsOf, type ProjectRow } from "../projects/registry";
@@ -34,8 +36,8 @@ const TAG_CURSOR_KEY = "compression:tag-cursor";
  * shifts as entries are rolled up — an index would silently skip whatever moved.
  * An unknown or missing cursor starts from the top, which is also the first-run path.
  */
-async function selectTagsForRun(env: Env, tags: string[]): Promise<string[]> {
-  if (tags.length <= COMPRESSION_MAX_TAGS_PER_RUN) return tags;
+async function selectTagsForRun(env: Env, tags: string[], limit: number): Promise<string[]> {
+  if (tags.length <= limit) return tags;
 
   let start = 0;
   try {
@@ -47,7 +49,7 @@ async function selectTagsForRun(env: Env, tags: string[]): Promise<string[]> {
   }
 
   const picked = Array.from(
-    { length: Math.min(COMPRESSION_MAX_TAGS_PER_RUN, tags.length) },
+    { length: Math.min(limit, tags.length) },
     (_, i) => tags[(start + i) % tags.length],
   );
 
@@ -71,6 +73,7 @@ export async function runNightlyCompression(
   env: Env,
   ctx: ExecutionContext,
   workspaceId?: string | null,
+  limit = COMPRESSION_MAX_TAGS_PER_RUN,
 ): Promise<{ digestsWritten: number }> {
   const cfg = await resolveConfig(env);
   await initializeDatabase(env);
@@ -87,7 +90,8 @@ export async function runNightlyCompression(
       AND entries.tags NOT LIKE '%"synthesized"%'
       AND entries.tags NOT LIKE '%"auto-pattern"%'
       AND entries.tags NOT LIKE '%"auto-insight"%'
-      AND ${compressionEligibilitySql("entries.", cfg)}${sliceSql}
+      AND ${compressionEligibilitySql("entries.", cfg)}
+      AND NOT ${unreadLockerSql("entries.workspace_id")}${sliceSql}
     GROUP BY value
     HAVING count > 10
     ORDER BY count DESC
@@ -130,7 +134,10 @@ export async function runNightlyCompression(
   }
   const projectKeys = [...projectsBySlug.keys()].sort().map(slug => `${PROJECT_TAG_PREFIX}${slug}`);
 
-  const tags = await selectTagsForRun(env, [...results.map(r => r.tag as string), ...projectKeys]);
+  const waiting = [...results.map(r => r.tag as string), ...projectKeys];
+  // Asked before the tag cursor moves, so a night the daily AI limit skips costs no tag its turn.
+  if (waiting.length && await aiPause(env, cfg, "insights")) return { digestsWritten: 0 };
+  const tags = await selectTagsForRun(env, waiting, limit);
 
   let digestsWritten = 0;
   for (const tag of tags) {
@@ -142,7 +149,9 @@ export async function runNightlyCompression(
         : { heldDigests });
       if (result.synthesizedId) digestsWritten++;
     } catch (e) {
-      console.error(`Compression failed for tag "${tag}" (non-fatal):`, e);
+      // Nothing was marked for the tags left: they come round again on the rotation.
+      if (e instanceof AiPausedError) break;
+      console.error("Compression failed for a tag (non-fatal):", e);
     }
   }
 

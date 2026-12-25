@@ -48,5 +48,5 @@ describe.skipIf(!process.env.EVAL_WORKERD)("baseline lock on workerd (rankings, 
     } finally {
       await corpus.close();
     }
-  }, 3_000_000); // 1,683 queries on a real local D1: about 27 minutes when the machine is shared
+  }, 3_000_000); // 1,683 queries on a real local D1: under 2 minutes, more when the machine is shared
 });

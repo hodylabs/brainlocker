@@ -11,7 +11,8 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import worker from "../../src/index";
-import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
+import { openTestD1 } from "../helpers/open-test-d1";
+import type { SqliteD1 } from "../helpers/sqlite-d1";
 import { makeTestEnv, makeMemoryKV } from "../helpers/make-env";
 import { resetDatabaseInit, initializeDatabase } from "../../src/db/init";
 import { ensureTenantBootstrap } from "../../src/lib/tenancy";
@@ -54,7 +55,7 @@ const PAYLOAD = {
 
 beforeEach(async () => {
   resetDatabaseInit();
-  sqlite = makeSqliteD1();
+  sqlite = await openTestD1();
   env = makeTestEnv(undefined, {
     DB: sqlite.db as unknown as Env["DB"],
     OAUTH_KV: makeMemoryKV(),
@@ -108,6 +109,15 @@ describe("POST /import stamps the caller's WriteContext", () => {
     expect(aliceContents).not.toEqual(expect.arrayContaining([
       "Bob's imported memory A",
     ]));
+  });
+
+  it("a file from before teams (no workspace_id) imports personal, with nothing redirected", async () => {
+    const summary = await jsonOf(await call("POST", "/import?restore_teams=1", bobToken, PAYLOAD));
+    expect(summary.imported).toBe(2);
+    expect(summary.edges_imported).toBe(1);
+    expect(summary.redirected_to_personal).toBe(0);
+    const { results } = await sqlite.db.prepare(`SELECT DISTINCT workspace_id FROM entries`).all() as { results: { workspace_id: string }[] };
+    expect(results).toEqual([{ workspace_id: bobPersonalWorkspaceId }]);
   });
 
   it("stamps both pages of a paged import identically", async () => {

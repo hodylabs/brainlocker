@@ -81,7 +81,7 @@ describe("recall widening threshold (#245)", () => {
 
     const res = await recallEntries({ query: "anything", topK: 10 }, env, ctx);
 
-    // Widening still governed by RECALL_WIDEN_THRESHOLD's default of 0.85.
+    // Widening still governed by RECALL_WIDEN_THRESHOLD's default of 0.89.
     expect(res.matches.map(m => m.id)).toContain("extra");
   });
 });

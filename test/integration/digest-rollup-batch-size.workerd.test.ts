@@ -1,5 +1,5 @@
 /**
- * Round 2 versions adversary follow-up (T-0089.1.1): markSourcesRolledUp's ADV-3/ADV-9 fix
+ * Round 2 versions adversary follow-up (T-0089.1.1): rolledUpStatements's ADV-3/ADV-9 fix
  * (a569aa7) grew its batch from one shared snapshot to one snapshot + one mark per source, binding
  * each source's full content twice (the snapshot guard and the UPDATE guard). Measured against real
  * workerd D1 at the digest's own worst case (50 sources, the nightly cron's `LIMIT 50`, up to 1 MB
@@ -21,7 +21,7 @@ import { cleanTemp } from "../helpers/tmp";
 import { makeTestEnv, makeMemoryKV } from "../helpers/make-env";
 import { resetDatabaseInit, initializeDatabase } from "../../src/db/init";
 import { ensureTenantBootstrap } from "../../src/lib/tenancy";
-import { markSourcesRolledUp } from "../../src/compression/digest";
+import { rolledUpStatements } from "../../src/compression/digest";
 import { D1_MAX_BOUND_PARAMS } from "../../src/constants";
 import { DEFAULTS } from "../../src/config";
 import type { Env } from "../../src/env";
@@ -33,7 +33,7 @@ const SOURCES = 50; // the nightly cron's own cap (compression/digest.ts's `LIMI
 const CONTENT_BYTES = 1_000_000; // the adversary's stated worst case
 
 describe.runIf(process.env.EVAL_WORKERD === "1")("digest rollup batch size on real workerd D1", () => {
-  it(`measures markSourcesRolledUp's real batch at ${SOURCES} sources of ~1 MB`, async () => {
+  it(`measures rolledUpStatements' real batch at ${SOURCES} sources of ~1 MB`, async () => {
     const d1 = await openD1("workerd");
     try {
       resetDatabaseInit();
@@ -55,6 +55,10 @@ describe.runIf(process.env.EVAL_WORKERD === "1")("digest rollup batch size on re
         ).bind(s.id, s.content, roots.ownerPersonalWorkspaceId, roots.ownerUserId).run();
       }
 
+      await env.DB.prepare(
+        `INSERT INTO entries (id, content, tags, source, created_at, updated_at, vector_ids, workspace_id, actor_id) VALUES ('digest1', 'All of it', '["synthesized","work"]', 'system', 1, 1, '[]', ?, '')`,
+      ).bind(roots.ownerPersonalWorkspaceId).run();
+
       // A pass-through wrapper: records every statement's SQL and bound-argument bytes, then
       // hands off to the real prepared statement so the batch actually runs against real D1.
       const calls: { sql: string; argBytes: number; argCount: number }[] = [];
@@ -75,7 +79,7 @@ describe.runIf(process.env.EVAL_WORKERD === "1")("digest rollup batch size on re
 
       let batchError: unknown;
       try {
-        await markSourcesRolledUp({ ...env, DB: measuringDb }, sources, "digest1", roots.ownerPersonalWorkspaceId, DEFAULTS);
+        await env.DB.batch(rolledUpStatements({ ...env, DB: measuringDb }, sources, { id: "digest1", content: "All of it", tag: "work" }, roots.ownerPersonalWorkspaceId, DEFAULTS));
       } catch (e) {
         batchError = e;
       }

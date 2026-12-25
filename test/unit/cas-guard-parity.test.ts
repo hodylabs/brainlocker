@@ -81,10 +81,11 @@ describe("every snapshot guard is fed to its UPDATE unmodified (ADV-1, spec P3)"
 
 describe("buildCasGuard itself", () => {
   it("compares null with IS and everything else with =, through the same Params instance", async () => {
-    const { Params, buildCasGuard } = await import("../../src/memory/versions");
+    const { LOCKER_OPEN, Params, buildCasGuard } = await import("../../src/memory/versions");
     const p = new Params();
     const sql = buildCasGuard(p, { tags: "[]", content: null, workspace_id: "ws1" });
-    expect(sql).toBe("e.tags = ?1 AND e.content IS ?2 AND e.workspace_id = ?3");
+    // And the memory's locker has to be open still.
+    expect(sql).toBe(`e.tags = ?1 AND e.content IS ?2 AND e.workspace_id = ?3 AND ${LOCKER_OPEN}`);
     expect(p.values()).toEqual(["[]", null, "ws1"]);
   });
 

@@ -1,5 +1,5 @@
 /**
- * Sign-in "I received a team invite" guided token entry. Ships unconditionally
+ * Sign-in "I received an invite" guided token entry. Ships unconditionally
  * (TEAM_MODE is unknowable pre-auth) as a single collapsed text link that
  * issues no request until pressed. Same fake-DOM + vm approach as
  * auth-signin-errors.test.ts.
@@ -98,7 +98,7 @@ describe("sign-in invite help toggle", () => {
     ctx.toggleInviteHelp();
     expect(els.get("auth-invite-help").style.display).toBe("none");
     expect(els.get("auth-invite-toggle").attrs["aria-expanded"]).toBe("false");
-    expect(els.get("auth-invite-toggle").textContent).toBe("I received a team invite");
+    expect(els.get("auth-invite-toggle").textContent).toBe("I received an invite");
   });
 
   it("prefills the URL from window.location.origin when empty, and focuses the token field", () => {

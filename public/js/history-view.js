@@ -99,32 +99,19 @@ function historyProvider(entry) {
 }
 
 /**
- * "you" for the viewer's own change, in team mode only — a solo brain has no
- * one else to distinguish from, so it keeps showing the real name there, the
- * same as the rest of the sheet does. `memoryAuthors` (recent.js) is the
- * app's one existing source for "which member am I"; a page that has not
- * loaded it (or a solo brain, which never does) leaves names untouched.
+ * "you" for the viewer's own change, which the Worker marks by id (`actor_is_you`), never by the name.
+ * Not by being alone here either: a change by somebody who was removed since stays theirs.
  */
-function historyActorDisplay(name) {
-  if (!name) return ''
-  // A solo brain has exactly one human, the owner, and the dashboard is
-  // always the owner: every human-authored row is the viewer's own, with
-  // nobody else it could be. TEAM_MODE is declared once in api.js, which
-  // loads before this file, so the bare reference matches the rest of the
-  // dashboard (home.js, board.js) rather than guarding it here too.
-  if (!TEAM_MODE) return t('history.actorYou')
-  if (typeof memoryAuthors !== 'undefined' && memoryAuthors && memoryAuthors.you) {
-    const me = (memoryAuthors.members || []).find((m) => m.userId === memoryAuthors.you)
-    if (me && me.name === name) return t('history.actorYou')
-  }
-  return name
+function historyActorDisplay(item) {
+  if (!item.actor_name) return ''
+  return item.actor_is_you ? t('history.actorYou') : actorLabel(item)
 }
 
 function historyWhoLabel(item, entry) {
   if (item.channel === 'system:digest') return t('history.byDigest')
   if (item.channel === 'system:insight') return t('history.byInsight')
   if (item.channel === 'system:mirror') return t('history.bySync', { provider: historyProvider(entry) })
-  const actor = historyActorDisplay(item.actor_name)
+  const actor = historyActorDisplay(item)
   if (item.client) return t('history.byClient', { actor, client: item.client })
   if (item.channel === 'mcp') return t('history.byAgent', { actor })
   return t('history.byDashboard', { actor })
@@ -137,9 +124,11 @@ function historyDate(at) {
 function renderHistoryChangeRow(item, index, items, entry, previewMap) {
   const meta = [historyReasonLabel(item, index, items, entry, previewMap), historyDate(item.at), historyWhoLabel(item, entry)].filter(Boolean).join(' · ')
   const actions = []
-  if (item.can_undo) {
+  // The team's own rule (edit_refusal) stops both, whoever wrote the change.
+  const mayChange = !entry.edit_refusal && !entry.edit_review
+  if (mayChange && item.can_undo) {
     actions.push(`<button type="button" class="history-action" data-action="undo">${escHtml(t('history.undo'))}</button>`)
-  } else if (item.can_restore) {
+  } else if (mayChange && item.can_restore) {
     actions.push(`<button type="button" class="history-action" data-action="restore-version">${escHtml(t('history.restoreVersion'))}</button>`)
   }
   // UI review: each entry is now its own card (history.css), so the card
@@ -164,7 +153,7 @@ function renderHistoryChangeRow(item, index, items, entry, previewMap) {
 // order, rather than actor-first with no "by" (history.byPlain, since the
 // copy deck has no template for an event row's actor).
 function renderHistoryEventRow(item) {
-  const who = item.actor_name ? t('history.byPlain', { actor: historyActorDisplay(item.actor_name) }) : ''
+  const who = item.actor_name ? t('history.byPlain', { actor: historyActorDisplay(item) }) : ''
   const meta = [typeof timelineEventLabel === 'function' ? timelineEventLabel(item.event) : item.event || '', historyDate(item.at), who]
     .filter(Boolean)
     .join(' · ')
@@ -182,7 +171,7 @@ function renderHistoryFooters(footer) {
     parts.push(`<div class="history-footer" data-footer="not-recorded">${escHtml(t('history.footerNotRecorded', { date }))}</div>`)
   }
   if (footer.shared_cut_by) {
-    parts.push(`<div class="history-footer" data-footer="shared-cut">${escHtml(t('history.footerSharedCut', { name: footer.shared_cut_by }))}</div>`)
+    parts.push(`<div class="history-footer" data-footer="shared-cut">${escHtml(t('history.footerSharedCut', { name: actorLabel({ actor_name: footer.shared_cut_by, actor_kind: footer.shared_cut_kind }) }))}</div>`)
   }
   return parts.join('')
 }

@@ -1,3 +1,4 @@
+import { D1_MAX_BOUND_PARAMS } from "../constants";
 import type { Env } from "../env";
 import type { Identity } from "./identity";
 import { listRoster } from "./team-admin";
@@ -13,20 +14,13 @@ const SYSTEM_SOURCES = new Set(["system"]);
  * the attribution a reader can, and it is the product's name.
  *
  * One constant in one function, so the memories card, the detail sheet,
- * recall results and the graph cannot disagree about it. It is a server
- * string like "Owner" and "Former member" beside it, and like them it is
- * not translated — see the note below.
+ * recall results and the graph cannot disagree about it. It is a name, so it is
+ * the same in every language; "Owner" and "Former member" are not (actorFields).
  *
  * NOT INSIGHT-SPECIFIC, deliberately. This branch labels digests and
  * rolled-up entries too, and a source-specific special case would leave a
  * digest reading "System" and an insight reading "Brain Locker" on the same
  * list — two names for one author.
- *
- * STATED RATHER THAN FIXED: "Owner", "Former member", "You" and now
- * "Brain Locker" are server-produced display strings the dashboard renders
- * untranslated. That hole predates this phase and this constant does not
- * widen it — it renames one of the four. Closing it means moving all four to
- * i18n keys, which is a different change.
  */
 export const SYSTEM_ACTOR_LABEL = "Brain Locker";
 
@@ -40,11 +34,15 @@ const NOT_A_TEAM_MEMBER = "actor must be a member of your team";
 export async function lookupActorLabels(env: Env, actorIds: string[]): Promise<Map<string, string>> {
   const unique = [...new Set(actorIds.filter(Boolean))];
   if (!unique.length) return new Map();
-  const placeholders = unique.map(() => "?").join(", ");
-  const { results } = await env.DB.prepare(
-    `SELECT id, name FROM users WHERE id IN (${placeholders}) AND (removed_at IS NULL OR removed_at = 0)`,
-  ).bind(...unique).all<{ id: string; name: string }>();
-  return new Map((results ?? []).map((r) => [r.id, r.name]));
+  const names = new Map<string, string>();
+  for (let i = 0; i < unique.length; i += D1_MAX_BOUND_PARAMS) {
+    const chunk = unique.slice(i, i + D1_MAX_BOUND_PARAMS);
+    const { results } = await env.DB.prepare(
+      `SELECT id, name FROM users WHERE id IN (${chunk.map(() => "?").join(", ")}) AND (removed_at IS NULL OR removed_at = 0)`,
+    ).bind(...chunk).all<{ id: string; name: string }>();
+    for (const r of results ?? []) names.set(r.id, r.name);
+  }
+  return names;
 }
 
 /**
@@ -60,6 +58,22 @@ export function resolveActorLabel(
   if (opts?.viewerId && actorId === opts.viewerId) return "You";
   if (!actorId) return "Owner";
   return labelMap.get(actorId) ?? "Former member";
+}
+
+export interface ActorFields { actor_name: string; actor_is_you?: true; actor_kind?: "owner" | "former" }
+
+/**
+ * The author as the dashboard's rows carry it. `actor_is_you` is there only on the viewer's own, so a page can say
+ * "you" in its own language without trusting the name: a colleague may be called "You". `actor_kind` does the same for
+ * "Owner" and "Former member".
+ */
+export function actorFields(...args: Parameters<typeof resolveActorLabel>): ActorFields {
+  const [actorId, labelMap, opts] = args;
+  // With no names to look up, only the viewer's own id still answers "You".
+  const isYou = resolveActorLabel(actorId, new Map(), opts) === "You";
+  const isSystem = !!opts?.source && SYSTEM_SOURCES.has(opts.source.toLowerCase());
+  const kind = isYou || isSystem ? undefined : !actorId ? "owner" : labelMap.has(actorId) ? undefined : "former";
+  return { actor_name: resolveActorLabel(...args), ...(isYou && { actor_is_you: true as const }), ...(kind && { actor_kind: kind }) };
 }
 
 /**

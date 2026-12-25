@@ -23,3 +23,8 @@ export class OAuthProvider {
     return this.options.defaultHandler.fetch(request, env, ctx);
   }
 }
+
+/** Imported by src/routes/sign-in.ts for the Refuse button. No AI app connects to this harness, so nothing calls it. */
+export function authorizationErrorRedirect(): never {
+  throw new Error("ux-harness has no AI app connections");
+}

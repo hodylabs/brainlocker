@@ -51,8 +51,6 @@ function load(pages: any[] = []) {
     console,
     WORKER_URL: "https://example.test",
     AUTH_TOKEN: "t",
-    closeMenu: () => {},
-    openMenu: () => {},
     refreshAll: () => {},
     setTimeout: (fn: () => void) => fn(),
     fetch: async () => {
@@ -245,8 +243,6 @@ function loadWithCrud(entries: any[]) {
     WORKER_URL: "https://example.test",
     AUTH_TOKEN: "t",
     allEntries: [],
-    closeMenu: () => {},
-    openMenu: () => {},
     refreshAll: () => {},
     alert: () => {},
     setTimeout: (fn: () => void) => fn(),

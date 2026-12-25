@@ -10,12 +10,11 @@ import {
   detailCards,
   emailButton,
   h,
-  icon,
   teamCard,
 } from "./shared";
 import { integrationRows, toolRows } from "./shared";
 import {
-  canRotatePassword,
+  canRecoverAccess,
   canUpdateWorker,
   legacyWorkerFromDetailsProbe,
   roleFromDetailsProbe,
@@ -70,7 +69,12 @@ async function boot() {
    * route - is a `null` probe, which resolves to "member": the least-privileged
    * answer, because the cost of under-claiming here is a hidden button and the
    * cost of over-claiming is the sentence above.
+   *
+   * With token sign-in off nobody can be asked from here, so no role is claimed:
+   * no team card, and the owner's two controls stay, under a line that says
+   * whose they are.
    */
+  if (details.tokensOff) details.teamMode = false;
   const roleProbe =
     details.teamMode ? await invoke<unknown>("connection_role").catch(() => null) : null;
   const connectionRole = roleFromDetailsProbe(details.teamMode, roleProbe);
@@ -79,50 +83,24 @@ async function boot() {
    *
    * Read off the SAME probe, one round trip. It unlocks the Worker-update
    * button and nothing else - see `canUpdateWorker` for why that one route, and
-   * why the password card below deliberately does not get the same treatment.
+   * why the lost access card below deliberately does not get the same treatment.
    */
   const legacyWorker = legacyWorkerFromDetailsProbe(roleProbe);
 
   const tools = await invoke<ToolStatus>("detect_tools");
-  const update = await invoke<{ availableVersion: string } | null>(
+  const update = await invoke<{ availableVersion: string; deployedVersion: string | null } | null>(
     "worker_update_available",
   ).catch(() => null);
-  // A rebuild in flight blocks a password change (#235 §4). If the check itself
-  // can't run - offline, brain unreachable - the button stays enabled: a
-  // network blip must not present as "you may not change your password", and
-  // the command re-checks before it does anything anyway.
-  let rotationBlocked = await invoke<boolean>("rotation_blocked").catch(() => false);
-
-  // Re-asked rather than captured once. A rebuild is finished (or carried on)
-  // in the Advanced Settings window, and the user comes straight back here to
-  // do the thing they were blocked from - so a value read at boot would go on
-  // saying the password can't be changed until this window was closed and
-  // reopened. Only a change in the answer redraws, so this settles after one
-  // flip instead of looping.
-  const refreshRotationBlocked = () => {
-    void invoke<boolean>("rotation_blocked").then(
-      blocked => {
-        if (blocked === rotationBlocked) return;
-        rotationBlocked = blocked;
-        render();
-      },
-      () => {
-        /* offline: keep whatever the last successful answer was */
-      },
-    );
-  };
-  window.addEventListener("focus", refreshRotationBlocked);
-
   // One pane at a time, chosen from a rail. Everything used to be stacked in a
   // single column, so most of it was below the fold and the only way to find
   // anything was to scroll and read. Each pane now answers one question.
   type SectionId = "connection" | "tools" | "integrations" | "computer";
   let active: SectionId = "connection";
 
+  const forOwner = () =>
+    details.tokensOff ? [h("p", { class: "pane-desc" }, [t("details.forOwner")])] : [];
   const paneFor = (id: SectionId): HTMLElement[] => {
     if (id === "connection") {
-      // Every time this pane is drawn, not only the first.
-      refreshRotationBlocked();
       // No "open the dashboard" button here on purpose: this window is reached
       // from the dashboard, which stays open behind it, so the button only sent
       // this window to the back. The menu bar still has one for the case where
@@ -131,18 +109,18 @@ async function boot() {
         h("h2", { class: "pane-title" }, [t("details.navConnection")]),
         h("p", { class: "pane-desc" }, [t("details.lede")]),
         ...detailCards(details),
-        // Team setups only, and before the password card: it is what the owner
+        // Team setups only, and before the lost access card: it is what the owner
         // is expected to do next. "Copy both" below still copies exactly the
         // two URL cards above, so nothing lands between them.
         ...(details.teamMode ? [teamCard(connectionRole)] : []),
-        // Absent, not disabled, for anyone who cannot rotate. `passwordCard`'s
-        // other branch already renders a greyed-out card with an escape hatch,
-        // and reusing that shape for a member would say "not right now" about
-        // something that is not theirs to do at all - and then dead-end them at
-        // a Cloudflare sign-in for an account they have no login to.
-        ...(canRotatePassword(connectionRole) ? [passwordCard(rotationBlocked)] : []),
+        // Absent, not disabled, for anyone who has no login to the Cloudflare
+        // account: greyed out would say "not right now" about something that is
+        // not theirs to do at all.
+        ...forOwner(),
+        ...(canRecoverAccess(connectionRole) ? [lostAccessCard()] : []),
         h("div", { class: "actions-spread" }, [copyBothButton(details), emailButton(details)]),
-        disconnectSection(),
+        // It needs a token, and nothing else ends only the tools.
+        ...(details.tokensOff ? [] : [disconnectSection()]),
       ];
     }
     if (id === "tools") {
@@ -161,9 +139,12 @@ async function boot() {
     }
     return [
       h("h2", { class: "pane-title" }, [t("details.navComputer")]),
-      ...(update
-        ? [updateCard(update.availableVersion, canUpdateWorker(connectionRole, legacyWorker), legacyWorker)]
-        : []),
+      ...(update ? forOwner() : []),
+      ...(!update
+        ? []
+        : update.deployedVersion === null
+          ? [updateAnywayCard()]
+          : [updateCard(update.availableVersion, canUpdateWorker(connectionRole, legacyWorker), legacyWorker)]),
       settingsSection(() => render()),
       logoutSection(),
     ];
@@ -256,52 +237,37 @@ function updateCard(
   ]);
 }
 
-/// The one card here with no value and no Copy button. That absence is the
-/// first thing a reader notices, so the description explains it rather than
-/// leaving it to be inferred: nothing can read the password back, so there is
-/// nothing to show.
-function passwordCard(blocked: boolean): HTMLElement {
-  const card = h("div", { class: "card url-card" }, [
-    h("div", { class: "url-label" }, [t("details.passwordLabel")]),
-    h("div", { class: "url-desc" }, [t("details.passwordDesc")]),
+/// A Brain Locker with token sign-in off that is too old to say which version it
+/// runs: the update can only be offered, not called needed.
+function updateAnywayCard(): HTMLElement {
+  const button = h("button", { class: "btn-secondary" }, [t("details.updateButton")]);
+  button.addEventListener("click", () => void invoke("begin_worker_update"));
+  return h("div", { class: "card url-card" }, [
+    h("div", { class: "url-label" }, [t("details.updateAnywayLabel")]),
+    h("div", { class: "url-desc" }, [t("details.updateAnywayDesc")]),
+    h("div", { class: "row-actions row-actions--end" }, [button]),
   ]);
-
-  if (!blocked) {
-    const change = h("button", { class: "btn-secondary" }, [t("details.passwordButton")]);
-    change.addEventListener("click", () => void invoke("begin_password_change"));
-    card.append(h("div", { class: "row-actions row-actions--end" }, [change]));
-    return card;
-  }
-
-  // In place of the button, inside the same card. Opening a window that
-  // immediately dead-ends is worse than never enabling the door, and the escape
-  // route has to be visible next to the thing it unblocks - an abandoned
-  // rebuild would otherwise block this forever with no on-screen reason.
-  const settings = h("button", { class: "btn-secondary" }, [t("changePassword.blockedButton")]);
-  settings.addEventListener("click", () => void invoke("open_settings_window"));
-  card.append(
-    h("div", { class: "notice" }, [
-      icon("alert"),
-      h("div", {}, [
-        h("div", { class: "url-label" }, [t("changePassword.blockedTitle")]),
-        h("div", {}, [t("changePassword.blockedBody")]),
-        h("div", { class: "notice-escape" }, [t("changePassword.blockedEscape")]),
-      ]),
-    ]),
-    h("div", { class: "row-actions row-actions--end" }, [settings]),
-  );
-  return card;
 }
 
-/// Deliberately not part of changing the password (#235 §6). Tools connected
-/// with the connection link hold their own access and never used the password,
-/// so a change does not reach them - and a change made after a leak would
-/// otherwise leave them open. Confirmation names what will need reconnecting.
+function lostAccessCard(): HTMLElement {
+  const start = h("button", { class: "btn-secondary" }, [t("details.accessButton")]);
+  start.addEventListener("click", () => void invoke("begin_lost_access"));
+  return h("div", { class: "card url-card" }, [
+    h("div", { class: "url-label" }, [t("details.accessLabel")]),
+    h("div", { class: "url-desc" }, [t("details.accessDesc")]),
+    h("div", { class: "row-actions row-actions--end" }, [start]),
+  ]);
+}
+
+/// Tools connected with the connection link hold their own access and never used
+/// the password, so nothing else on this pane reaches them. The confirmation
+/// names what will need reconnecting.
 function disconnectSection(): HTMLElement {
   const container = h("div", { class: "logout-section" });
 
   // `note` replaces the description with what just happened, so a partial
   // failure keeps the button it needs to be retried with.
+  const notLogged = (result: { logged?: false }) => (result.logged === false ? ` ${t("details.disconnectNotLogged")}` : "");
   const render = (confirming: boolean, note?: string) => {
     const label = h("div", { class: "url-label" }, [t("details.disconnectLabel")]);
     if (!confirming) {
@@ -324,20 +290,20 @@ function disconnectSection(): HTMLElement {
       keep.disabled = true;
       confirm.textContent = t("details.disconnectWorking");
       try {
-        const result = await invoke<{ ok: boolean; revoked: number; failed: number }>(
+        const result = await invoke<{ ok: boolean; revoked: number; failed: number; logged?: false }>(
           "disconnect_ai_tools",
         );
         // `failed` is reported rather than swallowed: a tool that kept its
         // access is the whole thing this control exists to close, so that case
         // goes back to a state the user can run again.
         if (!result.ok) {
-          render(false, t("details.disconnectFailed"));
+          render(false, t("details.disconnectFailed") + notLogged(result));
           return;
         }
         container.replaceChildren(
           label,
           h("div", { class: "url-desc" }, [
-            result.revoked === 0 ? t("details.disconnectDoneNone") : t("details.disconnectDone"),
+            result.revoked === 0 ? t("details.disconnectDoneNone") : t("details.disconnectDone") + notLogged(result),
           ]),
         );
       } catch (e) {

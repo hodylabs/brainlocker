@@ -20,6 +20,7 @@ import { CJK_RECALL_FIXTURE } from "../fixtures/cjk-recall";
 import type { Identity } from "../../src/lib/identity";
 import type { Env } from "../../src/env";
 import type { RecallDiagnostics, RecallInternalOptions } from "../../src/recall/types";
+import { makeIdentity } from "../helpers/make-identity";
 
 const ctx = { waitUntil: (_: Promise<any>) => {} } as any;
 
@@ -32,13 +33,13 @@ function recallEnv(sqlite: SqliteD1): Env {
   });
 }
 
-const memberOf = (personal: string): Identity => ({
+const memberOf = (personal: string): Identity => (makeIdentity({
   userId: "u1",
   role: "member",
   personalWorkspaceId: personal,
   companyWorkspaceIds: ["ws-co"],
   defaultShare: "" as const,
-});
+}));
 
 /** Seed through the normal insert, then relocate — mirrors team-recall-scoping.test.ts. */
 function seedIn(sqlite: SqliteD1, id: string, workspaceId: string, content: string, createdAt: number) {
@@ -221,11 +222,11 @@ describe("recall keyword arm: FTS5 with LIKE fallback", () => {
     resetFtsReadyMemo();
     sqlite.seed({ id: "old", content: "old searchable", createdAt: 1000 });
     await sqlite.db.exec("DROP TRIGGER entries_fts_insert");
-    await sqlite.db.exec(
+    await sqlite.db.prepare(
       `CREATE TRIGGER entries_fts_insert AFTER INSERT ON entries BEGIN
          INSERT INTO entries_fts (rowid,id,content) VALUES (NEW.rowid,NEW.id,'poisoned');
        END`,
-    );
+    ).run();
     sqlite.db.prepare(
       `INSERT INTO entries (id, content, tags, source, created_at) VALUES ('new','new searchable','[]','api',1)`,
     ).run();
@@ -666,7 +667,7 @@ describe("recall keyword arm: FTS5 with LIKE fallback", () => {
       OAUTH_KV: makeMemoryKV(),
       VECTORIZE: makeVectorizeMock({
         query: vi.fn().mockRejectedValue(new Error("index unavailable")),
-        getByIds: vi.fn().mockResolvedValue([{ id: "v1", values: new Array(384).fill(0.1), metadata: { parentId: "tagged-1" } }]),
+        getByIds: vi.fn().mockResolvedValue([{ id: "v1", values: new Array(512).fill(0.1), metadata: { parentId: "tagged-1" } }]),
       }),
     });
     sqlite.seed({ id: "tagged-1", content: "widget gadget", createdAt: 1, tags: ["project:x"], vectorIds: ["v1"] });

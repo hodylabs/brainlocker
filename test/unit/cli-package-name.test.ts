@@ -42,7 +42,6 @@ describe("CLI npm package name", () => {
       "installer/src-tauri/src/cli_install.rs",
       "installer/src/shared.ts",
       "README.md",
-      ".github/workflows/second-brain-sync.yaml",
     ];
     for (const f of files) {
       expect(read(f), f).not.toMatch(/npm (i|install)( -g)? second-brain-cli\b/);

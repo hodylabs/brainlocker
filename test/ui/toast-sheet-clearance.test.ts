@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import vm from "node:vm";
 import { describe, it, expect } from "vitest";
+import { HTML } from "./_dashboard-harness";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 
@@ -37,7 +38,6 @@ function makeToastEl() {
 
 function load(sheet: any, innerWidth: number) {
   const els = new Map<string, any>();
-  if (sheet) els.set("view-sheet", sheet);
   const toast = makeToastEl();
   const ctx: any = {
     console,
@@ -48,6 +48,8 @@ function load(sheet: any, innerWidth: number) {
   ctx.document = {
     getElementById: (id: string) => els.get(id) ?? null,
     createElement: () => toast,
+    // Every sheet's id ends in -sheet; Settings has nothing at the bottom edge.
+    querySelector: (q: string) => (q === '[id$="-sheet"].open:not(#settings-sheet), #confirm-dialog.open' && sheet?.classList.contains("open") ? sheet : null),
     body: {
       appendChild(el: any) {
         els.set(el.id, el);
@@ -101,6 +103,17 @@ describe("toast position relative to an open sheet", () => {
     sheet.classList.contains = () => false;
     ctx.showToast("Undone again");
     expect(ctx.__toast.__classes.has("app-toast--top")).toBe(false);
+  });
+
+  it("covers every sheet there is, by its id, and the question", () => {
+    expect(HTML).toContain('<div id="confirm-dialog"');
+    const sheets = [...HTML.matchAll(/<div id="([\w-]+-sheet)"/g)].map((m) => m[1]);
+    expect(sheets).toEqual(expect.arrayContaining(["view-sheet", "trash-sheet", "append-sheet", "edit-sheet", "settings-sheet"]));
+  });
+
+  it("stands above the tabs on a phone", () => {
+    const css = readFileSync(resolve(ROOT, "public/css/main.css"), "utf8");
+    expect(css).toMatch(/@media \(max-width: 767px\) \{\s*\.app-toast \{ bottom: calc\(86px \+ env\(safe-area-inset-bottom\)\); \}/);
   });
 
   it("keeps role=status regardless of position", () => {

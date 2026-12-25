@@ -4,8 +4,8 @@
  *
  * The pure narrowing logic (filterGraphByActor) is unit-tested directly in
  * graph-clusters.test.ts; this file is about the wiring around it: the id
- * from #actor-filter-recent has to become the same "You" / real-name string
- * the server puts on actor_name before that function can match anything.
+ * from #actor-filter-recent has to become the caller's mark or the real name
+ * the server puts on a node before that function can match anything.
  * initGraphSim itself (packing/drawing) is exercised in graph-layer.test.ts;
  * here it is stubbed to a spy so these tests only assert what loadGraph
  * decided to hand it.
@@ -14,6 +14,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import vm from "node:vm";
 import { describe, it, expect } from "vitest";
+import { COMPANY, lockersCode } from "./_lockers-stub";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 
@@ -21,6 +22,7 @@ const SRC = [
   "public/utils.js",
   "public/js/i18n.js",
   "public/js/state.js",
+  "public/js/teams.js",
   "public/js/graph-canvas.js",
 ]
   .map((rel) => readFileSync(resolve(ROOT, rel), "utf8"))
@@ -84,7 +86,8 @@ function setup(nodes: unknown[], edges: unknown[] = []) {
   // file's SRC bundle; declared with `var` (not `let`) so the host can set
   // them directly, the same way recent.js's own onActorFilterChange and
   // loadMemoryAuthors populate them.
-  vm.runInContext("var memoryActorFilter = null; var memoryAuthors = null; var TEAM_MODE = true;", ctx);
+  vm.runInContext("var memoryActorFilter = null; var memoryAuthors = null; TEAM_MODE = true;", ctx);
+  vm.runInContext(lockersCode([COMPANY]), ctx);
   vm.runInContext(`WORKER_URL = "http://localhost"; AUTH_TOKEN = "tok";`, ctx);
   ctx.initI18n("en");
 
@@ -105,7 +108,7 @@ const node = (over: Record<string, unknown>) => ({ id: "", label: "x", tags: [],
 
 describe("graph author filter: resolving the selected id to a node's actor_name", () => {
   const nodes = [
-    node({ id: "mine", actor_name: "You" }),
+    node({ id: "mine", actor_name: "You", actor_is_you: true }),
     node({ id: "graces", actor_name: "Grace Hopper" }),
   ];
   const edges = [{ source: "mine", target: "graces" }];
@@ -120,7 +123,7 @@ describe("graph author filter: resolving the selected id to a node's actor_name"
     expect(els.get("graph-empty").style.display).toBe("none");
   });
 
-  it("shows the caller's own nodes as the literal server string 'You', not their real name", async () => {
+  it("finds the caller's own nodes by the server's mark, not by a name", async () => {
     const { ctx, lastCall } = setup(nodes, edges);
     ctx.memoryAuthors = { you: "u1", members: [{ userId: "u1", name: "Rahil Pirani" }, { userId: "u2", name: "Grace Hopper" }] };
     ctx.memoryActorFilter = "u1";

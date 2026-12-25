@@ -120,6 +120,7 @@ describe("structural: every insert into entries or entries_trash keeps ids uniqu
       "memory/trash.ts:entries",
       "memory/trash.ts:entries_trash",
       "memory/undo.ts:entries",
+      "moves/drain.ts:entries",
     ]);
   });
 
@@ -134,6 +135,11 @@ describe("structural: every insert into entries or entries_trash keeps ids uniqu
       } else if (s.file === "entries/import.ts") {
         expect(s.sql).toMatch(/NOT EXISTS \(SELECT 1 FROM entries /);
         expect(s.sql).toMatch(/NOT EXISTS \(SELECT 1 FROM entries_trash /);
+      } else if (s.file === "moves/drain.ts") {
+        // Undoing a merge: the same, for a note the merge found twice.
+        expect(s.sql).toMatch(/SELECT t\.id, .* \$\{row\}$/s);
+        expect(s.src).toMatch(/const row = `FROM entries_trash t WHERE t\.id = \?1 AND t\.workspace_id = \?2 AND t\.nonce = \?3`;/);
+        expect(s.src).toMatch(/`DELETE FROM entries_trash WHERE id = \?1 AND workspace_id = \?2 AND nonce = \?3`/);
       } else if (s.file === "memory/trash.ts" && s.table === "entries") {
         // restoreEntry: the id comes from the trash row it deletes in the same batch, pinned by nonce.
         expect(s.sql).toMatch(/FROM entries_trash t\s+WHERE t\.id = .* AND t\.nonce = /s);

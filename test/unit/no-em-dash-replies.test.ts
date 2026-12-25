@@ -28,6 +28,13 @@ function literalsFor(src: string, fieldNames: string[]): string[] {
   return out;
 }
 
+const blank = (m: string) => m.replace(/[^\n]/g, "");
+// Strings and regexes win over comments, so a "//" or a lone quote inside one is not taken for the start of something.
+const withoutComments = (src: string) => src.replace(
+  /("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\[^])*`|(?<=[(,=:]\s*)\/(?![*\/])(?:[^/\\\n[]|\\.|\[(?:[^\]\\\n]|\\.)*\])+\/)|\/\*[\s\S]*?\*\/|(?<![:\\])\/\/[^\n]*/g,
+  (m, str) => str ?? blank(m),
+);
+
 describe("no em dash in MCP replies or REST error strings (CP-1)", () => {
   it("src/mcp/server.ts: every text: reply is dash-free", () => {
     const src = readFileSync(resolve(ROOT, "src/mcp/server.ts"), "utf8");
@@ -46,5 +53,23 @@ describe("no em dash in MCP replies or REST error strings (CP-1)", () => {
       }
     }
     expect(offenders).toEqual([]);
+  });
+
+  it("the page itself, its scripts and both languages show no em dash", () => {
+    const offenders: string[] = [];
+    const check = (name: string, text: string) => text.split("\n").forEach((line, i) => { if (/\u2014|\\u2014|&mdash;/.test(line)) offenders.push(`${name}:${i + 1}: ${line.trim()}`); });
+    check("index.html", readFileSync(resolve(ROOT, "public/index.html"), "utf8").replace(/<!--[\s\S]*?-->/g, blank));
+    const files = readdirSync(resolve(ROOT, "public/js")).filter((f) => f.endsWith(".js")).map((f) => `js/${f}`);
+    for (const file of ["utils.js", ...files]) {
+      check(file, withoutComments(readFileSync(resolve(ROOT, "public", file), "utf8")));
+    }
+    // The one that reads what older insights were stored with.
+    expect(offenders.filter((o) => !o.includes("s.match(/\\n\\n\\[Insight:"))).toEqual([]);
+  });
+
+  it("comments go, and text in quotes of every kind stays", () => {
+    expect(withoutComments("a // x\nb /* y */ c")).toBe("a \nb  c");
+    expect(withoutComments("f(/`x/g) // y `z`")).toBe("f(/`x/g) ");
+    for (const text of ['"a // b"', "'a /* b */'", "`a // b`", "`a /* b\n */ c`", "f(/`[/`]*/g)"]) expect(withoutComments(text)).toBe(text);
   });
 });

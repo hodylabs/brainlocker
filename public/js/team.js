@@ -9,6 +9,8 @@
 
 let teamMembers = []
 let teamYouId = null
+/** The owner's id, from an admin's roster while single sign-on is on. Their sign-in has rules of its own. */
+let teamOwnerId = null
 /**
  * The probe's answer to "is whoever holds this bearer token an admin?" — true,
  * false, or null while it has not been asked. Nothing on this screen branches
@@ -18,14 +20,16 @@ let teamYouId = null
  * to hide an admin's own activity log.
  */
 let teamIsAdmin = null
+/** What this sign-in may do for the organization, as GET /team/me says it. Null from an older Worker, or when it could not be read. */
+let teamMay = null
+/** What People shows this person: 'admin', 'role' for an Auditor or a People manager, 'member', or '' for nothing. */
+let teamView = ''
 /** GET /team/roster's members — names and roles only. The member view's list. */
 let teamRoster = []
 /** GET /team/roster's teams, same shape as teamWorkspaces but for a member. */
 let teamRosterTeams = []
-/** { defaultShare, orgDefault, effectiveDefault } from GET /team/me, or null. */
-let teamMyDefault = null
-/** The caller's teams, oldest first — [0] is the one "share with the team" means. */
-let teamWorkspaces = []
+/** The caller's own sign-in status from GET /team/me, or null while single sign-on is off. */
+let teamMySignIn = null
 // The plaintext token the server hands back exactly once, plus who it is for.
 // The token is dropped the moment the reveal is dismissed — after that,
 // rotation is the only way back.
@@ -41,18 +45,7 @@ let lastTeamInvite = { name: '', email: '', token: '' }
  */
 async function loadTeamName() {
   if (!WORKER_URL || !AUTH_TOKEN) return
-  const el = document.getElementById('sb-team-name')
-  try {
-    const res = await fetch(`${WORKER_URL}/team/workspaces`, {
-      headers: { Authorization: `Bearer ${AUTH_TOKEN}` },
-    })
-    if (!res.ok) throw new Error(String(res.status))
-    const data = await res.json()
-    teamWorkspaces = Array.isArray(data.teams) ? data.teams : []
-  } catch {
-    teamWorkspaces = []
-  }
-  renderTeamName()
+  await loadTeams()
 }
 
 /**
@@ -61,7 +54,10 @@ async function loadTeamName() {
  * would name a team that no longer has anyone in it.
  */
 function renderTeamName() {
-  const name = TEAM_MODE ? (teamWorkspaces[0]?.name || '').trim() : ''
+  // The company's own name, while its locker is open: a team is not what the whole page is about.
+  const root = companyTeam()
+  const open = !!root && openTeams().includes(root)
+  const name = open ? companyTeamName(root) : ''
   // Sidebar and mobile topbar both: they are two renderings of one header, and
   // the sidebar is hidden at phone widths.
   for (const id of ['sb-team-name', 'topbar-team-name']) {
@@ -70,29 +66,16 @@ function renderTeamName() {
     el.textContent = name
     el.style.display = name ? '' : 'none'
   }
-  const input = document.getElementById('team-name-input')
-  if (input && document.activeElement !== input) input.value = teamWorkspaces[0]?.name || ''
 }
 
-async function submitTeamName() {
-  const input = document.getElementById('team-name-input')
-  const btn = document.getElementById('team-name-btn')
-  if (!input || !btn) return
-  const name = (input.value || '').trim()
-  if (!name) { showToast(t('team.nameNeeded')); return }
-  btn.disabled = true
-  try {
-    const r = await postTeam('/team/workspaces/rename', { name })
-    if (!r.ok || !r.data.ok) throw new Error(r.data.error || t('team.actionFailed'))
-    if (teamWorkspaces[0]) teamWorkspaces[0].name = r.data.name
-    else teamWorkspaces = [{ id: r.data.id, name: r.data.name, memberCount: 0 }]
-    renderTeamName()
-    showToast(t('team.nameSaved'))
-  } catch (e) {
-    showToast(e.message || t('team.actionFailed'))
-  } finally {
-    btn.disabled = false
-  }
+/** The company team's own name. The one it was made with is a kind, so it follows the words chosen for the kinds. */
+function companyTeamName(team) {
+  const name = (team.name || '').trim()
+  return name === 'Company' && isCompanyTeam(team.id) && typeof familyWords === 'function' && familyWords() ? companyLockerName() : name
+}
+
+function companyTeam() {
+  return teamWorkspaces.find((team) => isCompanyTeam(team.id))
 }
 
 /** The sidebar and bottom-bar entries exist in the markup, hidden by default. */
@@ -108,29 +91,48 @@ function setTeamNavVisible(visible) {
  * states this user gets. Runs at connect time and again on every visit to the
  * screen, because suspensions and rotations can happen while the window sits.
  *
- * The admin probe stays first and stays exactly as it was: an admin makes ONE
- * request and /team/members is both their answer and their data. Only a caller
- * it refuses pays for a second call, and /team/roster is the endpoint that can
+ * An admin makes ONE request and /team/members is both their answer and their
+ * data. Somebody /health calls a member is not sent there to be refused. For the
+ * rest, /team/roster is the endpoint that can
  * tell the three refusals apart — 403-because-not-an-admin has a screen now,
  * 401 and unreachable still do not.
  */
 async function loadTeam() {
   if (!WORKER_URL || !AUTH_TOKEN) return
+  const same = orgSamePerson()
+  // Teams change while the window sits, like the roster. Before the first visit nobody is looking.
+  if (teamsWithPeople && !teamsRead && currentTab === 'team') loadTeams()
+  if (typeof healthRead !== 'undefined') await healthRead
+  if (!same()) return
+  // A member would only be refused.
+  if (teamIsAdmin === false) return loadTeamMemberView()
   try {
-    const res = await fetch(`${WORKER_URL}/team/members`, {
-      headers: { Authorization: `Bearer ${AUTH_TOKEN}` },
-    })
+    const [res, me] = await Promise.all([
+      fetch(`${WORKER_URL}/team/members`, { headers: { Authorization: `Bearer ${AUTH_TOKEN}` } }),
+      readMyProfile().catch(() => null),
+    ])
     if (!res.ok) throw new Error(String(res.status))
+    if (!same()) return
+    teamMay = me && Array.isArray(me.can) ? me.can : null
+    if (typeof noteMyAccount === 'function') noteMyAccount(me)
+    // A 200 does not say who is an admin: a role may read some of the same. Where `can` is not said, everybody it answers is one.
+    // Not when the profile could not be read: then nobody knows, and the roster says it.
+    if (!me || (teamMay && !teamMay.includes('run'))) throw new Error('not an admin')
     const data = await res.json()
+    if (!same()) return
     if (!data.ok || !Array.isArray(data.members)) throw new Error(t('common.invalidResponse'))
     teamMembers = data.members
     teamYouId = data.you ?? null
-    // 200 from an endpoint behind requireAdmin IS the answer.
+    teamOwnerId = data.ownerId ?? null
+    // Read every time, so that what was cleared in Settings is off here too. An older Worker says it only with signIn.
+    SINGLE_SIGN_ON = data.singleSignOn ?? teamMembers.some((m) => m.signIn)
+    GOOGLE_SIGN_IN = data.googleSignIn === true
     teamIsAdmin = true
     setTeamNavVisible(true)
     renderTeam()
+    if (typeof loadLicense === 'function') void loadLicense() // Somebody added can be the fifth.
   } catch {
-    await loadTeamMemberView()
+    if (same()) await loadTeamMemberView()
   }
 }
 
@@ -149,364 +151,204 @@ async function loadTeam() {
  * for an admin — so that stands down too.
  */
 async function loadTeamMemberView() {
+  const same = orgSamePerson()
   try {
     const res = await fetch(`${WORKER_URL}/team/roster`, {
       headers: { Authorization: `Bearer ${AUTH_TOKEN}` },
     })
     if (!res.ok) throw new Error(String(res.status))
     const data = await res.json()
+    if (!same()) return
     if (!data.ok || !Array.isArray(data.members)) throw new Error(t('common.invalidResponse'))
     // The caller's OWN role, from an identity-scoped endpoint, so it is the
     // answer either way — including on the path that stands this view down.
+    const madeAdmin = data.admin && teamIsAdmin === false
     teamIsAdmin = !!data.admin
+    if (madeAdmin) return loadTeam()
     if (data.admin) throw new Error('admin')
     teamRoster = data.members
     teamRosterTeams = Array.isArray(data.teams) ? data.teams : []
     teamYouId = data.you ?? null
-    await loadMyCaptureDefault()
+    await loadMySignIn()
+    if (!same()) return
     setTeamNavVisible(true)
+    if (teamMay && teamMay.includes('people.see') && (await loadPeopleForRole())) return showPeopleFor('role')
+    if (!same()) return
+    teamMembers = []
     renderTeamMember()
   } catch {
+    if (!same()) return
     setTeamNavVisible(false)
     renderTeamAdminsOnly()
   }
 }
 
-/**
- * Where this member's next capture lands, straight from the server.
- *
- * The same GET /team/me the composer hint reads (js/home.js), fetched again
- * rather than shared: the composer's copy is loaded on a /health reveal that
- * this screen does not wait for, and a Team screen showing a policy from
- * whenever the window was opened is worse than one round trip.
- *
- * A failure leaves it null and the readout is omitted entirely — a guessed
- * default is the one thing this section must never show.
- */
-async function loadMyCaptureDefault() {
+/** The accounts, for a role that sees them. The Worker says about each what a People manager may do: `may`. False when it does not answer. */
+async function loadPeopleForRole() {
+  const same = orgSamePerson()
+  const res = await fetch(`${WORKER_URL}/team/members`, { headers: { Authorization: `Bearer ${AUTH_TOKEN}` } }).catch(() => null)
+  const data = res && res.ok ? await res.json().catch(() => null) : null
+  if (!same() || !data || !data.ok || !Array.isArray(data.members)) return false
+  teamMembers = data.members
+  teamOwnerId = data.ownerId ?? null
+  return true
+}
+
+const managesPeople = () => teamView === 'role' && !!teamMay && teamMay.includes('people.manage')
+
+async function readMyProfile() {
+  const res = await fetch(`${WORKER_URL}/team/me`, {
+    headers: { Authorization: `Bearer ${AUTH_TOKEN}` },
+  })
+  if (!res.ok) throw new Error(String(res.status))
+  return (await res.json()).profile || {}
+}
+
+/** The caller's own sign-in status, from GET /team/me. A failure leaves it out rather than guessing. */
+async function loadMySignIn() {
+  const same = orgSamePerson()
   try {
-    const res = await fetch(`${WORKER_URL}/team/me`, {
-      headers: { Authorization: `Bearer ${AUTH_TOKEN}` },
-    })
-    if (!res.ok) throw new Error(String(res.status))
-    const p = (await res.json()).profile || {}
-    teamMyDefault = { defaultShare: p.defaultShare, orgDefault: p.orgDefault, effectiveDefault: p.effectiveDefault }
+    const profile = await readMyProfile()
+    if (!same()) return
+    if (typeof noteMyAccount === 'function') noteMyAccount(profile)
+    teamMay = Array.isArray(profile.can) ? profile.can : null
+    teamMySignIn = profile.signIn ?? null
+    if (profile.singleSignOn ?? !!teamMySignIn) SINGLE_SIGN_ON = true
+    GOOGLE_SIGN_IN = profile.googleSignIn === true
   } catch {
-    teamMyDefault = null
+    if (same()) teamMySignIn = teamMay = null
   }
 }
 
-/** One row of the member-facing roster: a name, a role, and — for the caller's
- *  own row — the same "you" chip the admin panel uses. Deliberately NOT built
- *  on teamMemberRow/teamMemberLabel: those fall back to an email and carry
- *  counts, timestamps and actions, none of which /team/roster returns and none
- *  of which a member may see. */
-function teamRosterRow(m) {
-  const isSelf = teamYouId != null && m.userId === teamYouId
-  const chips = [
-    `<span class="tag-chip">${escHtml(teamRoleLabel(m.role))}</span>`,
-    isSelf ? `<span class="tag-chip">${escHtml(t('team.you'))}</span>` : '',
-  ].join('')
-  return `
-    <div class="team-row">
-      <div style="min-width: 0">
-        <div class="team-name">${escHtml(m.name || m.userId)} ${chips}</div>
-      </div>
-    </div>`
+/**
+ * People has three states, and each is set every time, never just the one being revealed: an admin made a member
+ * (or the reverse) while the window sits must not be left looking at what their new role may not see.
+ */
+function showPeopleFor(view) {
+  teamView = view
+  if (view !== 'admin' && typeof forgetAdminActivity === 'function') forgetAdminActivity()
+  document.getElementById('team-admins-only').style.display = view ? 'none' : ''
+  // Names must not stay on screen for somebody whose sign-in stops working.
+  if (view !== 'member') document.getElementById('team-member-view').innerHTML = ''
+  if (view !== 'admin' && view !== 'role') document.getElementById('team-list').innerHTML = document.getElementById('people-one-body').innerHTML = ''
+  renderPeople()
+  maybeRevealTeamInsights()
+  // Settings may have been opened before it was known who this is.
+  if (typeof renderSettingsMenu === 'function') renderSettingsMenu()
+  if (typeof settingsSectionShown === 'function' && settingsIsOpen() && settingsSectionShown() === 'activity') maybeRevealActivity()
 }
 
-/**
- * All three states are set every time, never just the one being revealed: the
- * screen is re-rendered on every visit, and an admin demoted to member (or the
- * reverse) while the window sits would otherwise be left looking at the panel
- * their new role no longer entitles them to.
- */
 function renderTeamMember() {
-  const notice = document.getElementById('team-admins-only')
-  const body = document.getElementById('team-body')
-  const view = document.getElementById('team-member-view')
-  if (notice) notice.style.display = 'none'
-  if (body) body.style.display = 'none'
-  if (!view) return
-  view.style.display = ''
-  const teamName = (teamRosterTeams[0]?.name || '').trim()
-  // Verbatim from effectiveDefault — see captureDefaultKey in utils.js, which
-  // the composer hint reads too so the two can never say different things.
-  // POST /team/me/default-share (below, setMyDefaultShare) makes the member
-  // the owner of this value on both screens, so this is the same key the
-  // composer would read for the same profile — no per-screen wording.
-  const defaultKey = captureDefaultKey(teamMyDefault)
-  view.innerHTML = `
-    <div style="display: flex; flex-direction: column; gap: 24px;">
-      ${teamName ? `<div>
-        <div class="digest-section-label">${escHtml(t('team.nameLabel'))}</div>
-        <div class="team-table"><div class="team-row">
-          <div class="team-name">${escHtml(teamName)}</div>
-        </div></div>
-      </div>` : ''}
-      ${defaultKey ? `<div>
-        <div class="digest-section-label">${escHtml(t('team.yourCaptureTitle'))}</div>
-        <div class="team-table"><div class="team-row">
-          <div style="min-width: 0">
-            <div class="team-name">${escHtml(t(defaultKey))}</div>
-            <div class="team-sub">${escHtml(t('team.yourCaptureHint'))}</div>
-          </div>
-          ${teamShareSelect({
-            id: 'team-my-default',
-            onchange: 'setMyDefaultShare(this.value)',
-            selected: teamMyDefault.defaultShare,
-            title: t('team.myDefaultLabel'),
-            label: t('team.myDefaultLabel'),
-          })}
-        </div></div>
-      </div>` : ''}
-      <div>
-        <div class="digest-section-label">${escHtml(t('team.membersLabel'))}</div>
-        <div class="team-table">${teamRoster.map(teamRosterRow).join('')}</div>
-        <p class="digest-note" style="margin: 8px 2px 0;">${escHtml(t('team.rosterHint'))}</p>
-      </div>
-    </div>`
+  showPeopleFor('member')
 }
 
 function renderTeamAdminsOnly() {
-  const notice = document.getElementById('team-admins-only')
-  const body = document.getElementById('team-body')
-  const view = document.getElementById('team-member-view')
-  if (notice) notice.style.display = ''
-  if (body) body.style.display = 'none'
-  // Both branches, every render: a member whose token stops resolving while the
-  // window sits must not keep their colleagues' names on screen.
-  if (view) {
-    view.style.display = 'none'
-    view.innerHTML = ''
-  }
+  showPeopleFor('')
 }
 
+/** Also for a role that only a later version knows. */
 function teamRoleLabel(role) {
-  return role === 'admin' ? t('team.roleAdmin') : t('team.roleMember')
+  const names = { member: t('team.roleMember'), auditor: t('team.roleAuditor'), people: t('team.rolePeople'), admin: t('team.roleAdmin') }
+  return Object.hasOwn(names, role) ? names[role] : t('team.roleOther')
 }
 
 function teamMemberLabel(m) {
   return m.name || m.email || m.userId
 }
 
-function teamMemberRow(m) {
-  const isSelf = teamYouId != null && m.userId === teamYouId
-  const actions = []
-  if (!isSelf) {
-    actions.push(
-      `<button class="team-icon-btn" title="${escAttr(t('team.rotateToken'))}" aria-label="${escAttr(t('team.rotateToken'))}" onclick="rotateTeamToken('${escAttr(m.userId)}')"><i class="ti ti-key"></i></button>`,
-    )
-    if (m.suspended) {
-      actions.push(
-        `<button class="team-icon-btn" title="${escAttr(t('team.restore'))}" aria-label="${escAttr(t('team.restore'))}" onclick="setTeamSuspended('${escAttr(m.userId)}', false)"><i class="ti ti-player-play"></i></button>`,
-      )
-    } else {
-      actions.push(
-        `<button class="team-icon-btn" title="${escAttr(t('team.suspend'))}" aria-label="${escAttr(t('team.suspend'))}" onclick="setTeamSuspended('${escAttr(m.userId)}', true)"><i class="ti ti-user-pause"></i></button>`,
-      )
-    }
-    actions.push(
-      `<button class="team-icon-btn danger" title="${escAttr(t('team.remove'))}" aria-label="${escAttr(t('team.remove'))}" onclick="removeTeamMember('${escAttr(m.userId)}')"><i class="ti ti-trash"></i></button>`,
-    )
+/** Somebody may have both: single sign-on is then said first, and Google beside it. */
+const googleOf = (signIn) => (signIn.google ? signIn : signIn.alsoGoogle ? { ...signIn.alsoGoogle, linked: true, google: true } : null)
+const ssoOf = (signIn) => (signIn.linked && !signIn.google ? signIn : null)
+
+/** Whether someone has single sign-on or Google linked, in words. The label is the provider's text: escape it. */
+function signInText(signIn) {
+  if (signIn.alsoGoogle) return `${signInText({ ...signIn, alsoGoogle: undefined })}; ${signInText(googleOf(signIn))}`
+  // With neither on offer there is nothing to link.
+  if (!signIn.linked) return SINGLE_SIGN_ON ? t('signIn.notLinked') : GOOGLE_SIGN_IN ? t('signIn.googleNotLinked') : ''
+  if (signIn.google) {
+    const day = Number(signIn.linkedAt) > 0 ? formatDateUI(signIn.linkedAt, { year: 'numeric', month: 'short', day: 'numeric' }) : ''
+    return ['Google', signIn.label, day && t('signIn.googleSince', { date: day }), !GOOGLE_SIGN_IN && t('signIn.googleUnused')].filter(Boolean).join(' · ')
   }
-  const chips = [
-    `<span class="tag-chip">${escHtml(teamRoleLabel(m.role))}</span>`,
-    isSelf ? `<span class="tag-chip">${escHtml(t('team.you'))}</span>` : '',
-    m.suspended ? `<span class="tag-chip">${escHtml(t('team.suspendedChip'))}</span>` : '',
-  ]
-    .join('')
-  // Whether a token is still in use is the question an admin is actually asking
-  // before they rotate or suspend one. Up to an hour stale by design, so the
-  // relative form is the honest one — an exact clock time would claim a
-  // precision the throttled write does not have.
-  const lastUsed = Number(m.lastUsedAt) > 0
-    ? t('team.lastUsed', { when: relativeTime(m.lastUsedAt) })
-    : t('team.lastUsedNever')
-  const subline = [m.email, tPlural('team.privateEntries', Number(m.privateEntries) || 0), lastUsed]
-    .filter(Boolean)
-    .map(escHtml)
-    .join(' · ')
-  // One <td> per <th> in renderTeam's header row: member, role, captures
-  // (the default-share control, its own inline label already says
-  // "Captures:", teamShareSelect), actions. data-label on every cell is what
-  // the phone-width stacking (main.css, max-width: 700px) reads to show a
-  // heading beside a cell once the columns no longer exist as columns.
-  return `
-    <tr class="team-row${m.suspended ? ' suspended' : ''}">
-      <td data-label="${escAttr(t('team.colMember'))}">
-        <div class="team-name">${escHtml(teamMemberLabel(m))}</div>
-        ${subline ? `<div class="team-sub">${subline}</div>` : ''}
-      </td>
-      <td data-label="${escAttr(t('team.colRole'))}">${chips}</td>
-      <td data-label="${escAttr(t('team.colCaptures'))}">${teamShareSelect({
-        onchange: `setMemberDefaultShare('${escAttr(m.userId)}', this.value)`,
-        selected: m.defaultShare,
-        title: t('team.defaultShareTitle'),
-        label: t('team.defaultShareLabel'),
-      })}</td>
-      <td data-label="${escAttr(t('team.colActions'))}"><div class="team-actions">${actions.join('')}</div></td>
-    </tr>`
+  // No day is said where none is known.
+  if (!(Number(signIn.linkedAt) > 0)) return signIn.label ? t('signIn.linkedAsOnly', { label: signIn.label }) : t('signIn.linkedOnly')
+  const date = formatDateUI(signIn.linkedAt, { year: 'numeric', month: 'short', day: 'numeric' })
+  return signIn.label ? t('signIn.linkedAs', { label: signIn.label, date }) : t('signIn.linked', { date })
+}
+
+/** What to do about someone's sign-in, single sign-on, Google or passkeys: a button and whether it takes something away, or ''. */
+function signInAction(m) {
+  if (!m.signIn && m.passkeys === undefined) return ''
+  const button = (label, icon, call, danger = false) => ({ html: personButton('sign-in', label, icon, `${call}('${escAttr(m.userId)}')`, danger), danger })
+  const isOwner = m.userId === teamOwnerId
+  const isSelf = m.userId === teamYouId
+  const remove = () => button(t('signIn.unlink'), 'ti-unlink', 'unlinkSignIn', true)
+  const invite = () => (m.suspended ? '' : button(t('signIn.invite'), 'ti-link', 'copySignInInvite'))
+  // Without single sign-on it is passkeys. People see to their own in Settings, and nobody else touches the owner's.
+  if (!m.signIn) return isOwner || isSelf ? '' : m.passkeys ? remove() : invite()
+  // Only the owner changes the owner's link: with their password while tokens are on, from their session once they are off.
+  if (isOwner && (m.userId !== teamYouId || (TOKEN_SIGN_IN && AUTH_TOKEN === SESSION_AUTH))) return ''
+  if (m.signIn.linked) return remove()
+  // The sign-in comes back to the Worker's own address with a cookie, so it has to start there.
+  if (isOwner) return SINGLE_SIGN_ON && WORKER_URL === window.location.origin ? button(t('signIn.linkOwn'), 'ti-link', 'linkOwnSignIn') : ''
+  // Nobody invites themselves (createInvite in src/oidc/flow.ts).
+  return isSelf ? '' : m.passkeys ? remove() : invite()
+}
+
+/**
+ * Everybody links Google and single sign-on to their own account themselves, one of each, from a dashboard they signed in to. The owner may
+ * with their password too. Google they may remove again. Single sign-on of a member is an admin's to remove (src/routes/sign-in.ts).
+ */
+function ownSignInButtons(signIn, isOwner) {
+  if (!signIn || WORKER_URL !== window.location.origin || !(isOwner || AUTH_TOKEN === SESSION_AUTH)) return ''
+  // A code by email is not enough for it (src/email-codes/limits.ts).
+  if (document.body.classList.contains('by-code')) return ''
+  const [google, sso] = [googleOf(signIn), ssoOf(signIn)]
+  return [
+    GOOGLE_SIGN_IN && !google ? personButton('google', t('signIn.linkGoogle'), 'ti-link', 'linkGoogle()') : '',
+    // With nothing linked the owner has this button already (signInAction).
+    SINGLE_SIGN_ON && !sso && !(isOwner && !google && (!TOKEN_SIGN_IN || AUTH_TOKEN !== SESSION_AUTH)) ? personButton('sso', t('signIn.linkOwn'), 'ti-link', 'linkOwnSignIn()') : '',
+    google ? personButton('google-end', t('signIn.removeGoogle'), 'ti-unlink', "removeOneSignIn('google')", true) : '',
+    google && sso && isOwner ? personButton('sso-end', t('signIn.removeSso'), 'ti-unlink', "removeOneSignIn('sso')", true) : '',
+  ].join('')
+}
+
+/** One of their own two. The other one, and passkeys, go on. */
+function removeOneSignIn(way) {
+  openDangerConfirm({
+    title: way === 'google' ? t('signIn.removeGoogle') : t('signIn.removeSso'),
+    body: t('signIn.removeOneBody'),
+    confirmLabel: t('signIn.remove'),
+    onConfirm: async (_checked, done, progress) => {
+      progress(t('signIn.unlinking'))
+      const r = await postTeam('/sign-in/remove-one', { way }).catch(() => null)
+      const ok = !!r && r.ok && r.data.ok
+      showToast(ok ? t('signIn.unlinked') : (r && signInRefusal(r.data.code, r.data.error)) || t('team.actionFailed'))
+      if (ok) await loadTeam()
+      done()
+      keepPersonFocus()
+    },
+  })
 }
 
 function renderTeam() {
-  const notice = document.getElementById('team-admins-only')
-  const body = document.getElementById('team-body')
-  const view = document.getElementById('team-member-view')
-  if (notice) notice.style.display = 'none'
-  // Both branches: the member view and the admin panel are alternatives, and a
-  // member promoted to admin mid-session renders this one next.
-  if (view) {
-    view.style.display = 'none'
-    view.innerHTML = ''
-  }
-  if (!body) return
-  body.style.display = ''
-  const list = document.getElementById('team-list')
-  if (list) {
-    // A real <table>, not a div roster: screen readers get a flat wall of
-    // spans from the div version, with no way to ask "whose row is this" or
-    // "which column am I in". The caption names the table for anyone
-    // navigating by landmark/table without needing eyes on the section
-    // heading above it.
-    list.innerHTML = `
-      <table class="team-table">
-        <caption class="sr-only">${escHtml(t('team.rosterCaption'))}</caption>
-        <thead>
-          <tr>
-            <th scope="col">${escHtml(t('team.colMember'))}</th>
-            <th scope="col">${escHtml(t('team.colRole'))}</th>
-            <th scope="col">${escHtml(t('team.colCaptures'))}</th>
-            <th scope="col">${escHtml(t('team.colActions'))}</th>
-          </tr>
-        </thead>
-        <tbody>${teamMembers.map(teamMemberRow).join('')}</tbody>
-      </table>`
-  }
-  renderTeamMode()
-  loadTeamOrgDefault()
-  maybeRevealTeamInsights()
+  showPeopleFor('admin')
+  loadSignInSettings()
 }
 
 /**
- * The team-mode switch, both branches, on every render of the panel.
- *
- * Unlike maybeRevealTeamInsights() below, this one never hides. It is the one
- * team control a SOLO owner must see, because it is how they turn the feature
- * on at all — gating it on TEAM_MODE would make it unreachable in exactly the
- * state it exists for. Every other team surface stays gated; this is the
- * stated exception.
- *
- * WHAT IT SHOWS is the EFFECTIVE state, never the stored key. TEAM_MODE is GET
- * /health's `team`, which is where the server has already resolved "auto"
- * against the headcount — so a brain storing "auto" with two members arrives
- * here as `true` and renders on. The panel makes no extra /config read for
- * this row: the raw value is not what the reader is asking about, and fetching
- * it would invite rendering the wrong one.
- *
- * WHEN IT LOCKS is decided by real membership rather than by the flag.
- * teamMembers comes from GET /team/members, which already excludes tombstoned
- * rows, so `> 1` is the same headcount PATCH /config refuses the write on —
- * and reading it here rather than TEAM_MODE covers the ordering hole
- * maybeRevealTeamInsights documents: TEAM_MODE is assigned off a /health probe
- * this render does not wait for, and a switch that renders unlocked for one
- * round trip is a switch someone can press and have refused. Do not show a
- * control that silently refuses.
- */
-function renderTeamMode() {
-  const forced = teamMembers.length > 1
-  const input = document.getElementById('team-mode-toggle')
-  if (input) {
-    input.checked = forced || TEAM_MODE
-    input.disabled = forced
-  }
-  const hint = document.getElementById('team-mode-hint')
-  // Both branches. The free one says what turning it on actually does, because
-  // this reads as irreversible even though it is not; the locked one says how
-  // many people are keeping it on, because "you cannot" without "here is why"
-  // is where a support ticket comes from.
-  if (hint) {
-    hint.textContent = forced
-      ? t('team.modeLocked', { n: formatNumberUI(teamMembers.length) })
-      : t('team.modeHint')
-  }
-}
-
-/**
- * Write the switch, then let the SERVER say what the brain now is.
- *
- * The re-probe is checkVectorize() (js/nav.js) rather than an assignment to
- * TEAM_MODE here. That function is the one place GET /health's answer is
- * applied — composer target, memories layer filter, recall layer filter, team
- * name — so routing through it is what makes the reveal immediate and
- * reload-free without team.js growing a second, drifting copy of "what /health
- * means". It is reached defensively because this module is also loaded on its
- * own by test harnesses that do not carry nav.js.
- *
- * Never writes "auto": the switch exists to record intent, and "auto" is the
- * absence of one.
- *
- * renderTeamMode() runs on BOTH paths — success re-renders against the freshly
- * probed flag, failure puts the control back where the truth is, rather than
- * leaving it wherever the browser's own checkbox flip left it.
- */
-async function setTeamMode(on) {
-  try {
-    const res = await fetch(`${WORKER_URL}/config`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH_TOKEN}` },
-      body: JSON.stringify({ TEAM_MODE: on ? 'on' : 'off' }),
-    })
-    let data = {}
-    try {
-      data = await res.json()
-    } catch {}
-    // The server's own message, not a generic one: the refusal names how many
-    // people are still on the team, which is the only thing that tells the
-    // admin what to do next.
-    if (!res.ok) throw new Error(data.error || t('team.actionFailed'))
-    if (typeof checkVectorize === 'function') await checkVectorize()
-    showToast(on ? t('team.modeOnSaved') : t('team.modeOffSaved'))
-  } catch (e) {
-    showToast(e.message || t('team.actionFailed'))
-  }
-  renderTeamMode()
-}
-
-/**
- * The weekly-team-insights row, both branches, on every render of the panel.
- *
- * This panel is NOT a team-only surface and that is the whole reason this
- * function exists. src/lib/tenancy.ts hashes the deployment's AUTH_TOKEN into a
- * users row with role 'admin', so on a solo brain GET /team/members answers 200
- * for the owner and renderTeam() reveals #team-body just as it does for a team
- * admin — which is how a solo owner invites their first colleague. Membership of
- * that panel therefore gates nothing, and a setting whose own copy says "puts
- * what it finds in everyone's review queue" needs TEAM_MODE, the one flag that
- * does.
- *
- * Both branches, never a one-way reveal, for the reason renderTeamName states:
- * a brain that stops being a team has to lose this row rather than merely never
- * gain it.
- *
- * A solo brain does not read the value either. Hidden is not the same claim as
- * free, and a control nobody can see that still fetches is still a request the
- * v2 dashboard never made. The panel's one GET /config is loadTeamOrgDefault's,
- * exactly as it was before this row existed.
- *
- * ORDERING: TEAM_MODE is assigned in maybeRevealHomeLayer (js/home.js) off GET
- * /health, and js/auth.js fires loadTeam() alongside that request rather than
- * after it, so renderTeam CAN read a false flag on a team brain. It cannot stick
- * that way: the panel is unreachable without a switchTab('team'), which re-runs
- * loadTeam → renderTeam → here. Reading early fails CLOSED, which is the
- * direction that costs a team admin one tab visit and a solo owner nothing.
+ * Weekly insights in Settings, Lockers: both branches, on every render of People. It writes to everyone's review queue,
+ * so it is for an admin, and only where somebody shares: a solo owner is an admin too (src/lib/tenancy.ts), which is why
+ * TEAM_MODE is asked as well. Hidden, it is not read either.
  */
 function maybeRevealTeamInsights() {
+  const on = TEAM_MODE && teamView === 'admin'
   const row = document.getElementById('team-insights-row')
-  if (row) row.style.display = TEAM_MODE ? '' : 'none'
-  if (!TEAM_MODE) return Promise.resolve()
-  return loadTeamInsights()
+  if (row) row.style.display = on ? '' : 'none'
+  return on ? loadTeamInsights() : Promise.resolve()
 }
+
+/** A People manager's request refused because the role, or their sign-in, ended while the page was open. Reading the people again takes the buttons away. */
+const rolesOver = (status, data) => managesPeople() && status === 403 && (!data.code || data.code === 'role_ended')
 
 async function postTeam(path, body) {
   const res = await fetch(`${WORKER_URL}${path}`, {
@@ -518,6 +360,8 @@ async function postTeam(path, body) {
   try {
     data = await res.json()
   } catch {}
+  if (data.code === 'name_has_link') data.error = t('team.nameHasLink')
+  if (rolesOver(res.status, data)) data.error = t('people.roleOver')
   return { ok: res.ok, status: res.status, data }
 }
 
@@ -533,12 +377,14 @@ function showTeamError(message) {
  * the point is to sit there until it has been copied, and a modal invites
  * dismissing it by accident.
  */
-function showTeamToken(token, name, email) {
+function showTeamToken(token, name, email, where = '') {
   lastTeamInvite = { name, email: email || '', token }
   const wrap = document.getElementById('team-token-reveal')
   if (!wrap) return
   const sub = document.getElementById('team-token-for')
   if (sub) sub.textContent = t('team.tokenFor', { name })
+  const team = document.getElementById('team-token-team')
+  if (team) team.textContent = where
   const val = document.getElementById('team-token-value')
   if (val) val.textContent = token
   const copyBtn = document.getElementById('team-copy-btn')
@@ -636,42 +482,363 @@ async function submitNewMember() {
   const btn = document.getElementById('team-add-btn')
   const name = (nameEl?.value || '').trim()
   const email = (emailEl?.value || '').trim()
+  const child = roleEl?.value === 'child'
   const role = roleEl?.value === 'admin' ? 'admin' : 'member'
   showTeamError('')
   if (!name) {
     showTeamError(t('team.needName'))
     return
   }
+  if (!email && !child) {
+    showTeamError(t('team.needEmail'))
+    emailEl.focus()
+    return
+  }
+  const manages = managesPeople()
+  const asks = !manages && asksForLocker()
+  const team = asks ? document.getElementById('team-add-team').value : ''
+  if (asks && !team) {
+    showTeamError(t('teamAdmin.newMemberNoTeam'))
+    return
+  }
+  const where = team ? t('teamAdmin.newMemberAdded', { name, team: teamLabel(team) }) : ''
   if (btn) {
     btn.disabled = true
     btn.textContent = t('team.adding')
   }
+  const same = orgSamePerson()
   try {
-    const r = await postTeam('/team/members', { name, ...(email ? { email } : {}), role })
+    if (child) {
+      // Asked again: a Worker from before 0.4.0 would make an ordinary account and not say so.
+      await syncFamily()
+      if (!same()) return
+      if (!familyMe || !familyMe.owner) throw new Error(t('team.oldPage'))
+    }
+    const r = await postTeam('/team/members', { name, ...(email ? { email } : {}), ...(manages ? {} : { role }), ...(child ? { child } : {}), ...(team ? { team } : {}) })
+    if (!same()) return // The token or the link is for the one who asked.
+    if (rolesOver(r.status, r.data)) {
+      showToast(r.data.error)
+      return await loadTeam()
+    }
+    const refused = child ? familyAddError(r.data) : r.data.code === 'admin_by_owner' ? t('person.errAddAdmin') : ''
+    if (refused) throw new Error(refused)
     if (r.status === 409) throw new Error(t('team.duplicateEmail'))
     if (!r.ok || !r.data.ok) throw new Error(r.data.error || t('team.actionFailed'))
-    showTeamToken(r.data.token, r.data.member?.name || name, email)
+    const member = r.data.member
+    // With tokens off the person is made without one, and gets in with this link. A People manager gets neither.
+    if (manages) showToast(t('people.added', { name: member.name }))
+    else if (r.data.invite) revealSignInInvite(member?.userId, member?.name || name, member?.email || email, r.data.invite, where)
+    else showTeamToken(r.data.token, member?.name || name, email, where)
     if (nameEl) nameEl.value = ''
     if (emailEl) emailEl.value = ''
     if (roleEl) roleEl.value = 'member'
+    if (child) renderFamilyAddNote()
+    // The list, under the invite that is shown once.
+    personOpen = ''
     await loadTeam()
+    // Where "Send invite" is.
+    if (manages && same() && personById(member.userId)) openPerson(member.userId)
   } catch (e) {
-    showTeamError(e.message || t('team.actionFailed'))
+    if (same()) showTeamError(e.message || t('team.actionFailed'))
   } finally {
     if (btn) {
-      btn.disabled = false
-      btn.textContent = t('team.addAction')
+      btn.disabled = typeof addingWaits === 'function' && addingWaits()
+      btn.textContent = t('people.add')
     }
+    if (same()) keepPersonFocus() // A button that is off loses it.
   }
+}
+
+// ── Single sign-on ────────────────────────────────────────────────────────
+
+/** The settings as the Worker last reported them, or null before it has. */
+let teamSignInSettings = null
+
+/**
+ * The two stricter settings. On screen while single sign-on is set up or someone has a passkey, and also while one is in force
+ * without it, so that an admin can see why tools are refused and undo it.
+ */
+/** Whether the sign-in rules are there to set: with single sign-on or a passkey somewhere, or while one of them is on. */
+function signInRulesShown() {
+  if (!teamSignInSettings) return false
+  const { REQUIRE_SSO: sso = 'off', MAX_SIGN_IN_AGE_DAYS: days = 0 } = teamSignInSettings
+  return SINGLE_SIGN_ON || GOOGLE_SIGN_IN || (typeof ssoRulesStrict === 'function' && ssoRulesStrict()) || teamMembers.some((m) => m.passkeys) || sso !== 'off' || days === null || days > 0
+}
+
+/** Their line in the list of Sign-in (organization.js). */
+function signInRulesLineState() {
+  const { REQUIRE_SSO: sso = 'off', MAX_SIGN_IN_AGE_DAYS: days = 0 } = teamSignInSettings
+  if (sso === null || days === null) return [t('organization.stateUnread'), true]
+  if (sso === 'on') return SINGLE_SIGN_ON ? [t('signIn.stateRequired')] : [t('organization.stateBroken'), true]
+  return [days ? tPlural('settingsPanel.days', days) : t('organization.stateOff')]
+}
+
+async function loadSignInSettings() {
+  const block = document.getElementById('team-sign-in-settings')
+  if (!block) return
+  try {
+    teamSignInSettings = (await readTeamConfig())?.config ?? null
+  } catch {
+    // What was stored when last asked is still the best answer, and the controls go back to it.
+  }
+  if (!teamSignInSettings) return
+  // null is a setting the Worker cannot tell: nothing is picked then, and picking sets it again.
+  const { REQUIRE_SSO: sso = 'off', MAX_SIGN_IN_AGE_DAYS: days = 0 } = teamSignInSettings
+  const required = sso === 'on'
+  const unreadable = sso === null || days === null
+  const tokensOn = teamSignInSettings.TOKEN_SIGN_IN === 'on'
+  if (['on', 'off'].includes(teamSignInSettings.TOKEN_SIGN_IN) && tokensOn !== TOKEN_SIGN_IN) {
+    setTokenSignIn(tokensOn)
+    // Changed in another tab: the rows offer other things then. Once only, because the next read agrees.
+    if (teamIsAdmin && teamMembers.length) return renderTeam()
+  }
+  const shown = signInRulesShown()
+  block.style.display = shown ? '' : 'none'
+  if (typeof renderOrgLists === 'function') renderOrgLists()
+  if (!shown) return
+  document.getElementById('team-sign-in-unreadable').style.display = unreadable ? '' : 'none'
+  document.getElementById('team-require-sso').value = sso ?? ''
+  document.getElementById('team-require-sso-broken').style.display = required && !SINGLE_SIGN_ON ? '' : 'none'
+  renderSettingsOptions('team-sign-in-age', [0, 7, 30, 90, 365], days, (n) => (n ? tPlural('settingsPanel.days', n) : t('signIn.ageNever')))
+  if (days === null) document.getElementById('team-sign-in-age').value = ''
+  // Admins set these too. Who only reads the settings sees what is chosen.
+  const reads = settingsIsReader()
+  for (const id of ['team-require-sso', 'team-sign-in-age']) document.getElementById(id).disabled = reads
+  const note = document.getElementById('sign-in-rules-note')
+  note.hidden = !reads
+  note.textContent = reads ? t('settingsPage.lookOnlyAdmins') : ''
+}
+
+async function setSignInSetting(key, value) {
+  try {
+    const res = await fetch(`${WORKER_URL}/config`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH_TOKEN}` },
+      body: JSON.stringify({ [key]: value }),
+    })
+    if (!res.ok) {
+      const { code, error } = await res.json().catch(() => ({}))
+      if (code === 'sign_in_first') throw new Error(error)
+      if (code === 'sign_in_with_link' || code === 'last_way_in' || code === 'sso_required') throw new Error(signInRefusal(code, error))
+      if (code === 'owner_requires_sso') throw new Error(t('signInMethods.ownerRequires'))
+      throw new Error(key === 'REQUIRE_SSO' && res.status === 400 ? t('signIn.requireRefused') : t('team.actionFailed'))
+    }
+  } catch (e) {
+    showToast(e.message || t('team.actionFailed'))
+  }
+  // Either way: a refused change has to leave the control on what is stored.
+  await loadSignInSettings()
+}
+
+/** The invite link on screen. Like a token, the server hands it back exactly once. */
+let lastSignInLink = ''
+let lastSignInFor = ''
+/** The address on the button. The list may be read again meanwhile, and the admin agreed to this one. */
+let lastSignInEmail = ''
+/** One invite at a time: each ends the one before, so two at once could leave a dead link on screen. */
+let signInInviteBusy = false
+
+async function copySignInInvite(id) {
+  const m = teamMembers.find((x) => x.userId === id)
+  if (!m || signInInviteBusy) return
+  signInInviteBusy = true
+  const same = orgSamePerson()
+  try {
+    const r = await postTeam('/team/members/invite', { id })
+    if (!same()) return
+    if (!r.ok || !r.data.ok) throw new Error(signInRefusal(r.data.code, r.data.error) || t('team.actionFailed'))
+    revealSignInInvite(id, teamMemberLabel(m), m.email, r.data)
+  } catch (e) {
+    if (same()) showToast(e.message || t('team.actionFailed'))
+  } finally {
+    signInInviteBusy = false
+  }
+}
+
+/** A People manager's: the Worker emails it, and nobody here sees the link. */
+async function mailInvite(id) {
+  const m = personById(id)
+  if (!m || signInInviteBusy) return
+  const btn = document.getElementById('person-sign-in')
+  signInInviteBusy = true
+  if (btn) btn.disabled = true
+  const same = orgSamePerson()
+  let said
+  try {
+    const r = await postTeam('/team/members/invite', { id, email: m.email })
+    // Whoever was made an admin meanwhile gets an admin's answer, which is ok without an email too.
+    said = r.ok && r.data.ok && r.data.emailed ? t('signIn.inviteSent', { email: m.email }) : r.data.error || r.data.emailError || t('team.actionFailed')
+  } catch {
+    said = t('team.actionFailed')
+  } finally {
+    signInInviteBusy = false
+    if (btn) btn.disabled = false
+  }
+  if (!same()) return
+  showToast(said)
+  await loadTeam()
+  keepPersonFocus()
+}
+
+function revealSignInInvite(id, name, email, invite, where = '') {
+  lastSignInFor = id
+  lastSignInEmail = email || ''
+  showSignInInvite(invite, name, where)
+  const emailBtn = document.getElementById('team-sso-email-btn')
+  emailBtn.style.display = email ? '' : 'none'
+  emailBtn.textContent = t('signIn.emailIt', { email: lastSignInEmail })
+}
+
+/** The Worker keeps no link it gave out, so the one it emails is new, and it replaces the one on screen. */
+async function emailSignInInvite() {
+  const m = teamMembers.find((x) => x.userId === lastSignInFor)
+  const btn = document.getElementById('team-sso-email-btn')
+  if (!m || signInInviteBusy) return
+  const [shown, email] = [lastSignInLink, lastSignInEmail]
+  signInInviteBusy = btn.disabled = true
+  const same = orgSamePerson()
+  try {
+    const r = await postTeam('/team/members/invite', { id: m.userId, email })
+    if (!same()) return
+    if (!r.ok || !r.data.ok) throw new Error(signInRefusal(r.data.code, r.data.error) || t('team.actionFailed'))
+    // Closed, or another invite by now: a link is not put back on screen.
+    if (lastSignInLink === shown) {
+      lastSignInLink = r.data.link
+      document.getElementById('team-sso-link').textContent = r.data.link
+    }
+    showToast(r.data.emailed ? t('signIn.emailSent', { email }) : t('signIn.emailNotSent', { reason: (r.data.emailError || t('team.actionFailed')).replace(/\.?$/, '.') }))
+  } catch (e) {
+    if (same()) showToast(e.message || t('team.actionFailed'))
+  } finally {
+    signInInviteBusy = btn.disabled = false
+  }
+}
+
+/** Copied at once, and shown as well: a browser may refuse a copy that comes after a request. */
+function showSignInInvite({ link, expiresAt }, name, where = '') {
+  lastSignInLink = link
+  const date = formatDateUI(expiresAt, { year: 'numeric', month: 'short', day: 'numeric' })
+  document.getElementById('team-sso-for').textContent = t('team.tokenFor', { name })
+  document.getElementById('team-sso-note').textContent = [where, t('signIn.inviteNote', { name, date }), teamMembers.find((m) => m.userId === lastSignInFor)?.formerSignIn ? t('signIn.inviteEnds') : '', TOKEN_SIGN_IN ? t('signIn.inviteToken') : ''].filter(Boolean).join(' ')
+  document.getElementById('team-sso-link').textContent = link
+  document.getElementById('team-sso-copy-btn').textContent = t('team.copy')
+  const wrap = document.getElementById('team-sso-reveal')
+  wrap.style.display = ''
+  wrap.scrollIntoView({ block: 'nearest' })
+  document.getElementById('team-sso-status').textContent = t('signIn.inviteReady')
+  document.getElementById('team-sso-title').focus()
+  copySignInLink()
+}
+
+async function copySignInLink() {
+  const btn = document.getElementById('team-sso-copy-btn')
+  try {
+    await navigator.clipboard.writeText(lastSignInLink)
+  } catch {
+    return
+  }
+  btn.textContent = t('team.copied')
+  setTimeout(() => {
+    btn.textContent = t('team.copy')
+  }, 1500)
+}
+
+function closeSignInInvite() {
+  lastSignInLink = lastSignInFor = lastSignInEmail = ''
+  document.getElementById('team-sso-link').textContent = ''
+  document.getElementById('team-sso-reveal').style.display = 'none'
+}
+
+/** Why the owner's own link was not changed. Without tokens there is more than one reason, and the Worker says which. */
+const ownerRefusal = (r) => (TOKEN_SIGN_IN ? t('signIn.ownerNeedsPassword') : r.data.error || t('signIn.ownerOnly'))
+
+async function linkGoogle() {
+  try {
+    const r = await postTeam('/sign-in/google/link', {})
+    if (r.data.code === 'sign_in_first') throw new Error(t('signIn.googleSignInFirst'))
+    if (r.data.code === 'already_linked') throw new Error(t('signIn.googleAlready'))
+    if (!r.ok || !r.data.ok) throw new Error(r.data.error || t('team.actionFailed'))
+    window.location.href = r.data.url
+  } catch (e) {
+    showToast(e.message || t('team.actionFailed'))
+  }
+}
+
+/** Their browser then signs in at the provider. */
+async function linkOwnSignIn() {
+  try {
+    const r = await postTeam('/sign-in/link', {})
+    if (r.status === 403) throw new Error(r.data.code === 'sign_in_first' ? r.data.error : ownerRefusal(r))
+    if (!r.ok || !r.data.ok) throw new Error(r.data.code === 'already_linked' ? t('signIn.ssoAlready') : r.data.error || t('team.actionFailed'))
+    window.location.href = r.data.url
+  } catch (e) {
+    showToast(e.message || t('team.actionFailed'))
+  }
+}
+
+function unlinkSignIn(id) {
+  const m = teamMembers.find((x) => x.userId === id)
+  if (!m) return
+  openDangerConfirm({
+    title: t('signIn.unlinkTitle'),
+    // Tools connected with a token stop as well while single sign-on is required, or may.
+    body: `${t('signIn.unlinkConfirm', { name: teamMemberLabel(m) })} ${
+      !TOKEN_SIGN_IN ? t('signIn.unlinkNoTokens')
+        : teamSignInSettings?.REQUIRE_SSO === 'off' ? t('signIn.unlinkKeepsTools') : t('signIn.unlinkKeepsToken')}`,
+    confirmLabel: t('signIn.unlink'),
+    onConfirm: async (_checked, done, progress) => {
+      progress(t('signIn.unlinking'))
+      try {
+        const r = await postTeam('/team/members/unlink', { id })
+        if (r.status === 403 && !['admin_protected', 'own_sign_in'].includes(r.data.code)) throw new Error(ownerRefusal(r))
+        if (!r.ok || !r.data.ok) throw new Error(signInRefusal(r.data.code, r.data.error) || t('team.actionFailed'))
+        await loadTeam()
+        if (r.data.toolsFailed) warnToolsFailed(m)
+        else showToast(t('signIn.unlinked'))
+      } catch (e) {
+        showToast(e.message || t('team.actionFailed'))
+      }
+      done()
+      keepPersonFocus()
+    },
+  })
+}
+
+/**
+ * After an unlink the Worker already refuses those tools, and what is left is their stored records. After a
+ * token reset, tools connected with the old token may still get in. Unlinking again is what clears both: a
+ * second reset would issue a second token.
+ */
+function warnToolsFailed(m, afterReset = false) {
+  const name = teamMemberLabel(m)
+  const message = afterReset ? t('signIn.toolsStillIn', { name }) : t('signIn.toolsFailed', { name })
+  showToast(message, {
+    action: t('signIn.tryAgain'),
+    duration: 30000,
+    onAction: async () => {
+      try {
+        const r = await postTeam('/team/members/unlink', { id: m.userId, ...(afterReset ? { tools: 'all' } : {}) })
+        if (!r.ok || !r.data.ok) throw new Error(signInRefusal(r.data.code, r.data.error) || t('team.actionFailed'))
+        if (r.data.toolsFailed) warnToolsFailed(m, afterReset)
+        else showToast(t('signIn.toolsCleared'))
+        // That also ended the invite they got with the reset.
+        if (afterReset && !TOKEN_SIGN_IN) await copySignInInvite(m.userId)
+      } catch (e) {
+        showToast(e.message || t('team.actionFailed'))
+      }
+    },
+  })
 }
 
 async function rotateTeamToken(id) {
   const m = teamMembers.find((x) => x.userId === id)
   if (!m) return
+  const signInToo = TOKEN_SIGN_IN && (m.signIn?.linked || m.passkeys) ? ` ${t('signIn.resetAlso')}` : ''
+  const name = teamMemberLabel(m)
   openDangerConfirm({
-    title: t('team.rotateTitle'),
-    body: t('team.rotateConfirm', { name: teamMemberLabel(m) }),
-    confirmLabel: t('team.rotateToken'),
+    title: TOKEN_SIGN_IN ? t('team.rotateTitle') : t('signIn.takeBackTitle'),
+    body: !TOKEN_SIGN_IN ? t('signIn.takeBackBody', { name }) : t('team.rotateConfirm', { name }) + signInToo,
+    confirmLabel: TOKEN_SIGN_IN ? t('team.rotateToken') : t('signIn.takeBack'),
     tone: 'primary',
     // Progress copy is this action's to own — runConfirmAction disables the
     // button for the duration, but has no idea what to say while it waits.
@@ -679,11 +846,14 @@ async function rotateTeamToken(id) {
       const btn = document.getElementById('confirm-accept-btn')
       if (btn) btn.textContent = t('team.rotating')
       let result = null
+      const same = orgSamePerson()
       try {
         const r = await postTeam('/team/members/token', { id })
-        if (!r.ok || !r.data.ok) throw new Error(r.data.error || t('team.actionFailed'))
+        if (!same()) return
+        if (!r.ok || !r.data.ok) throw new Error(signInRefusal(r.data.code, r.data.error) || t('team.actionFailed'))
         result = r.data
       } catch (e) {
+        if (!same()) return
         showToast(e.message || t('team.actionFailed'))
       }
       // `done`, not `closeConfirm()`: this POST can resolve long after the
@@ -700,7 +870,15 @@ async function rotateTeamToken(id) {
       // so anything queued after it runs, even one tick later, is already
       // ordered correctly.
       done()
-      if (result) Promise.resolve().then(() => showTeamToken(result.token, teamMemberLabel(m), m.email))
+      if (result) Promise.resolve().then(() => {
+        if (result.token || TOKEN_SIGN_IN) return showTeamToken(result.token, teamMemberLabel(m), m.email)
+        if (result.invite) return revealSignInInvite(id, teamMemberLabel(m), m.email, result.invite)
+        // Someone suspended could not use one: it can be sent once they are restored.
+        if (!m.suspended) return copySignInInvite(id)
+      })
+      if (!result) return
+      if (result.unlinked || signInToo || !TOKEN_SIGN_IN) await loadTeam()
+      if (result.toolsFailed) warnToolsFailed(m, true)
     },
   })
 }
@@ -719,15 +897,18 @@ async function setTeamSuspended(id, suspended) {
       const r = await postTeam('/team/members/suspend', { id, suspended })
       if (!r.ok || !r.data.ok) throw new Error(r.data.error || t('team.actionFailed'))
       await loadTeam()
+      keepPersonFocus()
       showToast(t('team.restoredToast'))
     } catch (e) {
       showToast(e.message || t('team.actionFailed'))
+      if (managesPeople()) await loadTeam()
+      keepPersonFocus()
     }
     return
   }
   openDangerConfirm({
     title: t('team.suspendTitle'),
-    body: t('team.suspendConfirm', { name: teamMemberLabel(m) }),
+    body: t('team.suspendConfirm', { name: teamMemberLabel(m) }) + (m.fromDirectory ? ` ${t('team.suspendDirectory')}` : ''),
     confirmLabel: t('team.suspend'),
     onConfirm: async (_checked, done) => {
       const btn = document.getElementById('confirm-accept-btn')
@@ -738,8 +919,10 @@ async function setTeamSuspended(id, suspended) {
         await loadTeam()
       } catch (e) {
         showToast(e.message || t('team.actionFailed'))
+        if (managesPeople()) await loadTeam()
       }
       done()
+      keepPersonFocus()
     },
   })
 }
@@ -752,118 +935,40 @@ async function setTeamSuspended(id, suspended) {
 async function removeTeamMember(id) {
   const m = teamMembers.find((x) => x.userId === id)
   if (!m) return
+  const about = { name: teamMemberLabel(m), n: Number(m.privateEntries) || 0 }
+  const keeps = leaversOn()
   openDangerConfirm({
     title: t('team.removeTitle'),
-    body: t('team.removeConfirm', { name: teamMemberLabel(m), n: Number(m.privateEntries) || 0 }),
+    body: keeps ? t('team.removeKeeps', about) : t('team.removeConfirm', about),
     confirmLabel: t('team.remove'),
     onConfirm: async (_checked, done) => {
       const btn = document.getElementById('confirm-accept-btn')
       if (btn) btn.textContent = t('team.removing')
+      const same = orgSamePerson()
       try {
+        // Asked again for a Worker from before 0.4.0, which deletes it. This one refuses `keep` itself once it is switched off.
+        if (keeps && !((await loadTeams()) && leaversOn())) throw new Error(t('team.keepsNoMore'))
+        if (!same()) return
         // A large history is cleaned in bounded calls: 202 with done:false means call again.
-        let r = await postTeam('/team/members/remove', { id })
-        for (let i = 0; i < 200 && r.ok && r.data.ok && r.data.done === false; i++) {
-          r = await postTeam('/team/members/remove', { id })
+        let r = await postTeam('/team/members/remove', { id, ...(keeps && { keep: true }) })
+        for (let i = 0; i < 200 && same() && r.ok && r.data.ok && r.data.done === false; i++) {
+          r = await postTeam('/team/members/remove', { id, ...(keeps && { keep: true }) })
         }
-        if (!r.ok || !r.data.ok || r.data.done === false) throw new Error(r.data.error || t('team.actionFailed'))
+        if (!same()) return
+        if (r.data.code === 'not_kept') throw new Error(t('team.keepsNoMore'))
+        if (!r.ok || !r.data.ok || r.data.done === false) throw new Error(heldBack(r.data, t('legalHold.keptPerson')).error || t('team.actionFailed'))
         await loadTeam()
       } catch (e) {
+        if (!same()) return
         showToast(e.message || t('team.actionFailed'))
       }
       done()
+      keepPersonFocus()
     },
   })
 }
 
-// ── Capture-visibility defaults ───────────────────────────────────────────
-//
-// Where a member's new captures land when neither they nor their client say:
-// the org default (config TEAM_DEFAULT_WORKSPACE), unless the member has their
-// own override. Both controls live here so the policy is visible in one place.
-
-function teamDefaultShareLabel(value) {
-  return value === 'company' ? t('team.shareCompany') : value === 'personal' ? t('team.sharePersonal') : t('team.shareInherit')
-}
-
-/** The three values every capture-default control offers, in display order. */
-const TEAM_SHARE_VALUES = ['personal', 'company', 'inherit']
-
-/**
- * The capture-default control itself: an admin picks it for a member's row
- * (teamMemberRow), and a member now picks it for their own (renderTeamMember).
- * "The member's control is the admin's control, byte for byte" only holds if
- * there is exactly one control to change — two copies of the same markup can
- * still drift the moment someone adds a fourth option to one and not the
- * other. This is that one place.
- *
- * `title`/`label` are already-resolved strings, not i18n keys: each caller
- * translates with its own literal key before reaching here. Threading the
- * KEY through instead and translating it in here would read as the same
- * amount of sharing, but it turns a lookup the i18n suite's call-site
- * checker can verify into an opaque forwarded variable it cannot — trading a
- * caught typo for a silently-broken translation.
- */
-function teamShareSelect({ id, onchange, selected, title, label }) {
-  const idAttr = id ? ` id="${escAttr(id)}"` : ''
-  return `<label class="team-capture-label" title="${escAttr(title)}">
-        ${escHtml(label)}
-        <span class="team-select-wrap">
-          <select class="team-select"${idAttr} onchange="${onchange}">
-            ${TEAM_SHARE_VALUES
-              .map((v) => `<option value="${v}"${(selected || 'inherit') === v ? ' selected' : ''}>${escHtml(teamDefaultShareLabel(v))}</option>`)
-              .join('')}
-          </select><i class="ti ti-chevron-down"></i>
-        </span>
-      </label>`
-}
-
-async function setMemberDefaultShare(id, value) {
-  const m = teamMembers.find((x) => x.userId === id)
-  if (!m) return
-  try {
-    const r = await postTeam('/team/members/default-share', { id, default: value })
-    if (!r.ok || !r.data.ok) throw new Error(r.data.error || t('team.actionFailed'))
-    m.defaultShare = value === 'inherit' ? '' : value
-    renderTeam()
-  } catch (e) {
-    showToast(e.message || t('team.actionFailed'))
-    await loadTeam()
-  }
-}
-
-/**
- * The member's own copy of setMemberDefaultShare: same endpoint shape, but
- * writing the caller's own row rather than one an admin picked — POST
- * /team/me/default-share carries no `id`.
- *
- * The failure path is lighter on purpose, not by oversight: neither function
- * mutates its in-memory copy until the response confirms success, so a bare
- * re-render is always safe here. setMemberDefaultShare still reloads the
- * whole roster on failure, matching the other admin mutations (remove,
- * suspend) that touch state shared across the team; this one only ever
- * touches the caller's own already-in-hand profile, so there is nothing a
- * reload would refresh that a re-render does not already have.
- */
-async function setMyDefaultShare(value) {
-  try {
-    const r = await postTeam('/team/me/default-share', { default: value })
-    if (!r.ok || !r.data.ok) throw new Error(r.data.error || t('team.actionFailed'))
-    teamMyDefault = {
-      defaultShare: r.data.defaultShare,
-      orgDefault: r.data.orgDefault,
-      effectiveDefault: r.data.effectiveDefault,
-    }
-    renderTeamMember()
-    showToast(t('team.myDefaultSaved'))
-    // The composer's copy of this profile was loaded on a /health reveal
-    // this screen does not wait for, so without this the hint under the
-    // layer dropdown keeps describing the policy the member just changed.
-    if (typeof loadCaptureDefault === 'function') loadCaptureDefault()
-  } catch (e) {
-    showToast(e.message || t('team.actionFailed'))
-    renderTeamMember()
-  }
-}
+// ── Settings kept in the Worker's config ──────────────────────────────────
 
 /**
  * The one in-flight GET /config, shared by every select reading from it.
@@ -910,28 +1015,34 @@ async function loadTeamConfigSelect(selectId, key, narrow) {
   }
 }
 
-/** Write one config key, and put the control back if the server refused. */
-async function setTeamConfigValue(selectId, key, value, narrow) {
+/**
+ * Write one config key, and put the control back if the server refused. Resolves to whether it was saved, or { waiting } when
+ * the Worker asks first (leavers_waiting): nothing is said then, the caller asks, and a yes sends that back as `erase`.
+ */
+async function setTeamConfigValue(selectId, key, value, narrow, more = {}) {
+  const same = orgSamePerson()
   try {
     // PATCH /config is a sparse key→value patch for the whole settings blob.
     const res = await fetch(`${WORKER_URL}/config`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH_TOKEN}` },
-      body: JSON.stringify({ [key]: value }),
+      body: JSON.stringify({ [key]: value, ...more }),
     })
+    const asked = res.status === 409 ? await res.json() : {}
+    if (asked.code === 'roles_held') throw new Error(t('lockers.errRolesHeld', { names: (asked.people || []).join(', ') }))
+    if (asked.code === 'company_settings_on') throw new Error(t('lockers.errCompanyOn', { names: (asked.on || []).map(companyFeature).join(', ') }))
+    if (asked.code === 'leavers_waiting') {
+      await loadTeamConfigSelect(selectId, key, narrow)
+      return { waiting: asked.seen }
+    }
     if (!res.ok) throw new Error(t('team.actionFailed'))
+    return true
   } catch (e) {
+    if (!same()) return false
     showToast(e.message || t('team.actionFailed'))
     await loadTeamConfigSelect(selectId, key, narrow)
+    return false
   }
-}
-
-async function loadTeamOrgDefault() {
-  await loadTeamConfigSelect('team-org-default', 'TEAM_DEFAULT_WORKSPACE', (v) => (v === 'company' ? 'company' : 'personal'))
-}
-
-async function setTeamOrgDefault(value) {
-  await setTeamConfigValue('team-org-default', 'TEAM_DEFAULT_WORKSPACE', value, (v) => (v === 'company' ? 'company' : 'personal'))
 }
 
 async function loadTeamInsights() {

@@ -6,6 +6,7 @@ import { calibrationQuery, decisionsActionable, parseDecisionOutcomeRow } from "
 import { makeSqliteD1 } from "../helpers/sqlite-d1";
 import type { Identity } from "../../src/lib/identity";
 import { scopeWhere } from "../../src/lib/scope";
+import { makeIdentity } from "../helpers/make-identity";
 
 const gates = { minN: 10, minBucketN: 5, minTopicN: 5 };
 const row = (confidence: number, outcome: "right" | "wrong"): DecisionOutcomeRow =>
@@ -84,10 +85,10 @@ describe("Track 7 lane B review reproductions", () => {
         tags: ["ledger:decision", "outcome:unknown"],
       });
       db.db.prepare("UPDATE entries SET workspace_id = 'personal', actor_id = 'u1'").run();
-      const auth: Identity = {
+      const auth: Identity = makeIdentity({
         userId: "u1", role: "member", personalWorkspaceId: "personal",
         companyWorkspaceIds: [], defaultShare: "",
-      };
+      });
       const { sql, bindings } = calibrationQuery(
         { clause: "workspace_id = ?", bindings: ["personal"] }, decisionsActionable(auth),
       );
@@ -101,10 +102,10 @@ describe("Track 7 lane B review reproductions", () => {
   });
 
   it("keeps calibration reads within D1's 100 bound-parameter limit for multi-team members", () => {
-    const auth: Identity = {
+    const auth: Identity = makeIdentity({
       userId: "u1", role: "member", personalWorkspaceId: "personal",
       companyWorkspaceIds: Array.from({ length: 99 }, (_, i) => `team-${i}`), defaultShare: "",
-    };
+    });
     const query = calibrationQuery(scopeWhere(auth), decisionsActionable(auth));
     expect(query.bindings.length).toBeLessThanOrEqual(100);
   });

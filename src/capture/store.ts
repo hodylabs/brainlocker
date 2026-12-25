@@ -2,10 +2,11 @@ import type { Env } from "../env";
 import { DEFAULTS, resolveConfig, type Config } from "../config";
 import { CHUNK_MAX_CHARS, MIRRORED_SOURCES, VECTORIZE_UPSERT_BATCH, WRITE_CAS_ATTEMPTS } from "../constants";
 import { embed, embedMany } from "../lib/ai";
+import { aiPauseFrom } from "../lib/ai-budget";
 import { inferEdgesOnWrite } from "../graph/edges";
 import { neighborsFromVectorQuery } from "../graph/traverse";
 import { chunkText } from "../text/chunk";
-import { deleteEntryVectors } from "../vectorize/batch";
+import { deleteEntryVectors, deleteOrQueueEntryVectors } from "../vectorize/batch";
 import { newVectorIds as mintVectorIds } from "../vectorize/ids";
 import { rememberTags } from "../tags/vocabulary";
 import { applyTagReplacement, isWorkerOwnedTag, MAX_INPUT_TAGS, withUserEditMarker } from "../tags/system";
@@ -25,6 +26,8 @@ import { getStatus } from "../memory/status";
 import { isCapsuleTag } from "../tags/system";
 import { STANDING_TAG } from "../tags/t7";
 import { buildStandingCache, standingTouched, type StandingCacheConfig } from "../standing/cache";
+import { refuseSecretInAppend, refuseSecrets } from "../secrets/guard";
+import { findSensitiveInAppend, recordSavedAnyway, refuseSensitive, sensitiveInEdit, type SensitiveKind } from "../secrets/sensitive";
 
 /** 5.7/5.2 C1: the capsule: / capsule-slot: tag set changed between two tag lists. */
 function capsuleTagsDiffer(before: readonly string[], after: readonly string[]): boolean {
@@ -50,6 +53,49 @@ async function touchStandingIfNeeded(
   else await buildStandingCache(env, config as StandingCacheConfig, workspaceId, known ?? []);
 }
 
+/**
+ * What replacing a memory's text makes of it: the text without the hashtags lifted out of it, and the
+ * tags it ends up with. Null when the hashtags do not fit under the tag limit (see mergeHashtagsWithinLimit).
+ */
+export function editedEntry(
+  existingTags: string[], newContent: string, replaceTags: string[] | undefined, volatility: Volatility | undefined,
+): { content: string; tags: string[] | null } {
+  // A replacement starts from the tags the Worker owns rather than from every tag
+  // the entry has, so removing "pricing" in the editor cannot also remove the
+  // classifier's `kind:semantic`. Without a replacement this is the union it has
+  // always been, which is why nothing could be removed before.
+  const baseTags = replaceTags ? applyTagReplacement(existingTags, replaceTags) : existingTags;
+  // captureEntry's hashtag extraction, line-preserving: a replacement keeps its line breaks, lists
+  // and fenced code (untouched); capture still flattens. Never yields a Worker-owned marker, which
+  // matters because these merge after applyTagReplacement's reserved-tag guard (src/text/hashtags.ts).
+  // Counted against these baseTags, so the entry never carries more of the person's tags
+  // than an edit may re-send (MAX_INPUT_TAGS); a hashtag past that limit stays in the text as written.
+  // Content that is nothing but hashtags cleans down to "", which would blank the entry:
+  // keep it as written in that case and let the tags be extracted anyway.
+  const { cleanContent, hashtags } = extractHashtagsKeepLines(newContent, { existingTags: baseTags });
+  const merged = mergeHashtagsWithinLimit(baseTags, hashtags);
+  if (!merged) return { content: cleanContent || newContent, tags: null };
+  // A caller-supplied verdict is applied after the strip, not before: tagsAfterWrite
+  // removes every volatility tag, so applying it first would throw the value away.
+  const strippedTags = tagsAfterWrite(merged);
+  const tags = (volatility ? withVolatility(strippedTags, volatility) : strippedTags)
+    // `rolled-up` is a claim about content that no longer exists: the nightly digest wrote
+    // it in the same statement that appended a `[Digest: <id>]` marker to the body, and a
+    // full replacement destroys that marker. Left in place it costs the corrected memory a
+    // 0.4x recall penalty (recall/math.ts) and bars it from every future digest, burying
+    // the only copy of the new fact. The same reasoning tagsAfterWrite applies to the
+    // volatility/staleness verdicts, and the reason `append` must NOT strip it: an append
+    // keeps the digested original inside the entry, so the digest still covers it.
+    .filter(t => t !== "rolled-up");
+  return { content: cleanContent || newContent, tags };
+}
+
+/** The dated text an append adds. Spelled month, like every other date this app hands to a reader or a model: "8/2/2026" is two different days. */
+export function appendSuffix(addition: string): string {
+  const timestamp = new Date().toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
+  return `\n\n[Update ${timestamp}]: ${addition}`;
+}
+
 /** Re-embedding must stamp vectors from the row being edited, not the caller's default write target. */
 export function embedContextForRow(row: { workspace_id?: unknown }, writeCtx: WriteContext): WriteContext {
   return { workspaceId: typeof row.workspace_id === "string" ? row.workspace_id : "", actorId: writeCtx.actorId };
@@ -67,6 +113,25 @@ export interface StoredEntry {
   /** storeEntry only: false when the vector_ids write lost its compare-and-set (content or
    * workspace changed during the embed), so these vectors are not the row's. */
   committed?: boolean;
+  /** Set with an empty vectorIds when the index refused the write, rather than the AI allowance being used up. */
+  indexRefused?: true;
+}
+
+/** The vectors were made, but the index did not take them. A full index is one cause; Cloudflare does not document how it says so. */
+export class IndexWriteRefusedError extends Error {
+  constructor(cause: unknown) { super("The search index refused a write", { cause }); }
+}
+
+/**
+ * What a writer commits when its text can be saved now and indexed later: no vectors, which is the state the
+ * pending-vectors pass (src/vectorize/pending.ts) picks up. Null when the failure is of another kind. An index that is
+ * missing altogether is not "later": see reembedOrDegrade.
+ */
+export async function savedForLater(e: unknown, env: Env, config: Readonly<Config>): Promise<StoredEntry | null> {
+  if (aiPauseFrom(e, env)) return { vectorIds: [], values: null };
+  if (!(e instanceof IndexWriteRefusedError) || await isVectorizeUnavailable(env, config)) return null;
+  console.error("The search index refused a write; the text is saved and waits to be indexed:", e.cause);
+  return { vectorIds: [], values: null, indexRefused: true };
 }
 
 export async function storeEntry(
@@ -141,7 +206,7 @@ export async function upsertEntryVectors(
   now: number,
   config: Readonly<Config> = DEFAULTS,
   writeCtx: WriteContext = OWNER_WRITE_CONTEXT,
-  /** Embed chunks embedBatchSize() per AI call (the nightly backfill), rather than one call each. */
+  /** Embed chunks EMBED_BATCH_SIZE per AI call (the nightly backfill), rather than one call each. */
   opts: { batchEmbeds?: boolean } = {},
 ): Promise<StoredEntry> {
   // Codex review class A (T-0089.4.2): the one gate every embed-or-upsert site for a row's real
@@ -169,7 +234,7 @@ export async function upsertEntryVectors(
   const allChunks = chunkText(content);
   const chunks = MIRRORED_SOURCES.has(source) ? allChunks.slice(0, 1) : allChunks;
 
-  const batched = opts.batchEmbeds ? await embedMany(chunks, env, config) : null;
+  const batched = opts.batchEmbeds ? await embedMany(chunks, "document", env, config) : null;
   // Fresh ids for this upload alone (round 6): never the deterministic ids 3.7 used.
   const ids = mintVectorIds(id, chunks.length);
   const vectors = await Promise.all(
@@ -194,14 +259,18 @@ export async function upsertEntryVectors(
 
       return {
         id: ids[i],
-        values: batched ? batched[i] : await embed(chunk, env, config),
+        values: batched ? batched[i] : await embed(chunk, "document", env, config),
         metadata,
       };
     })
   );
 
   // Vectorize accepts at most 1,000 vectors per upsert from a Worker.
-  for (let i = 0; i < vectors.length; i += VECTORIZE_UPSERT_BATCH) await env.VECTORIZE.upsert(vectors.slice(i, i + VECTORIZE_UPSERT_BATCH));
+  try {
+    for (let i = 0; i < vectors.length; i += VECTORIZE_UPSERT_BATCH) await env.VECTORIZE.upsert(vectors.slice(i, i + VECTORIZE_UPSERT_BATCH));
+  } catch (e) {
+    throw new IndexWriteRefusedError(e);
+  }
 
   const vectorIds = vectors.map(v => v.id);
 
@@ -232,7 +301,7 @@ export async function deleteStaleVectors(env: Env, entryId: string, oldIds: stri
  * merge target), unlike storeEntry's own create-time embed, which only ever sees content a hold
  * would have already caught above the scorer's 32 KB budget. embedMany costs the same one AI call
  * as the single-text embed helper does for the common few-chunk case (it batches up to
- * embedBatchSize() texts per call), so there is no downside to always taking this path here.
+ * EMBED_BATCH_SIZE texts per call), so there is no downside to always taking this path here.
  */
 export async function reembedOrThrow(env: Env, id: string, content: string, tags: string[], source: string, config: Readonly<Config> = DEFAULTS, writeCtx: WriteContext = OWNER_WRITE_CONTEXT): Promise<StoredEntry> {
   const stored = await upsertEntryVectors(env, id, content, tags, source, Date.now(), config, writeCtx, { batchEmbeds: true });
@@ -241,10 +310,24 @@ export async function reembedOrThrow(env: Env, id: string, content: string, tags
 }
 
 /**
+ * After a commit that replaced a row's vectors: the old ones go. An empty new list means the text is
+ * waiting to be indexed (reembedOrDegrade), and the old vectors describe text the row no longer holds. No row lists
+ * them any more, so a delete that fails is queued for the night.
+ */
+export async function retireReplacedVectors(env: Env, entryId: string, oldIds: string[], newIds: string[]): Promise<void> {
+  if (newIds.length) return deleteStaleVectors(env, entryId, oldIds, newIds);
+  await deleteOrQueueEntryVectors(env, [{ entryId, vectorIds: oldIds }]);
+}
+
+/**
  * Re-embed for a content mutation. Returns the new vector ids, or null when
  * Vectorize is unreachable and the caller should commit the content keyword-only
  * (#270). Rethrows every other failure so #212's fail-loud contract survives:
  * a transient embed failure must not commit content against stale vectors.
+ *
+ * When Cloudflare's daily AI allowance is used up, or a working index refuses the write (it is full), it returns no
+ * vector ids and no throw: the caller commits vector_ids '[]', which is what the pending-vectors pass
+ * (src/vectorize/pending.ts) picks up, so an edit is saved today and indexed later.
  *
  * Callers that get null MUST NOT retire the old vectors — they are the entry's
  * only remaining semantic index until Vectorize returns.
@@ -253,7 +336,9 @@ export async function reembedOrDegrade(env: Env, id: string, content: string, ta
   try {
     return await reembedOrThrow(env, id, content, tags, source, config, writeCtx);
   } catch (e) {
-    if (!(await isVectorizeUnavailable(env))) throw e;
+    const later = await savedForLater(e, env, config);
+    if (later) return later;
+    if (!(await isVectorizeUnavailable(env, config))) throw e;
     console.error("Vectorize unavailable — committing content without re-embedding:", e);
     return null;
   }
@@ -276,6 +361,8 @@ export type UpdateEntryResult =
   | { status: "conflict" }
   | {
     status: "updated"; vectorIds: string[] | null;
+    /** With an empty vectorIds: the index refused them (see StoredEntry). */
+    indexRefused?: true;
     /** Track 4 (5.4 W-b): set when this edit scored high enough to be held. */
     held?: HeldInfo;
     /** 5.7: this row's status was canonical before this edit landed (mcp only; REST gets no label). */
@@ -332,13 +419,16 @@ export async function updateEntryContent(
   // "" (COALESCE-equivalent), so the pin must match that or a legitimate legacy row's every write
   // reports "moved" forever. Normalize once here rather than trust every call site to.
   const pinnedWorkspaceId = authorizedWorkspaceId ?? "";
+  // Only the NEW text and tags are checked: a memory that already holds a key can still be replaced by clean text.
+  // Before the first read, embed or write below.
+  refuseSecrets(config, newContent, replaceTags);
   // The content this write stores and the hashtags lifted out of it, as the latest attempt extracted
   // them. Every attempt extracts from the caller's own input against the tags IT read, so the text
   // it commits is exactly what an uncontended update of that row would store: a hashtag that no
   // longer fits because a concurrent writer took the last tag slot stays in the text, never dropped
   // from both text and tags. Unless the tags moved across the limit the text is the same as the
   // previous attempt's, so that attempt's embedding is still an embedding of what this one commits.
-  let extracted: { finalContent: string; hashtags: string[] } | null = null;
+  let finalText: string | null = null;
 
   // The row this write embedded from, and the text it embedded. The commit compares-and-sets on the
   // row (and on the vector_ids read), so a second writer that committed in between is never
@@ -387,52 +477,29 @@ export async function updateEntryContent(
     const existingTags: string[] = JSON.parse(readTags);
     last = { row, vectorIds: oldVectorIds, embedCtx };
 
-    // A caller-supplied verdict is applied after the strip, not before: tagsAfterWrite
-    // removes every volatility tag, so applying it first would throw the value away.
-    // A replacement starts from the tags the Worker owns rather than from every tag
-    // the entry has, so removing "pricing" in the editor cannot also remove the
-    // classifier's `kind:semantic`. Without a replacement this is the union it has
-    // always been, which is why nothing could be removed before.
-    const baseTags = replaceTags ? applyTagReplacement(existingTags, replaceTags) : existingTags;
-    // captureEntry's hashtag extraction, line-preserving: a replacement keeps its line breaks, lists
-    // and fenced code (untouched); capture still flattens. Never yields a Worker-owned marker, which
-    // matters because these merge after applyTagReplacement's reserved-tag guard (src/text/hashtags.ts).
-    // Counted against this attempt's baseTags, so the entry never carries more of the person's tags
-    // than an edit may re-send (MAX_INPUT_TAGS); a hashtag past that limit stays in the text as written.
-    // Content that is nothing but hashtags cleans down to "", which would blank the entry —
-    // keep it as written in that case and let the tags be extracted anyway.
-    const extract = () => {
-      const { cleanContent, hashtags } = extractHashtagsKeepLines(newContent, { existingTags: baseTags });
-      return { finalContent: cleanContent || newContent, hashtags };
-    };
-    const fresh = extract();
+    const edited = editedEntry(existingTags, newContent, replaceTags, volatility);
     // The text changed (a concurrent writer moved the tags across the limit): an earlier attempt's
     // upload describes text that will never be stored. Retire it; the embed below runs again.
-    if (extracted && fresh.finalContent !== extracted.finalContent) await recoverFromLostAttempt();
-    extracted = fresh;
-    const merged = mergeHashtagsWithinLimit(baseTags, extracted.hashtags);
+    if (finalText !== null && edited.content !== finalText) await recoverFromLostAttempt();
+    finalText = edited.content;
     // Cannot happen (the extraction's budget counts exactly as the merge does), but a lossy commit
     // must never be the fallback: spend the attempt, and end in a conflict if none remain.
-    if (!merged) continue;
-    const finalContent = extracted.finalContent;
-    const strippedTags = tagsAfterWrite(merged);
-    const mergedTags = (volatility ? withVolatility(strippedTags, volatility) : strippedTags)
-      // `rolled-up` is a claim about content that no longer exists: the nightly digest wrote
-      // it in the same statement that appended a `[Digest: <id>]` marker to the body, and a
-      // full replacement destroys that marker. Left in place it costs the corrected memory a
-      // 0.4x recall penalty (recall/math.ts) and bars it from every future digest, burying
-      // the only copy of the new fact. The same reasoning tagsAfterWrite applies to the
-      // volatility/staleness verdicts, and the reason `append` must NOT strip it — an append
-      // keeps the digested original inside the entry, so the digest still covers it.
-      .filter(t => t !== "rolled-up");
+    if (!edited.tags) continue;
+    const finalContent = edited.content;
+    const mergedTags = edited.tags;
+    // As it will be stored (taking the hashtags out can put the parts of a number together), against the note this attempt read.
+    let confirmed: SensitiveKind | null;
+    try {
+      confirmed = await refuseSensitive(env, pinnedWorkspaceId, sensitiveInEdit({ text: readContent, tags: existingTags, source }, finalContent, mergedTags), change.confirmSensitive);
+    } catch (e) { await recoverFromLostAttempt(); throw e; }
     // A person's edit takes a digest or insight out of the system's hands, in this same UPDATE.
     let committedTags = withUserEditMarker(mergedTags);
 
-    // 5.7: the canonical-edit label. MCP only — a REST edit (the person) gets no label. Added to
+    // 5.7: the canonical-edit label. MCP and script keys only: any other REST edit (the person) gets no label. Added to
     // the tags this edit is writing whether or not it ends up held below: a held row's status
     // moves to draft either way, so the label is moot there, but it costs nothing to include.
     const wasCanonical = getStatus(existingTags) === "canonical";
-    if (change.channel === "mcp" && wasCanonical) committedTags = withEditedCanonical(committedTags, Date.now());
+    if ((change.channel === "mcp" || change.byKey) && wasCanonical) committedTags = withEditedCanonical(committedTags, Date.now());
     const capsuleChanged = capsuleTagsDiffer(existingTags, committedTags);
 
     // Track 4 (5.1, 5.4 W-b): scored on the resulting content. D4.1: an already-held row is
@@ -566,12 +633,13 @@ export async function updateEntryContent(
         }
       }
       await touchStandingIfNeeded(env, ctx, config, embedCtx.workspaceId, existingTags, committedTags);
+      await recordSavedAnyway(env, ctx, change.actorId, pinnedWorkspaceId, confirmed);
       return { status: "updated", vectorIds: null, held: decision.hold ? { reasons: decision.reasons, score: decision.score } : undefined, wasCanonical, capsuleChanged, eventId };
     }
 
     if (newVectorIds) {
       try {
-        await deleteStaleVectors(env, id, oldVectorIds, newVectorIds);
+        await retireReplacedVectors(env, id, oldVectorIds, newVectorIds);
       } catch (e) {
         console.error("Old vector cleanup failed (non-fatal):", e);
       }
@@ -593,7 +661,8 @@ export async function updateEntryContent(
     }
 
     await touchStandingIfNeeded(env, ctx, config, embedCtx.workspaceId, existingTags, committedTags, reembedded?.values ? [{ id, vector: reembedded.values }] : undefined);
-    return { status: "updated", vectorIds: newVectorIds, wasCanonical, capsuleChanged, eventId };
+    await recordSavedAnyway(env, ctx, change.actorId, pinnedWorkspaceId, confirmed);
+    return { status: "updated", vectorIds: newVectorIds, ...(reembedded?.indexRefused && { indexRefused: true as const }), wasCanonical, capsuleChanged, eventId };
   }
 
   // Out of attempts: the last upload never became the row's, so it goes.
@@ -670,6 +739,10 @@ export const APPEND_SCORE_CONTEXT_CHARS = 2000;
 
 export interface AppendResult {
   indexed: boolean;
+  /** Not indexed because the daily AI allowance is used up, or the index refused it; the pending-vectors pass indexes it later. */
+  indexLater?: true;
+  /** Set with indexLater when the index refused it. */
+  indexRefused?: true;
   /** Track 4 (5.4 W-c): set when this append scored high enough to be held. */
   held?: HeldInfo;
   /** 5.7: this row's status was canonical before this append landed (mcp only). */
@@ -710,12 +783,13 @@ export async function appendToEntry(
   // "appended" event the caller lands moments later share the SAME id.
   const metaFor = (eventId: string) => (when ? { when: true, event_id: eventId } : { event_id: eventId });
 
-  // Spelled month, like every other date this app hands to a reader or a model: "8/2/2026" is two different days.
-  const timestamp = new Date().toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
-  const suffix = `\n\n[Update ${timestamp}]: ${addition}`;
+  const suffix = appendSuffix(addition);
 
   // The short branch's chunk vector describes the addition alone, so it survives a tags retry.
   let chunk: { id: string; indexed: boolean; values: number[] } | null = null;
+  // The daily AI allowance is used up or the index refused the addition, so it has no vector: take the long
+  // branch, which leaves the whole entry waiting to be indexed instead of leaving the addition out for good.
+  let indexLater = false;
   const retireChunk = async () => {
     if (chunk?.indexed) {
       try { await deleteEntryVectors(env, [{ entryId: id, vectorIds: [chunk.id] }]); } catch (e) { console.error("Append chunk cleanup failed (non-fatal):", e); }
@@ -743,6 +817,13 @@ export async function appendToEntry(
     }
 
     const readContent: string = row.content;
+    // Re-checked per attempt: the tail can change under a concurrent append. A chunk an earlier attempt embedded is retired.
+    let confirmed: Awaited<ReturnType<typeof refuseSensitive>>;
+    try {
+      refuseSecretInAppend(config, readContent, suffix);
+      confirmed = await refuseSensitive(env, pinnedWorkspaceId, findSensitiveInAppend(readContent, suffix), change.confirmSensitive);
+    } catch (e) { await retireChunk(); throw e; }
+    const recordConfirmed = () => recordSavedAnyway(env, ctx, change.actorId, pinnedWorkspaceId, confirmed);
     const readTags: string = row.tags ?? "[]";
     const rowTags: string[] = JSON.parse(readTags);
     const source: string = row.source;
@@ -753,9 +834,9 @@ export async function appendToEntry(
     const appendedTags = tagsAfterAppend(rowTags);
     let refreshedTags = withUserEditMarker(volatility ? withVolatility(appendedTags, volatility) : appendedTags);
 
-    // 5.7: the canonical-edit label applies to append too, MCP only.
+    // 5.7: the canonical-edit label applies to append too, MCP and script keys only.
     const wasCanonical = getStatus(rowTags) === "canonical";
-    if (change.channel === "mcp" && wasCanonical) refreshedTags = withEditedCanonical(refreshedTags, Date.now());
+    if ((change.channel === "mcp" || change.byKey) && wasCanonical) refreshedTags = withEditedCanonical(refreshedTags, Date.now());
 
     // Track 4 (5.1, 5.4 W-c): scored on the addition plus bounded prior context, never the
     // whole entry. D4.1: an already-held row is never rescored.
@@ -792,13 +873,20 @@ export async function appendToEntry(
       chunk = null;
     }
 
-    if (readContent.length + suffix.length > CHUNK_MAX_CHARS) {
+    // No vectors yet, so the row waits to be indexed. A vector for the addition alone would take it off
+    // that list with the rest of its text never indexed: the long branch embeds the whole text instead.
+    const deprecated = getStatus(rowTags) === "deprecated";
+    const waiting = !existingVectorIds.length && !heldTags && !alreadyHeld && !deprecated;
+
+    if (indexLater || waiting || readContent.length + suffix.length > CHUNK_MAX_CHARS) {
       // The whole text is re-embedded, so this commit must be of the text that was embedded.
       const newContent = readContent + suffix;
       // 5.4 W-c: no pre-commit re-embed for a held append — saves a model call, and the row is
       // never vectorized. Codex review class A (T-0089.4.2): also skipped for an append that
       // keeps an already-held row held (D4.1) — rowTags still carries the quarantine: tag.
-      const newVectorIds = (heldTags || alreadyHeld) ? null : (await reembedOrDegrade(env, id, newContent, rowTags, source, config, embedCtx))?.vectorIds ?? null;
+      const reembedded = (heldTags || alreadyHeld) ? null : await reembedOrDegrade(env, id, newContent, rowTags, source, config, embedCtx)
+        .catch(async (e) => { await retireChunk(); throw e; });
+      const newVectorIds = reembedded?.vectorIds ?? null;
       // ADV-12: taken AFTER the embed, not before — a slow embed that lets a concurrent append commit
       // first must not stamp this later write with an earlier time than the one it lands on top of.
       const now = Date.now();
@@ -855,6 +943,7 @@ export async function appendToEntry(
       }
       // A short attempt earlier may have inserted a chunk this long commit re-embedded away.
       await retireChunk();
+      await recordConfirmed();
 
       if (heldTags) {
         // No new upload to compare stale ids against: delete the row's PRIOR vectors directly,
@@ -873,37 +962,49 @@ export async function appendToEntry(
       // Skipped when Vectorize is unavailable: the old vectors are the entry's only remaining semantic index.
       if (newVectorIds) {
         try {
-          await deleteStaleVectors(env, id, existingVectorIds, newVectorIds);
+          await retireReplacedVectors(env, id, existingVectorIds, newVectorIds);
         } catch (e) {
           console.error("Old vector cleanup failed (non-fatal):", e);
         }
       }
       try {
-        await inferEdgesOnWrite(id, await neighborsFromVectorQuery(await embed(addition, env, config), env), env);
+        await inferEdgesOnWrite(id, await neighborsFromVectorQuery(await embed(addition, "document", env, config), env), env);
       } catch (e) {
         console.error("Append auto-link failed (non-fatal):", e);
       }
       await touchStandingIfNeeded(env, ctx, config, embedCtx.workspaceId, rowTags, refreshedTags);
-      return { indexed: newVectorIds !== null, wasCanonical, eventId };
+      return { indexed: !!newVectorIds?.length, ...(newVectorIds?.length === 0 ? { indexLater: true as const } : {}), ...(reembedded?.indexRefused && { indexRefused: true as const }), wasCanonical, eventId };
     }
 
     // 5.4 W-c: a held append is never indexed — no chunk embed, no Vectorize insert. Codex
     // review class A (T-0089.4.2): also true for an append that keeps an already-held row held.
     if (!heldTags && !alreadyHeld && !chunk) {
-      const values = await embed(addition, env, config);
+      let values: number[];
+      try {
+        values = await embed(addition, "document", env, config);
+      } catch (e) {
+        if (!aiPauseFrom(e, env)) throw e;
+        indexLater = true;
+        attempt--; // nothing was committed, so this costs no attempt; indexLater makes it happen once
+        continue;
+      }
       const [chunkId] = mintVectorIds(id, 1);
       const metadata: Record<string, any> = {
         content: addition, parentId: id, isUpdate: true, tags: rowTags, source, created_at: Date.now(), workspace_id: row.workspace_id ?? "",
       };
       rowTags.forEach(t => { metadata[`tag_${t.replace(/[."]/g, "_")}`] = true; });
       // Committed either way: keyword search reads entries.content, so an unindexed addition is
-      // still recallable, whereas rejecting the append loses it outright. A transient failure still
-      // throws: nothing is written yet, so the retry is safe.
+      // still recallable, whereas rejecting the append loses it outright. A working index that refuses
+      // it (full, or a passing fault) makes the whole entry wait to be indexed.
       let indexed = true;
       try {
         await env.VECTORIZE.insert([{ id: chunkId, values, metadata }]);
       } catch (e) {
-        if (!(await isVectorizeUnavailable(env))) throw e;
+        if (!(await isVectorizeUnavailable(env, config))) {
+          indexLater = true;
+          attempt--; // as above: nothing was committed
+          continue;
+        }
         console.error("Vectorize unavailable — appending without indexing the addition:", e);
         indexed = false;
       }
@@ -919,7 +1020,11 @@ export async function appendToEntry(
     // deleted after commit must be exactly the ones it unreferenced. Without this, a concurrent
     // update that re-embedded without changing the tags would have its new upload left live and
     // unreferenced. Unheld, vector_ids stays out of the guard (json_insert appends to whatever is there).
-    const shortCasColumns = { tags: readTags, workspace_id: pinnedWorkspaceId, ...(heldTags ? { vector_ids: row.vector_ids ?? null } : {}) };
+    // The content too: the checks above read its end, and an addition that landed since may hold the first half of a
+    // card number or a key. The text is short here (CHUNK_MAX_CHARS), and a retry keeps the chunk.
+    const shortCasColumns = { content: readContent, tags: readTags, workspace_id: pinnedWorkspaceId, ...(heldTags ? { vector_ids: row.vector_ids ?? null } : {}) };
+    // `waiting` above, checked again at commit: an edit that emptied the list meanwhile makes this attempt miss.
+    const stillListed = indexed && !deprecated ? " AND e.vector_ids <> '[]'" : "";
     // See updateEntryContent: a held write's hold matches only on this attempt's own token.
     // A held append has no chunk (gated above), so its own token takes the chunk's place in the
     // json_insert below.
@@ -937,15 +1042,12 @@ export async function appendToEntry(
       committed = await env.DB.batch([
         snapshotStatement(env, {
           entryId: id, reason: "append", change, content: { kind: "suffix" }, nextTags: refreshedTags, nextWhen, meta: metaFor(eventId), now,
-          // R2-1: NOT stamped here, unlike the long branch and updateEntryContent above — this
-          // branch's guard (shortCasColumns) does not include content, so a concurrent short append
-          // can land between this read and this commit, making readContent.length describe a state
-          // shorter than what this version actually retires. buildChain falls back to its scan.
-          guard: p => buildCasGuard(p, shortCasColumns),
+          priorLengthUtf16: readContent.length,
+          guard: p => buildCasGuard(p, shortCasColumns) + stillListed,
         }),
         // versioning: snapshot — updated_at clamped, same reasoning as the long branch above.
         env.DB.prepare(
-          `UPDATE entries AS e SET content = content || ${suffixIdx}, vector_ids = CASE WHEN ${indexedIdx} = 1 THEN json_insert(vector_ids, '$[#]', ${chunkIdx}) ELSE vector_ids END, tags = ${shortTagsIdx}, updated_at = MAX(${shortNowIdx}, COALESCE(e.updated_at, e.created_at) + 1)${when ? `, when_at = ${shortWhenIdx[0]}, when_kind = ${shortWhenIdx[1]}, when_source = 'explicit'` : ""} WHERE e.id = ${shortIdIdx} AND ${buildCasGuard(shortP, shortCasColumns)}`
+          `UPDATE entries AS e SET content = content || ${suffixIdx}, vector_ids = CASE WHEN ${indexedIdx} = 1 THEN json_insert(vector_ids, '$[#]', ${chunkIdx}) ELSE vector_ids END, tags = ${shortTagsIdx}, updated_at = MAX(${shortNowIdx}, COALESCE(e.updated_at, e.created_at) + 1)${when ? `, when_at = ${shortWhenIdx[0]}, when_kind = ${shortWhenIdx[1]}, when_source = 'explicit'` : ""} WHERE e.id = ${shortIdIdx} AND ${buildCasGuard(shortP, shortCasColumns)}${stillListed}`
         ).bind(...shortP.values()),
         pruneStatement(env, id, config.VERSION_KEEP),
         // 5.4 W-c: holdStatements appended to the same batch, guarded on this attempt's own token
@@ -965,6 +1067,7 @@ export async function appendToEntry(
       await retireChunk();
       throw new WriteConflictError();
     }
+    await recordConfirmed();
 
     if (heldTags) {
       // The short branch never touches the row's EXISTING chunks — but held means vector_ids

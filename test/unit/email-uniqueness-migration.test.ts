@@ -35,10 +35,10 @@ describe("the users.email unique-index migration", () => {
     await d1.db.exec(LEGACY_USERS);
     // Alice duplicated by Carol, who was created later; Bob is untouched; Dana
     // has no email at all and must stay exempt.
-    await d1.db.exec(insertUser("usr-alice", "shared@co.io", 100));
-    await d1.db.exec(insertUser("usr-carol", "shared@co.io", 200));
-    await d1.db.exec(insertUser("usr-bob", "bob@co.io", 150));
-    await d1.db.exec(insertUser("usr-dana", null, 300));
+    await d1.db.prepare(insertUser("usr-alice", "shared@co.io", 100)).run();
+    await d1.db.prepare(insertUser("usr-carol", "shared@co.io", 200)).run();
+    await d1.db.prepare(insertUser("usr-bob", "bob@co.io", 150)).run();
+    await d1.db.prepare(insertUser("usr-dana", null, 300)).run();
 
     await initializeDatabase(envFor(d1));
 
@@ -62,7 +62,7 @@ describe("the users.email unique-index migration", () => {
   it("builds the index on a clean legacy brain without touching any row", async () => {
     d1 = makeSqliteD1({ schema: false });
     await d1.db.exec(LEGACY_USERS);
-    await d1.db.exec(insertUser("usr-alice", "alice@co.io", 100));
+    await d1.db.prepare(insertUser("usr-alice", "alice@co.io", 100)).run();
 
     await initializeDatabase(envFor(d1));
 

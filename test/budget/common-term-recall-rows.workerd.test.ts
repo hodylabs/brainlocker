@@ -1,7 +1,7 @@
 /**
  * Common-term recall rows_read on workerd (ledger sections 17 and 39): the reader-rows corpus, FTS ready, at 2k and 10k.
  * "Steady" is the second common-term recall, after the first has paid the one-time tag-vocabulary rebuild.
- * BEFORE is db8212f0 measured by this test (each figure includes the previous call's 40-row recall_count update). Opt-in: EVAL_WORKERD=1 (boots a local workerd D1, no Cloudflare account).
+ * BEFORE is db8212f0 measured by this test, the rare ones without its 164 rows for the schema check, see below (each figure includes the previous call's 40-row recall_count update). Opt-in: EVAL_WORKERD=1 (boots a local workerd D1, no Cloudflare account).
  */
 import { afterAll, describe, expect, it } from "vitest";
 import { openD1 } from "../eval/d1";
@@ -16,8 +16,8 @@ import { resetFtsReadyMemo } from "../../src/recall/fts";
 afterAll(cleanTemp);
 
 const BEFORE: Record<number, { common: number; rare: number; rareAsOf: number }> = {
-  2000: { common: 19_263, rare: 476, rareAsOf: 559 },
-  10000: { common: 37_270, rare: 1_356, rareAsOf: 1_439 },
+  2000: { common: 19_263, rare: 312, rareAsOf: 395 },
+  10000: { common: 37_270, rare: 1_192, rareAsOf: 1_275 },
 };
 
 function metered(db: any, tally: { rows: number }) {
@@ -68,11 +68,16 @@ describe.runIf(process.env.EVAL_WORKERD === "1")("common-term recall rows_read o
         const common = await rowsOf("/recall?query=atlas+ledger+plan&topK=10&synthesize=0");
         const rare = await rowsOf("/recall?query=zebra+vendor&topK=10&synthesize=0");
         const rareAsOf = await rowsOf(`/recall?query=zebra+vendor&topK=10&synthesize=0&as_of=${day}`);
+        // Each recall checks twice that the word index is whole, and that reads the list of all tables, indexes and triggers:
+        // the same for 10 notes as for 10,000, and more with every table a release adds. It has a limit of its own,
+        // so that it hides nothing about the search.
+        const schema = 2 * (await d1.db.prepare(`SELECT COUNT(*) AS n FROM sqlite_master`).first<{ n: number }>())!.n;
         const before = BEFORE[N];
-        console.log(JSON.stringify({ N, common, rare, rareAsOf, before }));
+        console.log(JSON.stringify({ N, common, rare, rareAsOf, schema, before }));
         expect(common, `steady common-term rows at ${N}`).toBeLessThanOrEqual(Math.floor(before.common * 0.4));
-        expect(rare, `rare-term rows at ${N}`).toBeLessThanOrEqual(before.rare);
-        expect(rareAsOf, `rare-term as-of rows at ${N}`).toBeLessThanOrEqual(before.rareAsOf);
+        expect(schema, "rows of the two schema checks").toBeLessThanOrEqual(400);
+        expect(rare - schema, `rare-term rows at ${N}`).toBeLessThanOrEqual(before.rare);
+        expect(rareAsOf - schema, `rare-term as-of rows at ${N}`).toBeLessThanOrEqual(before.rareAsOf);
       } finally {
         await d1.close();
       }

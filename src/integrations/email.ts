@@ -7,10 +7,11 @@
  * mirror): emails don't vanish or cancel, so there is no delete/retention sweep
  * — new qualifying messages are captured once (deduped by Message-ID) and kept.
  */
+import { JUST_CHANGED, tokenOf } from "./app-secret";
 import PostalMime from "postal-mime";
 import { ImapClient } from "./imap";
 import type { IntegrationEnv, IntegrationProvider, IntegrationRecord, MirrorStore, SyncOutcome } from "./framework";
-import { loadIntegration, updateIntegration } from "./framework";
+import { loadIntegration, updateIntegration, MirrorTargetChangedError } from "./framework";
 
 const DAY_MS = 86_400_000;
 export const FIRST_SYNC_LOOKBACK_MS = 7 * DAY_MS;  // how far back the very first sync reaches
@@ -50,7 +51,7 @@ export function parseEmailToken(token: string): EmailCreds {
       return { email: o.email.trim(), appPassword: o.appPassword };
     }
   } catch { /* not JSON */ }
-  throw new Error("This email connection is missing its credentials — please reconnect it.");
+  throw new Error("This email connection is missing its credentials. Please reconnect it.");
 }
 
 // ─── Filtering (pure) ───────────────────────────────────────────────────────
@@ -83,7 +84,7 @@ const MACHINE_DOMAIN_LABEL =
 // (`brand@notification.example.com`), so transactional mail walked past this
 // check even though it is as automated as anything the header filter catches.
 export function isNoiseSender(from: string): boolean {
-  const addr = (/<([^>]+)>/.exec(from)?.[1] ?? from).toLowerCase();
+  const addr = (/<([^<>]+)>/.exec(from)?.[1] ?? from).toLowerCase();
   const local = (addr.split("@")[0] ?? "").trim();
   if (/(^|[._+-])(no[-_]?reply|do[-_]?not[-_]?reply|donotreply|noreply|notification|notifications|notify|alert|alerts|mailer-daemon|mailer|postmaster|bounce|bounces|newsletter|updates)([._+-]|$)/.test(local)) {
     return true;
@@ -124,15 +125,44 @@ export function computeEmailPlan(headers: EmailHeaderInfo[], ingestedIds: Set<st
 
 // ─── Body extraction + cleaning ─────────────────────────────────────────────
 
-function htmlToText(html: string): string {
-  return html
-    .replace(/<style[\s\S]*?<\/style>/gi, "")
-    .replace(/<script[\s\S]*?<\/script>/gi, "")
+const ENTITIES: Record<string, string> = { nbsp: " ", amp: "&", lt: "<", gt: ">", "#39": "'", quot: '"' };
+
+const BLOCK_END: Record<string, RegExp> = {
+  "<!--": /--!?>/g,
+  "<style": /<\/style(?=[\s/>])[^<>]*>/gi,
+  "<script": /<\/script(?=[\s/>])[^<>]*>/gi,
+};
+
+// Comments first, because one may name a script tag. A block without an end keeps its text: a stray tag must not
+// cost the rest of the mail. An end that was not found is not looked for again, so the time stays linear.
+// shortcut: a comment or script tag named inside an attribute still counts as one, use a real HTML parser if that ever matters.
+function dropBlocks(html: string): string {
+  const start = /<!--|<(?:style|script)(?=[\s/>])/gi;
+  const endless = new Set<string>();
+  let out = "", kept = 0;
+  for (let m = start.exec(html); m; m = start.exec(html)) {
+    const kind = m[0].toLowerCase();
+    if (endless.has(kind)) continue;
+    const end = BLOCK_END[kind];
+    // "<!-->" and "<!--->" are whole comments, so there the end begins inside the start.
+    end.lastIndex = /^<!---?>/.test(html.slice(m.index, m.index + 6)) ? m.index + 2 : start.lastIndex;
+    if (!end.test(html)) { endless.add(kind); continue; }
+    out += html.slice(kept, m.index);
+    kept = start.lastIndex = end.lastIndex;
+  }
+  return out + html.slice(kept);
+}
+
+/** Text for a note, not safe HTML: whoever shows it escapes it. Each pattern takes linear time, because anyone can send mail. */
+export function htmlToText(html: string): string {
+  const text = dropBlocks(html)
     .replace(/<\/(p|div|br|li|tr|h[1-6])\s*>/gi, "\n")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&#39;/gi, "'").replace(/&quot;/gi, '"')
-    .replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+    .replace(/<br\s*\/?>/gi, "\n");
+  // Only up to the last ">": after it every "<" would be searched to the end for nothing.
+  const end = text.lastIndexOf(">") + 1;
+  return (text.slice(0, end).replace(/<[^>]+>/g, "") + text.slice(end))
+    .replace(/&(nbsp|amp|lt|gt|#39|quot);/gi, (_, name: string) => ENTITIES[name.toLowerCase()])
+    .replace(/(?<![ \t])[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 // Where a machine-generated trailer starts.
@@ -160,8 +190,8 @@ const TRAILER_MARKERS = [
   /\n[ \t]*View[ \t]+(this[ \t]+email[ \t]+)?in[ \t]+(your[ \t]+)?browser\b/i,
   /\n[ \t]*This[ \t]+(email|message)[ \t]+was[ \t]+sent[ \t]+(by|to)\b/i,
   /\n[ \t]*This[ \t]+is[ \t]+an[ \t]+automated[ \t]+message\b/i,
-  /\n[ \t]*Follow[ \t]+.{0,40}?[ \t]+on[ \t]+(Instagram|X|Twitter|Facebook|LinkedIn|YouTube)\b/i,
-  /\n[ \t]*Download[ \t]+the[ \t]+.{0,40}?[ \t]+app\b/i,
+  /\n[ \t]*Follow[ \t]+\S.{0,39}?[ \t]+on[ \t]+(Instagram|X|Twitter|Facebook|LinkedIn|YouTube)\b/i,
+  /\n[ \t]*Download[ \t]+the[ \t]+\S.{0,39}?[ \t]+app\b/i,
   /\n[ \t]*(©|\(c\)|Copyright)[ \t]*\d{4}\b/i,
 ];
 
@@ -197,10 +227,10 @@ export function buildEmailContent(subject: string, from: string, date: string, b
 
 interface ParsedEmail { text: string; subject: string; from: string; date: string; }
 
-async function extractEmail(raw: Uint8Array): Promise<ParsedEmail> {
+export async function extractEmail(raw: Uint8Array): Promise<ParsedEmail> {
   const parsed: any = await PostalMime.parse(raw);
-  const fromObj = parsed.from;
-  const from = fromObj ? `${fromObj.name ? `${fromObj.name} ` : ""}<${fromObj.address ?? ""}>`.trim() : "";
+  const { name, address } = parsed.from ?? {};
+  const from = [name, address && `<${address}>`].filter(Boolean).join(" ");
   let text: string = parsed.text || "";
   if (!text && parsed.html) text = htmlToText(parsed.html);
   return { text, subject: parsed.subject || "", from, date: parsed.date || "" };
@@ -231,14 +261,14 @@ async function runEmailSync(env: IntegrationEnv, store: MirrorStore, svc: EmailS
 
   let creds: EmailCreds;
   try {
-    creds = parseEmailToken(record.credentials.token);
+    creds = parseEmailToken(await tokenOf(env, svc.id, record));
   } catch (e) {
     const error = errMsg(e);
     await updateIntegration(env, svc.id, (r) => {
       r.status = "error";
       r.lastSyncError = error;
       r.updatedAt = Date.now();
-    });
+    }, record);
     return { ok: false, error };
   }
 
@@ -268,7 +298,9 @@ async function runEmailSync(env: IntegrationEnv, store: MirrorStore, svc: EmailS
     const plan = computeEmailPlan(headers, ingestedIds);
     const batch = plan.slice(0, EMAIL_FETCH_BATCH);
 
-    let created = 0, failed = 0;
+    let created = 0, failed = 0, skipped = 0;
+    // Set when a message could not be saved because the connection's target changed: it must be searched for again.
+    let targetChanged = false;
     for (const h of batch) {
       try {
         if (h.size && h.size > MAX_EMAIL_BYTES) {
@@ -282,11 +314,14 @@ async function runEmailSync(env: IntegrationEnv, store: MirrorStore, svc: EmailS
         const parsed = await extractEmail(raw);
         const body = cleanEmailBody(parsed.text);
         const content = buildEmailContent(parsed.subject || h.subject, parsed.from || h.from, parsed.date || h.date, body);
-        await store.createEntry(content, ["email", svc.id], svc.id);
-        created++;
+        // "" is a message whose text holds a credential: not stored, and marked seen like any other, because an email never changes.
+        const entryId = await store.createEntry(content, ["email", svc.id], svc.id, h.messageId ? { key: h.messageId, version: "" } : undefined);
+        // Without a Message-ID it cannot be marked seen and comes back each run, so it is not counted again and again.
+        if (entryId) created++; else if (h.messageId) skipped++;
         if (h.messageId) ingestedIds.add(h.messageId);
       } catch (e) {
         console.error(`Email ingest failed for uid ${h.uid} (non-fatal):`, e);
+        if (e instanceof MirrorTargetChangedError) targetChanged = true;
         failed++;
       }
     }
@@ -295,32 +330,38 @@ async function runEmailSync(env: IntegrationEnv, store: MirrorStore, svc: EmailS
     // Only advance the checkpoint once the whole candidate set is drained, so a
     // partial batch re-searches the same window next run. Keep a 2-day overlap
     // so nothing slips through day-boundary/timing gaps — dedupe absorbs repeats.
-    const checkpoint = remaining === 0 ? now - OVERLAP_MS : undefined;
+    // Not when a message was lost to a target change: it would fall out of the window and never be seen again.
+    const checkpoint = remaining === 0 && !targetChanged ? now - OVERLAP_MS : undefined;
     const nextIngestedIds = [...ingestedIds].slice(-MAX_INGESTED_IDS);
 
     // checkpoint and ingestedIds are the only config keys email owns (getConfig
     // reads nothing else). Applied to a freshly read record so a layer change
     // landing during the IMAP round trips isn't written back over (#348).
-    await updateIntegration(env, svc.id, (r) => {
+    const savedSensitive = store.takeSavedSensitive?.() ?? 0;
+    const saved = await updateIntegration(env, svc.id, (r) => {
       r.config = {
         ...r.config,
         ingestedIds: nextIngestedIds,
         ...(checkpoint !== undefined ? { checkpoint } : {}),
       };
+      // A skipped message is never fetched again, so email keeps a running count (the others recount their map).
+      r.lastSkipped = (r.lastSkipped ?? 0) + skipped;
+      if (savedSensitive) r.savedSensitive = (r.savedSensitive ?? 0) + savedSensitive;
       r.status = "connected";
       r.lastSyncedAt = now;
       r.lastSyncError = null;
       r.updatedAt = now;
-    });
+    }, record, true);
+    if (!saved) return { ok: false, error: JUST_CHANGED };
 
-    return { ok: true, created, updated: 0, deleted: 0, failed, remaining, total: headers.length };
+    return { ok: true, created, updated: 0, deleted: 0, failed, ...(skipped ? { skipped } : {}), ...(savedSensitive ? { savedSensitive } : {}), remaining, total: headers.length };
   } catch (e) {
     const error = errMsg(e);
     await updateIntegration(env, svc.id, (r) => {
       r.status = "error";
       r.lastSyncError = error;
       r.updatedAt = now;
-    });
+    }, record);
     return { ok: false, error };
   } finally {
     try { await client?.close(); } catch { /* noop */ }

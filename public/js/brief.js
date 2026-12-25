@@ -116,7 +116,7 @@ function briefAttention(a) {
   if (!a) return ''
   const items = []
   if (a.unindexed > 0) {
-    items.push(`<button class="attn" onclick="openMenu()"><i class="ti ti-eye-off"></i>${escHtml(t('brief.attentionUnindexed', { n: a.unindexed }))}</button>`)
+    items.push(`<button class="attn" onclick="openSettings('upkeep')"><i class="ti ti-eye-off"></i>${escHtml(t('brief.attentionUnindexed', { n: a.unindexed }))}</button>`)
   }
   if (a.stale > 0) {
     // Opens the queue, not a search. The count is computed from an exact tag
@@ -234,7 +234,10 @@ async function briefResolvePattern(id, action, btn) {
       body: JSON.stringify({ id, action }),
     })
     const data = await res.json()
-    if (!data.ok) throw new Error(data.error || 'failed')
+    if (!data.ok) {
+      if (data.error && typeof showToast === 'function') showToast(data.error)
+      throw new Error(data.error || 'failed')
+    }
     card.innerHTML = `<div class="brief-label" aria-live="polite">${escHtml(action === 'confirm' ? t('brief.confirmed') : t('brief.dismissed'))}</div>`
     card.classList.add('brief-card--quiet', 'stop--settled')
     const label = card.querySelector('.brief-label')

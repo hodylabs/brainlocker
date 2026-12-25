@@ -18,10 +18,10 @@ afterEach(() => t?.close());
 
 const ctx = { waitUntil: () => {} } as unknown as ExecutionContext;
 const change = () => ({ actorId: t.roots.ownerUserId, channel: "rest" as const });
-const owner = (): Identity => ({
+const owner = (): Identity => (makeIdentity({
   userId: t.roots.ownerUserId, role: "admin", personalWorkspaceId: t.roots.ownerPersonalWorkspaceId,
   companyWorkspaceIds: [t.roots.companyWorkspaceId], defaultShare: "",
-});
+}));
 const ws = () => t.roots.ownerPersonalWorkspaceId;
 const row = async (id: string) => t.one<any>(`SELECT * FROM entries WHERE id = ?`, id);
 const versions = async (id: string) => t.all<any>(`SELECT * FROM entry_versions WHERE entry_id = ? ORDER BY seq`, id);
@@ -52,6 +52,21 @@ const forget = (id = "x", reason: "forget" | "mirror" = "forget") => forgetEntry
 const undo = (id: string) => revertEntry(t.env, owner(), id, change(), DEFAULTS, undefined, ws());
 
 describe("the restore rule", () => {
+  it("does nothing when the locker closed before the move: the replacing fact stays, and so does the older one's end", async () => {
+    await replaced();
+    await t.env.DB.prepare(`UPDATE workspaces SET kind = 'company' WHERE id = ?`).bind(ws()).run();
+    await t.env.DB.prepare(`INSERT INTO sign_in_state (name, value, updated_by, updated_at) VALUES ('COMPANY_LOCKER', 'off', '', 1), ('TEAM_LOCKERS', 'off', '', 1)
+                            ON CONFLICT(name) DO UPDATE SET value = 'off'`).run();
+    t.seed("d", { content: "Drawn from x", created_at: 3000 });
+    await t.env.DB.prepare(`INSERT INTO edges (id, source_id, target_id, type, weight, provenance, metadata, created_at, updated_at, workspace_id) VALUES ('ed', 'd', 'x', 'drawn_from', 1, 'system', '{}', 1, 1, ?)`).bind(ws()).run();
+    const now = async () => [await row("x"), await row("y"), await versions("y"), await row("d"), await versions("d")];
+    const before = await now();
+    await forget();
+    expect(await now()).toEqual(before);
+    await trashMirroredEntries(t.env, { ...owner(), companyWorkspaceIds: [ws()] }, ["x"], { provider: "test" });
+    expect(await now()).toEqual(before);
+  });
+
   it("marking the replacing fact wrong reopens the older one, as a validity version with cause retraction", async () => {
     await replaced();
     const r = await deprecate();
@@ -265,6 +280,7 @@ import worker from "../../src/index";
 import { buildMcpServer } from "../../src/mcp/server";
 import { req } from "../helpers/make-request";
 import { resolveIdentityFromToken } from "../../src/lib/identity";
+import { makeIdentity } from "../helpers/make-identity";
 
 async function mcpCall(name: string, args: Record<string, unknown>) {
   const identity = (await resolveIdentityFromToken("test-token", t.env))!;

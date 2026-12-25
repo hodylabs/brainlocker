@@ -17,7 +17,8 @@ function handleRecallKey(e) {
  * reasoning ones in that family emit chain-of-thought first as
  * `delta.reasoning` / `delta.reasoning_content` — deliberately never
  * returned here, since callers render this as the answer, not as reasoning
- * prose.
+ * prose. When a model sends both, `response` can lack quote marks, so the
+ * delta wins.
  *
  * This mirrors extractChunkText/consumeSseLine in src/lib/ai.ts, which has
  * the fuller explanation. The client can't reuse that helper directly:
@@ -27,9 +28,9 @@ function handleRecallKey(e) {
  * prompt to check the other.
  */
 function extractChatChunkText(d) {
-  if (d && d.response) return d.response
   const content = d && d.choices && d.choices[0] && d.choices[0].delta && d.choices[0].delta.content
-  return typeof content === 'string' ? content : ''
+  if (typeof content === 'string' && content) return content
+  return (d && d.response) || ''
 }
 
 function consumeChatSseLine(line, onText) {
@@ -72,7 +73,7 @@ function feedChatStream(buffer, decodedChunk, onText) {
 
 function maybeRevealRecallLayer(health) {
   const wrap = document.getElementById('recall-layer-wrap')
-  if (wrap) wrap.style.display = TEAM_MODE ? '' : 'none'
+  if (wrap) wrap.style.display = hasOpenLockers() ? '' : 'none'
 }
 
 /** Layer filter changed: re-run the last query so the answer matches the filter. */
@@ -82,6 +83,33 @@ function onRecallLayerChange(value) {
   if (lastQuery) sendRecall(lastQuery)
 }
 
+/** The newest question and the layer it was asked in. */
+let recallAsked = { query: '', filter: '' }
+
+/** Goes up when the answer being written is no longer wanted; `stopSummary` takes away the one on screen. */
+let summaryTurn = 0
+let stopSummary = null
+
+/** A new question, another filter, or leaving the page: an answer that comes after that is not shown. */
+function dropSummary() {
+  summaryTurn++
+  if (stopSummary) stopSummary()
+  stopSummary = null
+}
+
+/** The sentence for an answer that Cloudflare ended (js/cloudflare-ended.js), or ''. */
+const endedAnswerOf = (res) => (typeof endedAnswers !== 'undefined' && endedAnswers.get(res)) || ''
+
+/** Asking again is only reading. */
+function askAgainButton(query) {
+  const btn = document.createElement('button')
+  btn.type = 'button'
+  btn.className = 'digest-btn recall-again'
+  btn.textContent = t('limits.again')
+  btn.onclick = () => sendRecall(query)
+  return btn
+}
+
 async function sendRecall(retryQuery) {
   const input = document.getElementById('recall-input')
   const query = (retryQuery || input.value).trim()
@@ -89,11 +117,18 @@ async function sendRecall(retryQuery) {
   const msgs = document.getElementById('recall-messages')
   const welcome = document.getElementById('recall-welcome')
   if (welcome) welcome.remove()
-  appendUserBubble(msgs, query)
-  input.value = ''
-  autoResize(input)
+  dropSummary()
+  const turn = summaryTurn
+  const current = () => turn === summaryTurn
+  const questionEl = appendUserBubble(msgs, query)
+  if (!retryQuery) {
+    input.value = ''
+    autoResize(input)
+  }
   const loadingEl = appendLoading(msgs)
+  let ended = ''
   msgs.scrollTop = msgs.scrollHeight
+  const same = orgSamePerson()
   try {
     // Use the REST endpoint for structured results — parsing the MCP tool's
     // formatted text miscounts sources when memory content contains list items
@@ -101,14 +136,32 @@ async function sendRecall(retryQuery) {
     // always outrank expanded ones (worker applies a graph-distance penalty)
     // full=1: the dashboard renders whole memories in its cards, so it opts out
     // of the snippet shortening that keeps API/agent responses small
-    const params = new URLSearchParams({ query, topK: '5', hops: '1', full: '1' })
-    if (selectedTag) params.set('tag', selectedTag)
-    if (selectedProject) params.set('project', selectedProject)
+    // synthesize=0: /chat writes the answer below, so the results do not wait for a second summary
+    // In the body: an address ends up in logs
+    const params = { query, topK: 5, hops: 1, full: true, synthesize: false }
+    if (selectedTag) params.tag = selectedTag
+    if (selectedProject) params.project = selectedProject
     const layerSel = document.getElementById('recall-layer')
-    const layer = layerSel ? layerSel.value : ''
-    if (layer) params.set('workspace', layer)
-    const recallRes = await fetch(`${WORKER_URL}/recall?${params}`, { headers: { Authorization: `Bearer ${AUTH_TOKEN}` } })
+    const { layer, team } = layerChoice(layerSel ? layerSel.value : '')
+    if (team) params.team = team
+    else if (layer) params.workspace = layer
+    const filter = layerValue(layer, team)
+    recallAsked = { query, filter }
+    const recallRes = await fetch(`${WORKER_URL}/recall`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH_TOKEN}` },
+      body: JSON.stringify(params),
+    })
+    ended = endedAnswerOf(recallRes)
     const data = await recallRes.json()
+    if (!same()) return // What was found is not for the next person, nor written about in their name.
+    // They went back to home, which cleared the conversation this belonged to.
+    if (questionEl.isConnected === false) return
+    // Asked again in another layer since: this answer would land under that one.
+    if (recallAsked.query === query && recallAsked.filter !== filter) {
+      loadingEl.remove()
+      return
+    }
     // Server/auth errors must not render as "no results" — let the catch handle them
     if (!recallRes.ok || !data.ok) {
       // A deleted project refuses every later recall too: drop the filter so the
@@ -117,12 +170,15 @@ async function sendRecall(retryQuery) {
         selectedProject = ''
         if (typeof renderProjectPickers === 'function') renderProjectPickers()
       }
+      // The same for a team they have since been taken off.
+      if (team) await stillOnTeam(team)
       throw new Error(data.error || 'recall failed')
     }
     loadingEl.remove()
     // Standing instructions render above the results regardless of whether
     // recall found any (spec 15 2.8 step 5: a fire can happen on zero matches).
     renderStandingFires(msgs, data.standing)
+    if (data.semantic_unavailable) appendBrainBubble(msgs, t('aiUsage.wordsOnly'), 'recall-sys')
     if (!data.results || !data.results.length) {
       appendBrainBubble(msgs, t('recall.empty'), 'recall-sys')
     } else {
@@ -140,6 +196,10 @@ async function sendRecall(retryQuery) {
         created_at: m.created_at,
         source: m.source,
         workspace: m.workspace || null,
+        // Sent only to someone on several teams. An older Worker does not say which team a result is in; a search inside one still can.
+        workspace_id: m.workspace_id || team,
+        edit_refusal: m.edit_refusal,
+        edit_review: m.edit_review,
         // T-0101.6.1: dropped here, makeRecallCard's validity chip and True-since label read
         // undefined for every result - the six-field validity contract GET /recall already
         // sends (src/routes/recall.ts) has to actually survive this re-map to reach the card.
@@ -152,62 +212,16 @@ async function sendRecall(retryQuery) {
       }))
       const answerBubble = document.createElement('div')
       answerBubble.className = 'ex-a-row'
+      const statusEl = document.createElement('div')
+      statusEl.className = 'recall-sys'
+      statusEl.setAttribute('role', 'status')
       const answerEl = document.createElement('div')
       answerEl.className = 'ex-a'
+      answerEl.style.display = 'none'
+      answerBubble.appendChild(statusEl)
       answerBubble.appendChild(answerEl)
       msgs.appendChild(answerBubble)
 
-      // Serialize results for the /chat LLM context, mirroring the MCP tool's
-      // format — dates/tags/source are needed for temporal questions
-      const memories =
-        (data.insight ? `Insight: ${data.insight}\n\n` : '') +
-        data.results
-          .map((m, i) => {
-            // Month by name, never 8/2/2026: the answer prompt asks the model
-            // to date its claims, and a numeric date is read as D/M in half the
-            // world. It reported an August memory as "8 February 2026".
-            const date = new Date(m.created_at).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
-            const tagList = m.tags && m.tags.length ? ` [${m.tags.join(', ')}]` : ''
-            const src = m.source ? ` · ${m.source}` : ''
-            const related = m.hop > 0 ? ` [related, ${m.hop} hop${m.hop > 1 ? 's' : ''}]` : ''
-            return `${i + 1}. [${date}${src}${tagList}] (${Math.min(100, Math.round(m.score))}% match)${m.updated ? ' [updated]' : ''}${related}\n${m.content}`
-          })
-          .join('\n\n')
-      const res = await fetch(`${WORKER_URL}/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH_TOKEN}` },
-        body: JSON.stringify({ query, memories }),
-      })
-
-      const reader = res.body.getReader()
-      const decoder = new TextDecoder()
-      let fullText = ''
-      let buffer = ''
-      const onText = (chunk) => {
-        fullText += chunk
-        answerEl.textContent = fullText
-      }
-      try {
-        while (true) {
-          const { done, value } = await reader.read()
-          if (done) break
-          // { stream: true } holds back a trailing partial multi-byte
-          // sequence until the bytes that complete it arrive next read.
-          buffer = feedChatStream(buffer, decoder.decode(value, { stream: true }), onText)
-          msgs.scrollTop = msgs.scrollHeight
-        }
-        // Flush any bytes the decoder was holding back, then process a
-        // final line that may have arrived with no trailing newline.
-        buffer += decoder.decode()
-        if (buffer) consumeChatSseLine(buffer, onText)
-      } finally {
-        reader.releaseLock()
-      }
-
-      // Render markdown once the stream is complete (kept plain while streaming for speed)
-      answerEl.innerHTML = renderAnswerMarkdown(fullText)
-
-      // 2. Sources toggle
       const sourcesToggle = document.createElement('div')
       sourcesToggle.className = 'sources-toggle'
       // "found · N sources" is the phrasing the marketing site uses for exactly
@@ -215,16 +229,99 @@ async function sendRecall(retryQuery) {
       sourcesToggle.innerHTML = `<button onclick="this.nextElementSibling.style.display = this.nextElementSibling.style.display === 'none' ? 'flex' : 'none'">
       <i class="ti ti-files"></i> ${escHtml(tPlural('recall.sourcesFound', entries.length))}
     </button>
-    <div class="brain-cards-wrapper" style="display:none"></div>`
+    <div class="brain-cards-wrapper" style="display:flex"></div>`
       const wrapper = sourcesToggle.querySelector('.brain-cards-wrapper')
       entries.forEach((e, i) => {
         const card = makeRecallCard(e, i + 1)
         // The model cites by position in the list it was handed, which is this
-        // order — so [2] and the second card are the same memory by construction.
+        // order, so [2] and the second card are the same memory by construction.
         card.dataset.cite = String(i + 1)
         wrapper.appendChild(card)
       })
       msgs.appendChild(sourcesToggle)
+
+      document.getElementById('recall-clear-btn').style.display = 'flex'
+      if (!current()) {
+        answerBubble.remove()
+        return
+      }
+      // The question at the top, the place for the answer under it, then what was found.
+      questionEl.scrollIntoView({ block: 'start' })
+      // Set after it is in the page: a screen reader announces a change, not a new element.
+      statusEl.textContent = t('recall.writing')
+
+      // Serialize results for the /chat LLM context, mirroring the MCP tool's
+      // format — dates/tags/source are needed for temporal questions
+      const memories = data.results
+        .map((m, i) => {
+          // Month by name, never 8/2/2026: the answer prompt asks the model
+          // to date its claims, and a numeric date is read as D/M in half the
+          // world. It reported an August memory as "8 February 2026".
+          const date = new Date(m.created_at).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
+          const tagList = m.tags && m.tags.length ? ` [${m.tags.join(', ')}]` : ''
+          const src = m.source ? ` · ${m.source}` : ''
+          const related = m.hop > 0 ? ` [related, ${m.hop} hop${m.hop > 1 ? 's' : ''}]` : ''
+          return `${i + 1}. [${date}${src}${tagList}] (${Math.min(100, Math.round(m.score))}% match)${m.updated ? ' [updated]' : ''}${related}\n${m.content}`
+        })
+        .join('\n\n')
+      let fullText = ''
+      let reader = null
+      const decoder = new TextDecoder()
+      let buffer = ''
+      const onText = (chunk) => {
+        if (!current()) return
+        fullText += chunk
+        answerEl.style.display = ''
+        answerEl.textContent = fullText
+      }
+      // Read to its end all the same: the Worker counts what an answer used when it ends, and not when it is cancelled.
+      stopSummary = () => answerBubble.remove()
+      let note = ''
+      let endedAnswer = ''
+      try {
+        const res = await fetch(`${WORKER_URL}/chat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH_TOKEN}` },
+          body: JSON.stringify({ query, memories }),
+        })
+        if (res.ok) {
+          reader = res.body.getReader()
+        } else {
+          endedAnswer = endedAnswerOf(res)
+          // Out of AI units for today: say so and still show the memories found.
+          const refused = await res.json().catch(() => null)
+          if (refused?.error !== 'ai_limit') throw new Error('chat failed')
+          note = t('aiUsage.noAnswer', { time: formatDateUI(refused.resets_at, { hour: 'numeric', minute: '2-digit' }) })
+        }
+        while (reader) {
+          const { done, value } = await reader.read()
+          if (done) break
+          // { stream: true } holds back a trailing partial multi-byte
+          // sequence until the bytes that complete it arrive next read.
+          buffer = feedChatStream(buffer, decoder.decode(value, { stream: true }), onText)
+        }
+        // Flush any bytes the decoder was holding back, then process a
+        // final line that may have arrived with no trailing newline.
+        buffer += decoder.decode()
+        if (buffer) consumeChatSseLine(buffer, onText)
+      } catch {
+        // Only the written answer failed: say so, and leave the memories found.
+        note = endedAnswer || t('recall.error')
+      } finally {
+        reader?.releaseLock()
+      }
+      if (!current()) return
+      stopSummary = null
+      if (!fullText && !note) {
+        answerBubble.remove()
+        return
+      }
+      statusEl.textContent = note || t('recall.written')
+      if (!note) statusEl.className = 'sr-only'
+      if (endedAnswer) statusEl.appendChild(askAgainButton(query))
+
+      // Render markdown once the stream is complete (kept plain while streaming for speed)
+      answerEl.innerHTML = renderAnswerMarkdown(fullText)
 
       // Models sometimes cite past the end of the list they were given — [8]
       // against five sources. A chip that leads nowhere is worse than plain
@@ -247,11 +344,13 @@ async function sendRecall(retryQuery) {
           setTimeout(() => target.classList.remove('memory-card--cited'), 1600)
         }
       })
-      document.getElementById('recall-clear-btn').style.display = 'flex'
+      return
     }
   } catch {
+    if (questionEl.isConnected === false || !same()) return
     loadingEl.remove()
-    appendBrainBubble(msgs, t('recall.error'), 'recall-sys')
+    appendBrainBubble(msgs, ended || t('recall.error'), 'recall-sys')
+    if (ended) msgs.lastElementChild.appendChild(askAgainButton(query))
     document.getElementById('recall-clear-btn').style.display = 'flex'
   }
   msgs.scrollTop = msgs.scrollHeight
@@ -268,7 +367,7 @@ function makeStandingCard(fire) {
   const card = document.createElement('div')
   card.className = 'standing-card'
   const title = fire.actor_name
-    ? t('standing.recallCardTitleBy', { name: fire.actor_name, date: formatDateUI(fire.created_at, { year: 'numeric', month: 'short', day: 'numeric' }) })
+    ? t('standing.recallCardTitleBy', { name: actorLabel(fire), date: formatDateUI(fire.created_at, { year: 'numeric', month: 'short', day: 'numeric' }) })
     : t('standing.recallCardTitle')
   card.innerHTML = `
     <div class="standing-card-title"><i class="ti ti-pin"></i> ${escHtml(title)}</div>
@@ -277,11 +376,12 @@ function makeStandingCard(fire) {
       <button type="button" class="card-action-btn standing-card-open">${escHtml(t('standing.recallOpen'))}</button>
       <button type="button" class="card-action-btn standing-card-stop">${escHtml(t('standing.recallStop'))}</button>
     </div>`
-  const pseudoEntry = { id: fire.id, content: fire.content, tags: ['standing:active'], created_at: fire.created_at, workspace: fire.workspace }
+  const pseudoEntry = { id: fire.id, content: fire.content, tags: ['standing:active'], created_at: fire.created_at, workspace: fire.workspace, edit_refusal: fire.edit_refusal, edit_review: fire.edit_review }
   card.querySelector('.standing-card-open').onclick = () => {
     if (typeof openView === 'function') openView(pseudoEntry, card)
   }
   const stopBtn = card.querySelector('.standing-card-stop')
+  if (fire.edit_refusal || fire.edit_review) lockAuthoredControls(otherChanges(fire), [stopBtn], 'card-action-btn--locked')
   stopBtn.onclick = async () => {
     stopBtn.disabled = true
     try {
@@ -321,7 +421,7 @@ ${citeIndex ? `<span class="cite-badge" title="${escAttr(t('recall.citedAs', { n
 ${entry.hop > 0 ? `<span class="tag-chip tag-chip--hop">${escHtml(tPlural('recall.relatedHop', entry.hop))}</span>` : ''}
 <div class="match-bar-bg"><div class="match-bar-fill" style="width:${entry.score}%"></div></div>
     </div>
-    <div class="card-content" style="cursor: pointer;">${escHtml(stripToPlainText(entry.content))}</div>
+    <div class="card-content" role="button" tabindex="0" onkeydown="pressOnKey(event)" style="cursor: pointer;">${escHtml(stripToPlainText(entry.content))}</div>
     ${(() => {
       const badge = sourceBadge(entry.source)
       const at = Number(entry.created_at) || 0
@@ -342,16 +442,18 @@ ${entry.hop > 0 ? `<span class="tag-chip tag-chip--hop">${escHtml(tPlural('recal
       </div>`
     })()}
     <div class="card-footer">
-<div class="card-tags">${validityChipHtml(entry)}${standingBadgeHtml(entry.tags)}${projectChipsHtml(entry.tags)}${humanTags(entry.tags).map((t) => `<span class="tag-chip">${escHtml(t)}</span>`).join('')}</div>
+<div class="card-tags">${typeof cardTeam === 'function' && cardTeam(entry) ? layerChipHtml(entry, TEAM_MODE, cardTeam(entry)) : ''}${validityChipHtml(entry)}${standingBadgeHtml(entry.tags)}${projectChipsHtml(entry.tags)}${humanTags(entry.tags).map((t) => `<span class="tag-chip">${escHtml(t)}</span>`).join('')}</div>
 <div class="card-actions">
   ${
     entry.id
       ? `<button class="card-action-btn" onclick="openAppend('${escAttr(entry.id)}', '${escAttr(entry.content.slice(0, 80))}')"><i class="ti ti-writing"></i> ${escHtml(t('memories.append'))}</button>
-      ${TEAM_MODE ? `<button class="card-action-btn" onclick="toggleEntryLayer('${escAttr(entry.id)}', '${escAttr(entry.workspace || '')}')"><i class="ti ti-users-group"></i> ${escHtml(entry.workspace === 'company' ? t('memories.makePrivate') : t('memories.shareWithTeam'))}</button>` : ''}`
+      ${canMoveEntry(entry) ? `<button class="card-action-btn" onclick="openMove('${escAttr(entry.id)}', '${escAttr(entryLocker(entry))}', ${!!(entry.edit_refusal || entry.edit_review)})"><i class="ti ti-arrow-right"></i> ${escHtml(t('teams.move'))}</button>` : ''}`
       : `<button class="card-action-btn" onclick="openAppendFromContent('${escAttr(entry.content)}')"><i class="ti ti-writing"></i> ${escHtml(t('memories.append'))}</button>`
   }
 </div>
     </div>`
   card.querySelector('.card-content').onclick = () => openView(entry, card)
+  // Append is the first of the two.
+  if (entry.edit_refusal) lockAuthoredControls(entry, [card.querySelector('.card-action-btn')], 'card-action-btn--locked')
   return card
 }

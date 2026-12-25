@@ -1,0 +1,201 @@
+<!doctype html>
+<!-- Made from docs/help/updating.md by npm run help:build. Do not edit it here. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="The person who put Brain Locker online also updates it. With a copy of the code on GitHub, it can also update itself, if the owner turns that on. Your notes stay where they are." />
+  <title>Updating · Brain Locker help</title>
+  <link rel="icon" href="/sb-mark-square.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/help/help.css" />
+  <script src="/help/help.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<header>
+  <a class="brand" href="/help/"><img class="light" src="/brand-lockup.png" alt="Brain Locker" width="864" height="86" /><img class="dark" src="/brand-lockup-reverse.png" alt="Brain Locker" width="864" height="86" /> <span>Help</span></a>
+  <a class="open" href="/">Open Brain Locker</a>
+</header>
+<div class="columns">
+<main id="main" tabindex="-1">
+<h1 id="updating">Updating</h1>
+<p>The person who put Brain Locker online also updates it. With a copy of the code on GitHub, it can also <a href="#automatic-updates">update itself</a>, if the owner turns that on. Your notes stay where they are.</p>
+<p>When you update by hand, always download a backup first, in <strong>Settings &gt; Backup &gt; Download everything</strong>. Before you go back to an older version, read <a href="#before-you-go-back-to-an-older-version">what stops working there</a>: some things that are closed now open again.</p>
+<h2 id="if-you-used-the-deploy-to-cloudflare-button">If you used the Deploy to Cloudflare button</h2>
+<p>The button made your own copy of the code, on GitHub or GitLab. Cloudflare puts online what is in that copy. New versions do not get there by themselves, but on GitHub you can add a button for it. You do that once.</p>
+<h3 id="add-the-update-button-github-once">Add the update button (GitHub, once)</h3>
+<ol>
+  <li>In Brain Locker, open <strong>Settings &gt; General &gt; Updates</strong> as the owner, at the address you normally use. Enter the address of your copy on GitHub, for example <code>https://github.com/OWNER/REPO</code>. You find it in your list of repositories on GitHub.</li>
+  <li>Press <strong>Add the update button on GitHub</strong>. GitHub opens with a new file, and its name and text are filled in. If the large field is empty, paste: the text is on your clipboard too.</li>
+  <li>Press <strong>Commit changes</strong>. Cloudflare now builds the version you already have once more. That is fine.</li>
+  <li>Go back to Brain Locker and press <strong>I already added it</strong>.</li>
+</ol>
+<p>If GitHub says that the file exists already, you have the button: just press <strong>I already added it</strong>. Brain Locker only remembers the address of your copy. It has no key for GitHub and cannot look or change anything there.</p>
+<h3 id="update-github-every-time">Update (GitHub, every time)</h3>
+<ol>
+  <li>In <strong>Settings &gt; General &gt; Updates</strong>, press <strong>Download a backup first</strong>, and download it.</li>
+  <li>Go back and press <strong>Update now</strong>. The page of the button opens on GitHub.</li>
+  <li>Press <strong>Run workflow</strong>, tick the box about the backup, and press the green <strong>Run workflow</strong>.</li>
+  <li>After a minute, open the run that appears in the list. Its page says what happened.</li>
+</ol>
+<p>What it can say:</p>
+<ul>
+  <li><strong>Done:</strong> Cloudflare puts the new version online in a few minutes. Open Brain Locker once, and it brings the database up to date.</li>
+  <li><strong>Not online yet:</strong> you changed or deleted something in the code yourself, or the version brings a new setting. Read what it says, follow the link, press <strong>Create pull request</strong>, then <strong>Merge pull request</strong>. Until you do, nothing changes. If Cloudflare shows a preview link there, do not open it: it may work on your real notes.</li>
+  <li><strong>Nothing to do:</strong> you have the newest release.</li>
+</ul>
+<p>Your names, IDs and own variables in <code>wrangler.jsonc</code> stay. It only takes finished releases, and nothing changes unless you press the button or turn on automatic updates. You trust whoever controls the <code>hodylabs/brainlocker</code> repository on GitHub, as you did when you installed Brain Locker: an update puts their code online with your notes.</p>
+<p>If you see no <strong>Actions</strong> tab, or it says that Actions are disabled, open <strong>Settings &gt; Actions &gt; General</strong> in your copy, choose <strong>Allow all actions and reusable workflows</strong>, and press <strong>Save</strong>. If that choice is grey, the owner of your GitHub organization has to allow it.</p>
+<p>If the run says <strong>Done</strong> but the old version stays, look in Cloudflare: open your Worker, then <strong>Deployments</strong>.</p>
+<h3 id="from-051-or-older-to-060">From 0.5.1 or older to 0.6.0</h3>
+<p>This one update asks you to look, also if you changed nothing. The run says <strong>Not online yet</strong> and names more than 150 files as if you had changed them. You did not: our code on GitHub started anew with 0.6.0, so the button cannot recognize our older files. If you never changed the code yourself, press <strong>Create pull request</strong>, then <strong>Merge pull request</strong>. If you did, look for your own files in the list: the new version replaces them. Later updates are as before.</p>
+<p><strong>A company where 5 or more people can sign in</strong> needs a <a href="/help/license">license</a> from 0.6.0 on. Nothing stops with the update: you have 30 days to enter one. For families, and for companies where fewer than 5 people can sign in, it stays free.</p>
+<p><strong>A family</strong> can no longer turn on what is for companies: single sign-on, account sync, sending logs to a security system, allowed networks, rules for AI apps, and a set time for notes. What is on already stays on, and you can change it and turn it off. See <a href="/help/license#what-a-family-cannot-turn-on">What a family cannot turn on</a>.</p>
+<h3 id="without-settings">Without Settings</h3>
+<p>If you cannot open Settings, or your version has no <strong>Update now</strong> there yet, do the same on GitHub:</p>
+<ul>
+  <li><strong>Add the button:</strong> download <a href="/help/files/update-brain-locker.yml" download>update-brain-locker.yml</a> and open it in a text editor. In your copy, press <strong>Add file</strong>, then <strong>Create new file</strong>. As the name, type <code>.github/workflows/update-brain-locker.yml</code>. Paste the text and press <strong>Commit changes</strong>.</li>
+  <li><strong>Update:</strong> open the <strong>Actions</strong> tab of your copy, choose <strong>Update Brain Locker</strong> on the left, and go on with step 3 above.</li>
+</ul>
+<p>This file needs version 0.3.0 or newer in your copy. Update an older one once <a href="https://github.com/hodylabs/brainlocker/blob/main/docs/reference.md#update-a-copy-made-by-the-button" rel="noopener noreferrer">with commands</a>. A button you added before keeps working: you do not have to replace it.</p>
+<h3 id="automatic-updates">Automatic updates</h3>
+<p>These are off until the owner turns them on. They only work with a copy on <strong>GitHub</strong>, not on GitLab and not if you used the command line.</p>
+<ol>
+  <li><a href="#add-the-update-button-github-once">Add the update button</a> from Settings. That file has your address in it.</li>
+  <li>If you added the button with the file from this page, that address is missing. In <strong>Settings &gt; General &gt; Updates</strong>, press <strong>Download the update file</strong> and replace the text of <code>.github/workflows/update-brain-locker.yml</code> in your copy with it. The button keeps working.</li>
+  <li>The next day, look in <strong>Settings &gt; General &gt; Updates</strong>. It shows the day it was last asked. If it still says that GitHub has not asked yet, open the <strong>Actions</strong> tab of your copy and see what the last run says.</li>
+  <li>Set <strong>Automatic updates</strong> to <strong>On</strong>.</li>
+</ol>
+<p>Once a day, GitHub then asks your Brain Locker whether the switch is on. If it is off or there is no clear answer, nothing happens. If it is on:</p>
+<ul>
+  <li>It writes down when your copy first saw each release, and takes one only 48 hours after that. This gives us time to withdraw a bad release. While a repair such as 0.2.2 waits, 0.2.1 waits with it. The first update therefore comes two or three days after you turn it on.</li>
+  <li>If you changed nothing in the code and there is no new setting, the new version goes online. <strong>Nobody looks at it first.</strong></li>
+  <li>Otherwise you get a proposal, once for each release. That run counts as failed on purpose, because GitHub then sends an email, if your GitHub notifications allow it. It goes to one person: whoever set up, changed or last turned on that schedule, so look at the <strong>Actions</strong> tab now and then. Open the run and follow the link. If you do not want that version, leave the proposal&#39;s branch where it is: without it, the proposal comes back the next day.</li>
+</ul>
+<p>Before you turn it on, know this:</p>
+<ul>
+  <li><strong>No backup is made.</strong> Cloudflare can take the database back to any minute of the last 7 days, or 30 days on the Workers Paid plan: see <a href="/help/backup-and-restore#go-back-to-an-earlier-moment">Go back to an earlier moment</a>. That brings back your notes, not the older version of Brain Locker. A copy outside Cloudflare is safer: set up <a href="/help/git-backup">the daily copy in git</a> for your shared lockers, and download a backup now and then for your own.</li>
+  <li><strong>You trust us more.</strong> A release goes online with your notes without you seeing it. The wait helps against mistakes. It does not protect you from somebody who takes over our repository and stays unnoticed for two days.</li>
+  <li><strong>It can stop.</strong> In a public copy, GitHub turns the workflow off after 60 days without any change in the copy, and the button with it. Open the <strong>Actions</strong> tab, choose <strong>Update Brain Locker</strong> and turn it on again. A private copy does not have this limit.</li>
+  <li><strong>The address has to stay right.</strong> If you move Brain Locker to another address, download the file again and replace the old one. If a sign-in page such as Cloudflare Access stands in front of Brain Locker, GitHub cannot ask it.</li>
+  <li>The day of the last question is a hint, not proof: anybody who knows your address can ask, and only gets the word on or off. The list of runs in the <strong>Actions</strong> tab is the proof.</li>
+</ul>
+<p>To stop, set the switch to <strong>Off</strong>. You can leave the file where it is.</p>
+<h3 id="not-on-github">Not on GitHub</h3>
+<p>There is no update button for GitLab. It takes a few commands on a computer: see <a href="https://github.com/hodylabs/brainlocker/blob/main/docs/reference.md#update-a-copy-made-by-the-button" rel="noopener noreferrer">Update a copy made by the button</a>. If you never used the Deploy button, go on below.</p>
+<h2 id="if-you-used-the-command-line">If you used the command line</h2>
+<ol>
+  <li>Download a backup in <strong>Settings &gt; Backup &gt; Download everything</strong>.</li>
+  <li>Get the new code into the folder you use, for example with <code>git pull</code>.</li>
+  <li>In that folder, run:</li>
+</ol>
+<pre tabindex="0"><code>npm install
+npm run deploy</code></pre>
+<ol start="4">
+  <li>Open Brain Locker once. It brings the database up to date by itself.</li>
+</ol>
+<p>You do not have to connect your AI apps again. Only if an app does not see a new tool, disconnect it and connect it once more. In ChatGPT, press <strong>Refresh</strong> instead, in a browser: Brain Locker is among your apps in <strong>Settings</strong> there. Then start a new chat. The owner sees in <strong>Settings &gt; General</strong>, under <strong>Updates</strong>, which version you have and whether a newer one is out. <strong>Check now</strong> looks again. A newer one also shows as a line on the Home screen.</p>
+<p>If something is wrong after an update, see <a href="/help/troubleshooting">Troubleshooting</a>. It is safer to wait for a repair than to go back.</p>
+<h2 id="before-you-go-back-to-an-older-version">Before you go back to an older version</h2>
+<p>An older version starts on the same database, and your notes are still there. But it does not know the rules that came after it. When you update again, those rules apply again, but what happened in between stays.</p>
+<p><strong>From 0.6.0 to 0.5.1 or 0.5.0:</strong></p>
+<ul>
+  <li><strong>The <a href="/help/license">license</a> of a company</strong> is not asked for there. It stays in the database, and counts again when you update. The 30 days are not given again.</li>
+  <li><strong><a href="/help/teams-and-approvals#auditor-and-people-manager">Auditor and People manager</a>: end these roles first.</strong> Those versions take somebody with such a role for a plain member. Any admin can then reset how that person signs in, and a directory group can bring them into its locker. Ending the role there changes nothing: it counts again when you update. Only if somebody changed <strong>Used by</strong> to a family there, it does not count, and the owner can end it on the person&#39;s page.</li>
+  <li><strong>A <a href="/help/signing-in#turn-a-way-to-sign-in-off-or-on">way to sign in that you turned off</a></strong> opens again if it is passkeys, Google or single sign-on. If it has to stay closed there, delete the client ID and secret of Google or single sign-on first, or remove those passkeys on the page of each person. Codes and tokens that are off stay off.</li>
+  <li><strong>Who was signed out,</strong> and the AI apps that were disconnected, stay out until they sign in or connect again. Admins cannot use the switches there, whatever you chose. When you update again, what you turned off is off again.</li>
+  <li><strong>Keep a way in that is on here.</strong> Those versions take a way that you turned off here for one that works. So before you turn tokens off there, or remove a passkey or a link of yours, make sure that you have another way in that is on here. Otherwise only <a href="/help/signing-in#if-you-lost-every-passkey">a setup code</a> gets you in after the update.</li>
+  <li><strong>Searches</strong> are in the web address again, where <a href="/help/logs#cloudflares-own-logs">Cloudflare&#39;s own logs</a> can keep them if they are on. Our hooks for coding tools go on working. A script of yours that uses <code>POST /recall</code> has to use <code>GET /recall</code> there.</li>
+</ul>
+<p>If you go back further, all of this is the same, and what follows comes on top. Google does not exist before 0.5.0.</p>
+<p><strong><a href="/help/signing-in#sign-in-with-google">Google beside single sign-on</a>:</strong> 0.5.0 and 0.5.1 know one link for each person. For whoever has both, that is single sign-on. This goes for the owner too.</p>
+<ul>
+  <li><strong>Their Google does not open anything there,</strong> nor do the AI apps they connected with it. All of it works again after you update. Whoever has only Google signs in with it as before.</li>
+  <li><strong>Before you go back,</strong> everybody who has both and uses Google needs another way in that they have tried: single sign-on, or a passkey, in <strong>Settings &gt; Sign-in &gt; Your passkeys</strong>. While single sign-on is required, passkeys are refused, so it has to be single sign-on. For the owner, <code>AUTH_TOKEN</code> is also enough while tokens are on. If you are locked out as the owner, <a href="/help/signing-in#if-you-lost-every-passkey">use a setup code</a>.</li>
+  <li><strong>Removing a sign-in there takes both links,</strong> also when the owner removes their own. They are gone here too. Nobody can add a second one there.</li>
+</ul>
+<p><strong>The <a href="/help/signing-in#what-people-with-single-sign-on-may-also-use">rules for people with single sign-on</a></strong> and the Google Workspace domains do not count in 0.5.1 or older. They count again when you update, also for whoever signed in meanwhile.</p>
+<p><strong>From 0.5.0 to 0.4.0:</strong></p>
+<ul>
+  <li><strong><a href="/help/signing-in#sign-in-with-google">Google</a> and <a href="/help/signing-in#codes-by-email">codes by email</a> do not work there.</strong> Whoever has nothing else cannot sign in until you update again. <strong>Before you go back, add a passkey for yourself</strong>, in <strong>Settings &gt; Sign-in &gt; Your passkeys</strong>, and ask your admins and everybody who uses Google to do the same. Send a new invite to whoever has only codes. If you require single sign-on, passkeys are refused, so make sure that you can sign in with that. If you are locked out as the owner, <a href="/help/signing-in#if-you-lost-every-passkey">use a setup code</a>.</li>
+  <li><strong>Who signed in with Google or a code</strong> is signed out there. After you update again, they are signed in as before if less than a day has passed.</li>
+  <li><strong>AI apps that were connected with Google or a code</strong> stop there. They work again after you update, or after they are connected again with a passkey or single sign-on.</li>
+  <li><strong>To take away somebody&#39;s access there, suspend them.</strong> That also ends their codes by email here, and so does a new token. Do not only unlink their sign-in: if they have nothing but codes and are signed out, that changes nothing, and they can sign in again after you update.</li>
+  <li><strong>Confirmed addresses:</strong> after you suspend somebody there, give them a new token, change their address or make them an admin, or after they remove their own last passkey there, they have to confirm their address again before they can use codes here.</li>
+  <li><strong>A <a href="/help/lockers#merge-two-lockers">merge of lockers</a> that is being undone:</strong> let it finish first. If 0.4.0 finishes it, the old locker may not come back into the scheduled backup. Afterwards, look at which lockers are picked there.</li>
+</ul>
+<p>If you go back further, to 0.3.3 or 0.3.2, all of this is the same, and what follows comes on top.</p>
+<p><strong>From 0.4.0 to 0.3.3:</strong></p>
+<ul>
+  <li><strong><a href="/help/security#legal-hold">Legal hold</a>: do not go back while you have to keep something.</strong> Nothing is held there. Notes and lockers can be deleted for good, and the trash is emptied after its usual time, from the first night on. A backup does not hold the trash.</li>
+  <li><strong><a href="/help/security#ai-app-rules">AI app rules</a>:</strong> an app you blocked works again, and one that may only read can write again. Before you go back, ask everybody who connected it to disconnect it, in <strong>Settings &gt; Sign-in &gt; Your connected AI apps</strong>.</li>
+  <li><strong><a href="/help/security#allowed-networks">Allowed networks</a>:</strong> the dashboard and script keys work from every network again.</li>
+  <li><strong><a href="/help/security#sensitive-data-check">Sensitive data check</a>:</strong> card numbers and the like go into shared lockers without a question.</li>
+  <li><strong>Admins:</strong> until you update again, every admin can do what only the owner can do in 0.4.0: add another admin, change another admin&#39;s email address, unlink their sign-in, invite them again and give them a new token. They can also change <strong>Used by</strong>, but what you chose in 0.4.0 counts again after you update. Nobody but the owner can change the owner. Look at your admins after you update again: whoever was made an admin stays one, and a changed address or sign-in stays too. An invite link that was made for an admin in 0.3.3 still works.</li>
+  <li><strong>The owner in a shared locker:</strong> until you update again, the owner can add themselves to a locker without its people being told, and it is not shown to them later either. It is in the activity log, as an ordinary added person.</li>
+  <li><strong><a href="/help/lockers#family-controls">Family Controls</a>:</strong> parents see nothing of a child&#39;s notes. A child can delete a note for good, and when a note is changed, its oldest versions may go. Every admin sees in <strong>Activity</strong> who opened whose locker, and what was answered. A link that invites a child does not say that it is for a child account. They are asked after you update again.</li>
+  <li><strong><a href="/help/signing-in#directory-groups">Directory groups</a>:</strong> everybody keeps the lockers they have. Who is taken out of a group stays in its locker, until you take them out by hand.</li>
+  <li><strong><a href="/help/lockers#merge-two-lockers">Merged lockers</a>:</strong> the notes go to the locker you chose, also if the merge was not done yet. An undo that is not done yet turns back, and ends as merged too. The old locker is deleted within a few nights, and then the merge <strong>can no longer be undone</strong>. If you want it undone, do that first and wait until it is done.</li>
+  <li><strong><a href="/help/teams-and-approvals#keep-my-locker-of-people-you-remove">My Locker of people you removed</a>:</strong> one that waits stays, and nobody can open it or share it until you update again. But if somebody removes that person once more, from a page that was still open, it is deleted. So close Brain Locker everywhere first. If you shared one, <strong>Activity</strong> also shows the owner and admins when that person had shared a note from it before and taken it back, but not the text. If you remove somebody in 0.3.3, their My Locker is deleted at once.</li>
+  <li><strong>Notices:</strong> if you set a time for the notes of a locker just before you go back, notices about waiting requests may not go out. Look at <strong>Review</strong> yourself.</li>
+  <li><strong>Logs, warnings, the backup to your own storage and the set time for notes</strong> stop. Before you go back, download the activity log and a backup.</li>
+</ul>
+<p>All of this is the same for 0.3.2. With 0.3.2, a note also loses the day its text was last edited when it was put in the trash there or restored there, and so does one from a backup that was made or put back there.</p>
+<p>If automatic updates are on, turn them off first, or the newer version comes back by itself.</p>
+<p>Afterwards, everybody who has Brain Locker open should reload the page. A page of the newer version shows settings that the older one does not have, and cannot save them.</p>
+<p><strong>To a version before 0.3.0:</strong> delete the <code>SETUP_CODE</code> secret in Cloudflare if it is still there, also if you used the code already: open your Worker, then <strong>Settings &gt; Variables and Secrets</strong>. Such a version does not know every code that was used. Look there once more after you went back: going back to an earlier version in Cloudflare can bring the secret back with it. It may also not know today&#39;s way of signing in. A version from before lockers does not know that a locker is closed: its members can read those notes again.</p>
+<h2 id="check-that-a-release-is-really-ours">Check that a release is really ours</h2>
+<p>You do not need this to update. It is for people who have to check software before they use it. You need the <a href="https://cli.github.com" rel="noopener noreferrer">GitHub command line</a>, signed in with any GitHub account.</p>
+<p><strong>The version.</strong> GitHub signs each release: this version number belongs to exactly this commit, and nobody can move it later. This prints the commit:</p>
+<pre tabindex="0"><code>gh release verify v0.6.0 -R hodylabs/brainlocker</code></pre>
+<p>If you work with a copy made by <code>git clone</code>, <code>git rev-parse v0.6.0^{commit}</code> must show the same commit.</p>
+<p><strong>The files.</strong> Releases from 0.6.0 on come with two files: the code as an archive (<code>.tar.gz</code>), and a list of the parts it runs (<code>.cdx.json</code>). Download them from the <a href="https://github.com/hodylabs/brainlocker/releases" rel="noopener noreferrer">releases</a> and check each one. In place of COMMIT, put the commit that the first command printed:</p>
+<pre tabindex="0"><code>gh attestation verify brainlocker-0.6.0.tar.gz -R hodylabs/brainlocker --signer-workflow hodylabs/brainlocker/.github/workflows/release-files.yml --source-ref refs/heads/main --source-digest COMMIT</code></pre>
+<p>It says that the check succeeded, or it ends with an error. Then do not use the file. &quot;Source code&quot; on the same page is an archive that GitHub makes itself, and this check does not work for it.</p>
+<p><strong>What it proves:</strong> the file was made on GitHub&#39;s computers, by our public workflow, from exactly the commit of that release, and nobody changed it since. <strong>What it does not prove:</strong> that the code is good or safe. You trust GitHub for the check, and us for what is in the code.</p>
+<p><strong>The list of parts</strong> is an SBOM in the CycloneDX format, which most security scanners read. It names every npm package that runs in Brain Locker, with version, license and hash, and also Second Brain, the icons and the fonts. It leaves out what only builds and tests it, such as <code>wrangler</code>, and what Cloudflare runs underneath.</p>
+<h2 id="rebuild-the-search-index">Rebuild the search index</h2>
+<p>You need this when Brain Locker says that the index has the wrong size, or after <a href="/help/backup-and-restore#go-back-to-an-earlier-moment">going back to an earlier moment</a>. No note is lost, and search by words keeps working meanwhile. It uses AI units for every note. If <strong>Settings &gt; Upkeep</strong> already says <strong>Continue</strong>, finish that rebuild before you change the index: it goes on from where it stopped, so a new index would miss the notes before that.</p>
+<ol>
+  <li>Make a new, empty index. Use a new name:</li>
+</ol>
+<pre tabindex="0"><code>npx wrangler vectorize create brainlocker-vectors-2 --dimensions=512 --metric=cosine
+npx wrangler vectorize create-metadata-index brainlocker-vectors-2 --propertyName=workspace_id --type=string</code></pre>
+<ol start="2">
+  <li>The last line only puts a job in a queue. Repeat this until it lists <code>workspace_id</code>, which can take a few minutes. Do not go on before that, or some notes stay hard to find:</li>
+</ol>
+<pre tabindex="0"><code>npx wrangler vectorize list-metadata-index brainlocker-vectors-2</code></pre>
+<ol start="3">
+  <li>In the file <code>wrangler.jsonc</code>, put the new name after <code>index_name</code>, then run <code>npm run deploy</code>.</li>
+  <li>Sign in as the owner, open <strong>Settings &gt; Upkeep</strong> and press <strong>Rebuild search</strong>. Leave the page open until it says that search is rebuilt. If you close it, press <strong>Continue</strong> there later: nothing is done twice. If it stops twice at the same memory, the page names it: edit that memory or move it to the trash, then press <strong>Continue</strong>. If the AI units of the day are used up, go on after 00:00 UTC. If the search model in your settings does not fit the new index, the button goes back to the one Brain Locker comes with.</li>
+  <li>When search works, delete the old index: <code>npx wrangler vectorize delete OLD-NAME</code>. It still holds text of your notes.</li>
+</ol>
+<p>Upkeep is only listed when there is something to do, and only the owner sees this button.</p>
+</main>
+<nav aria-labelledby="all-help">
+<h2 id="all-help">All help pages</h2>
+<ul>
+  <li><a href="/help/getting-started">Getting started</a></li>
+  <li><a href="/help/signing-in">Signing in</a></li>
+  <li><a href="/help/connect-ai-apps">Connecting your AI apps</a></li>
+  <li><a href="/help/saving-and-finding">Saving and finding</a></li>
+  <li><a href="/help/lockers">Lockers: who can see what</a></li>
+  <li><a href="/help/teams-and-approvals">People and approvals</a></li>
+  <li><a href="/help/skills">Skills</a></li>
+  <li><a href="/help/connected-apps">Connected apps</a></li>
+  <li><a href="/help/backup-and-restore">Backup and restore</a></li>
+  <li><a href="/help/git-backup">A daily copy in git</a></li>
+  <li><a href="/help/ai-limit-and-costs">AI limit and costs</a></li>
+  <li><a href="/help/updating" aria-current="page">Updating</a></li>
+  <li><a href="/help/privacy">Privacy</a></li>
+  <li><a href="/help/license">License for companies</a></li>
+  <li><a href="/help/logs">Logs</a></li>
+  <li><a href="/help/security">Security</a></li>
+  <li><a href="/help/script-keys">Script keys</a></li>
+  <li><a href="/help/troubleshooting">Troubleshooting</a></li>
+</ul>
+</nav>
+</div>
+</body>
+</html>

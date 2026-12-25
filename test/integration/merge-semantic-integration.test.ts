@@ -17,6 +17,7 @@ import { importExportPayload } from "../../src/entries/import";
 import { resolveConfig, DEFAULTS } from "../../src/config";
 import { createMember } from "../../src/lib/team-admin";
 import type { Identity } from "../../src/lib/identity";
+import { makeIdentity } from "../helpers/make-identity";
 
 const pending: Promise<unknown>[] = [];
 const ctx = { waitUntil: (p: Promise<unknown>) => { pending.push(p); } } as ExecutionContext;
@@ -28,10 +29,10 @@ afterEach(() => t?.close());
 const forget = async (id: string) => forgetEntry(id, t.env, { actorId: "u", channel: "rest" }, { reason: "forget", config: await resolveConfig(t.env), purge: false }, t.roots.ownerPersonalWorkspaceId);
 const post = (path: string, body: unknown) =>
   worker.fetch(new Request(`http://localhost${path}`, { method: "POST", headers, body: JSON.stringify(body) }), t.env, ctx);
-const ownerIdentity = (): Identity => ({
+const ownerIdentity = (): Identity => (makeIdentity({
   userId: t.roots.ownerUserId, role: "admin", personalWorkspaceId: t.roots.ownerPersonalWorkspaceId,
   companyWorkspaceIds: [t.roots.companyWorkspaceId], defaultShare: "",
-});
+}));
 const change = { actorId: "u", channel: "rest" as const };
 
 describe("1. forgetEntry goes through the trash tiers, on both REST and MCP", () => {
@@ -135,7 +136,7 @@ describe("3. Versions against trash", () => {
     expect(moved.status).toBe("shared");
     await updateEntryContent(t.env, "shared-mem", "company-era text", DEFAULTS, undefined, undefined, { workspaceId: C, actorId: t.roots.ownerUserId }, change, C);
 
-    const adaIdentity: Identity = { userId: member.userId, role: "member", personalWorkspaceId: member.personalWorkspaceId, companyWorkspaceIds: [C], defaultShare: "" };
+    const adaIdentity: Identity = makeIdentity({ userId: member.userId, role: "member", personalWorkspaceId: member.personalWorkspaceId, companyWorkspaceIds: [C], defaultShare: "" });
     const beforeTrash = await readEntryHistory(t.env, adaIdentity, "shared-mem");
     const eventsOf = (h: typeof beforeTrash) => h!.history.items.filter((i: any) => i.kind === "event");
     expect(eventsOf(beforeTrash).some((e: any) => e.event === "shared")).toBe(true);

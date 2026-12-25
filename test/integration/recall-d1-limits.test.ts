@@ -27,6 +27,7 @@ import { makeTestEnv, makeVectorizeMock } from "../helpers/make-env";
 import { req } from "../helpers/make-request";
 import type { Env } from "../../src/env";
 import { RECALL_SEED_TOPK, graphSeedLimit } from "../../src/recall/neighborhood";
+import { makeIdentity } from "../helpers/make-identity";
 
 // The dense arm's graph seats: fixed by RECALL_SEED_TOPK, not by the topK a caller asks for.
 const RECALL_GRAPH_SEEDS = graphSeedLimit(RECALL_SEED_TOPK, 1_000);
@@ -112,6 +113,8 @@ describe("recall stays inside D1's statement limits", () => {
     await sqlite.db.prepare(`ALTER TABLE entries ADD COLUMN updated_at INTEGER`).run();
     await sqlite.db.prepare(`ALTER TABLE entries ADD COLUMN valid_from INTEGER`).run();
     await sqlite.db.prepare(`ALTER TABLE entries ADD COLUMN valid_until INTEGER`).run();
+    await sqlite.db.prepare(`ALTER TABLE entries ADD COLUMN staleness_checked_at INTEGER`).run();
+    await sqlite.db.prepare(`ALTER TABLE entries ADD COLUMN text_changed_at INTEGER`).run();
   });
 
   afterEach(() => sqlite.close());
@@ -314,7 +317,7 @@ describe("recall stays inside D1's statement limits", () => {
         VECTORIZE: makeVectorizeMock({
           getByIds: vi.fn(async (ids: string[]) => ids.map(id => ({
             id,
-            values: new Array(384).fill(0.1),
+            values: new Array(512).fill(0.1),
             metadata: { parentId: id.replace(/^v-/, "") },
           }))),
         }),
@@ -340,10 +343,10 @@ describe("recall stays inside D1's statement limits", () => {
     // A ceiling of 50 is only right for an identity-less caller: scoped, the batch is
     // floor((100 - bindings) / 2), so a 50-seed hop split into two statements.
     it("keeps a scoped hop's seeds inside one edge-scan statement", async () => {
-      const identity = {
+      const identity = makeIdentity({
         userId: "u-1", role: "member" as const,
         personalWorkspaceId: "ws-personal", companyWorkspaceIds: ["ws-company"], defaultShare: "" as const,
-      };
+      });
       const ids = Array.from({ length: 60 }, (_, i) => `root-${i}`);
       for (const [i, id] of ids.entries()) {
         sqlite.seed({ id, content: `topic0 decision root ${i}`, createdAt: 1000 + i });

@@ -47,6 +47,7 @@ const builtin: VariantSpec[] = [
   { name: "rerank", description: "Cross-encoder reranking forced on for every eligible recall (auto's ambiguity gate bypassed).", internal: { variant: { rerank: true } }, targetCategories: ["paraphrase"] },
   { name: "dense-only", description: "Ablation: keyword arm skipped. Must lose on identifier and rare-word queries.", internal: { variant: { arms: "dense-only" } }, config: NO_RERANK },
   { name: "keyword-only", description: "Ablation: embedding and Vectorize skipped. Must lose on paraphrase queries.", internal: { variant: { arms: "keyword-only" } }, config: NO_RERANK },
+  { name: "whole-question", description: "Embeds the question as asked instead of its three rarest words, reranker off (measures what distillation costs the vector arm).", internal: { embeddingQueryMode: "semantic" }, config: NO_RERANK },
   // The mirror/share occupancy cap (src/recall/search.ts capActive, T-0089.3.1) ships off:
   // DEFAULTS.MIRROR_MAX_SHARE is 1.0, so `cfg.MIRROR_MAX_SHARE < 1.0` is always false. 0.4 is
   // D3.1's own approved starting value (noise-oracle.ts's TUNED_CFG), the live-recall knob's

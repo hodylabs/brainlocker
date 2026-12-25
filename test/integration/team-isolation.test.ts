@@ -87,7 +87,7 @@ function digestAI(prompts: string[]): Ai {
   });
   return {
     run: vi.fn().mockImplementation(async (model: string, opts: any) => {
-      if (model === "@cf/baai/bge-small-en-v1.5") return { data: [new Array(384).fill(0.1)] };
+      if (model === "@cf/google/embeddinggemma-2") return { data: [new Array(512).fill(0.1)] };
       if (opts?.stream) {
         prompts.push(String(opts?.messages?.[0]?.content ?? ""));
         return sse("A digest paragraph covering the period.");
@@ -583,7 +583,7 @@ describe("cross-user isolation, administration", () => {
   it("every /team administration route is admin-only", async () => {
     for (const [method, path, body] of [
       ["GET", "/team/members", undefined],
-      ["POST", "/team/members", { name: "Mallory" }],
+      ["POST", "/team/members", { name: "Mallory", email: "mallory@x.test" }],
       ["POST", "/team/members/suspend", { userId: "x", suspended: true }],
       ["POST", "/team/members/remove", { userId: "x" }],
       ["POST", "/team/members/token", { userId: "x" }],

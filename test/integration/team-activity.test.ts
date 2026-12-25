@@ -35,6 +35,7 @@ import { makeTestEnv, makeMemoryKV } from "../helpers/make-env";
 import { resetDatabaseInit, initializeDatabase } from "../../src/db/init";
 import { ensureTenantBootstrap } from "../../src/lib/tenancy";
 import { createMember } from "../../src/lib/team-admin";
+import { resolveIdentityByUserId } from "../../src/lib/identity";
 import { D1_MAX_BOUND_PARAMS } from "../../src/constants";
 import type { Env } from "../../src/env";
 
@@ -154,7 +155,7 @@ afterEach(() => {
 
 describe("GET /team/activity — content", () => {
   it("merges member changes and share events into one newest-first feed", async () => {
-    const created = await jsonOf(await call("POST", "/team/members", ALICE, { name: "Carol" }));
+    const created = await jsonOf(await call("POST", "/team/members", ALICE, { name: "Carol", email: "carol@x.test" }));
     await settle();
     tick();
     expect((await call("POST", "/team/members/suspend", ALICE, {
@@ -167,12 +168,12 @@ describe("GET /team/activity — content", () => {
 
     const body = await activity();
     expect(body.ok).toBe(true);
-    expect(body.events.length).toBe(3);
+    expect(body.events.length).toBe(4);
     // Newest first, and the two trails interleave by time rather than by source.
-    expect(body.events.map((e: any) => e.kind)).toEqual(["entry", "admin", "admin"]);
-    expect(body.events.map((e: any) => e.event)).toEqual([
-      "shared", "member_suspended", "member_created",
-    ]);
+    expect(body.events.map((e: any) => e.kind)).toEqual(["entry", "admin", "admin", "admin"]);
+    // The last two, adding Carol and inviting them, happened at the same moment.
+    const names = body.events.map((e: any) => e.event);
+    expect([...names.slice(0, 2), ...names.slice(2).sort()]).toEqual(["shared", "member_suspended", "member_created", "sign_in_invited"]);
     expect(body.events[0].actor).toBe("Bob");
     expect(body.events[0].entryId).toBe("e-shared");
     expect(body.events[0].title).toBe("Quarterly hiring plan");
@@ -189,7 +190,7 @@ describe("GET /team/activity — content", () => {
   });
 
   it("round-trips a payload as detail, and answers 200 for one that is not JSON", async () => {
-    await call("POST", "/team/members", ALICE, { name: "Dan" });
+    await call("POST", "/team/members", ALICE, { name: "Dan", email: "dan@x.test" });
     await settle();
     tick();
     await sqlite.db
@@ -203,7 +204,7 @@ describe("GET /team/activity — content", () => {
     const body = await activity();
     const bad = body.events.find((e: any) => e.event === "team_renamed");
     const created = body.events.find((e: any) => e.event === "member_created");
-    expect(created.detail).toEqual({ role: "member", hasEmail: false });
+    expect(created.detail).toEqual({ role: "member", hasEmail: true });
     // A hand-edited payload must not 500 the feed.
     expect(bad.detail).toEqual({});
   });
@@ -340,7 +341,7 @@ describe("GET /team/activity — ordering and paging", () => {
     // 6..1 whichever way the rows are paged.
     await entry("e-tie", "Tied memory", roots.companyWorkspaceId, bob.member.userId);
     for (let n = 1; n <= 6; n++) {
-      const opts = { id: `tie-${n}`, payload: JSON.stringify({ n }) };
+      const opts = { id: `tie-${n}`, payload: JSON.stringify({ n, workspaceId: roots.companyWorkspaceId }) };
       if (n % 2) await adminRow(clock, "member_created", roots.ownerUserId, "", opts);
       else await entryRow(clock, "shared", "e-tie", bob.member.userId, opts);
     }
@@ -933,9 +934,10 @@ describe("GET /team/activity — a solo brain", () => {
     // users row, the owner's, holding AUTH_TOKEN.
     await env.DB.prepare(`DELETE FROM memberships WHERE user_id = ?`).bind(bob.member.userId).run();
     await env.DB.prepare(`DELETE FROM users WHERE id = ?`).bind(bob.member.userId).run();
+    // Somebody alone with nothing shared starts with both lockers closed (src/lockers/switches.ts).
+    await env.DB.prepare(`UPDATE sign_in_state SET value = 'off' WHERE name IN ('TEAM_LOCKERS', 'COMPANY_LOCKER')`).run();
     // The dashboard's own gate agrees this is a solo brain, so the two halves
-    // of this audit are talking about the same fixture: /health drives
-    // TEAM_MODE, and TEAM_MODE is what hides the section this route feeds.
+    // of this audit are talking about the same fixture.
     expect((await jsonOf(await call("GET", "/health", ALICE))).team).toBe(false);
   });
 
@@ -967,5 +969,77 @@ describe("GET /team/activity — a solo brain", () => {
     // The memory arm is scoped at the row on this brain too: the owner's own
     // personal memory is one they can read, so its event carries a title.
     expect(body.events[1].title).toBe("Weekly review ritual");
+  });
+});
+
+/**
+ * Team events name a team, so only the admins on that team (and the deployment
+ * owner) read them. Member events keep their deployment-wide reach.
+ */
+describe("GET /team/activity: events about a team", () => {
+  const TEAM_NAME = "Zephyr Skunkworks";
+  let eve: Awaited<ReturnType<typeof createMember>>;
+  let frank: Awaited<ReturnType<typeof createMember>>;
+  let teamId: string;
+
+  const TEAM_EVENTS = ["team_created", "team_member_added", "team_member_removed"];
+  const asAdmin = async (token: string) => {
+    const res = await call("GET", "/team/activity", token);
+    await settle();
+    expect(res.status).toBe(200);
+    return { raw: await res.text() };
+  };
+
+  beforeEach(async () => {
+    eve = await createMember(env, { name: "Eve", role: "admin" });
+    frank = await createMember(env, { name: "Frank", role: "admin" });
+    await settle();
+    const made = await jsonOf(await call("POST", "/team/workspaces", eve.token, { name: TEAM_NAME }));
+    teamId = made.team.id;
+    tick();
+    expect((await call("POST", "/team/members", eve.token, { name: "Gina", email: "gina@x.test", team: teamId })).status).toBe(201);
+    await settle();
+  });
+
+  it("shows an admin on the team its events, with the team in detail", async () => {
+    // The positive control: without it the next test passes on an empty feed.
+    const { raw } = await asAdmin(eve.token);
+    const events = JSON.parse(raw).events;
+    expect(events.map((e: any) => e.event)).toEqual(expect.arrayContaining(["team_created", "team_member_added"]));
+    expect(events.find((e: any) => e.event === "team_created").detail).toMatchObject({ teamId, name: TEAM_NAME });
+    expect(raw).toContain(TEAM_NAME);
+  });
+
+  it("shows an admin who is not on the team no team event and never its name", async () => {
+    const { raw } = await asAdmin(frank.token);
+    const events = JSON.parse(raw).events;
+    expect(events.filter((e: any) => TEAM_EVENTS.includes(e.event))).toEqual([]);
+    expect(raw).not.toContain(TEAM_NAME);
+    expect(raw).not.toContain(teamId);
+  });
+
+  it("shows the owner the team events and sets detail.teamId, though the owner is not on the team", async () => {
+    const owner = await resolveIdentityByUserId(env, roots.ownerUserId);
+    expect(owner!.companyWorkspaceIds).not.toContain(teamId);
+    const { raw } = await asAdmin(ALICE);
+    const created = JSON.parse(raw).events.find((e: any) => e.event === "team_created");
+    expect(created.detail.teamId).toBe(teamId);
+  });
+
+  it("keeps member events visible to every admin", async () => {
+    const { raw } = await asAdmin(frank.token);
+    const created = JSON.parse(raw).events.filter((e: any) => e.event === "member_created");
+    expect(created.map((e: any) => e.subject)).toContain("Gina");
+  });
+
+  it("stops showing a team's events to an admin who leaves it", async () => {
+    expect((await call("POST", "/team/workspaces/members", eve.token, { team: teamId, id: frank.member.userId })).status).toBe(200);
+    await settle();
+    expect(JSON.parse((await asAdmin(frank.token)).raw).events.map((e: any) => e.event)).toContain("team_created");
+    expect((await call("POST", "/team/workspaces/members/remove", eve.token, { team: teamId, id: frank.member.userId })).status).toBe(200);
+    await settle();
+    const { raw } = await asAdmin(frank.token);
+    expect(JSON.parse(raw).events.filter((e: any) => TEAM_EVENTS.includes(e.event))).toEqual([]);
+    expect(raw).not.toContain(TEAM_NAME);
   });
 });

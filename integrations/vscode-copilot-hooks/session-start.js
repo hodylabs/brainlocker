@@ -18,7 +18,7 @@ const { performRecall, readStdinJson, fail } = core;
 // transcripts already contain the earlier injection so those sources are
 // skipped, while compact is not (compaction discards it). The Local harness's
 // own source/reason values were not confirmed against a real session - see
-// README.md's Unverified section.
+// README.md's "Not tested in a live session yet" section.
 const SKIP_SOURCES = new Set(['resume', 'fork']);
 
 // Deliberate choice, not an oversight: VS Code Copilot Local's SessionStart is

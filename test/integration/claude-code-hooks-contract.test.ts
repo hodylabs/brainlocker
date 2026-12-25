@@ -7,6 +7,7 @@
  * has never sent that; it sends hook metadata with a transcript_path. The test
  * passed and the hook never captured a session.
  */
+import { recallParams } from "../helpers/recall-params";
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
 import { spawn } from "node:child_process";
 import { createServer, type Server } from "node:http";
@@ -28,7 +29,7 @@ const FIXTURE = join(HOOKS, "fixtures/sample-transcript.jsonl");
 const ctx = { waitUntil: (_: Promise<any>) => {} } as ExecutionContext;
 
 interface Captured { method: string; url: string; body: string }
-interface StubBehaviour { healthVersion?: string; recallStatus?: number; recallResults?: unknown[]; briefStatus?: number; briefDelayMs?: number; delayMs?: number; recallDelayMs?: number; unknownProject?: boolean; badProject?: boolean }
+interface StubBehaviour { captureReply?: [number, object]; healthVersion?: string; recallStatus?: number; recallResults?: unknown[]; briefStatus?: number; briefDelayMs?: number; delayMs?: number; recallDelayMs?: number; unknownProject?: boolean; badProject?: boolean }
 
 let server: Server;
 let origin = "";
@@ -49,13 +50,14 @@ beforeAll(async () => {
         res.end(JSON.stringify(json));
       };
       const send = () => {
+        if (req.url === "/capture" && behaviour.captureReply) return reply(...behaviour.captureReply);
         if (req.url?.startsWith("/health")) return reply(200, { ok: true, version: behaviour.healthVersion ?? "3.0.0" });
         if (req.url?.startsWith("/recall")) {
           recallReplied = true;
           if (behaviour.recallStatus && behaviour.recallStatus >= 400) return reply(behaviour.recallStatus, { ok: false, code: "unauthorized" });
-          if (behaviour.unknownProject && req.url.includes("project="))
+          if (behaviour.unknownProject && recallParams({ url: req.url, body }).has("project"))
             return reply(404, { ok: false, error: 'unknown project "x"', known_projects: [] });
-          if (behaviour.badProject && req.url.includes("project="))
+          if (behaviour.badProject && recallParams({ url: req.url, body }).has("project"))
             return reply(400, { ok: false, code: "invalid_project" });
           return reply(200, { ok: true, results: behaviour.recallResults ?? [{ id: "m1", content: "a remembered thing", truncated: false }], insight: null });
         }
@@ -139,14 +141,14 @@ const startPayload = (source = "startup") => ({ session_id: "s1", transcript_pat
 const endPayload = (transcript_path: string, reason = "prompt_input_exit") => ({ session_id: "fx", transcript_path, cwd: project, hook_event_name: "SessionEnd", reason });
 
 describe("session-start.js", () => {
-  it("makes a recall request GET /recall accepts, and prints framed context", async () => {
+  it("makes a recall request POST /recall accepts, and prints framed context", async () => {
     const r = await runHook("session-start.js", startPayload());
     expect(r.code).toBe(0);
     expect(r.stdout.startsWith("[Brain Locker] Context recalled")).toBe(true);
     expect(r.stdout).not.toContain("Bearer");
     expect(r.stdout.trimStart().startsWith("{")).toBe(false);
 
-    const recalls = captured.filter(c => c.url.startsWith("/recall?"));
+    const recalls = captured.filter(c => c.url === "/recall");
     expect(recalls.length).toBeGreaterThanOrEqual(1);
     const briefs = captured.filter(c => c.url.startsWith("/brief?"));
     expect(briefs).toHaveLength(1);
@@ -155,12 +157,12 @@ describe("session-start.js", () => {
     expect(new URL(`http://x${briefs[0].url}`).searchParams.get("preview")).toBe("1");
     expect(r.stdout).toContain("Due: 2");
     expect(r.stdout).toContain("Open commitments: 1");
-    const url = new URL(`http://x${recalls[0].url}`);
-    expect(url.searchParams.get("query")).toBeTruthy();
-    expect(url.searchParams.get("workspace")).toBe("personal");
+    const params = recallParams(recalls[0]);
+    expect(params.get("query")).toBeTruthy();
+    expect(params.get("workspace")).toBe("personal");
     // The project arm 404s until the project's first capture registers it,
     // so seed one capture with the same project before replaying.
-    const slug = url.searchParams.get("project");
+    const slug = params.get("project");
     expect(slug).toBeTruthy();
     const seed = await worker.fetch(
       new Request("http://localhost/capture", {
@@ -192,10 +194,10 @@ describe("session-start.js", () => {
   it("falls back from the project arm to free text when the project arm is empty", async () => {
     behaviour.recallResults = [];
     await runHook("session-start.js", startPayload());
-    const recalls = captured.filter(c => c.url.startsWith("/recall?"));
+    const recalls = captured.filter(c => c.url === "/recall");
     expect(recalls).toHaveLength(2);
-    expect(new URL(`http://x${recalls[0].url}`).searchParams.get("project")).toBeTruthy();
-    expect(new URL(`http://x${recalls[1].url}`).searchParams.get("project")).toBeNull();
+    expect(recallParams(recalls[0]).get("project")).toBeTruthy();
+    expect(recallParams(recalls[1]).get("project")).toBeNull();
   });
 
   it("asks for the lean brief in the same workspace as recall", async () => {
@@ -217,14 +219,15 @@ describe("session-start.js", () => {
   });
 
   it("does not wait long for a slow brief once recall is done", async () => {
-    behaviour.briefDelayMs = 8000;
+    behaviour.briefDelayMs = 20_000;
     const started = Date.now();
     const r = await runHook("session-start.js", startPayload());
     expect(r.code).toBe(0);
     expect(r.stdout).toContain("a remembered thing");
     expect(r.stdout).not.toContain("Due:");
-    expect(Date.now() - started).toBeLessThan(5500);
-  }, 15000);
+    // The answer of the stub comes after 20 s, and the hook must be gone long before. Half of that leaves room for a busy machine.
+    expect(Date.now() - started).toBeLessThan(10_000);
+  }, 30_000);
 
   it("prints recall when the brief request fails", async () => {
     behaviour.briefStatus = 500;
@@ -240,10 +243,10 @@ describe("session-start.js", () => {
     const r = await runHook("session-start.js", startPayload());
     expect(r.code).toBe(0);
     expect(r.stdout.startsWith("[Brain Locker] Context recalled")).toBe(true);
-    const recalls = captured.filter(c => c.url.startsWith("/recall?"));
+    const recalls = captured.filter(c => c.url === "/recall");
     expect(recalls).toHaveLength(2);
-    expect(new URL(`http://x${recalls[0].url}`).searchParams.get("project")).toBeTruthy();
-    expect(new URL(`http://x${recalls[1].url}`).searchParams.get("project")).toBeNull();
+    expect(recallParams(recalls[0]).get("project")).toBeTruthy();
+    expect(recallParams(recalls[1]).get("project")).toBeNull();
   });
 
   it("falls back to free text when the Worker rejects the project slug (400)", async () => {
@@ -251,9 +254,9 @@ describe("session-start.js", () => {
     const r = await runHook("session-start.js", startPayload());
     expect(r.code).toBe(0);
     expect(r.stdout.startsWith("[Brain Locker] Context recalled")).toBe(true);
-    const recalls = captured.filter(c => c.url.startsWith("/recall?"));
+    const recalls = captured.filter(c => c.url === "/recall");
     expect(recalls).toHaveLength(2);
-    expect(new URL(`http://x${recalls[1].url}`).searchParams.get("project")).toBeNull();
+    expect(recallParams(recalls[1]).get("project")).toBeNull();
   });
 
   it("still fails loudly on other project-arm errors (500)", async () => {
@@ -261,7 +264,7 @@ describe("session-start.js", () => {
     const r = await runHook("session-start.js", startPayload());
     expect(r.code).toBe(1);
     expect(r.stderr).toMatch(/recall failed: HTTP 500/);
-    expect(captured.filter(c => c.url.startsWith("/recall?"))).toHaveLength(1);
+    expect(captured.filter(c => c.url === "/recall")).toHaveLength(1);
   });
 
   it("surfaces a rejected token: stderr line and exit 1 (the #327 failure mode, made visible)", async () => {
@@ -285,7 +288,7 @@ describe("session-start.js", () => {
     const first = await runHook("session-start.js", startPayload("startup"));
     expect(first.code, first.stderr).toBe(0);
     expect(first.stdout).toContain("Context recalled");
-    expect(captured.filter(c => c.url.startsWith("/recall?")).length).toBeGreaterThanOrEqual(1);
+    expect(captured.filter(c => c.url === "/recall").length).toBeGreaterThanOrEqual(1);
 
     captured = [];
     const second = await runHook("session-start.js", startPayload("compact"));
@@ -298,7 +301,7 @@ describe("session-start.js", () => {
     const r = await runHook("session-start.js", { ...startPayload("compact"), session_id: "never-seen-before" });
     expect(r.code, r.stderr).toBe(0);
     expect(r.stdout).toContain("Context recalled");
-    expect(captured.filter(c => c.url.startsWith("/recall?")).length).toBeGreaterThanOrEqual(1);
+    expect(captured.filter(c => c.url === "/recall").length).toBeGreaterThanOrEqual(1);
   });
 
   it("does nothing without credentials, and honours the opt-out", async () => {
@@ -366,6 +369,14 @@ describe("session-end.js", () => {
     const r = await runHook("session-end.js", endPayload(transcript), { BRAINLOCKER_URL: "http://127.0.0.1:1" });
     expect(r.code).toBe(1);
     expect(r.stderr).toMatch(/^\[Brain Locker\] session capture failed:/);
+  });
+
+  it("a team that limits who can add: shows the server's message and does not blame the token", async () => {
+    behaviour.captureReply = [403, { ok: false, error: "Ask a team owner.", code: "team_restricted" }];
+    const transcript = join(scratch, "fx.jsonl"); copyFileSync(FIXTURE, transcript);
+    const r = await runHook("session-end.js", endPayload(transcript));
+    expect(r.stderr).toContain("Ask a team owner.");
+    expect(r.stderr).not.toContain("key refused");
   });
 
   it("still exits within its own timeout when the Worker is slow", async () => {

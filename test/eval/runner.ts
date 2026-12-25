@@ -1,12 +1,14 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { DEFAULTS, type Config } from "../../src/config";
 import { FTS_READY_KV_KEY, RERANK_MODEL, RERANK_READY_KV_KEY } from "../../src/constants";
+import { embed, vectorsOf } from "../../src/lib/ai";
 import { readScopeWorkspaces } from "../../src/lib/scope";
 import { resetFtsReadyMemo } from "../../src/recall/fts";
 import { resetRerankReadyMemo } from "../../src/recall/model-reranker";
 import { recallEntries } from "../../src/recall/search";
 import type { RecallDiagnostics } from "../../src/recall/types";
 import { resetVectorizeFilterState, vectorizeFilterState } from "../../src/vectorize/scope";
+import { EMBEDDING_DIMS, embedTexts } from "./ai-replay";
 import type { LoadedCorpus } from "./corpus/loader";
 import { EVAL_NOW, IDENTITIES } from "./corpus/types";
 import { recallAtK, scoreQuery } from "./metrics";
@@ -118,7 +120,8 @@ export async function runVariant(o: {
   }
   const restoreClock = freezeClock(EVAL_NOW);
   try {
-    const cfg: Readonly<Config> = Object.freeze({ ...DEFAULTS, EMBEDDING_MODEL: o.embeddingModel, ...variant.config });
+    // The daily limit would pause search or ranking part-way through a long run and change its results.
+    const cfg: Readonly<Config> = Object.freeze({ ...DEFAULTS, AI_DAILY_LIMIT: "off", EMBEDDING_MODEL: o.embeddingModel, EMBEDDING_DIM: EMBEDDING_DIMS[o.embeddingModel], ...variant.config });
     if (variant.ftsReady === false) await corpus.env.OAUTH_KV.delete(FTS_READY_KV_KEY);
     else await corpus.env.OAUTH_KV.put(FTS_READY_KV_KEY, "1");
     resetFtsReadyMemo();
@@ -137,9 +140,8 @@ export async function runVariant(o: {
         if (prop !== "run") return Reflect.get(target, prop, receiver);
         return async (...args: unknown[]) => {
           const result = await Reflect.apply(target.run, target, args);
-          const input = args[1] as { text?: unknown } | undefined;
-          if (activeQueryId && args[0] === o.embeddingModel && Array.isArray(input?.text)) {
-            const values = (result as { data?: number[][] })?.data?.[0];
+          if (activeQueryId && args[0] === o.embeddingModel && embedTexts(args[1] as Parameters<typeof embedTexts>[0])) {
+            const values = vectorsOf(result)[0];
             if (values) queryVectors.set(activeQueryId, values);
           }
           return result;
@@ -169,6 +171,8 @@ export async function runVariant(o: {
           env, ctx, cfg,
           { ...variant.internal, identity: IDENTITIES[q.viewer], workspaceFilter: q.layer, diagnostics },
         ));
+        // Production carries on with words only; an eval would score that as if the vectors had been there.
+        if (diagnostics.embeddingError !== undefined) recallError = new Error(diagnostics.embeddingError);
       } catch (e) {
         recallError = e;
       } finally {
@@ -240,8 +244,7 @@ export async function runVariant(o: {
     const rawVectors = new Map<string, number[]>();
     if (corpus.standingIds.length) {
       for (const q of o.queries) {
-        const out = await corpus.env.AI.run(o.embeddingModel as never, { text: [q.text] } as never) as { data?: number[][] };
-        if (out.data?.[0]) rawVectors.set(q.id, out.data[0]);
+        rawVectors.set(q.id, await embed(q.text, "query", corpus.env, cfg));
       }
     }
     const standing = corpus.standingIds.length ? await measureStanding(corpus, o.queries, { distilled: queryVectors, raw: rawVectors }) : undefined;

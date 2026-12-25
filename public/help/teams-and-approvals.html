@@ -1,0 +1,156 @@
+<!doctype html>
+<!-- Made from docs/help/teams-and-approvals.md by npm run help:build. Do not edit it here. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="Everybody is on the People screen. An admin opens a person there for their page. Who is in a locker, and who can add notes to it, is on that locker&#39;s page: Settings &gt; Lockers." />
+  <title>People and approvals · Brain Locker help</title>
+  <link rel="icon" href="/sb-mark-square.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/help/help.css" />
+  <script src="/help/help.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<header>
+  <a class="brand" href="/help/"><img class="light" src="/brand-lockup.png" alt="Brain Locker" width="864" height="86" /><img class="dark" src="/brand-lockup-reverse.png" alt="Brain Locker" width="864" height="86" /> <span>Help</span></a>
+  <a class="open" href="/">Open Brain Locker</a>
+</header>
+<div class="columns">
+<main id="main" tabindex="-1">
+<h1 id="people-and-approvals">People and approvals</h1>
+<p>Everybody is on the <strong>People</strong> screen. An admin opens a person there for their page. Who is in a <a href="/help/lockers">locker</a>, and who can add notes to it, is on that locker&#39;s page: <strong>Settings &gt; Lockers</strong>.</p>
+<h2 id="add-a-person">Add a person</h2>
+<ol>
+  <li>An admin adds them on the People screen with a name and an email address. In a family, the owner can make it a <a href="/help/lockers#family-controls">child account</a>, which may be without an address.</li>
+  <li>The admin opens the person, makes a sign-in invite, and sends the link or has it emailed. It works once, for 7 days.</li>
+  <li>The owner of a locker can then add them to it: <strong>Settings &gt; Lockers</strong>, the locker, <strong>People</strong>.</li>
+</ol>
+<p>In a company, <a href="/help/signing-in#account-sync">the directory</a> can add people for you, and <a href="/help/signing-in#directory-groups">its groups</a> can give them their lockers.</p>
+<p>A company needs a <a href="/help/license">license</a> once 5 people can sign in. The fifth person can always be added, and then there are 30 days to enter one. After that nobody new can be added until it is there, but whoever was in before can be let back in. A family never needs one.</p>
+<p>Nobody is asked before being added to a locker. Anyone can leave a Team Locker again. The Company Locker is for everyone, so nobody leaves that one.</p>
+<h2 id="roles">Roles</h2>
+<p>An <strong>admin</strong> looks after the people and settings of the whole Brain Locker. On top of that, everyone has a role in each shared locker:</p>
+<ul>
+  <li><strong>Owner:</strong> runs the locker: its people, roles, name and rules.</li>
+  <li><strong>Approver:</strong> adds notes, and decides on notes that wait.</li>
+  <li><strong>Contributor:</strong> adds notes, also when members cannot.</li>
+  <li><strong>Member:</strong> adds notes when everyone can.</li>
+</ul>
+<p>A role never lets you change someone else&#39;s note. Only its author, or an admin who is in that locker, can.</p>
+<h3 id="make-somebody-an-admin-or-end-it">Make somebody an admin, or end it</h3>
+<p>Only the owner decides who is an admin, also for somebody new: other admins add people as members. The owner can do both at any time on the person&#39;s page under <strong>People</strong>, in the line <strong>Role</strong>, signed in with a passkey, Google or single sign-on. It counts at once, also for their AI apps and script keys.</p>
+<ul>
+  <li><strong>An admin can:</strong> add, suspend and remove people, connect services, and change settings for everybody. In the shared lockers they are in, they count as an owner, and can change, delete and bring back everybody&#39;s notes, or move them to their own My Locker.</li>
+  <li><strong>An admin cannot:</strong> read a shared locker they are not in, or anybody else&#39;s My Locker. The one exception is the My Locker of a removed person, <a href="#keep-my-locker-of-people-you-remove">if you keep those</a>.</li>
+  <li><strong>Only the owner can:</strong> see <a href="/help/lockers#all-shared-lockers">all shared lockers</a> and join one they are not in. Everybody in it sees who joined and when.</li>
+  <li><strong>How an admin signs in</strong> is only for them and the owner to change, and so is their email address: another admin cannot reset it, remove it or make an invite for it. For your own, be signed in to the dashboard: a token cannot change your address, renew itself or remove your sign-in once you have another way in.</li>
+  <li><strong>Which ways to sign in are on</strong> is for the owner to change. The owner can <a href="/help/signing-in#turn-a-way-to-sign-in-off-or-on">let admins do it too</a>.</li>
+  <li><strong>When an email address is changed,</strong> by anybody, the old address gets a mail about it, if email is set up. Every open invite for that person ends, because it went out for the old address: make them a new one.</li>
+  <li><strong>If you correct an address</strong> and the person already has a passkey, Google or single sign-on that you do not trust, remove that sign-in too. A new address does not end it.</li>
+  <li><strong>Before you make somebody an admin,</strong> check their email address and the passkeys and the Google or single sign-on link they have, with their dates: another admin could have opened their invite or changed the address.</li>
+  <li><strong>Their sign-in token stops</strong> when they become an admin, because the admin who added them has seen it. So do AI apps they connected with it, and notifications on their devices. Passkeys, Google and single sign-on go on. If they have no passkey, no Google account linked and no single sign-on yet, make them a sign-in invite.</li>
+  <li><strong>Their script keys go on</strong> and then count as an admin&#39;s. The question before the change names them, and can switch them off first.</li>
+  <li><strong>Not for:</strong> a child account, somebody suspended or removed (the owner can still end a role of somebody suspended), or an account that is older than the owner&#39;s.</li>
+  <li><strong>When it ends:</strong> they stay in their lockers with the role they have there. A locker that nobody else runs stays theirs to run, as its owner. Their backup tokens stop, and so do invites they made that nobody used yet. Services they connected go on.</li>
+  <li><strong>Directory groups</strong> never make anybody an admin and never bring an admin into a locker. When it ends, their groups count for them again.</li>
+</ul>
+<h3 id="auditor-and-people-manager">Auditor and People manager</h3>
+<p>Two more roles for companies that only the owner gives, in the same place. One person has one role. Nobody has one until the owner gives it. A family does not have them: a role that is left from before does not count there.</p>
+<ul>
+  <li><strong>Auditor:</strong> sees who changed and read what, the people and the settings, and changes none of it. See <a href="#what-an-auditor-sees">What an Auditor sees</a>.</li>
+  <li><strong>People manager:</strong> adds, invites and suspends members, and sees no settings and no logs. See <a href="#what-a-people-manager-does">What a People manager does</a>.</li>
+  <li><strong>Lockers stay as they are.</strong> They keep the lockers they are in, the Company Locker too, with the role they have there. The role itself opens no other locker, and nobody&#39;s My Locker.</li>
+  <li><strong>The role counts only</strong> while they are signed in to the dashboard with a passkey or single sign-on. With Google, a code by email, a token, an AI app or a script key they are a member.</li>
+  <li><strong>Protect their Google account.</strong> Somebody signed in with Google can add a passkey, and with that the role counts. So whoever has a role and uses Google needs two-step verification there.</li>
+  <li><strong>A code by email</strong> signs them in only if the owner turned on <strong>Admins too</strong> for <a href="/help/signing-in#codes-by-email">codes by email</a>, as for an admin.</li>
+  <li><strong>When you give one,</strong> their sign-in token stops, and so do AI apps connected with it, notifications on their devices, sign-ins with a code by email, and every open invite for them. Passkeys, Google and single sign-on go on. Check their address and how they sign in first, as for an admin. A former admin also loses what goes <a href="#make-somebody-an-admin-or-end-it">when an admin stops being one</a>.</li>
+  <li><strong>In a company where 5 or more people can sign in, <a href="/help/license#without-a-license">without a license</a>,</strong> nobody new can get one of these roles. Ending one always works.</li>
+  <li><strong>When it ends,</strong> they are a member. Invites they made that nobody used yet stop.</li>
+  <li><strong>How they sign in</strong> and their email address are only for them and the owner to change, as for an admin. Admins can suspend and remove them.</li>
+  <li><strong>Directory groups</strong> do not bring them into a locker while they have a role. In a locker their group gave them before, they stay.</li>
+  <li><strong>Before you change &quot;Used by&quot; to a family,</strong> end these roles. Brain Locker names who still has one.</li>
+</ul>
+<h3 id="what-an-auditor-sees">What an Auditor sees</h3>
+<p>All of it is to look at. Only the owner and admins change it.</p>
+<ul>
+  <li><strong>Activity:</strong> what was changed in people, settings and every shared locker, also those they are not in. Of notes, only those in lockers they are in: that one was moved, and in which locker, or that an insight was confirmed or dismissed, and by whom. Never a title or text. A skill is named only if they are in its locker.</li>
+  <li><strong>Reads and searches:</strong> who, when, in which shared lockers, through what, and how many notes there. Never the search words, and of My Locker only that it was part of it. This is there while the <a href="/help/logs#log-who-reads-and-searches">read and search log</a> is on.</li>
+  <li><strong>Download:</strong> the same as a file, in <strong>Settings &gt; Logs &amp; SIEM &gt; Download</strong>. Each download is in the activity log.</li>
+  <li><strong>People:</strong> name, email address, role, last use and how each person signs in. Not how many notes somebody has in My Locker.</li>
+  <li><strong>Settings:</strong> Logs &amp; SIEM, Security, Sign-in, email and own storage as they are set, never a key. Of legal holds only how many are open. Not who left.</li>
+  <li><strong>You see that they look:</strong> the first time each day that an Auditor opens the logs, the activity log gets one line about it.</li>
+</ul>
+<p>Everything else is as for a member: notes, lockers, search and AI apps.</p>
+<h3 id="what-a-people-manager-does">What a People manager does</h3>
+<p>On <strong>People</strong>, a person&#39;s page shows only what they may do there.</p>
+<ul>
+  <li><strong>Add person:</strong> a new member starts in no shared locker. The owner of a locker or an admin lets them in. An admin sees who added them, also later.</li>
+  <li><strong>Send invite:</strong> by email only, to the address on the account, and only to somebody who never signed in. The link is shown to nobody. All People managers together can send 50 a day; admins are not limited. Email has to be set up in Settings, otherwise an admin sends the invite. The same goes for everybody whose account is older than this role.</li>
+  <li><strong>Suspend and Restore:</strong> ordinary members, also one whom an admin suspended. Suspending ends their sessions, passkeys and invites, so whoever has only a passkey needs a new invite from an admin. <a href="#when-someone-leaves">Some things work again after a restore</a>. Somebody who comes from your directory they can suspend, but only an admin can let them back in: the directory may have switched them off since.</li>
+  <li><strong>Not for:</strong> the owner, an admin, an Auditor, another People manager, a child account, or themselves.</li>
+  <li>They never remove anybody, reset a token, change an address or a role, or decide who is in a locker because of this role. They do not see which lockers people are in, or how many notes somebody has.</li>
+</ul>
+<h2 id="who-can-add-notes">Who can add notes</h2>
+<p>The owner of a locker picks one on its page in <strong>Settings &gt; Lockers</strong>:</p>
+<ul>
+  <li><strong>Everyone:</strong> all people in it.</li>
+  <li><strong>Only contributors:</strong> contributors, approvers and owners. Members only read.</li>
+  <li><strong>Reviewed first:</strong> notes from members and contributors wait until an approver or owner says yes.</li>
+</ul>
+<h2 id="reviewing-notes">Reviewing notes</h2>
+<p>Waiting notes are on the <strong>Review</strong> screen. An approver sees the exact text, and the old text too when it is a change. Rejecting needs a reason, which the author sees.</p>
+<ul>
+  <li>Until someone says yes, it is not in the shared locker. Of the people there, only those who review it see it.</li>
+  <li>Nobody can approve their own note.</li>
+  <li>To approve, sign in with a passkey or Google, or with single sign-on when that is set up. AI apps cannot approve anything.</li>
+  <li><a href="/help/skills#who-approves">Skills</a> in a shared locker wait for a second person, whatever the locker says about notes. If you are the only one who can approve in a locker, your own skill counts right away. One that an AI app saved for you waits on <strong>Review</strong> until you approve it. If your Brain Locker has single sign-on, sign in with that for this, as for approving: a passkey is not enough.</li>
+  <li>Notes from connected apps, the weekly insights and the nightly digests are not reviewed, because an admin set those up.</li>
+</ul>
+<h2 id="when-someone-leaves">When someone leaves</h2>
+<ul>
+  <li><strong>Leaving a locker:</strong> first move or delete your own notes in it. Afterwards they stay there and you cannot reach them.</li>
+  <li><strong>Suspend</strong> stops a person&#39;s access at once. An admin or a People manager can restore them. Whoever had only passkeys then needs a new invite from an admin, because those are gone. Somebody who is an admin, an Auditor or a People manager is restored and invited by the owner only. The owner can also end that role while they are suspended. Then they are a suspended member, whom an admin or a People manager can restore. Until then they are out of the lockers a directory group put them in, unless they are an owner there. After it the group brings them back as a plain member.</li>
+  <li><strong>A restore brings back more than notes:</strong> a linked Google account or single sign-on, their sign-in token, their script keys, and AI apps connected with that token, Google or single sign-on work again. Passkeys do not, nor AI apps connected with a passkey or a code. If somebody should stay out for good, remove them: after that nothing from before works.</li>
+  <li><strong>A company mailbox:</strong> suspend or remove the person here before somebody else gets their mailbox or address. Otherwise that person could sign in as them with a <a href="/help/signing-in#codes-by-email">code by email</a>.</li>
+  <li><strong>Remove</strong> deletes the notes in their own locker for good, unless you keep them as described below. The notes they shared stay.</li>
+</ul>
+<h3 id="keep-my-locker-of-people-you-remove">Keep My Locker of people you remove</h3>
+<p>In a company, the owner can turn this on in <strong>Settings &gt; Security &gt; When somebody leaves</strong>. It is off at first. Everybody is told on the day it is turned on, and My Locker says so from then on. It counts for people you remove after that.</p>
+<p>The My Locker of a removed person then waits on that page. Admins see a name, a day and the number of notes. Before they share it, they also see how many skills and how many notes in the trash it has. They never see a title or a text. Signed in with a passkey, or with single sign-on if that is set up (then a passkey is not enough), an admin can:</p>
+<ul>
+  <li><strong>Share in a new locker:</strong> give it a name and choose who can read it.</li>
+  <li><strong>Put into a locker:</strong> one you run already.</li>
+  <li><strong>Bring back:</strong> the person&#39;s account opens again, with their My Locker as it was. They are a plain member, and in no other shared locker than the Company Locker. No earlier sign-in, key or AI app works again, so send them an invite.</li>
+  <li><strong>Delete:</strong> the notes are deleted for good in the coming night.</li>
+</ul>
+<p>Before notes are shared, the screen says who will read them. Notes in the trash, earlier versions, skills and notes with a password or key in them are not shared. Nor are notes with a card or ID number, if <a href="/help/security#sensitive-data-check">the sensitive data check</a> is on. You can undo it for 30 days, unless the person was brought back since. After that, or when you press <strong>Make final</strong>, what was not shared is deleted.</p>
+<p>Turning the option off, or changing <strong>Used by</strong> to a family, deletes every My Locker that still waits. The screen asks first.</p>
+</main>
+<nav aria-labelledby="all-help">
+<h2 id="all-help">All help pages</h2>
+<ul>
+  <li><a href="/help/getting-started">Getting started</a></li>
+  <li><a href="/help/signing-in">Signing in</a></li>
+  <li><a href="/help/connect-ai-apps">Connecting your AI apps</a></li>
+  <li><a href="/help/saving-and-finding">Saving and finding</a></li>
+  <li><a href="/help/lockers">Lockers: who can see what</a></li>
+  <li><a href="/help/teams-and-approvals" aria-current="page">People and approvals</a></li>
+  <li><a href="/help/skills">Skills</a></li>
+  <li><a href="/help/connected-apps">Connected apps</a></li>
+  <li><a href="/help/backup-and-restore">Backup and restore</a></li>
+  <li><a href="/help/git-backup">A daily copy in git</a></li>
+  <li><a href="/help/ai-limit-and-costs">AI limit and costs</a></li>
+  <li><a href="/help/updating">Updating</a></li>
+  <li><a href="/help/privacy">Privacy</a></li>
+  <li><a href="/help/license">License for companies</a></li>
+  <li><a href="/help/logs">Logs</a></li>
+  <li><a href="/help/security">Security</a></li>
+  <li><a href="/help/script-keys">Script keys</a></li>
+  <li><a href="/help/troubleshooting">Troubleshooting</a></li>
+</ul>
+</nav>
+</div>
+</body>
+</html>

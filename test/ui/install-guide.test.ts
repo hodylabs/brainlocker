@@ -19,6 +19,8 @@ function load(opts: { userAgent?: string; standaloneMedia?: boolean; locale?: "e
     id,
     hidden: true,
     innerHTML: "",
+    textContent: "",
+    setAttribute: vi.fn(),
     style: {} as Record<string, string>,
     classList: { add: vi.fn(), remove: vi.fn(), contains: () => false },
   });
@@ -27,7 +29,7 @@ function load(opts: { userAgent?: string; standaloneMedia?: boolean; locale?: "e
   const ctx: any = {
     console,
     module: { exports: {} },
-    closeMenu: vi.fn(),
+    closeSettings: vi.fn(),
     navigator: { userAgent: opts.userAgent ?? "" },
     window: {
       matchMedia: () => ({ matches: !!opts.standaloneMedia }),
@@ -102,18 +104,6 @@ describe("renderInstallGuideBody — step cards per platform", () => {
     expect(ctx.__els.get("install-guide-body").innerHTML).toContain("turn on notifications");
   });
 
-  it("Android Chromium with a live native prompt skips instructions entirely and leads with a real Install button", () => {
-    const ctx = load({ userAgent: ANDROID_CHROME });
-    ctx.__fireBeforeInstallPrompt({ preventDefault: () => {}, prompt: vi.fn(), userChoice: Promise.resolve({ outcome: "accepted" }) });
-
-    ctx.renderInstallGuideBody();
-
-    const body = ctx.__els.get("install-guide-body");
-    expect(body.innerHTML).toContain("install-guide-cta");
-    expect(body.innerHTML).toContain("triggerNativeInstallPrompt()");
-    expect(body.innerHTML).not.toContain("<ol");
-  });
-
   it("Android Chromium without a captured prompt falls back to the menu steps", () => {
     const ctx = load({ userAgent: ANDROID_CHROME });
 
@@ -125,14 +115,42 @@ describe("renderInstallGuideBody — step cards per platform", () => {
 });
 
 describe("openInstallGuide / closeInstallGuide", () => {
-  it("closes the menu, opens the sheet, and renders its body", () => {
+  it("opens over Settings without closing it, opens the sheet, and renders its body", () => {
+    // Settings, Notifications launches it, and it is listed in SETTINGS_ABOVE: closing back lands there.
     const ctx = load({ userAgent: IPHONE_SAFARI });
 
     ctx.openInstallGuide();
 
-    expect(ctx.closeMenu).toHaveBeenCalled();
+    expect(ctx.closeSettings).not.toHaveBeenCalled();
     expect(ctx.__els.get("install-guide-sheet").classList.add).toHaveBeenCalledWith("open");
     expect(ctx.__els.get("install-guide-body").innerHTML).not.toBe("");
+  });
+});
+
+describe("where the browser can install by itself", () => {
+  it("one tap on the banner installs, with no second button and no steps", () => {
+    const ctx = load({ userAgent: ANDROID_CHROME });
+    ctx.showInstallNudge();
+    const button = ctx.__els.get("install-nudge-action");
+    expect(button.textContent).toBe("How to install");
+    const prompt = vi.fn();
+    ctx.__fireBeforeInstallPrompt({ preventDefault: () => {}, prompt, userChoice: Promise.resolve({ outcome: "accepted" }) });
+    expect(button.textContent).toBe("Install");
+
+    ctx.openInstallGuideFromNudge();
+
+    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(ctx.__els.get("install-nudge-banner").hidden).toBe(true);
+    expect(ctx.__els.has("install-guide-sheet")).toBe(false);
+  });
+
+  it("installing from Notifications also hides the banner, whose prompt is now used up", () => {
+    const ctx = load({ userAgent: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36" });
+    ctx.__fireBeforeInstallPrompt({ preventDefault: () => {}, prompt: vi.fn(), userChoice: Promise.resolve({ outcome: "dismissed" }) });
+    ctx.showInstallNudge();
+    expect(ctx.__els.get("install-nudge-banner").hidden).toBe(false);
+    ctx.openInstallGuide();
+    expect(ctx.__els.get("install-nudge-banner").hidden).toBe(true);
   });
 });
 
@@ -187,7 +205,7 @@ describe("the once-per-session nudge banner", () => {
     ctx.openInstallGuideFromNudge();
 
     expect(ctx.__els.get("install-nudge-banner").hidden).toBe(true);
-    expect(ctx.closeMenu).toHaveBeenCalled();
+    expect(ctx.__els.get("install-guide-sheet").classList.add).toHaveBeenCalledWith("open");
     expect(ctx.__els.get("install-guide-body").innerHTML).not.toBe("");
   });
 });

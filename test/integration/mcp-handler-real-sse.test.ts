@@ -12,7 +12,7 @@ import { resolve } from "node:path";
 // re-exports from agents/dist/index.js for the Durable-Object Agent class - that file
 // imports cloudflare:workers and cloudflare:email, which Node's ESM loader can't resolve
 // outside a Workers runtime (this happens during static linking, before any vi.mock can
-// intercept it). agents/mcp's real createMcpHandler compat layer sees buildMcpServer's
+// intercept it). agents/mcp's real createLegacyMcpHandler compat layer sees buildMcpServer's
 // v1-SDK McpServer instance and would route to createLegacyMcpHandler - also defined only
 // in that same barrel, so equally unreachable here. Route to createStatelessMcpHandler
 // instead: it's defined in its own deep file with no cloudflare:* imports, and its
@@ -34,10 +34,10 @@ vi.mock("agents/mcp", async () => {
     "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js"
   );
   // buildMcpServer hands us an already-constructed server instance (the legacy v1-SDK
-  // shape handler.ts's real createMcpHandler call also receives); the stateless handler
+  // shape handler.ts's real createLegacyMcpHandler call also receives); the stateless handler
   // wants a factory, so wrap it the same way agents/mcp's own compat layer would.
   return {
-    createMcpHandler: (server: any, opts?: unknown) => {
+    createLegacyMcpHandler: (server: any, opts?: unknown) => {
       const stateless = createStatelessMcpHandler(() => server, opts);
       return async (request: Request, env: unknown, ctx: unknown) => {
         if (request.method !== "GET") return stateless(request, env, ctx);

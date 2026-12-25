@@ -1,5 +1,8 @@
 import { describe, expect, it, afterAll } from "vitest";
 import { openD1 } from "./d1";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { cleanTemp } from "../helpers/tmp";
 
 // wrangler and Miniflare leave a miniflare-* dir behind even after dispose().
@@ -126,9 +129,12 @@ describe.skipIf(!process.env.EVAL_WORKERD)("workerd D1 probe, init path", () => 
     console.warn = (...args: unknown[]) => { warnings.push(args); };
     try {
       const prepared: string[] = [];
+      // MOVED: schema.sql alone lacks the later columns and the trigger on one of them. Migrate first, then record.
+      resetDatabaseInit();
+      await initializeDatabase(makeTestEnv(d1.db as any));
       const recording = new Proxy(d1.db as any, {
         get(target, prop) {
-          if (prop === "prepare") return (sql: string) => { prepared.push(sql); return target.prepare(sql); };
+          if (prop === "prepare" || prop === "exec") return (sql: string) => { prepared.push(sql); return target[prop](sql); };
           const v = target[prop];
           return typeof v === "function" ? v.bind(target) : v;
         },
@@ -195,4 +201,52 @@ describe.skipIf(!process.env.EVAL_WORKERD)("workerd D1 probe, no DDL after a goo
       await d1.close();
     }
   }, 120_000);
+});
+
+describe.skipIf(!process.env.EVAL_WORKERD)("the Worker beside the database (workerd-d1.ts)", () => {
+  it("answers what D1 answers through wrangler's own proxy: rows, bytes, meta and errors", async () => {
+    const { getPlatformProxy } = await import("wrangler");
+    const { compatibilityDate } = await import("./d1");
+    const configPath = join(mkdtempSync(join(tmpdir(), "own-proxy-")), "wrangler.jsonc");
+    writeFileSync(configPath, JSON.stringify({ name: "own", compatibility_date: compatibilityDate(), d1_databases: [{ binding: "DB", database_name: "own", database_id: "own" }] }));
+    const proxy = await getPlatformProxy<{ DB: D1Database }>({ configPath, persist: false, remoteBindings: false });
+    let d1: Awaited<ReturnType<typeof openD1>> | undefined;
+    const bytes = new Uint8Array([0, 1, 254, 255]);
+    const asked: ((db: D1Database) => unknown)[] = [
+      (db) => db.exec("CREATE TABLE t (id INTEGER PRIMARY KEY, a, b TEXT UNIQUE)\nCREATE INDEX t_a ON t (a)"),
+      (db) => db.prepare("INSERT INTO t (a, b) VALUES (?, ?), (?2, 'x')").bind(1.5, "è \u{1F512}").run(),
+      (db) => db.batch([db.prepare("INSERT INTO t (a, b) VALUES (?, 'bytes')").bind(bytes), db.prepare("INSERT INTO t (a, b) VALUES (?, 'buffer')").bind(bytes.buffer), db.prepare("SELECT * FROM t"), db.prepare("UPDATE t SET a = ? WHERE id = 1").bind(true)]),
+      (db) => db.prepare("SELECT * FROM t WHERE a = ? OR b LIKE ? ORDER BY id").bind(1, "%b%").all(),
+      (db) => db.prepare("SELECT * FROM t").raw(), (db) => db.prepare("SELECT * FROM t").raw({ columnNames: true }),
+      (db) => db.prepare("SELECT id, b FROM t").first(), (db) => db.prepare("SELECT id, b FROM t").first("b"), (db) => db.prepare("SELECT id FROM t WHERE 0").first(),
+      (db) => db.prepare("SELECT ? AS big, ? AS none, ? AS nan").bind(2 ** 53, null, NaN).all(),
+      // and what it refuses
+      (db) => db.prepare("SELECT id FROM t").first("nothing"), (db) => db.prepare("SELECT ?").bind(undefined).all(), (db) => db.prepare("SELECT ?").bind({}).all(), (db) => db.prepare("SELECT ?").bind(1n).all(),
+      (db) => db.prepare("SELECT ?, ?").bind(1).all(), (db) => db.prepare("SELECT nope FROM t").all(), (db) => db.prepare("INSERT INTO t (b) VALUES ('x')").run(),
+      (db) => db.batch([db.prepare("DELETE FROM t"), db.prepare("INSERT INTO t (id) VALUES (1), (1)")]), (db) => db.batch([]), (db) => db.exec("SELECT ("), (db) => db.prepare("PRAGMA cache_size").all(),
+      (db) => db.prepare("SELECT COUNT(*) AS n FROM t").all(), // the batch above took nothing with it
+    ];
+    // Without times and sizes. "served_by_primary" is said only to wrangler, and nothing here asks for it.
+    const say = async (db: D1Database, ask: (db: D1Database) => unknown) => {
+      try { return JSON.parse(JSON.stringify(await ask(db) ?? null), (key, v) => (/^(duration|sql_duration_ms|size_after|timings|total_attempts|served_by_primary)$/.test(key) ? undefined : v)); }
+      catch (e) { return { refused: (e as Error).message, cause: ((e as Error).cause as Error | undefined)?.message }; }
+    };
+    try {
+      const { db } = d1 = await openD1("workerd");
+      for (const ask of asked) expect(await say(db, ask), String(ask)).toEqual(await say(proxy.env.DB, ask));
+      const [first] = [await say(db, asked[3])];
+      expect(first.results.length).toBeGreaterThan(1);
+      expect(first.meta.rows_read).toBeGreaterThan(0);
+    } finally { try { await d1?.close(); } finally { await proxy.dispose(); } }
+  }, 120_000);
+
+  it("writes in the order it was asked, also when the first takes longer to send", async () => {
+    const d1 = await openD1("workerd");
+    try {
+      await d1.db.exec("CREATE TABLE t (id INTEGER PRIMARY KEY, a)");
+      const sizes = Array.from({ length: 20 }, (_, i) => (i % 2 ? 1 : 1_000_000));
+      await Promise.all(sizes.map((n) => d1.db.prepare("INSERT INTO t (a) VALUES (?)").bind("x".repeat(n)).run()));
+      expect((await d1.db.prepare("SELECT length(a) AS n FROM t ORDER BY id").all()).results.map((r) => r.n)).toEqual(sizes);
+    } finally { await d1.close(); }
+  });
 });

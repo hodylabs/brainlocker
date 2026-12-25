@@ -1,0 +1,215 @@
+{
+  "about": "Made with a throwaway key for tests. It signs nothing real: its public half is only here, never in src/license/keys.ts.",
+  "keys": {
+    "test": "_Sr9bpd1jI7rQMLikXKOG2pzkxINfbgH-kxG3y-oF1o"
+  },
+  "testPrivateKeyPkcs8": "MC4CAQAwBQYDK2VwBCIEIDdJHQiJoU50Cek8_plqJ5kOuVxnh-7Iv2WFQdpDrhLq",
+  "good": [
+    {
+      "text": "BL1.test.eyJpZCI6IkwtN0szTTlRMlgiLCJraW5kIjoieWVhcmx5IiwiZm9yIjoiRC03SzNNOVEyWDRIOFBXWjVUIiwidG8iOiJFeGFtcGxlIENvbXBhbnkgTHRkLiIsImZyb20iOiIyMDI3LTAxLTE1IiwidW50aWwiOiIyMDI4LTAxLTI5In0.snPOekQE7KBbluRghIn1R5WRaXtEFjw_KV8sc6VHj6Hld2q-vBskwsXpPdCOFz8IbDKFdtsHISwdtXkd78j6Dg",
+      "license": {
+        "id": "L-7K3M9Q2X",
+        "kind": "yearly",
+        "for": "D-7K3M9Q2X4H8PWZ5T",
+        "to": "Example Company Ltd.",
+        "from": "2027-01-15",
+        "until": "2028-01-29"
+      }
+    },
+    {
+      "text": "BL1.test.eyJpZCI6IkwtTElGRTAwMDEiLCJraW5kIjoibGlmZXRpbWUiLCJmb3IiOiJELTAxMjM0NTY3ODlBQkNERUYiLCJ0byI6IlNvY2lldMOgIEVzZW1waW8gUy5yLmwuIiwiZnJvbSI6IjIwMjYtMTItMjQiLCJ1bnRpbCI6bnVsbH0.hmSFnS7RnpjHBbpzsw0DT_gRLDZp4pz6TXPTeElksF8dqUkbPhJzaXjxqujJf4WovjMQb9k68YGCc_l6oqzuBQ",
+      "license": {
+        "id": "L-LIFE0001",
+        "kind": "lifetime",
+        "for": "D-0123456789ABCDEF",
+        "to": "Società Esempio S.r.l.",
+        "from": "2026-12-24",
+        "until": null
+      }
+    },
+    {
+      "text": "BL1.test.eyJpZCI6IkwtVFJJQUwwMDEiLCJraW5kIjoidHJpYWwiLCJmb3IiOiJELUdISktNTlBRUlNUVldYWVoiLCJ0byI6IuagquW8j-S8muekvuOCteODs-ODl-ODqyIsImZyb20iOiIyMDI2LTEyLTI0IiwidW50aWwiOiIyMDI3LTAxLTIzIn0.ZnJ3muUgMr-2pdUpwQnGqoFooBTvAkECSdDEzzSG65eX4R_cfFZP9NoyT0gGCbPXQuQJ5It3nyRyzX2elhTACw",
+      "license": {
+        "id": "L-TRIAL001",
+        "kind": "trial",
+        "for": "D-GHJKMNPQRSTVWXYZ",
+        "to": "株式会社サンプル",
+        "from": "2026-12-24",
+        "until": "2027-01-23"
+      }
+    },
+    {
+      "why": "until left out of a lifetime license",
+      "text": "BL1.test.eyJpZCI6IkwtTElGRTAwMDEiLCJraW5kIjoibGlmZXRpbWUiLCJmb3IiOiJELTAxMjM0NTY3ODlBQkNERUYiLCJ0byI6IlNvY2lldMOgIEVzZW1waW8gUy5yLmwuIiwiZnJvbSI6IjIwMjYtMTItMjQifQ.rmrDBABHHWR2cKeimZZyV84exv-bxP8Ubu2Y9mkTYywPD6fZWGnnfVg-2duyppHtsGOTUh_JO3Nz9CsfIAEHBQ",
+      "license": {
+        "id": "L-LIFE0001",
+        "kind": "lifetime",
+        "for": "D-0123456789ABCDEF",
+        "to": "Società Esempio S.r.l.",
+        "from": "2026-12-24",
+        "until": null
+      }
+    },
+    {
+      "why": "an unknown field is ignored",
+      "text": "BL1.test.eyJpZCI6IkwtN0szTTlRMlgiLCJraW5kIjoieWVhcmx5IiwiZm9yIjoiRC03SzNNOVEyWDRIOFBXWjVUIiwidG8iOiJFeGFtcGxlIENvbXBhbnkgTHRkLiIsImZyb20iOiIyMDI3LTAxLTE1IiwidW50aWwiOiIyMDI4LTAxLTI5IiwibGF0ZXIiOjF9.xkC3o_rtIED_55ojvv7VNECi8-86j5yEjqxUZJS5o242WSoPZpHZMqrGn5H9zq832q3F9ZtjPj9ZOUj0OdaOCA",
+      "license": {
+        "id": "L-7K3M9Q2X",
+        "kind": "yearly",
+        "for": "D-7K3M9Q2X4H8PWZ5T",
+        "to": "Example Company Ltd.",
+        "from": "2027-01-15",
+        "until": "2028-01-29"
+      }
+    },
+    {
+      "why": "broken over lines by a mail program",
+      "text": " BL1.test.eyJpZCI6IkwtN0szTTlRMlgiLCJraW5kIjoieWVhcmx5IiwiZm9yIjoiRC03SzNNOVE\r\nyWDRIOFBXWjVUIiwidG8iOiJFeGFtcGxlIENvbXBhbnkgTHRkLiIsImZyb20iOiIyMDI3LTAxLTE\n1IiwidW50aWwiOiIyMDI4LTAxLTI5In0.snPOekQE7KBbluRghIn1R5WRaXtEFjw_KV8sc6VHj6Hld2q-vBskwsXpPdCOFz8IbDKFdtsHISwdtXkd78j6Dg\n",
+      "license": {
+        "id": "L-7K3M9Q2X",
+        "kind": "yearly",
+        "for": "D-7K3M9Q2X4H8PWZ5T",
+        "to": "Example Company Ltd.",
+        "from": "2027-01-15",
+        "until": "2028-01-29"
+      }
+    }
+  ],
+  "bad": [
+    {
+      "why": "changed content, old signature",
+      "text": "BL1.test.eyJpZCI6IkwtN0szTTlRMlgiLCJraW5kIjoieWVhcmx5IiwiZm9yIjoiRC03SzNNOVEyWDRIOFBXWjVUIiwidG8iOiJFeGFtcGxlIENvbXBhbnkgTHRkLiIsImZyb20iOiIyMDI3LTAxLTE1IiwidW50aWwiOiIyMDk5LTAxLTAxIn0.snPOekQE7KBbluRghIn1R5WRaXtEFjw_KV8sc6VHj6Hld2q-vBskwsXpPdCOFz8IbDKFdtsHISwdtXkd78j6Dg",
+      "problem": "unreadable"
+    },
+    {
+      "why": "signed by another key under the same name",
+      "text": "BL1.test.eyJpZCI6IkwtN0szTTlRMlgiLCJraW5kIjoieWVhcmx5IiwiZm9yIjoiRC03SzNNOVEyWDRIOFBXWjVUIiwidG8iOiJFeGFtcGxlIENvbXBhbnkgTHRkLiIsImZyb20iOiIyMDI3LTAxLTE1IiwidW50aWwiOiIyMDI4LTAxLTI5In0.W7GPS_GZk-SJmB5rX4xJNOE9giZyr0fl0QyJVdeYfd5GqQnMWMExHqHY8ZXd6gqv2sB5CadEC7_n5hz2jDkZCA",
+      "problem": "unreadable"
+    },
+    {
+      "why": "a key name nobody has",
+      "text": "BL1.zzz.eyJpZCI6IkwtN0szTTlRMlgiLCJraW5kIjoieWVhcmx5IiwiZm9yIjoiRC03SzNNOVEyWDRIOFBXWjVUIiwidG8iOiJFeGFtcGxlIENvbXBhbnkgTHRkLiIsImZyb20iOiIyMDI3LTAxLTE1IiwidW50aWwiOiIyMDI4LTAxLTI5In0.x8OIyicz-rmZC2_oP5ZPc_FV13UzHqCvuwHaV5OomKi9yDwY2ijtBcEUOpmjGtgnz7K7YFGtxFC06FxQsD9tBA",
+      "problem": "unreadable"
+    },
+    {
+      "why": "a key name every object has",
+      "text": "BL1.constructor.eyJpZCI6IkwtN0szTTlRMlgiLCJraW5kIjoieWVhcmx5IiwiZm9yIjoiRC03SzNNOVEyWDRIOFBXWjVUIiwidG8iOiJFeGFtcGxlIENvbXBhbnkgTHRkLiIsImZyb20iOiIyMDI3LTAxLTE1IiwidW50aWwiOiIyMDI4LTAxLTI5In0.mzmvgaUUa_e_gZ1V5uxws6-Bj7zUWjJvxYSl_zFo53m-K8zEWBf9yzjX4nNN-hD69pSIB61XJljSpclK8VjeAA",
+      "problem": "unreadable"
+    },
+    {
+      "why": "signature of the content alone",
+      "text": "BL1.test.eyJpZCI6IkwtN0szTTlRMlgiLCJraW5kIjoieWVhcmx5IiwiZm9yIjoiRC03SzNNOVEyWDRIOFBXWjVUIiwidG8iOiJFeGFtcGxlIENvbXBhbnkgTHRkLiIsImZyb20iOiIyMDI3LTAxLTE1IiwidW50aWwiOiIyMDI4LTAxLTI5In0.N9EwY-hZK25A48n2ZEstqKecN5jP47MVouINlm8WDoV0b1wugCc1KglZsK-_1XuHgQnZon5IwhMaUVdz52eiBw",
+      "problem": "unreadable"
+    },
+    {
+      "why": "no signature",
+      "text": "BL1.test.eyJpZCI6IkwtN0szTTlRMlgiLCJraW5kIjoieWVhcmx5IiwiZm9yIjoiRC03SzNNOVEyWDRIOFBXWjVUIiwidG8iOiJFeGFtcGxlIENvbXBhbnkgTHRkLiIsImZyb20iOiIyMDI3LTAxLTE1IiwidW50aWwiOiIyMDI4LTAxLTI5In0",
+      "problem": "unreadable"
+    },
+    {
+      "why": "empty signature",
+      "text": "BL1.test.eyJpZCI6IkwtN0szTTlRMlgiLCJraW5kIjoieWVhcmx5IiwiZm9yIjoiRC03SzNNOVEyWDRIOFBXWjVUIiwidG8iOiJFeGFtcGxlIENvbXBhbnkgTHRkLiIsImZyb20iOiIyMDI3LTAxLTE1IiwidW50aWwiOiIyMDI4LTAxLTI5In0.",
+      "problem": "unreadable"
+    },
+    {
+      "why": "one part too many",
+      "text": "BL1.test.eyJpZCI6IkwtN0szTTlRMlgiLCJraW5kIjoieWVhcmx5IiwiZm9yIjoiRC03SzNNOVEyWDRIOFBXWjVUIiwidG8iOiJFeGFtcGxlIENvbXBhbnkgTHRkLiIsImZyb20iOiIyMDI3LTAxLTE1IiwidW50aWwiOiIyMDI4LTAxLTI5In0.snPOekQE7KBbluRghIn1R5WRaXtEFjw_KV8sc6VHj6Hld2q-vBskwsXpPdCOFz8IbDKFdtsHISwdtXkd78j6Dg.x",
+      "problem": "unreadable"
+    },
+    {
+      "why": "empty",
+      "text": "",
+      "problem": "unreadable"
+    },
+    {
+      "why": "not a license",
+      "text": "hello",
+      "problem": "unreadable"
+    },
+    {
+      "why": "too long",
+      "text": "BL1.test.eyJpZCI6IkwtN0szTTlRMlgiLCJraW5kIjoieWVhcmx5IiwiZm9yIjoiRC03SzNNOVEyWDRIOFBXWjVUIiwidG8iOiJFeGFtcGxlIENvbXBhbnkgTHRkLiIsImZyb20iOiIyMDI3LTAxLTE1IiwidW50aWwiOiIyMDI4LTAxLTI5In0.snPOekQE7KBbluRghIn1R5WRaXtEFjw_KV8sc6VHj6Hld2q-vBskwsXpPdCOFz8IbDKFdtsHISwdtXkd78j6Dg                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                ",
+      "problem": "unreadable"
+    },
+    {
+      "why": "no JSON",
+      "text": "BL1.test.bm9uc2Vuc2U.bAVYatr3Zzv9Dju4Uu0Jclz7TZ4A9rP9-ifKFlxMmIruODXSodbXz4hsnHhdk2rNAA25i-lJ_Xhq0XXx95amCw",
+      "problem": "unreadable"
+    },
+    {
+      "why": "JSON null",
+      "text": "BL1.test.bnVsbA.rT9q8s7PB0jZUVF0nbVUmLTSl-X3ugCRX7cfhwfX8yajKuaU0pUq37AmAA9Ghk90UZgeXIIZYtazT5nLzRpqAQ",
+      "problem": "unreadable"
+    },
+    {
+      "why": "a yearly one without an end",
+      "text": "BL1.test.eyJpZCI6IkwtN0szTTlRMlgiLCJraW5kIjoieWVhcmx5IiwiZm9yIjoiRC03SzNNOVEyWDRIOFBXWjVUIiwidG8iOiJFeGFtcGxlIENvbXBhbnkgTHRkLiIsImZyb20iOiIyMDI3LTAxLTE1IiwidW50aWwiOm51bGx9.tormfNuJEVQFFcAPrj0bL9__YhqNwsV5jijukqXekU1exvn2ycBex2M7eFVJAHoxEfKJxj1euCBH552aApZKAg",
+      "problem": "unreadable"
+    },
+    {
+      "why": "a lifetime one with an end",
+      "text": "BL1.test.eyJpZCI6IkwtTElGRTAwMDEiLCJraW5kIjoibGlmZXRpbWUiLCJmb3IiOiJELTAxMjM0NTY3ODlBQkNERUYiLCJ0byI6IlNvY2lldMOgIEVzZW1waW8gUy5yLmwuIiwiZnJvbSI6IjIwMjYtMTItMjQiLCJ1bnRpbCI6IjIwMjgtMDEtMjkifQ.KgP7610gmaN92kWGzMI7EEfX4XD6K0yXMByrxfbv2vhZJJx0Tvcz2J6rVdk9Z5QZO5D68kvCVYt099eVo0V9Dg",
+      "problem": "unreadable"
+    },
+    {
+      "why": "a day that does not exist",
+      "text": "BL1.test.eyJpZCI6IkwtN0szTTlRMlgiLCJraW5kIjoieWVhcmx5IiwiZm9yIjoiRC03SzNNOVEyWDRIOFBXWjVUIiwidG8iOiJFeGFtcGxlIENvbXBhbnkgTHRkLiIsImZyb20iOiIyMDI3LTAxLTE1IiwidW50aWwiOiIyMDI4LTAyLTMwIn0.TrXtabfIHxbpGlKqLlZPXDQlxrD2Ii_npQVknBq0n9JJqCP8rQTRDhbbaa0IJ5i9ulAhto10UapH0EsOQMbWCA",
+      "problem": "unreadable"
+    },
+    {
+      "why": "ends before it starts",
+      "text": "BL1.test.eyJpZCI6IkwtN0szTTlRMlgiLCJraW5kIjoieWVhcmx5IiwiZm9yIjoiRC03SzNNOVEyWDRIOFBXWjVUIiwidG8iOiJFeGFtcGxlIENvbXBhbnkgTHRkLiIsImZyb20iOiIyMDI3LTAxLTE1IiwidW50aWwiOiIyMDI2LTAxLTAxIn0.9OKX4nxlr0TEMeQ_fBG5mv_ganA3w87snLBMo3b2L4PSEpDhF3_wIlYj_M2gDwUVscQ_dVqKw_HcbuL99l_iCg",
+      "problem": "unreadable"
+    },
+    {
+      "why": "no company",
+      "text": "BL1.test.eyJpZCI6IkwtN0szTTlRMlgiLCJraW5kIjoieWVhcmx5IiwiZm9yIjoiRC03SzNNOVEyWDRIOFBXWjVUIiwidG8iOiIgICIsImZyb20iOiIyMDI3LTAxLTE1IiwidW50aWwiOiIyMDI4LTAxLTI5In0.Hl0b3KoJC-frKMZUqfb1NpZUs_-LCRi3tCR6M_mycQi_St1YHB2TEImvxQEs9sHe5KVJZz5twtHCd2U3y6yWBw",
+      "problem": "unreadable"
+    },
+    {
+      "why": "a company name over 200 characters",
+      "text": "BL1.test.eyJpZCI6IkwtN0szTTlRMlgiLCJraW5kIjoieWVhcmx5IiwiZm9yIjoiRC03SzNNOVEyWDRIOFBXWjVUIiwidG8iOiJ4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHgiLCJmcm9tIjoiMjAyNy0wMS0xNSIsInVudGlsIjoiMjAyOC0wMS0yOSJ9.KPOuQLYM1YW7cC_ji3SAOPmzc81F0g3Hepz8l43a6bSlHLVh0pCkl_x-kvE7_MRfSsD5HASvT-aZWIHKRKGpBw",
+      "problem": "unreadable"
+    },
+    {
+      "why": "a line break in the name",
+      "text": "BL1.test.eyJpZCI6IkwtN0szTTlRMlgiLCJraW5kIjoieWVhcmx5IiwiZm9yIjoiRC03SzNNOVEyWDRIOFBXWjVUIiwidG8iOiJBXG5CIiwiZnJvbSI6IjIwMjctMDEtMTUiLCJ1bnRpbCI6IjIwMjgtMDEtMjkifQ.__9owGkZn67MQgCG1CkqnVERK_3KiXhRQsf7Yl1A-8p6R5k1pLdtoQcxr3hTFt5kbxEnDgLXJL9p4jzODBkyDQ",
+      "problem": "unreadable"
+    },
+    {
+      "why": "a name that turns the direction of writing",
+      "text": "BL1.test.eyJpZCI6IkwtN0szTTlRMlgiLCJraW5kIjoieWVhcmx5IiwiZm9yIjoiRC03SzNNOVEyWDRIOFBXWjVUIiwidG8iOiJB4oCuQiIsImZyb20iOiIyMDI3LTAxLTE1IiwidW50aWwiOiIyMDI4LTAxLTI5In0.who0zWsllcu_jyRHFv4lu7FObSnSV6Fgy8S1hdfDHoShMGRKATtcm6tpuGDGcaY__-1mNGfJIO1RCrOoVwDuDQ",
+      "problem": "unreadable"
+    },
+    {
+      "why": "for no deployment",
+      "text": "BL1.test.eyJpZCI6IkwtN0szTTlRMlgiLCJraW5kIjoieWVhcmx5IiwidG8iOiJFeGFtcGxlIENvbXBhbnkgTHRkLiIsImZyb20iOiIyMDI3LTAxLTE1IiwidW50aWwiOiIyMDI4LTAxLTI5In0.5sN8i6xnPXatywqm6Ds8xuqv5qEP0YxF0_ixSpVN-z61GJJr972C8-PF3DLGCxCJUEQZ0bsypWOf9VwxqWD3AA",
+      "problem": "unreadable"
+    },
+    {
+      "why": "a deployment ID with a letter that is not used",
+      "text": "BL1.test.eyJpZCI6IkwtN0szTTlRMlgiLCJraW5kIjoieWVhcmx5IiwiZm9yIjoiRC03SzNNOVEyWDRIOFBXWjVVIiwidG8iOiJFeGFtcGxlIENvbXBhbnkgTHRkLiIsImZyb20iOiIyMDI3LTAxLTE1IiwidW50aWwiOiIyMDI4LTAxLTI5In0.-D1JXkhSHZfh1IJNAKtDIRokgtXGOD7Nq2fL7vRVNctyirzi-ccfNsedQAPpqZxshjPADMz6UccuZV4XHqLQCg",
+      "problem": "unreadable"
+    },
+    {
+      "why": "a deployment ID that is too short",
+      "text": "BL1.test.eyJpZCI6IkwtN0szTTlRMlgiLCJraW5kIjoieWVhcmx5IiwiZm9yIjoiRC03SzNNIiwidG8iOiJFeGFtcGxlIENvbXBhbnkgTHRkLiIsImZyb20iOiIyMDI3LTAxLTE1IiwidW50aWwiOiIyMDI4LTAxLTI5In0.ebWHDy20wYactUt6RdGusPT0z18LmBvlBj3nNa2H7-8m5eAFMRZqSErA2w9B5xrSgOmnk5YhxQRX6sXIPaP_CA",
+      "problem": "unreadable"
+    },
+    {
+      "why": "a wrong license ID",
+      "text": "BL1.test.eyJpZCI6IjxiPiIsImtpbmQiOiJ5ZWFybHkiLCJmb3IiOiJELTdLM005UTJYNEg4UFdaNVQiLCJ0byI6IkV4YW1wbGUgQ29tcGFueSBMdGQuIiwiZnJvbSI6IjIwMjctMDEtMTUiLCJ1bnRpbCI6IjIwMjgtMDEtMjkifQ.9LKWv_71EKVOYJf0fWod-NmVUpiG5vFRPFZizSi7TbtH4jCI-yDtowNsQfP51Re6wCD6ui5oL1UWIKHmPsgeBg",
+      "problem": "unreadable"
+    },
+    {
+      "why": "a kind this version does not know",
+      "text": "BL1.test.eyJpZCI6IkwtN0szTTlRMlgiLCJraW5kIjoibW9udGhseSIsImZvciI6IkQtN0szTTlRMlg0SDhQV1o1VCIsInRvIjoiRXhhbXBsZSBDb21wYW55IEx0ZC4iLCJmcm9tIjoiMjAyNy0wMS0xNSIsInVudGlsIjoiMjAyOC0wMS0yOSJ9.aKBy1c2KShWce1SDE7EoJqCkJ3V3H1WmqZBb0m15qV9Got2h6R7cmgRcLGm-S0fhTQ3-J_Fzbhirl54De6FPCQ",
+      "problem": "newer"
+    },
+    {
+      "why": "the next format",
+      "text": "BL2.test.eyJpZCI6IkwtN0szTTlRMlgiLCJraW5kIjoieWVhcmx5IiwiZm9yIjoiRC03SzNNOVEyWDRIOFBXWjVUIiwidG8iOiJFeGFtcGxlIENvbXBhbnkgTHRkLiIsImZyb20iOiIyMDI3LTAxLTE1IiwidW50aWwiOiIyMDI4LTAxLTI5In0.-pWg4rACYOAYNhzwDeo7pR5843P83EEqkDqlxwJF97je_fauK3nhGEUZUG8QX0dcty9pA2bfpYjQYjuSIup9AQ",
+      "problem": "newer"
+    }
+  ]
+}

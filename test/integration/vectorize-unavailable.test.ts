@@ -7,6 +7,7 @@ import { D1Mock } from "../helpers/d1-mock";
 import { buildMcpServer } from "../../src/mcp/server";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { DEFAULTS } from "../../src/config";
 import { VECTORIZE_GET_BY_IDS_BATCH } from "../../src/constants";
 import { recallEntries } from "../../src/recall/search";
 import type { RecallDiagnostics } from "../../src/recall/types";
@@ -21,14 +22,25 @@ function makeCtx() {
 
 const denied = () => Promise.reject(new Error("VECTORIZE_QUERY_ERROR (code = 40001): Authentication error"));
 
-// The two ways Vectorize actually goes away in a deployment: never bound (index
-// not created), or bound but every call rejected (token lacks Vectorize Edit).
+const wrongSize = () => Promise.reject(new Error("VECTOR_UPSERT_ERROR (code = 40012): invalid vector for id, expected 384 dimensions, and got 512 dimensions"));
+
+// The ways Vectorize actually goes away in a deployment: never bound (index not
+// created), bound but every call rejected (token lacks Vectorize Edit), or still the
+// index of an older model: describe() and getByIds() answer, and the embed succeeds,
+// but no new vector can be written or queried.
 const UNAVAILABLE: [string, () => Partial<Env>][] = [
   ["binding absent", () => ({ VECTORIZE: undefined as any })],
   ["calls denied", () => ({
     VECTORIZE: makeVectorizeMock({
       query: vi.fn(denied), insert: vi.fn(denied), upsert: vi.fn(denied),
       deleteByIds: vi.fn(denied), getByIds: vi.fn(denied), describe: vi.fn(denied),
+    } as any),
+  })],
+  ["index of another size", () => ({
+    VECTORIZE: makeVectorizeMock({
+      query: vi.fn(wrongSize), insert: vi.fn(wrongSize), upsert: vi.fn(wrongSize),
+      getByIds: vi.fn(async (ids: string[]) => ids.map(id => ({ id, values: new Array(384).fill(0.1), metadata: {} }))),
+      describe: vi.fn(async () => ({ dimensions: 384, vectorCount: 1 })),
     } as any),
   })],
 ];
@@ -56,6 +68,8 @@ describe("Vectorize unavailable — writes degrade to keyword-only (#270)", () =
         expect(await res.json()).toMatchObject({ ok: true });
         expect(db.entries).toHaveLength(1);
         expect(db.entries[0].content).toBe("keyword only capture");
+        // Still pending: the nightly pass and POST /vectorize-pending pick up exactly these rows.
+        expect(db.entries[0].vector_ids).toBe("[]");
       });
 
       it("POST /append commits the addition and flags it unindexed", async () => {
@@ -102,6 +116,50 @@ describe("Vectorize unavailable — writes degrade to keyword-only (#270)", () =
     });
   }
 
+  it("an index of another size: project recall drops its old vectors instead of scoring them, and still finds the note", async () => {
+    const seeded = makeTestEnv(db);
+    const { ctx, drain } = makeCtx();
+    await worker.fetch(req("POST", "/capture", { body: { content: "findable by keyword", tags: ["project:alpha"] } }), seeded, ctx);
+    await drain();
+    expect(JSON.parse(db.entries[0].vector_ids).length).toBeGreaterThan(0);
+
+    const env = makeTestEnv(db, UNAVAILABLE.find(([label]) => label === "index of another size")![1]());
+    const result = await recallEntries({ query: "findable", topK: 5, tag: "project:alpha", synthesize: false }, env, ctx);
+    expect(env.VECTORIZE.getByIds).toHaveBeenCalled(); // the path under test, not the plain query one
+    expect(result.semanticUnavailable).toBe(true);
+    expect(result.matches.map(m => m.id)).toEqual([db.entries[0].id]);
+    expect(Number.isFinite(result.matches[0].score)).toBe(true);
+  });
+
+  // Part-way through a rebuild a note can list vectors the new index does not hold yet.
+  it.each([["one of them", 1], ["all of them", 2]])("project recall still finds a note by its words when the index lacks the vectors of %s", async (_label, gone) => {
+    const { ctx, drain } = makeCtx();
+    for (const content of ["quartz ledger alpha", "quartz ledger beta"])
+      await worker.fetch(req("POST", "/capture", { body: { content, tags: ["project:alpha"] } }), makeTestEnv(db), ctx);
+    await drain();
+    const missing = new Set(db.entries.slice(0, gone).flatMap(e => JSON.parse(e.vector_ids) as string[]));
+    expect(missing.size).toBe(gone);
+
+    const query = async (absent: Set<string>) => {
+      const getByIds = vi.fn(async (ids: string[]) => ids.filter(id => !absent.has(id)).map(id => ({
+        id, values: new Array(DEFAULTS.EMBEDDING_DIM).fill(0.1), metadata: { parentId: db.entries.find(e => e.vector_ids.includes(id))!.id },
+      })));
+      const env = makeTestEnv(db, { VECTORIZE: makeVectorizeMock({ getByIds } as any) });
+      const found = await recallEntries({ query: "quartz ledger", topK: 5, tag: "project:alpha", synthesize: false }, env, ctx);
+      expect(getByIds).toHaveBeenCalled();
+      return found.matches.map(m => m.id).sort();
+    };
+    const all = db.entries.map(e => e.id).sort();
+    expect(await query(missing)).toEqual(all);
+    expect(await query(new Set())).toEqual(all);
+  });
+
+  it("an index of another size: /health is not ok and names both sizes", async () => {
+    const env = makeTestEnv(db, UNAVAILABLE.find(([label]) => label === "index of another size")![1]());
+    const res = await worker.fetch(req("GET", "/health"), env, makeCtx().ctx);
+    expect(await res.json()).toMatchObject({ ok: false, vectorize: { ok: false, dimensions: 384, expectedDimensions: 512 } });
+  });
+
   // The graph seed budget is split per arm (T-0083.6). With Vectorize gone there is
   // no dense arm to reserve a window for, so the keyword arm has to be allowed to
   // use it: the arm that is still working must not be seeded more thinly than it
@@ -144,7 +202,7 @@ describe("Vectorize unavailable — writes degrade to keyword-only (#270)", () =
     // report success for content the index never received.
     const { id, content, vector_ids } = await seed(db, "original content");
     const env = makeTestEnv(db, {
-      AI: { run: vi.fn().mockRejectedValue(new Error("Neurons daily limit exceeded (code 4006)")) } as any,
+      AI: { run: vi.fn().mockRejectedValue(new Error("Internal inference error (code 3043)")) } as any,
     });
     const { ctx, drain } = makeCtx();
     const res = await worker.fetch(req("POST", "/update", { body: { id, content: "replacement content" } }), env, ctx);
@@ -234,7 +292,7 @@ describe("recall wording for Vectorize failures (#352)", () => {
       id: "e1", content: "quarterly pricing review", tags: JSON.stringify(["shared"]), source: "api",
       created_at: Date.now(), vector_ids: JSON.stringify(ids), recall_count: 0, importance_score: 0,
     });
-    const values = new Array(384).fill(0.1);
+    const values = new Array(512).fill(0.1);
     const getByIds = vi.fn()
       .mockResolvedValueOnce(ids.slice(0, VECTORIZE_GET_BY_IDS_BATCH).map(id => ({ id, values, metadata: { parentId: "e1", isUpdate: false } })))
       .mockRejectedValueOnce(new Error("vectorize internal error (code 5xx)"));

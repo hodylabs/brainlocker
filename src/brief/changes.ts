@@ -12,7 +12,8 @@
 // 100-bound-parameter ceiling.
 import type { Env } from "../env";
 import type { Identity } from "../lib/identity";
-import { readScopeWorkspaces } from "../lib/scope";
+import { readableWorkspaces, readScopeWorkspaces } from "../lib/scope";
+import { arrivedSql } from "../memory/history";
 import { resolveConfig, type Config } from "../config";
 import { scoreWrite } from "../quarantine/score";
 import { INTEGRATION_PROVIDERS } from "../integrations";
@@ -323,6 +324,9 @@ async function changeEventRows(
   // row (R23); the index-matching first conjunct keeps CREATE INDEX/INSERT safe from non-JSON payloads.
   const lifeFilter = `e.event_rowid > COALESCE((SELECT MAX(g.rowid) FROM entry_events g WHERE g.entry_id = e.entry_id
              AND g.event IN ('purged', 'deleted') AND (g.event = 'purged' OR json_extract(g.payload, '$.trash') = 0)), 0)`;
+  // A hold from before the note was the reader's to read is its author's, and of whoever's app wrote it. Beside lifeFilter, for the same cost.
+  // `?` is the last binding, after those of trashVisible.
+  const arrivedFilter = `(e.actor_id = ?4 OR e.author_id = ?4 OR e.event_rowid > ${arrivedSql("e.entry_id", "SELECT value FROM json_each(?)")})`;
   // R22 (budget auditor MAJOR, on top of T-0102 finding 7): the workspace scope is checked per
   // event row via a JOIN, not by matching entry_id against a subquery over the reader's WHOLE id
   // list -- the earlier `entry_id IN (SELECT id FROM entries WHERE workspace_id IN (...) UNION
@@ -416,9 +420,9 @@ async function changeEventRows(
            LIMIT 200
          ) e
        ) e
-       WHERE ${lifeFilter}
+       WHERE ${lifeFilter} AND ${arrivedFilter}
        ORDER BY e.created_at ${order}`,
-    ).bind(since, until, workspacesJson, identity.userId, ...trashBindings),
+    ).bind(since, until, workspacesJson, identity.userId, ...trashBindings, JSON.stringify(readableWorkspaces(identity).filter(id => id !== ""))),
   ]);
   const rawCount = ((countResult.results as { raw_count: number }[] | undefined)?.[0]?.raw_count) ?? 0;
   const rows = (mainResult.results ?? []) as unknown as (RawRow & { inner_count: number })[];

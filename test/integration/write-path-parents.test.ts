@@ -12,11 +12,11 @@ import { deleteStaleVectors, storeEntry } from "../../src/capture/store";
 import { neighborsFromVectorQuery } from "../../src/graph/traverse";
 import { nearestParents } from "../../src/vectorize/parents";
 import { DEFAULTS } from "../../src/config";
-import { VECTORIZE_UPSERT_BATCH, WRITE_PATH_TOPK } from "../../src/constants";
+import { VECTORIZE_DELETE_BY_IDS_BATCH, VECTORIZE_UPSERT_BATCH, WRITE_PATH_TOPK } from "../../src/constants";
 import { deleteEntryVectors } from "../../src/vectorize/batch";
 import type { Env } from "../../src/env";
 
-const DIMS = 256;
+const DIMS = 512;
 
 /** A hashed bag-of-words embedding: near-identical text scores high, a start/middle/end sample of it scores lower. */
 function bow(text: string): number[] {
@@ -47,7 +47,7 @@ function makeEnv() {
     // Codex review, T-0102 F3: storeEntry now always batchEmbeds (embedMany, one AI call for the
     // whole chunk batch), so the mock must return one vector per input text like the real API,
     // not just the first.
-    AI: { run: vi.fn(async (_m: string, input: { text: string[] }) => { embeds.push(...input.text); return { data: input.text.map(bow) }; }) },
+    AI: { run: vi.fn(async (_m: string, input: { input: string[] }) => { embeds.push(...input.input); return { data: input.input.map(bow) }; }) },
     VECTORIZE_GRACE_MS: "0",
   } as unknown as Env;
   return { env, d1, vectorize, embeds };
@@ -108,7 +108,7 @@ describe("Vectorize call sizes", () => {
     expect(sizes.reduce((a, b) => a + b, 0)).toBe(stored.vectorIds.length);
   }, 120_000);
 
-  it("deletes vectors in calls of at most VECTORIZE_UPSERT_BATCH, and never deletes an id that is kept", async () => {
+  it("deletes vectors in calls of at most 100 ids (Vectorize error 40007 above that), and never deletes an id that is kept", async () => {
     const calls: string[][] = [];
     // Every vector names its entry in metadata.parentId; deleteEntryVectors checks it (T-0089.1.1).
     const env = { VECTORIZE: {
@@ -117,12 +117,12 @@ describe("Vectorize call sizes", () => {
     } } as unknown as Env;
     const ids = Array.from({ length: 2_500 }, (_, i) => `v${i}`);
     await deleteEntryVectors(env, [{ entryId: "e", vectorIds: ids }]);
-    expect(calls.map(c => c.length)).toEqual([1000, 1000, 500]);
+    expect(calls.map(c => c.length)).toEqual(Array(25).fill(100));
     expect(calls.flat()).toEqual(ids);
 
     calls.length = 0;
     await deleteStaleVectors(env, "e", ids, ids.slice(0, 1_200));
     expect(calls.flat()).toEqual(ids.slice(1_200));
-    expect(Math.max(...calls.map(c => c.length))).toBeLessThanOrEqual(VECTORIZE_UPSERT_BATCH);
+    expect(Math.max(...calls.map(c => c.length))).toBeLessThanOrEqual(VECTORIZE_DELETE_BY_IDS_BATCH);
   });
 });

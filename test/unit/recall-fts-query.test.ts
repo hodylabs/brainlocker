@@ -257,11 +257,11 @@ describe("isFtsLiveRows / isFtsLive — write-path isolation v2.2 invariant", ()
   it("reports not live when a trigger's body does not match what we create (right name, wrong body)", async () => {
     d1 = makeSqliteD1();
     await d1.db.exec("DROP TRIGGER entries_fts_insert");
-    await d1.db.exec(
+    await d1.db.prepare(
       `CREATE TRIGGER entries_fts_insert AFTER INSERT ON entries BEGIN
          INSERT INTO entries_fts (rowid,id,content) VALUES (NEW.rowid,NEW.id,'poisoned');
        END`,
-    );
+    ).run();
     const env = makeTestEnv(undefined, { DB: d1.db as unknown as D1Database });
 
     expect(await isFtsLive(env)).toBe(false);

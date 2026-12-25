@@ -115,7 +115,7 @@ describe("confirm sheet markup", () => {
     expect(tag).toContain('role="dialog"');
     expect(tag).toContain('aria-modal="true"');
     expect(tag).toContain('aria-labelledby="confirm-title"');
-    expect(tag).toContain('aria-describedby="confirm-body"');
+    expect(tag).toContain('aria-describedby="confirm-body confirm-facts"');
     // Without this the sheet cannot take focus, so nothing above gets read.
     expect(tag).toContain('tabindex="-1"');
     // The two ids the labels point at have to be the ones in the sheet.

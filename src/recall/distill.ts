@@ -7,13 +7,16 @@ import {
   KEYWORD_MAX_TOKENS,
   MAX_QUERY_TERMS,
   QUERY_SATURATION_FRACTION,
+  STATE_WORDS,
+  likeSql,
 } from "../constants";
 import type { Identity } from "../lib/identity";
 import { scopeWhereForRead, type ScopeClause } from "../lib/scope";
 import { tokenizeQuery } from "../text/tokenize";
-import { CONTENT_LIKE_ESCAPE, contentLikePattern } from "../text/like";
+import { contentLikePattern } from "../text/like";
 import { extractHashtags } from "../text/hashtags";
 import { isTopicTag } from "../compression/eligibility";
+import { NOT_HELD_SQL, notHeldSqlFor } from "../quarantine/tags";
 import { getTagVocabulary } from "../tags/vocabulary";
 import { isWorkerOwnedTag } from "../tags/system";
 import { deterministicVariants } from "./query-profile";
@@ -250,6 +253,9 @@ export interface TimeBounds {
   before?: number;
 }
 
+/** A word as typed can end a sentence: "status." */
+export const isStateWord = (token: string) => STATE_WORDS.has(token.replace(/\.+$/, ""));
+
 /** Shared by both the FTS and LIKE df sources so their ranking can never drift apart. */
 function rankAndRebuild(
   uniq: string[],
@@ -263,10 +269,12 @@ function rankAndRebuild(
   estimated: ReadonlySet<string> = new Set(),
 ): string {
   let candidates = uniq.filter(t => (df.get(t) ?? 0) / total <= QUERY_SATURATION_FRACTION);
-  if (!candidates.length) candidates = uniq;
+  // Too common only lowers a word's weight: the subject stays, or the search is for "version" of anything at all.
+  if (candidates.every(isStateWord)) candidates = uniq;
   const keep = new Set(
     [...candidates]
       .sort((a, b) => Number(estimated.has(a)) - Number(estimated.has(b)) || (df.get(a) ?? 0) - (df.get(b) ?? 0))
+      .filter((t, _, ranked) => !isStateWord(t) || t === ranked.find(isStateWord) || ranked.every(isStateWord))
       .slice(0, MAX_QUERY_TERMS)
   );
   const rebuilt = [...new Set(content.filter(w => tokensOf.get(w)!.some(t => keep.has(t))))];
@@ -277,6 +285,7 @@ function rankAndRebuild(
  * One term's scoped, time-bounded df, capped at the saturation point. LIKE is the one definition of df, on every route: the
  * trigram index folds some content characters LIKE does not (the Kelvin sign to "k", long s to "s"), so MATCH finds a superset
  * of LIKE's rows for a term of three or more characters, and MATCH AND LIKE is exactly LIKE, read through the index.
+ * A held note is in no answer, so its words count nowhere; only the total, which entry_counts keeps, still has it.
  */
 function ftsTermCountStmt(
   env: Env,
@@ -295,7 +304,7 @@ function ftsTermCountStmt(
   return env.DB.prepare(
     `SELECT count(*) AS n FROM (
        SELECT 1 FROM entries_fts JOIN entries e ON e.rowid = entries_fts.rowid AND e.id = entries_fts.id
-       WHERE entries_fts MATCH ? AND e.content LIKE ? ${CONTENT_LIKE_ESCAPE}${timeWhere}${scopeSql}
+       WHERE entries_fts MATCH ? AND ${likeSql("e.content", term)} AND ${notHeldSqlFor("e")}${timeWhere}${scopeSql}
        LIMIT ?
      )`
   ).bind(match, contentLikePattern(term), ...timeBindings, ...(scope?.bindings ?? []), cap);
@@ -350,12 +359,8 @@ function saturationCap(total: number): number {
  * non-negative totals here, and multi-arg max() is SQLite's scalar (not
  * aggregate) max, matching saturationCap's formula exactly.
  */
-function saturationCapSql(scope: ScopeClause | null): { sql: string; bindings: string[] } {
-  const scopeSql = scope ? ` WHERE ${scope.clause}` : "";
-  return {
-    sql: `(SELECT max(CAST(${QUERY_SATURATION_FRACTION} * COALESCE(SUM(n), 0) AS INTEGER) + 1, ${FTS_MATCH_BUDGET + 1}) FROM entry_counts${scopeSql})`,
-    bindings: scope?.bindings ?? [],
-  };
+function saturationCapSql(clause: string): string {
+  return `(SELECT max(CAST(${QUERY_SATURATION_FRACTION} * COALESCE(SUM(n), 0) AS INTEGER) + 1, ${FTS_MATCH_BUDGET + 1}) FROM entry_counts${clause && ` WHERE ${clause}`})`;
 }
 
 /** entry_counts' exact, unbounded, scoped total — no time dimension, no cache needed: it costs the same cold or warm. */
@@ -377,18 +382,18 @@ export async function scopedEntryTotal(env: Env, scope: ScopeClause | null): Pro
 /** One term's scoped df (MATCH AND LIKE, see ftsTermCountStmt), capped via a SQL subquery on entry_counts (see saturationCapSql) rather than a JS-bound number. No time bounds: those callers use ftsTermCountStmt/ftsScopedTotal instead. */
 function ftsTermCountStmtSqlCap(env: Env, term: string, scope: ScopeClause | null) {
   const match = ftsMatchQuery([term])!; // pre-filtered eligible by the caller
-  const scopeSql = scope ? ` AND ${scope.clause}` : "";
-  const cap = saturationCapSql(scope);
-  // scope-checked: the caller's clause IS applied, twice — once in scopeSql
-  // (the row filter) and once inside cap.sql (entry_counts' own scope); the
-  // lexer sees only the fragment names, both are `scope.clause`.
+  // Numbered after the match and the term, so both uses share one set of bound workspace ids: D1 takes 100 in all.
+  const clause = scope ? scope.clause.replace(/\?/g, (i => () => `?${i++}`)(3)) : "";
+  // scope-checked: the caller's clause IS applied, twice: once as the row
+  // filter and once inside saturationCapSql (entry_counts' own scope); the
+  // lexer sees only the fragment name, both are `scope.clause`.
   return env.DB.prepare(
     `SELECT count(*) AS n FROM (
        SELECT 1 FROM entries_fts JOIN entries e ON e.rowid = entries_fts.rowid AND e.id = entries_fts.id
-       WHERE entries_fts MATCH ? AND e.content LIKE ? ${CONTENT_LIKE_ESCAPE}${scopeSql}
-       LIMIT ${cap.sql}
+       WHERE entries_fts MATCH ?1 AND ${likeSql("e.content", term, "?2")} AND ${notHeldSqlFor("e")}${clause && ` AND ${clause}`}
+       LIMIT ${saturationCapSql(clause)}
      )`
-  ).bind(match, contentLikePattern(term), ...(scope?.bindings ?? []), ...cap.bindings);
+  ).bind(match, contentLikePattern(term), ...(scope?.bindings ?? []));
 }
 
 /**
@@ -474,8 +479,8 @@ function dfCountsStmt(env: Env, terms: string[], scope: ScopeClause | null, rout
   const like = terms.map(t => bind(contentLikePattern(t)));
   const counts = terms.map((t, i) =>
     // scope-checked: the caller's clause IS applied through andScope (scope.clause, placeholders numbered), same join as ftsTermCountStmt
-    `CASE WHEN scan THEN NULL ELSE (SELECT count(*) FROM (SELECT 1 FROM entries_fts JOIN entries e ON e.rowid = entries_fts.rowid AND e.id = entries_fts.id WHERE entries_fts MATCH ${bind(ftsMatchQuery([t])!)} AND e.content LIKE ${like[i]} ${CONTENT_LIKE_ESCAPE}${andScope} LIMIT (SELECT cap FROM g))) END AS n${i}`);
-  const sums = like.map(p => `SUM(CASE WHEN content LIKE ${p} ${CONTENT_LIKE_ESCAPE} THEN 1 ELSE 0 END)`).join(", ");
+    `CASE WHEN scan THEN NULL ELSE (SELECT count(*) FROM (SELECT 1 FROM entries_fts JOIN entries e ON e.rowid = entries_fts.rowid AND e.id = entries_fts.id WHERE entries_fts MATCH ${bind(ftsMatchQuery([t])!)} AND ${likeSql("e.content", t, like[i])} AND ${notHeldSqlFor("e")}${andScope} LIMIT (SELECT cap FROM g))) END AS n${i}`);
+  const sums = terms.map((t, i) => `SUM(CASE WHEN ${likeSql("content", t, like[i])} AND ${NOT_HELD_SQL} THEN 1 ELSE 0 END)`).join(", ");
   // scope-checked: the caller's clause IS applied to entry_counts, to each FTS count's entries join and to the pass, through
   // whereScope/andScope, which are scope.clause with its placeholders numbered; the lexer sees only the fragment names.
   // `everyone` is unscoped on purpose: it only scales the vocabulary's all-workspace counts, and never reaches a result.
@@ -509,10 +514,10 @@ function shortTermSampleStmt(env: Env, terms: string[], bounds: Readonly<TimeBou
   if (bounds.after !== undefined) { conds.push("created_at >= ?"); timeBindings.push(bounds.after); }
   if (bounds.before !== undefined) { conds.push("created_at < ?"); timeBindings.push(bounds.before); }
   if (scope) conds.push(scope.clause);
-  const sums = terms.map((_, i) => `COALESCE(SUM(CASE WHEN content LIKE ? ${CONTENT_LIKE_ESCAPE} THEN 1 ELSE 0 END), 0) AS d${i}`).join(", ");
+  const sums = terms.map((t, i) => `COALESCE(SUM(CASE WHEN ${likeSql("content", t)} AND ${NOT_HELD_SQL} THEN 1 ELSE 0 END), 0) AS d${i}`).join(", ");
   // scope-checked: the caller's clause IS applied when an identity is present — it is pushed into `conds` above; the lexer cannot see into a JS-assembled fragment
   return env.DB.prepare(
-    `SELECT COUNT(*) AS n, ${sums} FROM (SELECT content FROM entries${conds.length ? ` WHERE ${conds.join(" AND ")}` : ""} ORDER BY created_at DESC LIMIT ?)`
+    `SELECT COUNT(*) AS n, ${sums} FROM (SELECT content, tags FROM entries${conds.length ? ` WHERE ${conds.join(" AND ")}` : ""} ORDER BY created_at DESC LIMIT ?)`
   ).bind(...terms.map(contentLikePattern), ...timeBindings, ...(scope?.bindings ?? []), FTS_SHORT_TOKEN_SAMPLE);
 }
 
@@ -688,7 +693,7 @@ export async function distillToRareTerms(
     // undercount rows that differ only by non-ASCII case. An undercount could make planFtsMatch treat the OR
     // tier as holding every match (and leave out its AND tier) when it would truncate, but only for a query
     // whose matches differ from the counted ones by non-ASCII case in hundreds of rows.
-    const sums = dfTerms.map((_, i) => `SUM(CASE WHEN content LIKE ? ${CONTENT_LIKE_ESCAPE} THEN 1 ELSE 0 END) AS d${i}`).join(", ");
+    const sums = dfTerms.map((t, i) => `SUM(CASE WHEN ${likeSql("content", t)} AND ${NOT_HELD_SQL} THEN 1 ELSE 0 END) AS d${i}`).join(", ");
     let where = "";
     const timeBindings: number[] = [];
     if (bounds.after !== undefined) {

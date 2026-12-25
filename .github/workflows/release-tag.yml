@@ -1,5 +1,4 @@
-# Cuts a desktop release from the browser or phone: the same thing
-# `npm run deploy:tag -- <version>` does from a checkout.
+# Cuts a desktop release from the browser or phone.
 #
 # Actions → "Release tag" → Run workflow → enter the version (e.g. 4.0.4).
 #
@@ -16,6 +15,9 @@
 # push: signed build, draft release, published once both platforms pass.
 # The registry publish is separate. If starting it fails, this workflow still
 # succeeds and the installer release is unaffected.
+#
+# Brain Locker does not release the desktop app yet: this does nothing unless
+# the repository variable PUBLISH_DESKTOP_APP is 'true'.
 name: Release tag
 
 on:
@@ -35,6 +37,7 @@ concurrency:
 
 jobs:
   tag:
+    if: vars.PUBLISH_DESKTOP_APP == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

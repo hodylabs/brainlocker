@@ -1,14 +1,14 @@
 /**
  * UX-I: every PNG a walkthrough or an on-demand shot takes lands under one run directory, with an
- * index.md captioning each one. Output root is fixed and outside this repo's git tree — the
- * project's docs/ is local-only and already gitignored (docs/*), so nothing here is ever
- * committed by accident.
+ * index.md captioning each one. The output root is inside docs/, where git ignores everything not
+ * listed by name (docs/*), so nothing here is ever committed by accident.
  */
 import { mkdirSync, appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "puppeteer-core";
+import { ROOT } from "./local-env";
 
-export const SCREENSHOTS_ROOT = "/home/rahil/Projects/second-brain/second-brain-cloudflare/docs/superpowers/screenshots/v4/harness";
+export const SCREENSHOTS_ROOT = join(ROOT, "docs/superpowers/screenshots/v4/harness");
 
 function timestampRunId(): string {
   return new Date().toISOString().replace(/[:.]/g, "-");

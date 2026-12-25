@@ -18,7 +18,8 @@
   Worker origin, e.g. https://your-worker.workers.dev. Prompted for when absent.
 
 .PARAMETER Token
-  AUTH_TOKEN for that worker. Prompted for when absent.
+  A key for scripts (sbk_...) with read and write, made in the dashboard under
+  Settings, Backup, Keys for scripts. Prompted for when absent.
 
 .PARAMETER Check
   Prove the hooks reach the Worker and show what they would do.
@@ -27,7 +28,7 @@
   Remove only our entries from settings.json. Credentials are left in place.
 
 .EXAMPLE
-  .\install.ps1 -WorkerUrl https://your-worker.workers.dev -Token your-token
+  .\install.ps1 -WorkerUrl https://your-worker.workers.dev -Token your-key
 
 .EXAMPLE
   .\install.ps1 -Check
@@ -180,21 +181,23 @@ if ($Mode -eq "install") {
     if ([string]::IsNullOrWhiteSpace($WorkerUrl) -or [string]::IsNullOrWhiteSpace($Token)) {
       # The analogue of bash's `[[ ! -t 0 ]]`: never hang a scripted install on a prompt.
       if ([Console]::IsInputRedirected -or -not [Environment]::UserInteractive) {
-        Stop-WithError "Usage: .\install.ps1 -WorkerUrl <worker-url> -Token <auth-token>   (no console to prompt on)" 2
+        Stop-WithError "Usage: .\install.ps1 -WorkerUrl <worker-url> -Token <key>   (no console to prompt on)" 2
       }
       if ([string]::IsNullOrWhiteSpace($WorkerUrl)) {
         $WorkerUrl = Read-Host "Enter your Brain Locker worker URL (e.g. https://your-worker.workers.dev)"
       }
       if ([string]::IsNullOrWhiteSpace($Token)) {
-        $secure = Read-Host "Enter your AUTH_TOKEN" -AsSecureString
+        Write-Host "Make a key in the Brain Locker dashboard: Settings, Backup, Keys for scripts."
+        Write-Host "Tick: Read notes, Add and change notes. Other Brain Locker hooks on this computer use the same key, so tick what they need too."
+        $secure = Read-Host "Paste your key (sbk_...)" -AsSecureString
         $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
         try { $Token = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
         finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
       }
     }
     $WorkerUrl = $WorkerUrl.Trim().TrimEnd("/")
-    if ($WorkerUrl -notmatch "^https?://") {
-      Stop-WithError "Error: worker URL must start with http:// or https:// (got: $WorkerUrl)"
+    if ($WorkerUrl -notmatch '^(https://|http://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?(/|$))') {
+      Stop-WithError "Error: worker URL must start with https:// (got: $WorkerUrl)"
     }
     New-Item -ItemType Directory -Path $ConfigDir -Force | Out-Null
     $env:WORKER_URL = $WorkerUrl
@@ -225,7 +228,7 @@ if ($Mode -eq "uninstall") {
 Write-Host ""
 Write-Host "Done. Brain Locker hooks installed."
 Write-Host "  SessionStart (startup, /clear, compaction): recalls context for the current project"
-Write-Host "  SessionEnd:                                  saves the conversation (needs Worker 3.0+)"
+Write-Host "  SessionEnd:                                  saves the conversation"
 Write-Host ""
 Write-Host "Sessions already open keep the old hook config - restart them."
 Write-Host "Verify with: powershell -File `"$HooksDir\install.ps1`" -Check"

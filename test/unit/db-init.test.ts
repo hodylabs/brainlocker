@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { ENTRY_TEXT_CHANGED_TRIGGER_DDL } from "../../src/memory/entry-columns";
 import { readFileSync } from "node:fs";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { initializeDatabase, resetDatabaseInit } from "../../src/db/init";
@@ -23,6 +24,7 @@ const MIGRATION: [column: string, alter: string][] = [
   ["when_label", `ALTER TABLE entries ADD COLUMN when_label TEXT`],
   ["valid_from", `ALTER TABLE entries ADD COLUMN valid_from INTEGER`],
   ["valid_until", `ALTER TABLE entries ADD COLUMN valid_until INTEGER`],
+  ["text_changed_at", `ALTER TABLE entries ADD COLUMN text_changed_at INTEGER`],
 ];
 // Tenancy (v3) ALTERs exist for upgraded brains, but on fresh brains these columns
 // ship inside the base CREATE (see BASE_COLUMNS), so unlike MIGRATION they are not
@@ -34,6 +36,22 @@ const USERS_ALTERS: [column: string, alter: string][] = [
   ["default_share", `ALTER TABLE users ADD COLUMN default_share TEXT NOT NULL DEFAULT ''`],
   ["removed_at", `ALTER TABLE users ADD COLUMN removed_at INTEGER`],
   ["last_used_at", `ALTER TABLE users ADD COLUMN last_used_at INTEGER`],
+  ["default_team", `ALTER TABLE users ADD COLUMN default_team TEXT NOT NULL DEFAULT ''`],
+  ["email_notices", `ALTER TABLE users ADD COLUMN email_notices INTEGER NOT NULL DEFAULT 1`],
+  ["email_confirmed", `ALTER TABLE users ADD COLUMN email_confirmed TEXT NOT NULL DEFAULT ''`],
+  ["email_confirmed_at", `ALTER TABLE users ADD COLUMN email_confirmed_at INTEGER NOT NULL DEFAULT 0`],
+  ["never_signed_in", `ALTER TABLE users ADD COLUMN never_signed_in INTEGER NOT NULL DEFAULT 0`],
+  ["added_by", `ALTER TABLE users ADD COLUMN added_by TEXT NOT NULL DEFAULT ''`],
+];
+const WORKSPACES_ALTERS: [column: string, alter: string][] = [
+  ["share_mode", `ALTER TABLE workspaces ADD COLUMN share_mode TEXT NOT NULL DEFAULT 'open'`],
+  ["deleting", `ALTER TABLE workspaces ADD COLUMN deleting TEXT NOT NULL DEFAULT ''`],
+  ["retention_days", `ALTER TABLE workspaces ADD COLUMN retention_days INTEGER NOT NULL DEFAULT 0`],
+  ["retention_from", `ALTER TABLE workspaces ADD COLUMN retention_from INTEGER NOT NULL DEFAULT 0`],
+  ["retention_ran_at", `ALTER TABLE workspaces ADD COLUMN retention_ran_at INTEGER NOT NULL DEFAULT 0`],
+];
+const TEAM_WEBHOOKS_ALTERS: [column: string, alter: string][] = [
+  ["name", `ALTER TABLE team_webhooks ADD COLUMN name TEXT NOT NULL DEFAULT ''`],
 ];
 // admin_events shipped without its two subject columns; a brain that wrote a single
 // administration event before they existed has the narrow table, and the audit writer
@@ -52,13 +70,39 @@ const ENTRY_VERSIONS_ALTERS: [column: string, alter: string][] = [
 const ENTRIES_TRASH_ALTERS: [column: string, alter: string][] = [
   ["nonce", `ALTER TABLE entries_trash ADD COLUMN nonce TEXT NOT NULL DEFAULT ''`],
 ];
+// export_tokens gained three columns when script keys came to share it (src/lib/script-keys.ts).
+const EXPORT_TOKENS_ALTERS: [column: string, alter: string][] = [
+  ["scopes", `ALTER TABLE export_tokens ADD COLUMN scopes TEXT NOT NULL DEFAULT ''`],
+  ["locker", `ALTER TABLE export_tokens ADD COLUMN locker TEXT NOT NULL DEFAULT ''`],
+  ["expires_at", `ALTER TABLE export_tokens ADD COLUMN expires_at INTEGER`],
+];
+// skill_versions gained the app's name when AI apps came to save skills (src/skills/service.ts, saveSkill).
+const SKILL_VERSIONS_ALTERS: [column: string, alter: string][] = [
+  ["client", `ALTER TABLE skill_versions ADD COLUMN client TEXT NOT NULL DEFAULT ''`],
+];
+// memberships gained who was put there by a directory group (src/scim/settle.ts).
+const MEMBERSHIPS_ALTERS: [column: string, alter: string][] = [
+  ["by_group", `ALTER TABLE memberships ADD COLUMN by_group INTEGER NOT NULL DEFAULT 0`],
+];
+// scim_users gained whether a directory group may bring somebody in (src/scim/settle.ts).
+const SCIM_USERS_ALTERS: [column: string, alter: string][] = [
+  ["trust", `ALTER TABLE scim_users ADD COLUMN trust TEXT NOT NULL DEFAULT ''`],
+];
 const ALL_COLUMNS = MIGRATION.map(([column]) => column);
-const TRIGGER_DDL = new Map([...readFileSync(resolve(import.meta.dirname, "../../db/schema.sql"), "utf8").matchAll(/CREATE TRIGGER IF NOT EXISTS (\w+)[\s\S]*?END;/g)].map(m => [m[1], m[0].slice(0, -1)]));
+const TRIGGER_DDL = new Map([...readFileSync(resolve(import.meta.dirname, "../../db/schema.sql"), "utf8").matchAll(/CREATE TRIGGER IF NOT EXISTS (\w+)[\s\S]*?END;/g)].map(m => [m[1], m[0].slice(0, -1)]))
+  .set("entries_text_changed", ENTRY_TEXT_CHANGED_TRIGGER_DDL); // reads a runtime ALTER column, so it is not in schema.sql
 const PROMPT_CAPSULE_TRIGGERS = [
   "prompt_capsule_entry_insert",
   "prompt_capsule_entry_update",
   "prompt_capsule_entry_delete",
   "prompt_capsule_workspace_delete",
+];
+const ADDRESS_TRIGGERS = ["address_confirmation_person", "address_confirmation_link", "address_confirmation_passkey", "address_confirmation_session", "first_sign_in_passkey", "first_sign_in_link"];
+const TEAM_WEBHOOKS_TRIGGER = "team_webhooks_workspace_delete";
+const SKILLS_TRIGGERS = ["skills_delete", "skills_workspace_delete"];
+const SCIM_GROUPS_TRIGGER = "scim_groups_locker_delete";
+const SHARE_REQUESTS_TRIGGERS = [
+  "share_requests_entry_update", "share_requests_entry_delete", "share_requests_team_leave", "share_requests_person", "share_requests_workspace_delete",
 ];
 // Lexical recall index (FTS5, trigram). entries_fts and its three sync
 // triggers are NOT in SCHEMA_OBJECTS/POST_COLUMN_OBJECTS (ownership v2.2):
@@ -76,7 +120,10 @@ const ALL_OBJECTS = ["entries", "idx_entries_created_at", "idx_entries_source", 
   "workspaces", "prompt_capsule_revisions", "idx_workspaces_kind", "users", "idx_users_token_hash", "idx_users_email",
   "memberships", "idx_memberships_workspace", "entry_events", "idx_entry_events_entry", "idx_entry_events_created",
   "idx_entry_events_actor", "idx_entry_events_held", "idx_entry_events_life_end",
-  "admin_events", "idx_admin_events_created", "maintenance_cursor", "idx_entries_workspace_created", "idx_entries_capsule",
+  "admin_events", "idx_admin_events_created", "idx_admin_events_owner_visits", "owner_secrets", "app_secrets", "app_settings_key", "sign_in_state", "setup_codes_used", "scim_token", "scim_users", "idx_scim_users_name", "export_tokens", "notification_outbox", "idx_notification_outbox_due", "team_webhooks", "share_requests", "idx_share_requests_entry", "idx_share_requests_team", "idx_share_requests_requester", "idx_share_requests_kept", "maintenance_cursor", "idx_entries_workspace_created", "idx_entries_capsule",
+  // OIDC sign-in.
+  "sessions", "passkeys", "idx_passkeys_user", "user_identities", "sign_in_invites", "sign_in_attempts", "ai_usage",
+  "idx_user_identities_user", "idx_sessions_expires", "idx_sign_in_invites_expires", "idx_sign_in_attempts_expires",
   // Projects registry; idx_entries_project is post-column like the capsule index.
   "projects", "idx_projects_workspace", "idx_entries_project",
   // Held draft digests (T-0089.4.4); post-column like the capsule and project indexes.
@@ -85,6 +132,16 @@ const ALL_OBJECTS = ["entries", "idx_entries_created_at", "idx_entries_source", 
   "idx_entries_when", "idx_entries_task", "idx_entries_insight", "idx_entries_stale",
   // Decision ledger and standing memory (T-0089.7.1, T-0089.7.2): partial indexes, post-column.
   "idx_entries_ledger", "idx_entries_standing",
+  // Skills.
+  "skills", "skill_versions", "idx_skill_versions_published", "idx_skill_versions_waiting", "idx_skill_versions_draft", "skills_off", "log_streams", "access_events", "idx_access_events_created", "holds", "app_use", "warning_signs",
+  // Directory groups.
+  "scim_groups", "idx_scim_groups_name", "scim_group_members", "idx_scim_group_members_user",
+  // Scheduled backup.
+  "backup_storage",
+  // Family Controls.
+  "family_members",
+  // Merging lockers.
+  "locker_moves", "locker_move_twins",
   // Web Push subscriptions.
   "push_subscriptions", "idx_push_subscriptions_workspace",
   // Sampled recall log (T-0089.5.2 Part A).
@@ -96,8 +153,13 @@ const ALL_OBJECTS = ["entries", "idx_entries_created_at", "idx_entries_source", 
   "entries_fts",
   "entry_counts",
   ...PROMPT_CAPSULE_TRIGGERS,
+  TEAM_WEBHOOKS_TRIGGER,
+  ...SKILLS_TRIGGERS,
+  SCIM_GROUPS_TRIGGER,
+  ...SHARE_REQUESTS_TRIGGERS,
   ...FTS_TRIGGERS,
-  ...ENTRY_COUNTS_TRIGGERS];
+  ...ENTRY_COUNTS_TRIGGERS,
+  "entries_text_changed", ...ADDRESS_TRIGGERS];
 // Columns in the base CREATE of entries since v3 — present on every brain init touches.
 const BASE_COLUMNS = ["id", "content", "tags", "source", "created_at", "vector_ids", "workspace_id", "actor_id"];
 /** Every object + column a fully-migrated brain reports through the probe. */
@@ -109,6 +171,7 @@ const FULLY_MIGRATED = {
   adminEventColumns: ADMIN_EVENTS_ALTERS.map(([c]) => c),
   entryVersionColumns: ENTRY_VERSIONS_ALTERS.map(([c]) => c),
   entriesTrashColumns: ENTRIES_TRASH_ALTERS.map(([c]) => c),
+  workspaceColumns: WORKSPACES_ALTERS.map(([c]) => c),
 };
 
 /** The catalogue read that opens every init. Spelled out so tests can exclude it by name. */
@@ -126,13 +189,20 @@ type Row = { created_at: number; updated_at?: number | null };
 // `objects` defaults from the columns: a brain carrying migration columns necessarily has
 // the table they sit on, and a brain carrying none is the fresh case where nothing exists.
 // Pass it explicitly for anything in between.
-function makeMigrationDb(existingColumns: string[] = [], rows: Row[] = [], existingObjects?: string[], existingEdgeColumns: string[] = [], existingUserColumns: string[] = [], existingAdminEventColumns: string[] = [], existingEntryVersionColumns: string[] = [], existingEntriesTrashColumns: string[] = []) {
+function makeMigrationDb(existingColumns: string[] = [], rows: Row[] = [], existingObjects?: string[], existingEdgeColumns: string[] = [], existingUserColumns: string[] = [], existingAdminEventColumns: string[] = [], existingEntryVersionColumns: string[] = [], existingEntriesTrashColumns: string[] = [], existingWorkspaceColumns: string[] = []) {
   const columns = new Set(existingColumns.length ? [...BASE_COLUMNS, ...existingColumns] : []);
   const edgeColumns = new Set(existingEdgeColumns);
   const userColumns = new Set(existingUserColumns);
   const adminEventColumns = new Set(existingAdminEventColumns);
   const entryVersionColumns = new Set(existingEntryVersionColumns);
   const entriesTrashColumns = new Set(existingEntriesTrashColumns);
+  const workspaceColumns = new Set(existingWorkspaceColumns);
+  const webhookColumns = new Set(existingColumns.length ? TEAM_WEBHOOKS_ALTERS.map(([c]) => c) : []);
+  const exportTokenColumns = new Set(existingColumns.length ? EXPORT_TOKENS_ALTERS.map(([c]) => c) : []);
+  const skillVersionColumns = new Set(existingColumns.length ? SKILL_VERSIONS_ALTERS.map(([c]) => c) : []);
+  const membershipColumns = new Set(existingColumns.length ? MEMBERSHIPS_ALTERS.map(([c]) => c) : []);
+  const scimUserColumns = new Set(existingColumns.length ? SCIM_USERS_ALTERS.map(([c]) => c) : []);
+  const userIdentityColumns = new Set(existingColumns.length ? ["hd"] : []);
   const objects = new Set(existingObjects ?? (existingColumns.length ? ALL_OBJECTS : []));
   const execd: string[] = [];
   const prepared: string[] = [];
@@ -149,6 +219,13 @@ function makeMigrationDb(existingColumns: string[] = [], rows: Row[] = [], exist
     if (created[1] === "admin_events") ADMIN_EVENTS_ALTERS.forEach(([c]) => adminEventColumns.add(c));
     if (created[1] === "entry_versions") ENTRY_VERSIONS_ALTERS.forEach(([c]) => entryVersionColumns.add(c));
     if (created[1] === "entries_trash") ENTRIES_TRASH_ALTERS.forEach(([c]) => entriesTrashColumns.add(c));
+    if (created[1] === "team_webhooks") TEAM_WEBHOOKS_ALTERS.forEach(([c]) => webhookColumns.add(c));
+    if (created[1] === "export_tokens") EXPORT_TOKENS_ALTERS.forEach(([c]) => exportTokenColumns.add(c));
+    if (created[1] === "skill_versions") SKILL_VERSIONS_ALTERS.forEach(([c]) => skillVersionColumns.add(c));
+    if (created[1] === "memberships") MEMBERSHIPS_ALTERS.forEach(([c]) => membershipColumns.add(c));
+    if (created[1] === "scim_users") SCIM_USERS_ALTERS.forEach(([c]) => scimUserColumns.add(c));
+    if (created[1] === "user_identities" && /\bhd\b/.test(sql)) userIdentityColumns.add("hd");
+    if (created[1] === "workspaces") WORKSPACES_ALTERS.forEach(([c]) => workspaceColumns.add(c));
   };
 
   const DB = {
@@ -161,7 +238,8 @@ function makeMigrationDb(existingColumns: string[] = [], rows: Row[] = [], exist
           : table === "users" ? userColumns
             : table === "admin_events" ? adminEventColumns
               : table === "entry_versions" ? entryVersionColumns
-                : table === "entries_trash" ? entriesTrashColumns : columns;
+                : table === "entries_trash" ? entriesTrashColumns
+                  : table === "workspaces" ? workspaceColumns : table === "team_webhooks" ? webhookColumns : table === "export_tokens" ? exportTokenColumns : table === "skill_versions" ? skillVersionColumns : table === "memberships" ? membershipColumns : table === "scim_users" ? scimUserColumns : table === "user_identities" ? userIdentityColumns : columns;
         if (target.has(column)) throw new Error(`D1_EXEC_ERROR: duplicate column name: ${column}`);
         target.add(column);
         if (table === "entries" && column === "updated_at") rows.forEach(r => { r.updated_at = null; });
@@ -180,9 +258,10 @@ function makeMigrationDb(existingColumns: string[] = [], rows: Row[] = [], exist
               ...[...objects].map(name => ({
                 kind: name.startsWith("idx_")
                   ? "index"
-                  : PROMPT_CAPSULE_TRIGGERS.includes(name) || FTS_TRIGGERS.includes(name) || ENTRY_COUNTS_TRIGGERS.includes(name) ? "trigger" : "table",
+                  : name === TEAM_WEBHOOKS_TRIGGER || ADDRESS_TRIGGERS.includes(name) || SHARE_REQUESTS_TRIGGERS.includes(name) || PROMPT_CAPSULE_TRIGGERS.includes(name) || FTS_TRIGGERS.includes(name) || ENTRY_COUNTS_TRIGGERS.includes(name) ? "trigger" : "table",
                 name,
-                definition: name === "idx_entries_capsule" ? `CREATE INDEX IF NOT EXISTS idx_entries_capsule ON entries(workspace_id, id) WHERE instr(lower(tags), '"capsule:') > 0` : TRIGGER_DDL.get(name),
+                definition: name === "idx_entries_capsule" ? `CREATE INDEX IF NOT EXISTS idx_entries_capsule ON entries(workspace_id, id) WHERE instr(lower(tags), '"capsule:') > 0`
+                  : name === "idx_user_identities_user" ? `CREATE UNIQUE INDEX idx_user_identities_user ON user_identities(user_id, (issuer = 'google'))` : TRIGGER_DDL.get(name),
               })),
               ...[...columns].map(name => ({ kind: "column", name })),
               ...[...edgeColumns].map(name => ({ kind: "edge_column", name })),
@@ -190,6 +269,13 @@ function makeMigrationDb(existingColumns: string[] = [], rows: Row[] = [], exist
               ...[...adminEventColumns].map(name => ({ kind: "admin_event_column", name })),
               ...[...entryVersionColumns].map(name => ({ kind: "entry_version_column", name })),
               ...[...entriesTrashColumns].map(name => ({ kind: "entries_trash_column", name })),
+              ...[...workspaceColumns].map(name => ({ kind: "workspace_column", name })),
+              ...[...webhookColumns].map(name => ({ kind: "team_webhook_column", name })),
+              ...[...exportTokenColumns].map(name => ({ kind: "export_token_column", name })),
+              ...[...skillVersionColumns].map(name => ({ kind: "skill_version_column", name })),
+              ...[...membershipColumns].map(name => ({ kind: "membership_column", name })),
+              ...[...scimUserColumns].map(name => ({ kind: "scim_user_column", name })),
+              ...[...userIdentityColumns].map(name => ({ kind: "user_identity_column", name })),
             ]
             : [],
         }),
@@ -231,7 +317,7 @@ describe("initializeDatabase updated_at migration", () => {
 
     await initializeDatabase(env);
 
-    expect(prepared.filter(s => !PROBE.test(s) && !s.startsWith("CREATE TRIGGER") && !s.startsWith("CREATE VIRTUAL TABLE")
+    expect(prepared.filter(s => !PROBE.test(s) && !s.startsWith("CREATE TRIGGER") && !s.startsWith("CREATE VIRTUAL TABLE") && !s.includes("idx_user_identities_user")
       && !s.startsWith("CREATE TABLE entry_counts") && !s.startsWith("INSERT INTO entry_counts"))).toEqual([]);
     expect(touchesEntries(execd)).toEqual([]);
     // The rows are left NULL on purpose — readers coalesce updated_at to created_at.
@@ -253,7 +339,7 @@ describe("initializeDatabase updated_at migration", () => {
   describe("cost on a migrated brain", () => {
     it("costs one statement and issues no DDL when the schema is already complete", async () => {
       const { env, execd, prepared } = makeMigrationDb(
-        FULLY_MIGRATED.entryColumns, rowsAged(1), FULLY_MIGRATED.objects, FULLY_MIGRATED.edgeColumns, FULLY_MIGRATED.userColumns, FULLY_MIGRATED.adminEventColumns, FULLY_MIGRATED.entryVersionColumns, FULLY_MIGRATED.entriesTrashColumns,
+        FULLY_MIGRATED.entryColumns, rowsAged(1), FULLY_MIGRATED.objects, FULLY_MIGRATED.edgeColumns, FULLY_MIGRATED.userColumns, FULLY_MIGRATED.adminEventColumns, FULLY_MIGRATED.entryVersionColumns, FULLY_MIGRATED.entriesTrashColumns, FULLY_MIGRATED.workspaceColumns,
       );
 
       await initializeDatabase(env);
@@ -306,9 +392,52 @@ describe("initializeDatabase updated_at migration", () => {
       // MOVED 79 -> 81 (cloud re-review MINOR, R22 crowd-out fix) by idx_entry_events_actor and idx_entry_events_held.
       // MOVED 81 -> 82 (R23, budget auditor BLOCK) by idx_entry_events_life_end.
       // MOVED 82 -> 83 by entries_fts_vocab, the fts5vocab table that prices distillation's df counts.
-      expect(migrated).toBe(83); // measured on the merged tree (T5 recall_log objects + Track 2 validity ALTERs + T7 ledger/standing indexes + entry_events actor/held/life_end indexes)
+      // MOVED 83 -> 84 by the users.default_team ALTER.
+      // MOVED 84 -> 85 by the export_tokens table.
+      // MOVED 85 -> 86 by the workspaces.share_mode ALTER.
+      // MOVED 86 -> 94 by the four OIDC sign-in tables and their four indexes.
+      // MOVED 94 -> 95 by the owner_secrets table.
+      // MOVED 95 -> 96 by the notification_outbox table.
+      // MOVED 96 -> 97 by the team_webhooks table.
+      // MOVED 97 -> 98 by the users.email_notices ALTER.
+      // MOVED 98 -> 100 by idx_notification_outbox_due and team_webhooks_workspace_delete.
+      // MOVED 100 -> 110 by the share_requests table, its four indexes and its five triggers.
+      // MOVED 110 -> 111 by the team_webhooks.name ALTER.
+      // MOVED 111 -> 112 by the workspaces.deleting ALTER.
+      // MOVED 112 -> 114 by the app_secrets and app_settings_key tables.
+      // MOVED 114 -> 117 by the scim_token and scim_users tables and their name index.
+      // MOVED 117 -> 119 by the passkeys table and its index.
+      // MOVED 119 -> 120 by the ai_usage table.
+      // MOVED 120 -> 123 by the three export_tokens ALTERs for script keys.
+      // MOVED 123 -> 125 by the sign_in_state and setup_codes_used tables.
+      // MOVED 125 -> 133 by skills: three tables, three indexes and two triggers.
+      // MOVED 133 -> 134 by the skill_versions.client ALTER.
+      // MOVED 134 -> 137 by log_streams, access_events and its index.
+      // MOVED 137 -> 143 by directory groups: two tables, two indexes, a trigger and the memberships.by_group ALTER.
+      // MOVED 143 -> 144 by the app_use table.
+      // MOVED 144 -> 145 by the backup_storage table.
+      // MOVED 145 -> 146 by the warning_signs table.
+      // MOVED 146 -> 147 by the family_members table.
+      // MOVED 147 -> 148 by the holds table.
+      // MOVED 148 -> 151 by the three workspaces.retention ALTERs.
+      // MOVED 151 -> 153 by the locker_moves and locker_move_twins tables.
+      // MOVED 153 -> 155 by the text_changed_at ALTER and its trigger.
+      // MOVED 155 -> 156 by idx_admin_events_owner_visits.
+      // MOVED 156 -> 159 by the two users ALTERs of a confirmed address and scim_users.trust.
+      // MOVED 159 -> 158: no ALTER for skill_versions.client where this pass made the table.
+      // MOVED 158 -> 162 by the four address_confirmation triggers.
+      // MOVED 162 -> 166 by the users ALTERs never_signed_in and added_by and the two first_sign_in triggers.
+      expect(migrated).toBe(166); // measured on the merged tree (T5 recall_log objects + Track 2 validity ALTERs + T7 ledger/standing indexes + entry_events actor/held/life_end indexes)
       expect(execd.length + prepared.length).toBe(migrated + 3); // three probes total
-      expect(prepared).toHaveLength(16); // three probes plus thirteen prepared DDLs (four capsule triggers, entries_fts + its three triggers, entry_counts + its three triggers + its seed)
+      // MOVED 16 -> 17 by the team_webhooks_workspace_delete trigger.
+      // MOVED 17 -> 22 by the five share_requests triggers.
+      // MOVED 22 -> 24 by the two skills triggers.
+      // MOVED 24 -> 25 by the scim_groups_locker_delete trigger.
+      // MOVED 25 -> 26 by the entries_text_changed trigger.
+      // MOVED 26 -> 30 by the four address_confirmation triggers.
+      // MOVED 30 -> 32 by the two first_sign_in triggers.
+      // MOVED 32 -> 33 by idx_user_identities_user, which goes with the triggers.
+      expect(prepared).toHaveLength(33); // three probes plus twenty-two prepared DDLs (four capsule triggers, entries_fts + its three triggers, entry_counts + its three triggers + its seed)
       expect(touchesEntries(execd)).toEqual([]);
     });
 
@@ -322,6 +451,7 @@ describe("initializeDatabase updated_at migration", () => {
         ...MIGRATION.filter(([column]) => !present.includes(column)),
         ...TENANCY_EDGE_ALTERS,
         ...USERS_ALTERS,
+        ...WORKSPACES_ALTERS,
         ...ADMIN_EVENTS_ALTERS,
         ...ENTRY_VERSIONS_ALTERS,
         ...ENTRIES_TRASH_ALTERS,
@@ -344,7 +474,15 @@ describe("initializeDatabase updated_at migration", () => {
 
       expect(execd).toHaveLength(once);
       // MOVED 9 -> 14 (T-0065): entry_counts + its three triggers + its seed.
-      expect(prepared).toHaveLength(14); // one probe + thirteen prepared DDLs (four capsule triggers, entries_fts + its three triggers, entry_counts + its three triggers + its seed); no repeat work
+      // MOVED 14 -> 15 by the team_webhooks_workspace_delete trigger.
+      // MOVED 15 -> 20 by the five share_requests triggers.
+      // MOVED 20 -> 22 by the two skills triggers.
+      // MOVED 22 -> 23 by the scim_groups_locker_delete trigger.
+      // MOVED 23 -> 24 by the entries_text_changed trigger.
+      // MOVED 24 -> 28 by the four address_confirmation triggers.
+      // MOVED 28 -> 30 by the two first_sign_in triggers.
+      // MOVED 30 -> 31 by idx_user_identities_user, which goes with the triggers.
+      expect(prepared).toHaveLength(31); // one probe + twenty-two prepared DDLs (four capsule triggers, entries_fts + its three triggers, entry_counts + its three triggers + its seed); no repeat work
     });
 
     it("shares one in-flight promise across concurrent callers", async () => {
@@ -365,7 +503,15 @@ describe("initializeDatabase updated_at migration", () => {
       await initializeDatabase(env);
 
       // MOVED 10 -> 15 (T-0065): entry_counts + its three triggers + its seed.
-      expect(prepared).toHaveLength(15); // first probe + thirteen prepared DDLs (four capsule triggers, entries_fts + its three triggers, entry_counts + its three triggers + its seed) + second probe
+      // MOVED 15 -> 16 by the team_webhooks_workspace_delete trigger.
+      // MOVED 16 -> 21 by the five share_requests triggers.
+      // MOVED 21 -> 23 by the two skills triggers.
+      // MOVED 23 -> 24 by the scim_groups_locker_delete trigger.
+      // MOVED 24 -> 25 by the entries_text_changed trigger.
+      // MOVED 25 -> 29 by the four address_confirmation triggers.
+      // MOVED 29 -> 31 by the two first_sign_in triggers.
+      // MOVED 31 -> 32 by idx_user_identities_user, which goes with the triggers.
+      expect(prepared).toHaveLength(32); // first probe + twenty-two prepared DDLs (four capsule triggers, entries_fts + its three triggers, entry_counts + its three triggers + its seed) + second probe
     });
   });
 
@@ -493,7 +639,8 @@ describe("initializeDatabase updated_at migration", () => {
 
     await initializeDatabase(env);
 
-    const all = [...execd, ...prepared];
+    // The trigger's own body names an UPDATE; creating it writes no row.
+    const all = [...execd, ...prepared].filter(s => s !== ENTRY_TEXT_CHANGED_TRIGGER_DDL);
     expect(all.filter(s => /UPDATE\s+entries/i.test(s))).toEqual([]);
     expect(all.filter(s => /updated_at IS NULL/i.test(s))).toEqual([]);
     expect(rows.filter(r => r.updated_at == null)).toHaveLength(50_000);
@@ -678,7 +825,44 @@ describe("initializeDatabase against real SQLite", () => {
     // MOVED 73 -> 75 (cloud re-review MINOR, R22 crowd-out fix) by idx_entry_events_actor and idx_entry_events_held.
     // MOVED 75 -> 76 (R23, budget auditor BLOCK) by idx_entry_events_life_end.
     // MOVED 76 -> 77 by entries_fts_vocab.
-    expect(cold).toBe(77); // one probe, then the 76 statements a new brain needs
+    // MOVED 77 -> 78 by the users.default_team ALTER.
+    // MOVED 78 -> 79 by the export_tokens table.
+    // MOVED 79 -> 80 by the workspaces.share_mode ALTER.
+    // MOVED 80 -> 88 by the four OIDC sign-in tables and their four indexes.
+    // MOVED 88 -> 89 by the owner_secrets table.
+    // MOVED 89 -> 90 by the notification_outbox table.
+    // MOVED 90 -> 91 by the team_webhooks table.
+    // MOVED 91 -> 92 by the users.email_notices ALTER.
+    // MOVED 92 -> 94 by idx_notification_outbox_due and team_webhooks_workspace_delete.
+    // MOVED 94 -> 104 by the share_requests table, its four indexes and its five triggers.
+    // MOVED 104 -> 105 by the team_webhooks.name ALTER.
+    // MOVED 105 -> 106 by the workspaces.deleting ALTER.
+    // MOVED 106 -> 108 by the app_secrets and app_settings_key tables.
+    // MOVED 108 -> 111 by the scim_token and scim_users tables and their name index.
+    // MOVED 111 -> 113 by the passkeys table and its index.
+    // MOVED 113 -> 114 by the ai_usage table.
+    // MOVED 114 -> 117 by the three export_tokens ALTERs for script keys.
+    // MOVED 117 -> 119 by the sign_in_state and setup_codes_used tables.
+    // MOVED 119 -> 127 by skills: three tables, three indexes and two triggers.
+    // MOVED 127 -> 128 by the skill_versions.client ALTER.
+    // MOVED 128 -> 131 by log_streams, access_events and its index.
+    // MOVED 131 -> 137 by directory groups: two tables, two indexes, a trigger and the memberships.by_group ALTER.
+    // MOVED 137 -> 138 by the app_use table.
+    // MOVED 138 -> 139 by the backup_storage table.
+    // MOVED 139 -> 140 by the warning_signs table.
+    // MOVED 140 -> 141 by the family_members table.
+    // MOVED 141 -> 142 by the holds table.
+    // MOVED 142 -> 145 by the three workspaces.retention ALTERs.
+    // MOVED 145 -> 147 by the locker_moves and locker_move_twins tables.
+    // MOVED 147 -> 149 by the text_changed_at ALTER and its trigger.
+    // MOVED 149 -> 150 by idx_admin_events_owner_visits.
+    // MOVED 150 -> 153 by the two users ALTERs of a confirmed address and scim_users.trust.
+    // MOVED 153 -> 152: no ALTER for skill_versions.client where this pass made the table.
+    // MOVED 152 -> 156 by the four address_confirmation triggers.
+    // MOVED 156 -> 139: the 18 triggers after the columns go in one call.
+    // MOVED 139 -> 141 by the users ALTERs never_signed_in and added_by.
+    // MOVED 141 -> 140: idx_user_identities_user goes with the triggers.
+    expect(cold).toBe(140); // one probe, then the calls a new brain needs
     expect(d1.issued).toHaveLength(1);
     expect(d1.issued[0]).toMatch(PROBE);
   });
@@ -701,6 +885,7 @@ describe("initializeDatabase against real SQLite", () => {
       `ALTER TABLE entries ADD COLUMN when_label TEXT`,
       `ALTER TABLE entries ADD COLUMN valid_from INTEGER`,
       `ALTER TABLE entries ADD COLUMN valid_until INTEGER`,
+      `ALTER TABLE entries ADD COLUMN text_changed_at INTEGER`,
     ]);
     // schema.sql ships the whole v3 tenancy set — users (with default_share,
     // removed_at and last_used_at), workspaces, memberships, entry_events,
@@ -806,9 +991,16 @@ describe("initializeDatabase against real SQLite", () => {
     const userColumns = (await d1.db.prepare(`SELECT name FROM pragma_table_info('users')`).all())
       .results as { name: string }[];
     expect(userColumns.map(c => c.name)).toContain("last_used_at");
-    // Exactly one users ALTER — the two columns already there are not re-added.
+    // Exactly the users ALTERs this table is missing (last_used_at and the later default_team,
+    // email_notices and the two of a confirmed address); the two columns already there are not re-added.
     expect(d1.issued.filter(s => /^ALTER TABLE users/.test(s))).toEqual([
       `ALTER TABLE users ADD COLUMN last_used_at INTEGER`,
+      `ALTER TABLE users ADD COLUMN default_team TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE users ADD COLUMN email_notices INTEGER NOT NULL DEFAULT 1`,
+      `ALTER TABLE users ADD COLUMN email_confirmed TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE users ADD COLUMN email_confirmed_at INTEGER NOT NULL DEFAULT 0`,
+      `ALTER TABLE users ADD COLUMN never_signed_in INTEGER NOT NULL DEFAULT 0`,
+      `ALTER TABLE users ADD COLUMN added_by TEXT NOT NULL DEFAULT ''`,
     ]);
     // Nothing wrote to the row: every field survives and the new one reads NULL.
     const row = await d1.db.prepare(`SELECT * FROM users WHERE id = 'u1'`).first() as Record<string, unknown>;
@@ -817,6 +1009,8 @@ describe("initializeDatabase against real SQLite", () => {
       token_hash: "hash-1", suspended: 0, created_at: 1000, default_share: "company", removed_at: null,
     });
     expect(row.last_used_at).toBeNull();
+    expect(row.default_team).toBe("");
+    expect(row.email_notices).toBe(1);
     expect(d1.issued.some(s => /^(INSERT|UPDATE|DELETE)\b/i.test(s))).toBe(false);
   });
 
@@ -1215,8 +1409,8 @@ describe("initializeDatabase against real SQLite", () => {
       await initializeDatabase(envWithKv(d1, kv));
 
       expect(await ftsObjectNames(d1)).toEqual(["entries_fts", "entries_fts_delete", "entries_fts_insert", "entries_fts_update"]);
-      // versions:since (T-0089.1.1) is written the pass entry_versions is created, fresh brains included.
-      expect(calls).toEqual([`put:${VERSIONS_SINCE_KV_KEY}`, `put:${FTS_READY_KV_KEY}`]);
+      // versions:since (T-0089.1.1) is written the pass entry_versions is created, fresh brains included, after a look at whether another pass just did.
+      expect(calls).toEqual(["get", `put:${VERSIONS_SINCE_KV_KEY}`, `put:${FTS_READY_KV_KEY}`]);
     });
 
     // Probe failure (combined review of Tasks 4-6): `existing === null` must

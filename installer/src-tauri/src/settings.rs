@@ -90,9 +90,9 @@ pub static CONTROLS: &[Control] = &[
         keys: &["DUPLICATE_BLOCK_THRESHOLD", "DUPLICATE_FLAG_THRESHOLD"],
         forward_only: true,
         levels: &[
-            lvl!("permissive", "DUPLICATE_BLOCK_THRESHOLD" => 0.99, "DUPLICATE_FLAG_THRESHOLD" => 0.95),
-            lvl!("standard", "DUPLICATE_BLOCK_THRESHOLD" => 0.95, "DUPLICATE_FLAG_THRESHOLD" => 0.85),
-            lvl!("strict", "DUPLICATE_BLOCK_THRESHOLD" => 0.9, "DUPLICATE_FLAG_THRESHOLD" => 0.75),
+            lvl!("permissive", "DUPLICATE_BLOCK_THRESHOLD" => 0.999, "DUPLICATE_FLAG_THRESHOLD" => 0.95),
+            lvl!("standard", "DUPLICATE_BLOCK_THRESHOLD" => 0.995, "DUPLICATE_FLAG_THRESHOLD" => 0.92),
+            lvl!("strict", "DUPLICATE_BLOCK_THRESHOLD" => 0.99, "DUPLICATE_FLAG_THRESHOLD" => 0.88),
         ],
     },
     Control {
@@ -194,11 +194,9 @@ fn values_eq(a: &Value, b: &Value) -> bool {
 pub const LLM_MODELS: &[&str] = &[
     "@cf/meta/llama-4-scout-17b-16e-instruct",
     "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-    "@cf/meta/llama-3.1-8b-instruct-fast",
     "@cf/mistralai/mistral-small-3.1-24b-instruct",
-    "@cf/qwen/qwen2.5-coder-32b-instruct",
-    // The largest model on offer, and the shipped INSIGHT_LLM_MODEL default —
-    // last because every entry above it is smaller.
+    "@cf/openai/gpt-oss-20b",
+    // The largest model on offer, and the shipped INSIGHT_LLM_MODEL default.
     "@cf/openai/gpt-oss-120b",
 ];
 
@@ -618,7 +616,7 @@ mod tests {
                 let (status, payload) = match (method.as_str(), url.as_str()) {
                     ("GET", "/config") => (
                         200,
-                        r#"{"ok":true,"config":{"MMR_LAMBDA":0.7,"RECENCY_FLOOR":0.6,"RECENCY_FLOOR_DURABLE":0.9,"RECENCY_FLOOR_VOLATILE":0.15,"DEFAULT_HOPS":0,"GRAPH_HOP_DECAY":0.6,"RECALL_OUTPUT_BUDGET":12000,"SNIPPET_MAX_CHARS":400,"RECALL_FULL_MATCHES":2,"DUPLICATE_BLOCK_THRESHOLD":0.95,"DUPLICATE_FLAG_THRESHOLD":0.85,"COMPRESSION_IMPORTANCE_THRESHOLD":4,"COMPRESSION_MIN_RECALL":2,"COMPRESSION_MIN_AGE_MS":5184000000,"TRASH_RETENTION_DAYS":14,"VERSION_KEEP":20,"LLM_MODEL":"@cf/meta/llama-4-scout-17b-16e-instruct","INSIGHT_LLM_MODEL":"@cf/openai/gpt-oss-120b"},"overrides":{},"defaults":{}}"#.to_string(),
+                        r#"{"ok":true,"config":{"MMR_LAMBDA":0.7,"RECENCY_FLOOR":0.6,"RECENCY_FLOOR_DURABLE":0.9,"RECENCY_FLOOR_VOLATILE":0.15,"DEFAULT_HOPS":0,"GRAPH_HOP_DECAY":0.6,"RECALL_OUTPUT_BUDGET":12000,"SNIPPET_MAX_CHARS":400,"RECALL_FULL_MATCHES":2,"DUPLICATE_BLOCK_THRESHOLD":0.995,"DUPLICATE_FLAG_THRESHOLD":0.92,"COMPRESSION_IMPORTANCE_THRESHOLD":4,"COMPRESSION_MIN_RECALL":2,"COMPRESSION_MIN_AGE_MS":5184000000,"TRASH_RETENTION_DAYS":14,"VERSION_KEEP":20,"LLM_MODEL":"@cf/meta/llama-4-scout-17b-16e-instruct","INSIGHT_LLM_MODEL":"@cf/openai/gpt-oss-120b"},"overrides":{},"defaults":{}}"#.to_string(),
                     ),
                     ("PATCH", "/config") if body.contains("\"BAD\"") => (
                         400,

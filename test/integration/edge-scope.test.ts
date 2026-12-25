@@ -119,7 +119,7 @@ describe("structural: every edge insert checks endpoint readability in the same 
   });
 
   it("finds the reviewed edge-insert sites", () => {
-    expect(sites.map((s) => s.file).sort()).toEqual(["entries/import.ts", "graph/edges.ts", "graph/edges.ts", "memory/trash.ts", "memory/validity.ts", "memory/validity.ts"]);
+    expect(sites.map((s) => s.file).sort()).toEqual(["entries/import.ts", "graph/edges.ts", "graph/edges.ts", "memory/trash.ts", "memory/validity.ts", "memory/validity.ts", "moves/drain.ts", "moves/drain.ts"]);
   });
 
   it("each one carries the shared readability guard", () => {
@@ -139,8 +139,11 @@ describe("structural: every edge insert checks endpoint readability in the same 
       if (explicit.has(c.file)) expect(c.args, c.file).toMatch(/readableWorkspaceIds: identity \? readableWorkspaces\(identity\)|readableWorkspaceIds: readableWorkspaces\(auth\)/);
       else expect(c.args, `${c.file}: ${c.args.slice(0, 120)}`).toMatch(/\.\.\.sameWorkspaceEdge\(/);
     }
-    // Import edges are automatic too: one workspace, the importer's own.
-    expect(readFileSync(join(SRC, "entries/import.ts"), "utf8")).toMatch(/const readable = \[writeCtx\.workspaceId\];/);
+    // Import edges are automatic too: one workspace each, the one both memories are in. That is the
+    // importer's personal one unless a team restore widens the places to look (opts.readable).
+    const importSrc = readFileSync(join(SRC, "entries/import.ts"), "utf8");
+    expect(importSrc).toMatch(/const readable = opts\.readable \?\? \[writeCtx\.workspaceId\];/);
+    expect(importSrc).toMatch(/const readable = \[workspaceId\];/);
   });
 
   it("the writers that take an actor require its readable workspaces", () => {

@@ -1,9 +1,10 @@
 //! Sets up the Brain Locker CLI (`brain`) on this computer.
 //!
 //! Two independent parts:
-//!   * write `~/.config/brainlocker/config.json` — the same Worker URL + auth
-//!     token the app already holds, so `brain` works the moment it's installed.
-//!     Existing keys are preserved. This is a plain file write and always works.
+//!   * write `~/.config/brainlocker/config.json`: the Worker URL and a key for
+//!     scripts that the person made in the dashboard and pasted here. The app's
+//!     own sign-in is never written to this file: it is plain text, and it opens
+//!     everything. Other settings in the file are preserved.
 //!   * detect the `brain` command. GUI apps on macOS launch with a bare PATH
 //!     (`/usr/bin:/bin:…`), so Homebrew, nvm, and Volta are invisible to a direct
 //!     `Command::new(…)`. It is resolved through the user's login shell, which
@@ -43,13 +44,14 @@ impl From<serde_json::Error> for CliConfigError {
     }
 }
 
-/// Writes `workerUrl` + `authToken` into the CLI config, preserving any other
-/// keys already present (the CLI may store defaults there). Creates the file
-/// and parent directory when missing.
-pub fn write_config(
+/// Writes `workerUrl` + `authToken` (a key for scripts, see
+/// [`parse_script_key`]) into the CLI config, preserving any other settings
+/// already present (the CLI may store defaults there). Creates the file and
+/// parent directory when missing.
+pub(crate) fn write_config(
     home: &Path,
     worker_url: &str,
-    auth_token: &str,
+    script_key: &str,
 ) -> Result<PathBuf, CliConfigError> {
     let path = config_path(home);
 
@@ -59,7 +61,7 @@ pub fn write_config(
     };
     let obj = root.as_object_mut().ok_or(CliConfigError::Malformed)?;
     obj.insert("workerUrl".to_string(), Value::String(worker_url.to_string()));
-    obj.insert("authToken".to_string(), Value::String(auth_token.to_string()));
+    obj.insert("authToken".to_string(), Value::String(script_key.to_string()));
 
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -68,35 +70,22 @@ pub fn write_config(
     Ok(path)
 }
 
-/// What [`write_config_for_hooks`] did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SharedConfig {
-    Written,
-    /// The file belongs to a different Brain Locker and was left as it was.
-    OtherBrain,
+/// What a key for scripts starts with (`SCRIPT_KEY_PREFIX` in the Worker).
+const SCRIPT_KEY_PREFIX: &str = "sbk_";
+
+/// A pasted key for scripts, trimmed, or `None` when it is not one. The prefix
+/// is what keeps the brain's own sign-in out of the plain-text file.
+pub fn parse_script_key(pasted: &str) -> Option<&str> {
+    let key = pasted.trim();
+    let secret = key.strip_prefix(SCRIPT_KEY_PREFIX)?;
+    let plain = secret.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    (secret.len() >= 16 && plain).then_some(key)
 }
 
 /// Two Worker addresses name the same brain. Case and trailing slashes are
 /// spelling, not identity.
 pub fn same_worker(a: &str, b: &str) -> bool {
     a.trim_end_matches('/').eq_ignore_ascii_case(b.trim_end_matches('/'))
-}
-
-/// [`write_config`] for the session hooks. The file is shared by the CLI and
-/// every tool's hooks, so a Connect only writes it when it is missing, names
-/// no brain, or already names this one. One that points at a different brain
-/// is left alone: repointing it would quietly move everything else on this
-/// computer to this brain. (The CLI row asks first instead: see
-/// [`write_config_for_cli`].)
-pub fn write_config_for_hooks(
-    home: &Path,
-    worker_url: &str,
-    auth_token: &str,
-) -> Result<SharedConfig, CliConfigError> {
-    if names_other_brain(home, worker_url)? {
-        return Ok(SharedConfig::OtherBrain);
-    }
-    write_config(home, worker_url, auth_token).map(|_| SharedConfig::Written)
 }
 
 /// The config file's text: `None` when it is not there or is blank, an error
@@ -132,10 +121,22 @@ pub fn names_other_brain(home: &Path, worker_url: &str) -> Result<bool, CliConfi
     Ok(matches!(existing_worker_url(home)?, Some(url) if !same_worker(&url, worker_url)))
 }
 
-/// What [`write_config_for_cli`] did.
+/// The key the shared config file already holds for this brain, if it does. The
+/// CLI and every session hook need one, and do nothing without it. (An older
+/// version of this app wrote the brain's own token here; it still counts, for
+/// as long as the brain takes it.)
+pub fn saved_key(home: &Path, worker_url: &str) -> Result<Option<String>, CliConfigError> {
+    let Some(text) = read_config_text(&config_path(home))? else { return Ok(None) };
+    let root: Value = serde_json::from_str(&text).map_err(|_| CliConfigError::Malformed)?;
+    let field = |name: &str| root.get(name).and_then(Value::as_str).unwrap_or_default().trim();
+    let ours = same_worker(field("workerUrl"), worker_url) && !field("authToken").is_empty();
+    Ok(ours.then(|| field("authToken").to_string()))
+}
+
+/// What [`save_script_key`] did.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CliWrite {
-    Written(PathBuf),
+pub enum KeyWrite {
+    Written,
     /// The file names a different Brain Locker and was left as it was. Carries
     /// that brain's host only (for the confirmation), never its token.
     OtherBrain { host: String },
@@ -151,25 +152,24 @@ pub fn worker_host(worker_url: &str) -> String {
         .unwrap_or_else(|| trimmed.trim_end_matches('/').to_string())
 }
 
-/// [`write_config`] for the CLI row. Pointing the CLI at this brain is that
-/// button's job, but the file is shared with every tool's session hooks, so a
-/// file that names a different brain is only repointed when `force` says the
-/// person chose to. Otherwise nothing is written and the other brain's host is
-/// returned so the app can ask.
-pub fn write_config_for_cli(
+/// [`write_config`] for a key the person pasted. The file is shared by the CLI
+/// and every tool's session hooks, so one that names a different brain is only
+/// repointed when `force` says the person chose to. Otherwise nothing is
+/// written and the other brain's host is returned so the app can ask.
+pub fn save_script_key(
     home: &Path,
     worker_url: &str,
-    auth_token: &str,
+    script_key: &str,
     force: bool,
-) -> Result<CliWrite, CliConfigError> {
+) -> Result<KeyWrite, CliConfigError> {
     if !force {
         if let Some(existing) = existing_worker_url(home)? {
             if !same_worker(&existing, worker_url) {
-                return Ok(CliWrite::OtherBrain { host: worker_host(&existing) });
+                return Ok(KeyWrite::OtherBrain { host: worker_host(&existing) });
             }
         }
     }
-    write_config(home, worker_url, auth_token).map(CliWrite::Written)
+    write_config(home, worker_url, script_key).map(|_| KeyWrite::Written)
 }
 
 /// Creates a new file that only its owner can read, failing if it exists. On
@@ -510,7 +510,7 @@ mod tests {
     }
 
     const URL: &str = "https://brainlocker.demo.workers.dev";
-    const TOKEN: &str = "hunter2hunter2";
+    const TOKEN: &str = "sbk_AbCdEf0123456789-_xyz";
 
     #[test]
     fn installs_our_cli_package() {
@@ -564,47 +564,31 @@ mod tests {
         path
     }
 
+    /// The hooks do nothing without both fields, so a Connect has to know.
     #[test]
-    fn hooks_write_a_missing_config() {
+    fn a_saved_key_counts_only_for_the_brain_it_was_saved_for() {
         let home = temp_home();
-        assert_eq!(write_config_for_hooks(&home, URL, TOKEN).unwrap(), SharedConfig::Written);
-        let parsed: Value =
-            serde_json::from_str(&fs::read_to_string(config_path(&home)).unwrap()).unwrap();
-        assert_eq!(parsed["workerUrl"], URL);
+        assert_eq!(saved_key(&home, URL).unwrap(), None);
+        write_raw(&home, &format!(r#"{{"workerUrl":"{URL}"}}"#));
+        assert_eq!(saved_key(&home, URL).unwrap(), None);
+        write_raw(&home, r#"{"authToken":"sbk_no-address"}"#);
+        assert_eq!(saved_key(&home, URL).unwrap(), None);
+        write_raw(&home, OTHER_RAW);
+        assert_eq!(saved_key(&home, URL).unwrap(), None);
+        assert!(names_other_brain(&home, URL).unwrap());
+        write_raw(&home, &format!(r#"{{"workerUrl":"{}/","authToken":"{TOKEN}"}}"#, URL.to_uppercase()));
+        assert_eq!(saved_key(&home, URL).unwrap().as_deref(), Some(TOKEN));
+        write_raw(&home, "not json");
+        assert!(saved_key(&home, URL).is_err());
     }
 
+    /// The file is plain text, so nothing but a key for scripts goes in it.
     #[test]
-    fn hooks_refresh_a_config_for_the_same_brain() {
-        let home = temp_home();
-        let path = write_raw(
-            &home,
-            &format!(r#"{{"workerUrl":"{}/","authToken":"old","defaultTags":["w"]}}"#, URL.to_uppercase()),
-        );
-        assert_eq!(write_config_for_hooks(&home, URL, TOKEN).unwrap(), SharedConfig::Written);
-        let parsed: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(parsed["authToken"], TOKEN);
-        assert_eq!(parsed["defaultTags"][0], "w");
-    }
-
-    #[test]
-    fn hooks_write_a_config_that_names_no_brain() {
-        let home = temp_home();
-        write_raw(&home, r#"{"defaultTags":["w"]}"#);
-        assert_eq!(write_config_for_hooks(&home, URL, TOKEN).unwrap(), SharedConfig::Written);
-    }
-
-    /// Another brain's config is never silently repointed: the CLI and every
-    /// other tool's hooks read the same file.
-    #[test]
-    fn hooks_leave_another_brains_config_alone() {
-        let home = temp_home();
-        let original = r#"{"workerUrl":"https://other-brain.workers.dev","authToken":"theirs"}"#;
-        let path = write_raw(&home, original);
-        assert_eq!(
-            write_config_for_hooks(&home, URL, TOKEN).unwrap(),
-            SharedConfig::OtherBrain
-        );
-        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    fn only_a_key_for_scripts_is_accepted() {
+        assert_eq!(parse_script_key(&format!("  {TOKEN}\n")), Some(TOKEN));
+        for no in ["", "hunter2hunter2hunter2", "sbk_", "sbk_short", "SBK_AbCdEf0123456789xx", "sbk_AbCdEf0123456789 x\"y"] {
+            assert_eq!(parse_script_key(no), None, "{no:?}");
+        }
     }
 
     const OTHER_RAW: &str =
@@ -613,8 +597,8 @@ mod tests {
     #[test]
     fn cli_writes_a_missing_config() {
         let home = temp_home();
-        let out = write_config_for_cli(&home, URL, TOKEN, false).unwrap();
-        assert_eq!(out, CliWrite::Written(config_path(&home)));
+        let out = save_script_key(&home, URL, TOKEN, false).unwrap();
+        assert_eq!(out, KeyWrite::Written);
         let parsed: Value = serde_json::from_str(&fs::read_to_string(config_path(&home)).unwrap()).unwrap();
         assert_eq!(parsed["workerUrl"], URL);
         assert_eq!(parsed["authToken"], TOKEN);
@@ -624,7 +608,7 @@ mod tests {
     fn cli_writes_when_the_config_names_no_brain() {
         let home = temp_home();
         write_raw(&home, r#"{"defaultTags":["w"]}"#);
-        assert!(matches!(write_config_for_cli(&home, URL, TOKEN, false).unwrap(), CliWrite::Written(_)));
+        assert!(matches!(save_script_key(&home, URL, TOKEN, false).unwrap(), KeyWrite::Written));
     }
 
     #[test]
@@ -634,7 +618,7 @@ mod tests {
             &home,
             &format!(r#"{{"workerUrl":"{}/","authToken":"old","defaultTags":["w"]}}"#, URL.to_uppercase()),
         );
-        assert!(matches!(write_config_for_cli(&home, URL, TOKEN, false).unwrap(), CliWrite::Written(_)));
+        assert!(matches!(save_script_key(&home, URL, TOKEN, false).unwrap(), KeyWrite::Written));
         let parsed: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(parsed["authToken"], TOKEN);
         assert_eq!(parsed["defaultTags"][0], "w");
@@ -656,8 +640,8 @@ mod tests {
         };
         let bytes_before = fs::read(&path).unwrap();
 
-        let out = write_config_for_cli(&home, URL, TOKEN, false).unwrap();
-        assert_eq!(out, CliWrite::OtherBrain { host: "brainlocker.example.workers.dev".into() });
+        let out = save_script_key(&home, URL, TOKEN, false).unwrap();
+        assert_eq!(out, KeyWrite::OtherBrain { host: "brainlocker.example.workers.dev".into() });
 
         assert_eq!(fs::read(&path).unwrap(), bytes_before);
         #[cfg(unix)]
@@ -677,7 +661,7 @@ mod tests {
     fn cli_writes_over_another_brain_when_forced() {
         let home = temp_home();
         let path = write_raw(&home, OTHER_RAW);
-        assert!(matches!(write_config_for_cli(&home, URL, TOKEN, true).unwrap(), CliWrite::Written(_)));
+        assert!(matches!(save_script_key(&home, URL, TOKEN, true).unwrap(), KeyWrite::Written));
         let parsed: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(parsed["workerUrl"], URL);
         assert_eq!(parsed["authToken"], TOKEN);
@@ -688,8 +672,8 @@ mod tests {
     fn the_other_brains_host_comes_from_worker_url_and_never_carries_a_token() {
         let home = temp_home();
         write_raw(&home, OTHER_RAW);
-        let out = write_config_for_cli(&home, URL, TOKEN, false).unwrap();
-        let CliWrite::OtherBrain { host } = out else { panic!("expected OtherBrain") };
+        let out = save_script_key(&home, URL, TOKEN, false).unwrap();
+        let KeyWrite::OtherBrain { host } = out else { panic!("expected OtherBrain") };
         assert_eq!(host, "brainlocker.example.workers.dev");
         assert!(!host.contains("their-secret-token"));
         assert!(!host.contains('/') && !host.contains(':'));
@@ -751,9 +735,9 @@ mod tests {
         assert!(matches!(existing_worker_url(&home), Err(CliConfigError::Unreadable(_))));
         assert!(names_other_brain(&home, URL).is_err());
         assert!(write_config(&home, URL, TOKEN).is_err());
-        assert!(write_config_for_hooks(&home, URL, TOKEN).is_err());
-        assert!(write_config_for_cli(&home, URL, TOKEN, false).is_err());
-        assert!(write_config_for_cli(&home, URL, TOKEN, true).is_err());
+        assert!(saved_key(&home, URL).is_err());
+        assert!(save_script_key(&home, URL, TOKEN, false).is_err());
+        assert!(save_script_key(&home, URL, TOKEN, true).is_err());
         assert_eq!(fs::read(&path).unwrap(), original);
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1, "no temp file");
     }

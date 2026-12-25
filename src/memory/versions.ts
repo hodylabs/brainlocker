@@ -2,10 +2,13 @@ import type { Env } from "../env";
 import type { ChangeContext } from "../lib/audit";
 import type { Identity } from "../lib/identity";
 import { assertCanEditContent } from "../lib/entry-access";
+import { lockerClosedSql } from "../lib/lockers";
+import { keptNoteSql } from "../hold/condition";
 import { readableWorkspaces } from "../lib/scope";
 import { ensureTenantBootstrap } from "../lib/tenancy";
 import { VERSIONS_SINCE_KV_KEY } from "../constants";
 import { isHeld } from "../quarantine/tags";
+import { childHistorySql } from "../family/sql";
 
 export type VersionReason = "update" | "append" | "merge" | "replace" | "rollup" | "status" | "due" | "mirror" | "revert" | "validity";
 export type ContentChange = { kind: "unchanged" } | { kind: "suffix" } | { kind: "next"; content: string };
@@ -211,6 +214,8 @@ export interface GuardedSnapshotManyInput {
   content: { kind: "unchanged" | "suffix" };
   meta?: Record<string, unknown>;
   now: number;
+  /** One more condition on the live row `e`, when the write it belongs to has one; values only through p. */
+  guard?: (p: Params) => string;
 }
 
 /**
@@ -218,7 +223,7 @@ export interface GuardedSnapshotManyInput {
  * guard is a cheap proxy for "still exactly the row the caller read" — workspace_id (shared: every
  * row here belongs to one caller-known workspace) plus each row's own (rowVersion, byte length of
  * content) — rather than the row's full content: rebinding a whole row's text into the guard is
- * what this exists to avoid (digest.ts's markSourcesRolledUp, measured at ~100 MB in one batch for
+ * what this exists to avoid (digest.ts's rolledUpStatements, measured at ~100 MB in one batch for
  * 50 sources of up to 1 MB each on real workerd D1). The tuple list is one JSON parameter, whatever
  * its length — same shape as buildSnapshotMany's id list, extended with the two extra guard columns
  * per row. Never skips a no-op, like buildSnapshotMany.
@@ -235,7 +240,7 @@ export function buildGuardedSnapshotMany(s: GuardedSnapshotManyInput): BuiltStat
          WHERE json_extract(t.value, '$[0]') = e.id
            AND json_extract(t.value, '$[1]') = COALESCE(e.updated_at, e.created_at)
            AND json_extract(t.value, '$[2]') = length(CAST(e.content AS BLOB))
-       )`,
+       )${s.guard ? ` AND ${s.guard(p)}` : ""}`,
     bindings: p.values(),
   };
 }
@@ -245,29 +250,39 @@ export function guardedSnapshotManyStatement(env: Env, s: GuardedSnapshotManyInp
   return env.DB.prepare(b.sql).bind(...b.bindings);
 }
 
-/** Bottom-up: keeps exactly the `keep` newest versions, never leaving a gap above the oldest kept. */
-export function buildPrune(entryId: string, keep: number): BuiltStatement {
+/**
+ * Bottom-up: keeps exactly the `keep` newest versions, never leaving a gap above the oldest kept. A child's note in My Locker
+ * keeps them all (childHistorySql), here and in the other statements that cut back history. That is asked once for a note, not of
+ * every version, so an edit does not read more the longer the history is. `synced`: a sync wrote this one, not the child, so the
+ * usual number counts, up to the first text that a person wrote.
+ */
+export function buildPrune(entryId: string, keep: number, synced = false): BuiltStatement {
   const p = new Params();
   const id = p.add(entryId);
+  // scope-exempt: by-id: the note being cut back, above
+  const own = `(SELECT MIN(v.seq) FROM entry_versions v WHERE v.entry_id = ${id} AND v.reason IN ('update', 'append', 'merge', 'replace', 'revert')) - 1`;
   return {
-    // scope-exempt: by-id: pruneStatement's caller prunes only the entry it just snapshotted, already authorized
+    // scope-exempt: by-id: pruneStatement's caller prunes only the entry it just snapshotted, already authorized. hold: asks
     sql: `DELETE FROM entry_versions WHERE entry_id = ${id}
-     AND seq <= (SELECT MAX(v.seq) FROM entry_versions v WHERE v.entry_id = ${id}) - ${p.add(keep)}`,
+     AND seq <= MIN((SELECT MAX(v.seq) FROM entry_versions v WHERE v.entry_id = ${id}) - ${p.add(keep)},
+       CASE WHEN ${childHistorySql(id)} THEN ${synced ? `COALESCE(${own}, 9e18)` : "0"} ELSE 9e18 END)
+     AND NOT ${keptNoteSql("entry_versions.entry_id")}`,
     bindings: p.values(),
   };
 }
 
-export function pruneStatement(env: Env, entryId: string, keep: number): D1PreparedStatement {
-  const b = buildPrune(entryId, keep);
+export function pruneStatement(env: Env, entryId: string, keep: number, synced = false): D1PreparedStatement {
+  const b = buildPrune(entryId, keep, synced);
   return env.DB.prepare(b.sql).bind(...b.bindings);
 }
 
 export function buildPruneMany(entryIds: string[], keep: number): BuiltStatement {
   const p = new Params();
   return {
-    // scope-exempt: by-id: pruneManyStatement's caller prunes only the ids it just snapshotted together, already authorized
-    sql: `DELETE FROM entry_versions WHERE entry_id IN (SELECT value FROM json_each(${p.add(JSON.stringify(entryIds))}))
-     AND seq <= (SELECT MAX(v.seq) FROM entry_versions v WHERE v.entry_id = entry_versions.entry_id) - ${p.add(keep)}`,
+    // scope-exempt: by-id: pruneManyStatement's caller prunes only the ids it just snapshotted together, already authorized. hold: asks
+    sql: `DELETE FROM entry_versions WHERE entry_id IN (SELECT j.value FROM json_each(${p.add(JSON.stringify(entryIds))}) j WHERE NOT ${childHistorySql("j.value")})
+     AND seq <= (SELECT MAX(v.seq) FROM entry_versions v WHERE v.entry_id = entry_versions.entry_id) - ${p.add(keep)}
+     AND NOT ${keptNoteSql("entry_versions.entry_id")}`,
     bindings: p.values(),
   };
 }
@@ -277,15 +292,16 @@ export function pruneManyStatement(env: Env, entryIds: string[], keep: number): 
   return env.DB.prepare(b.sql).bind(...b.bindings);
 }
 
-/** Like prune, but only mirror versions below the oldest non-mirror version, so a user's version is never skipped over. */
+/** Like prune, but only mirror versions below the oldest non-mirror version, so a user's version is never skipped over. A child's too: a sync wrote them. */
 export function buildMirrorPrune(entryId: string, keep: number): BuiltStatement {
   const p = new Params();
   const id = p.add(entryId);
   return {
-    // scope-exempt: by-id: mirrorPruneStatement's caller prunes only the entry it just snapshotted, already authorized
+    // scope-exempt: by-id: mirrorPruneStatement's caller prunes only the entry it just snapshotted, already authorized. hold: asks
     sql: `DELETE FROM entry_versions WHERE entry_id = ${id}
-     AND seq <= (SELECT MAX(v.seq) FROM entry_versions v WHERE v.entry_id = ${id}) - ${p.add(keep)}
-     AND seq < COALESCE((SELECT MIN(v.seq) FROM entry_versions v WHERE v.entry_id = ${id} AND v.reason <> 'mirror'), 9e18)`,
+     AND seq <= MIN((SELECT MAX(v.seq) FROM entry_versions v WHERE v.entry_id = ${id}) - ${p.add(keep)},
+       COALESCE((SELECT MIN(v.seq) FROM entry_versions v WHERE v.entry_id = ${id} AND v.reason <> 'mirror') - 1, 9e18))
+     AND NOT ${keptNoteSql("entry_versions.entry_id")}`,
     bindings: p.values(),
   };
 }
@@ -306,12 +322,19 @@ export function mirrorPruneStatement(env: Env, entryId: string, keep: number): D
  * `null` compares with `IS` (so an unset when_* column matches); everything else with `=`. The UPDATE
  * side aliases its table (`UPDATE entries AS e SET … WHERE …`, valid SQLite/D1) so the identical
  * `e.<col>` text works unmodified in both places.
+ *
+ * Every guarded edit also asks whether the memory's locker is open, so one that began before the locker closed misses,
+ * as it does for any other change made in between.
  */
 export function buildCasGuard(p: Params, columns: Record<string, unknown>): string {
-  return Object.entries(columns)
-    .map(([col, val]) => `e.${col} ${val === null ? "IS" : "="} ${p.add(val)}`)
-    .join(" AND ");
+  return [
+    ...Object.entries(columns).map(([col, val]) => `e.${col} ${val === null ? "IS" : "="} ${p.add(val)}`),
+    LOCKER_OPEN,
+  ].join(" AND ");
 }
+
+/** For a guarded write to `entries e`: its locker is open. */
+export const LOCKER_OPEN = `NOT ${lockerClosedSql("e.workspace_id")}`;
 
 /**
  * UPDATE guard for a revert: true only if THIS request's snapshot row exists (seq = expected + 1 and
@@ -544,17 +567,20 @@ export function workspaceReadable(reader: Identity | undefined, ws: string, owne
 
 const HISTORY_COLUMNS = `seq, workspace_id, content, prior_length, prior_length_utf16, tags, state, actor_id, channel, reason, meta, valid_from, created_at`;
 
+/** No reader loads more of one note's versions than this at once: the highest VERSION_KEEP. Only a child's note can have more. */
+export const MAX_CHAIN = 500;
+
 /** The one read of an entry's versions. Readability is enforced per row by buildChain (D-SH). */
 export async function loadHistory(
   env: Env, reader: Identity | undefined, row: { id: string; content: string }, limit: number,
 ): Promise<VersionChain> {
-  const capped = Math.min(500, Math.max(1, Math.floor(limit)));
+  const capped = Math.min(MAX_CHAIN, Math.max(1, Math.floor(limit)));
   const { results } = await env.DB.prepare(
     // scope-checked: readability enforced per row by buildChain (D-SH). Callers are revertEntry
     // (memory/undo.ts), reached from POST /undo and the MCP undo tool (T-0089.6.6), and
     // buildEntryHistory (memory/history-view.ts, T-0101.1.1) — all resolve identity before calling
     // it, so `reader` here is never undefined on a live request.
-    `SELECT ${HISTORY_COLUMNS} FROM entry_versions WHERE entry_id = ? ORDER BY seq DESC LIMIT ?`,
+    `SELECT ${HISTORY_COLUMNS} FROM entry_versions WHERE entry_id = ?1 ORDER BY seq DESC LIMIT CASE WHEN ${childHistorySql("?1")} THEN ${MAX_CHAIN} ELSE ?2 END`,
   ).bind(row.id, capped).all<VersionRow>();
   const rows = results ?? [];
   const ownerUserId = reader && rows.some(r => r.workspace_id === "") ? (await ensureTenantBootstrap(env)).ownerUserId : undefined;

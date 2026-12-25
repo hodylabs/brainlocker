@@ -33,7 +33,7 @@ function indexedGetByIds(index: any) {
     for (const batch of [...callArgs(spies.upsert), ...callArgs(spies.insert)]) for (const v of batch ?? []) written.set(v.id, v);
     const listed: Map<string, string> = index.__owners ? await index.__owners() : new Map();
     return ids.filter(id => !deleted.has(id) && (written.has(id) || listed.has(id)))
-      .map(id => written.get(id) ?? { id, values: [] as number[], metadata: { parentId: listed.get(id) } });
+      .map(id => written.get(id) ?? { id, values: new Array(512).fill(0.1) as number[], metadata: { parentId: listed.get(id) } });
   });
 }
 
@@ -44,13 +44,11 @@ export function ownedBy(owners: Record<string, string>) {
 
 export function makeAIMock(): Ai {
   return {
-    run: vi.fn().mockImplementation(async (model: string, input?: { text?: string | string[] }) => {
-      // Every bge-* model here is an embedding call (bge-small is the
-      // shipped default; bge-base/large/m3 are config-selectable) — anything
-      // else is assumed to be an LLM chat completion, below.
+    run: vi.fn().mockImplementation(async (model: string, input?: { input?: string[] }) => {
+      // The embedding model; anything else is assumed to be an LLM chat completion, below.
       // One vector per input text, as the real binding returns for a batch.
-      if (model.startsWith("@cf/baai/bge"))
-        return { data: (Array.isArray(input?.text) ? input.text : [input?.text]).map(() => new Array(384).fill(0.1)) };
+      if (model.startsWith("@cf/google/embeddinggemma"))
+        return { data: (input?.input ?? [""]).map(() => new Array(512).fill(0.1)) };
       return new ReadableStream({
         start(c) {
           c.enqueue(new TextEncoder().encode('data: {"response":"3"}\n\n'));
@@ -71,6 +69,7 @@ export function makeKVMock(): KVNamespace {
     // that platform contract; a bare mockResolvedValue(null) broke it the
     // moment a non-standing-specific caller (the brief) started exercising it.
     get: vi.fn(async (keyOrKeys: string | string[]) => (Array.isArray(keyOrKeys) ? new Map() : null)),
+    getWithMetadata: vi.fn().mockResolvedValue({ value: null, metadata: null, cacheStatus: null }),
     put: vi.fn().mockResolvedValue(undefined),
     delete: vi.fn().mockResolvedValue(undefined),
     list: vi.fn().mockResolvedValue({ keys: [], list_complete: true, cacheStatus: null }),
@@ -81,6 +80,7 @@ export function makeKVMock(): KVNamespace {
 // integrations flow) — makeKVMock above always returns null.
 export function makeMemoryKV(): KVNamespace {
   const store = new Map<string, string>();
+  const metadata = new Map<string, unknown>();
   return {
     // The real bulk form (get(keys: string[])) always returns a Map, even when
     // empty — never null (see makeKVMock's identical note). `type: "json"`
@@ -99,16 +99,28 @@ export function makeMemoryKV(): KVNamespace {
       }
       return read(keyOrKeys);
     },
-    put: async (key: string, value: string) => { store.set(key, String(value)); },
+    getWithMetadata: async (key: string) => ({ value: store.get(key) ?? null, metadata: (store.has(key) && metadata.get(key)) || null, cacheStatus: null }),
+    put: async (key: string, value: string, opts?: { metadata?: unknown }) => { store.set(key, String(value)); metadata.set(key, opts?.metadata); },
     delete: async (key: string) => { store.delete(key); },
     list: async (opts: { prefix?: string } = {}) => ({
       keys: [...store.keys()]
         .filter(k => !opts.prefix || k.startsWith(opts.prefix))
-        .map(name => ({ name })),
+        .map(name => ({ name, ...(metadata.get(name) ? { metadata: metadata.get(name) } : {}) })),
       list_complete: true,
       cacheStatus: null,
     }),
   } as unknown as KVNamespace;
+}
+
+export const isSettingsKey = (name: string) => name.startsWith("settings:key:v1");
+/** Every place the settings key is kept in: its own and the old one. */
+export async function dropSettingsKey(kv: KVNamespace): Promise<void> {
+  for (const { name } of (await kv.list({ prefix: "settings:key:v1" })).keys) await kv.delete(name);
+}
+
+/** Cuts the settings key short in every place it is kept: it is there, but opens nothing. */
+export async function damageSettingsKey(kv: KVNamespace): Promise<void> {
+  for (const { name } of (await kv.list({ prefix: "settings:key:v1" })).keys) await kv.put(name, (await kv.get(name))!.replace(/"key":"(.{10})[^"]*"/, '"key":"$1"'));
 }
 
 export function makeTestEnv(db?: D1Mock, overrides: Partial<Env> = {}): Env {

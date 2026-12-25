@@ -130,7 +130,7 @@ describe("the status control", () => {
     expect(btn(ctx, "draft").tabIndex).toBe(0);
     expect(btn(ctx, "canonical").tabIndex).toBe(-1);
     expect(ctx.__els.get("view-status-caption").textContent).toBe(
-      "Saved, but not confirmed yet. It shows up in search, and a newer memory can replace it.",
+      "Saved, but not confirmed yet. It shows up in search.",
     );
   });
 
@@ -193,7 +193,7 @@ describe("the status control", () => {
   it("shows the lock note under the control when locked, naming nobody when unresolved", () => {
     const ctx = load();
     ctx.renderViewStatus({ id: "e1", tags: ["status:canonical"], can_edit: false, actor_name: "Ana" });
-    expect(ctx.__els.get("view-status-lock-note").textContent).toBe("Shared by Ana. Only they can edit or forget it.");
+    expect(ctx.__els.get("view-status-lock-note").textContent).toBe("Written by Ana. Only they or an admin can edit or forget it.");
     expect(ctx.__els.get("view-status-lock-note").style.display).toBe("");
 
     ctx.renderViewStatus({ id: "e1", tags: ["status:canonical"] });

@@ -49,7 +49,7 @@ function makeEl() {
   return el;
 }
 
-const ACTIVITY_ELEMENT_IDS = ["team-activity", "activity-list", "activity-more", "activity-export"];
+const ACTIVITY_ELEMENT_IDS = ["team-activity", "settings-activity-member", "activity-list", "activity-more", "activity-export"];
 
 function setup(
   fetchImpl: (url: string, init?: any) => Promise<any>,
@@ -61,12 +61,8 @@ function setup(
     el.id = id;
     elements.set(id, el);
   }
-  // #team-activity ships display:none in public/index.html — its own gate, not
-  // the one it inherits from #team-body, which team.js reveals for a solo
-  // brain's owner too ("ships hidden, because #team-body is not a gate on a
-  // solo brain" below). Mirrored here as the harder starting point as well: a
-  // maybeRevealActivity that only ever reveals would pass from a blank style,
-  // and the flip-back test below is what actually proves the else-branch.
+  // #team-activity ships display:none in public/index.html, and so it starts here: a
+  // maybeRevealActivity that only ever reveals would pass from a blank style.
   // The Show-more button ships hidden until a full page proves there is more.
   elements.get("team-activity").style.display = "none";
   elements.get("activity-more").hidden = true;
@@ -159,6 +155,54 @@ describe("the activity feed", () => {
     expect(html).toContain("Ada Lovelace");
   });
 
+  it("says which setting was changed, and from what to what where the record has it", async () => {
+    const details = [{ name: "REQUIRE_SSO", old: "on", new: "off" }, { name: "MAX_SIGN_IN_AGE_DAYS", new: 7 }, { name: "EMAIL_FROM" }, { name: "TIMEZONE", old: "UTC", new: "<img>" }, { name: "REQUIRE_SSO", new: "save failed" }];
+    const said = { en: ["Changed a setting", "not known", "save failed"], it: ["Ha cambiato un’impostazione", "non noto", "salvataggio non riuscito"] };
+    for (const locale of ["en", "it"] as const) {
+      const { ctx, els } = setup(async () => ok(details.map((detail, i) => memberRow(i, { event: "setting_changed", subject: null, detail }))), { locale });
+      await ctx.maybeRevealActivity();
+      const html = els.get("activity-list").innerHTML as string;
+      for (const text of [said[locale][0], "REQUIRE_SSO: on → off", `MAX_SIGN_IN_AGE_DAYS: ${said[locale][1]} → 7`, `REQUIRE_SSO: ${said[locale][1]} → ${said[locale][2]}<`, "EMAIL_FROM</div>", "UTC → &lt;img&gt;"]) expect(html).toContain(text);
+    }
+  });
+
+  it("says what a warning about odd activity was about, in English and Italian, and names no removed account as who did it", async () => {
+    const rows = [["reading", 1200], ["deleting", 30], ["export", 4], ["new_access", 1], ["failed_sign_ins", 200], ["new_admin", 1], ["later_kind", 9]]
+      .map(([kind, count], i) => memberRow(i, { event: "odd_activity", actor: null, actorId: "", subject: "Bob <b>Stone", detail: { kind, count } }));
+    const said = {
+      en: ["Warned about odd activity", "Read, searched or exported 1200 memories in an hour", "Deleted 30 memories in an hour", "Exported shared lockers, 4 memories", "Connected an AI app or made a key", "200 failed sign-ins in an hour", "Made an admin"],
+      it: ["Ha avvisato di un", "esportato 1200 ricordi", "Ha eliminato 30 ricordi", "Locker condivisi, 4 ricordi", "Ha collegato un", "200 accessi non riusciti", "È diventato amministratore"],
+    };
+    for (const locale of ["en", "it"] as const) {
+      const { ctx, els } = setup(async () => ok(rows), { locale });
+      await ctx.maybeRevealActivity();
+      const html = els.get("activity-list").innerHTML as string;
+      for (const text of said[locale]) expect(html).toContain(text);
+      expect(html).toContain("Brain Locker");
+      expect(html).toContain("Bob &lt;b&gt;Stone");
+      expect(html).not.toContain(ctx.t("activity.unknownActor"));
+      expect(html).not.toContain("activity.odd");
+    }
+  });
+
+  it("a merge that took the backup's only locker says that the whole backup stops", async () => {
+    const line = async (ends: number) => {
+      const { ctx, els } = setup(async () => ok([memberRow(1, { event: "backup_locker_left", subject: null, detail: { name: "Shop", into: "b", intoName: "Yard", ends } })]));
+      await ctx.maybeRevealActivity();
+      return els.get("activity-list").innerHTML as string;
+    };
+    expect(await line(1)).toMatch(/whole backup stops until lockers are picked again.*Shop/);
+    expect(await line(0)).toMatch(/its notes are not backed up any more.*Shop/);
+  });
+
+  it("names Brain Locker, and no removed account, when the backup to own storage fails", async () => {
+    const { ctx, els } = setup(async () => ok([memberRow(1, { event: "backup_failing", actor: null, actorId: "", subject: null, detail: { host: "s3.example", bucket: "b" } })]));
+    await ctx.maybeRevealActivity();
+    const html = els.get("activity-list").innerHTML as string;
+    expect(html).toContain("Brain Locker");
+    expect(html).not.toContain(ctx.t("activity.unknownActor"));
+  });
+
   it("renders the timestamp the endpoint really sends, not a string spelling of it", async () => {
     // `at` arrives as epoch milliseconds. `new Date(1760000000000)` is a date;
     // `new Date(String(1760000000000))` is Invalid Date — and the whole suite
@@ -168,7 +212,7 @@ describe("the activity feed", () => {
     const { ctx, els } = setup(async () => ok([memberRow(0)]));
     await ctx.maybeRevealActivity();
     const html = els.get("activity-list").innerHTML as string;
-    expect(html).toContain(new Date(AT_BASE).toLocaleString(ctx.localeTag()));
+    expect(html).toMatch(/Aug \d+, 2026, \d{1,2}:\d\d\s[AP]M/);
     expect(html).not.toContain("Invalid Date");
   });
 
@@ -209,7 +253,7 @@ describe("the activity feed", () => {
     const { ctx, els } = setup(async () => ok([memberRow(0, { ...shared, title: "Quarterly plan" })]));
     await ctx.maybeRevealActivity();
     let html = els.get("activity-list").innerHTML as string;
-    expect(html).toContain("Shared a memory with the team");
+    expect(html).toContain("Moved a memory to another locker");
     expect(html).toContain("“Quarterly plan”");
 
     const gone = setup(async () => ok([memberRow(0, { ...shared, title: null })]));
@@ -227,6 +271,26 @@ describe("the activity feed", () => {
     const html = els.get("activity-list").innerHTML as string;
     expect(html).toContain("Removed account");
     expect(html).toContain("Removed a member");
+  });
+
+  it("says account sync did it, not a removed account, when the payload says so", async () => {
+    const { ctx, els } = setup(async () =>
+      ok([memberRow(0, { actor: null, event: "member_suspended", subject: "Bea", detail: { via: "scim" } })]),
+    );
+    await ctx.maybeRevealActivity();
+    const html = els.get("activity-list").innerHTML as string;
+    expect(html).toContain("Account sync");
+    expect(html).not.toContain("Removed account");
+  });
+
+  it("says that somebody needs a new invite after the directory gave them another address", async () => {
+    const rows = async () => ok([memberRow(0, { actor: null, event: "member_profile_updated", subject: "Bea", detail: { via: "scim", email: true, invites: 1 } }), memberRow(1, { actor: null, event: "member_profile_updated", subject: "Cy", detail: { via: "scim", email: true } })]);
+    for (const [locale, text] of [["en", "They need a new one"], ["it", "Ne serve uno nuovo"]] as const) {
+      const { ctx, els } = setup(rows, { locale });
+      await ctx.maybeRevealActivity();
+      const [bea, cy] = ["Bea", "Cy"].map((name) => (els.get("activity-list").innerHTML as string).split('<div class="activity-row">').find((r) => r.includes(name))!);
+      expect([bea.includes(text), cy.includes(text)]).toEqual([true, false]);
+    }
   });
 
   it("escapes a name that is trying to be markup", async () => {
@@ -272,7 +336,7 @@ describe("the activity feed", () => {
   it("says an empty team is empty and hides the button", async () => {
     const { ctx, els } = setup(async () => ok([]));
     await ctx.maybeRevealActivity();
-    expect(els.get("activity-list").innerHTML).toContain("Nothing has happened on this team yet.");
+    expect(els.get("activity-list").innerHTML).toContain("Nothing has happened here yet.");
     expect(els.get("activity-more").hidden).toBe(true);
   });
 
@@ -345,34 +409,34 @@ describe("the activity feed", () => {
     expect(els.get("activity-list").innerHTML).toContain("moon_landed");
   });
 
-  it("is wired into index.html and the switchTab reveal", () => {
+  it("is wired into index.html and the section in Settings", () => {
     const html = readFileSync(resolve(ROOT, "public/index.html"), "utf8");
     expect(html).toContain('<script src="js/activity.js"></script>');
     expect(html).toContain('id="team-activity"');
     expect(html).toContain("loadMoreActivity(this)");
-    const nav = readFileSync(resolve(ROOT, "public/js/nav.js"), "utf8");
-    expect(nav).toContain("maybeRevealActivity");
+    expect(readFileSync(resolve(ROOT, "public/js/settings-page.js"), "utf8")).toContain("maybeRevealActivity");
   });
 
-  it("ships hidden, because #team-body is not a gate on a solo brain", () => {
-    // The section's containing panel is NOT enough on its own. #team-body is
-    // display:none in the markup, but team.js reveals it for anyone GET
-    // /team/members answers 200 for — and on a SOLO brain that is the owner:
-    // src/lib/tenancy.ts hashes AUTH_TOKEN into a users row with role 'admin'.
-    //
-    // switchTab('team') then puts that panel on screen SYNCHRONOUSLY and only
-    // calls maybeRevealActivity once the roster probe has come back (js/nav.js),
-    // so with no inline display:none a solo owner reads "Recent activity", its
-    // intro sentence and an Export CSV button for a whole network round trip —
-    // and can press the button, which pages GET /team/activity up to twenty
-    // times. A probe that never settles leaves it there for good.
-    //
-    // This is the producing half of the gate. maybeRevealActivity's own
-    // assignment is pinned by the reveal/flip-back cases above; neither pin
-    // survives the other's deletion.
+  it("ships hidden, so nobody can press Export before it is known who they are", () => {
     const html = readFileSync(resolve(ROOT, "public/index.html"), "utf8");
-    const open = html.match(/<section id="team-activity"[^>]*>/)?.[0] ?? "";
+    const open = html.match(/<div id="team-activity"[^>]*>/)?.[0] ?? "";
     expect(open, "#team-activity must ship hidden").toContain("display: none");
+  });
+
+  it("says why there is none: to somebody alone, and to somebody who is not an admin", async () => {
+    const alone = setup(async () => ok([]), { teamMode: false });
+    await alone.ctx.maybeRevealActivity();
+    const note = alone.els.get("settings-activity-member");
+    expect([note.hidden, note.textContent]).toEqual([false, alone.ctx.t("settingsPage.activityAlone")]);
+    const member = setup(async () => ok([]));
+    vm.runInContext("var teamIsAdmin = false", member.ctx);
+    await member.ctx.maybeRevealActivity();
+    expect(member.els.get("settings-activity-member").textContent).toBe("Only an admin can see the activity.");
+    expect([...alone.calls, ...member.calls]).toEqual([]);
+    // Nothing to explain once there is a log.
+    vm.runInContext("teamIsAdmin = true", member.ctx);
+    await member.ctx.maybeRevealActivity();
+    expect(member.els.get("settings-activity-member").hidden).toBe(true);
   });
 
   it("pages on the page size, never on a count the feed does not send", async () => {
@@ -460,90 +524,6 @@ describe("the activity feed", () => {
  * runs, so this loads js/nav.js for real and drives switchTab('team') with a
  * stubbed loadTeam — the probe — resolving a tick later.
  */
-describe("the Team tab's activity reveal", () => {
-  const NAV_SRC = [
-    "public/utils.js",
-    "public/js/i18n.js",
-    "public/js/state.js",
-    "public/js/activity.js",
-    "public/js/nav.js",
-  ]
-    .map((rel) => readFileSync(resolve(ROOT, rel), "utf8"))
-    .join("\n");
-
-  function setupNav(admitAdmin: boolean) {
-    const elements = new Map<string, any>();
-    const calls: string[] = [];
-    const doc: any = {
-      documentElement: { lang: "en" },
-      querySelector: () => null,
-      querySelectorAll: () => [],
-      // switchTab reaches for screen-*/tab-* too, so unknown ids are created
-      // rather than returning null and throwing on .classList.
-      getElementById: (id?: string) => {
-        const key = id ?? "";
-        if (!elements.has(key)) {
-          const el = makeEl();
-          el.id = key;
-          elements.set(key, el);
-        }
-        return elements.get(key);
-      },
-      createElement: () => makeEl(),
-      addEventListener() {},
-      removeEventListener() {},
-      body: { style: {}, appendChild() {} },
-    };
-    const ctx: any = {
-      console,
-      document: doc,
-      localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
-      navigator: { language: "en-US" },
-      fetch: (url: string) => {
-        calls.push(url);
-        return Promise.resolve(ok([]));
-      },
-      setTimeout,
-      clearTimeout,
-      module: undefined,
-      exports: undefined,
-    };
-    ctx.window = ctx;
-    vm.createContext(ctx);
-    vm.runInContext(NAV_SRC, ctx);
-    vm.runInContext(`WORKER_URL = "http://localhost"; AUTH_TOKEN = "tok"; var TEAM_MODE = true`, ctx);
-    // team.js is not loaded: its two globals stand in for the probe, exactly as
-    // the concatenated page would have them.
-    vm.runInContext(
-      `var teamIsAdmin = null;
-       var refreshIfStale = () => {};
-       var loadTeam = () => new Promise((r) => setTimeout(() => { teamIsAdmin = ${admitAdmin}; r() }, 0))`,
-      ctx,
-    );
-    ctx.initI18n("en");
-    return { ctx, calls };
-  }
-
-  it("asks for the feed after the probe says admin", async () => {
-    const { ctx, calls } = setupNav(true);
-    ctx.switchTab("team");
-    await new Promise((r) => setTimeout(r, 5));
-    expect(calls).toEqual(["http://localhost/team/activity?limit=50&offset=0"]);
-  });
-
-  it("never asks for it when the probe says member — not even on the first visit", async () => {
-    // The whole point of waiting: fired alongside loadTeam, this request goes
-    // out before the answer exists and is a 403 on every single Team-tab visit.
-    const { ctx, calls } = setupNav(false);
-    ctx.switchTab("team");
-    await new Promise((r) => setTimeout(r, 5));
-    ctx.switchTab("home");
-    ctx.switchTab("team");
-    await new Promise((r) => setTimeout(r, 5));
-    expect(calls).toEqual([]);
-  });
-});
-
 /**
  * The event vocabulary, pinned against its source of truth.
  *
@@ -561,7 +541,8 @@ describe("the Team tab's activity reveal", () => {
 describe("the activity feed's event vocabulary", () => {
   /** Members of a TypeScript string-literal union, read out of src/. */
   function tsUnionMembers(file: string, name: string): string[] {
-    const src = readFileSync(resolve(ROOT, file), "utf8");
+    // Comments go first: a semicolon in one would end the union early and hide every name after it.
+    const src = readFileSync(resolve(ROOT, file), "utf8").replace(/^\s*\/\/.*$/gm, "");
     const m = src.match(new RegExp(`export type ${name} =([\\s\\S]*?);`));
     if (!m) throw new Error(`${name} not found in ${file}`);
     const members = [...m[1].matchAll(/"([a-z_]+)"/g)].map((x) => x[1]);
@@ -627,10 +608,13 @@ describe("the activity feed's event vocabulary", () => {
   });
 
   it("holds the admitted set at the size the endpoint's two arms produce", () => {
-    // Ten AdminEventName + four entry-arm names. Deliberately pinned: a name
+    // A hundred and nineteen AdminEventName + four entry-arm names (team_deleted and team_delete_finished added with deleting a team;
+    // setting_saved, setting_cleared, sign_in_sessions_ended and settings_key_reset with the settings page;
+    // scim_token_created and scim_token_revoked with account sync; passkey_added and passkey_removed; app_disconnected;
+    // script_key_created and script_key_revoked; lockers_opened and lockers_closed; the token sign-in switch, its tools and the setup code, five; owner_change_refused; automatic_updates_on, automatic_updates_off and update_copy_saved; the seven skill_ names, and skill_from_backup; the ten of the SIEM, the access log and the sensitive data check; group_linked and group_unlinked; app_rule_set and the three networks_ names; the four of the backup to own storage; odd_activity and warnings_set; used_by_set and the six family_ names; locker_merged and locker_merge_undone; the six of leavers; member_made_admin and member_admin_ended; member_role_given and member_role_ended; owner_joined_locker, owner_left_locker and owner_got_notes; email_codes_on, email_codes_off, address_confirmed and app_connected_by_code; setting_changed and group_person_confirmed; all_apps_disconnected; logs_opened; license_entered; log_stream_key). Deliberately pinned: a name
     // arriving in src/ has to be a decision taken here, in the same commit
     // that gives it a sentence in both catalogs.
-    expect(admitted()).toHaveLength(16);
+    expect(admitted()).toHaveLength(123);
   });
 
   it("keeps the entry-arm names it lists anchored to EntryEventName", () => {
@@ -723,4 +707,12 @@ describe("activity filters", () => {
     expect((html.match(/class="activity-row"/g) ?? []).length).toBe(1);
     expect(html).toContain("Pricing floor note");
   });
+});
+
+it("says when not every AI app could be disconnected, and else only that it was asked for", async () => {
+  const rows = [{}, { incomplete: true }].map((detail) => ({ kind: "admin", at: Date.now(), event: "all_apps_disconnected", actor: "Olga", subject: "", detail }));
+  const { ctx, els } = setup(async () => ok(rows));
+  await ctx.maybeRevealActivity();
+  const lines = [...(els.get("activity-list").innerHTML as string).matchAll(/activity-line">([^<]*)</g)].map((m) => m[1]);
+  expect(lines).toEqual(["Olga · Asked to disconnect every AI app", "Olga · Could not disconnect every AI app"]);
 });

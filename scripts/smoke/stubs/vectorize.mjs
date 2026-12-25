@@ -36,7 +36,7 @@ export default function () {
       return { mutationId: `d${Date.now()}`, ids, count: ids.length };
     },
     getByIds: async (ids) => ids.map((id) => store.get(id)).filter(Boolean),
-    describe: async () => ({ dimensions: 384, vectorsCount: store.size }),
+    describe: async () => ({ dimensions: 512, vectorsCount: store.size }),
     query: async (vector, opts = {}) => {
       const query = Array.from(vector);
       const found = [...store.values()]

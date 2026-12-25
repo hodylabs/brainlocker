@@ -28,7 +28,8 @@ function load() {
       contains(c: string) { return this._s.has(c); },
     },
   };
-  const menuSheet = {
+  // settings-page.js's settingsIsOpen() reads this sheet's .open, the one Settings popup.
+  const settingsSheet = {
     classList: {
       _s: new Set<string>(),
       add(c: string) { this._s.add(c); },
@@ -51,13 +52,14 @@ function load() {
     loadTags: () => { calls.push("tags"); return Promise.resolve(); },
     loadRecent: () => { calls.push("list"); return Promise.resolve(); },
     loadMenuStats: () => { calls.push("stats"); return Promise.resolve(); },
+    settingsIsOpen: () => settingsSheet.classList.contains("open"),
     document: {
       visibilityState: "visible",
       querySelectorAll: (sel: string) => (sel === ".refresh-now" ? [btn] : []),
-      getElementById: (id: string) => (id === "menu-sheet" ? menuSheet : null),
+      getElementById: () => null,
       addEventListener: (ev: string, fn: any) => listeners.set(ev, fn),
     },
-    menuSheet,
+    settingsSheet,
   };
   ctx.globalThis = ctx;
   vm.createContext(ctx);
@@ -112,7 +114,7 @@ describe("refreshAll", () => {
     expect(ctx.calls).not.toContain("stats");
 
     ctx.calls.length = 0;
-    ctx.menuSheet.classList.add("open");
+    ctx.settingsSheet.classList.add("open");
     await ctx.refreshAll();
     expect(ctx.calls).toContain("stats");
   });

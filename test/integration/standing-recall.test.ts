@@ -23,8 +23,10 @@ import type { Identity } from "../../src/lib/identity";
 import worker from "../../src/index";
 import { resetDatabaseInit, initializeDatabase } from "../../src/db/init";
 import { ensureTenantBootstrap } from "../../src/lib/tenancy";
+import { createMember } from "../../src/lib/team-admin";
+import { makeIdentity } from "../helpers/make-identity";
 
-const DIM = 384;
+const DIM = 512;
 const pad = (xy: number[]): number[] => [...xy, ...new Array(DIM - xy.length).fill(0)];
 const ON_TOPIC = pad([1, 0]);
 
@@ -33,7 +35,7 @@ const ON_TOPIC = pad([1, 0]);
 // only whether the standing text embeds close to (or, unused here, far from) the cached items.
 function aiFor(vector: number[] = ON_TOPIC) {
   const run = vi.fn(async (model: string, input?: { text?: string | string[] }) => {
-    if (typeof model === "string" && model.startsWith("@cf/baai/bge")) {
+    if (typeof model === "string" && model.startsWith("@cf/google/embeddinggemma")) {
       const texts = Array.isArray(input?.text) ? input!.text : [input?.text as string];
       return { data: texts.map(() => vector) };
     }
@@ -46,6 +48,8 @@ function withValidityColumns(sqlite: SqliteD1): SqliteD1 {
   sqlite.db.prepare(`ALTER TABLE entries ADD COLUMN updated_at INTEGER`).run();
   sqlite.db.prepare(`ALTER TABLE entries ADD COLUMN valid_from INTEGER`).run();
   sqlite.db.prepare(`ALTER TABLE entries ADD COLUMN valid_until INTEGER`).run();
+  sqlite.db.prepare(`ALTER TABLE entries ADD COLUMN staleness_checked_at INTEGER`).run();
+  sqlite.db.prepare(`ALTER TABLE entries ADD COLUMN text_changed_at INTEGER`).run();
   return sqlite;
 }
 
@@ -139,6 +143,24 @@ describe("standing fires in recall", () => {
     expect(result.standing ?? []).toHaveLength(0);
   });
 
+  it("a person in many lockers who asks in a project of many aliases still gets the answer and the fire", async () => {
+    const { ai } = aiFor();
+    const { env, ctx, sqlite, kv } = await setup({ ai, denseMatches: [{ id: "root", score: .9, created_at: 999 }] });
+    insertEntry(sqlite, { id: "root", tags: ["project:atlas"], workspaceId: "ws-me" });
+    insertEntry(sqlite, { id: "fire", workspaceId: "ws-me" });
+    await seedStandingCache(kv, "ws-me", [{ id: "fire", vec: ON_TOPIC }]);
+    const ask = (lockers: number) => recallEntries({
+      query: "database preference", topK: 5, hops: 0, synthesize: false,
+      project: [{ id: "atlas", aliases: Array.from({ length: 39 }, (_, i) => `alias-${i}`) }],
+    } as unknown as Parameters<typeof recallEntries>[0], env, ctx, DEFAULTS,
+    { identity: makeIdentity({ userId: "me", role: "member", personalWorkspaceId: "ws-me", companyWorkspaceIds: Array.from({ length: lockers }, (_, i) => `ws-${i}`), defaultShare: "" }) });
+    for (const lockers of [20, 40]) {
+      const result = await ask(lockers);
+      expect(result.matches.map(m => m.id)).toEqual(["root"]);
+      expect(result.standing ?? []).toHaveLength(1);
+    }
+  });
+
   it("a forgotten row (absent from entries) never fires even with a stale cache saying it should", async () => {
     const { ai } = aiFor();
     const { env, ctx, kv } = await setup({ ai });
@@ -149,18 +171,71 @@ describe("standing fires in recall", () => {
     expect(result.standing ?? []).toHaveLength(0);
   });
 
+  // The standing arm ignores the caller's filters; the results never do, and a fire's own row must not slip into them.
+  it.each([
+    ["kind", { kind: "semantic" }],
+    ["tag", { tag: "work" }],
+    ["date", { after: 500 }],
+    ["project", { project: [{ id: "atlas", aliases: [] }] }],
+  ])("a fire that is also the closest note stays out of the results when the %s filter drops it", async (_label, filter) => {
+    const { ai } = aiFor();
+    const crowd = ["c0", "c1", "c2", "c3", "c4", "c5"];
+    const { env, ctx, sqlite, kv } = await setup({ ai, denseMatches: ["fire", ...crowd].map((id, i) => ({ id, score: .9 - i * .01, created_at: 1000 })) });
+    crowd.forEach((id, i) => insertEntry(sqlite, { id, content: `database preference note ${i}`, tags: ["work", "kind:semantic", "project:atlas"] }));
+    insertEntry(sqlite, { id: "fire", content: "prefer boring tech", tags: ["standing:active", "kind:episodic"], createdAt: 100 });
+    await seedStandingCache(kv, "", [{ id: "fire", vec: ON_TOPIC }]);
+
+    const result = await recallEntries({ query: "database preference", topK: 5, hops: 0, synthesize: false, ...filter } as Parameters<typeof recallEntries>[0], env, ctx, DEFAULTS);
+    expect(result.matches.map(m => m.id)).toHaveLength(5);
+    expect(result.matches.map(m => m.id)).not.toContain("fire");
+    expect(result.standing!.map(f => f.id)).toEqual(["fire"]);
+  });
+
+  it("a stopped row that is an ordinary result is shown as one and does not fire", async () => {
+    const { ai } = aiFor();
+    const { env, ctx, sqlite, kv } = await setup({ ai, denseMatches: [{ id: "stopped", score: .9, created_at: 1000 }] });
+    insertEntry(sqlite, { id: "stopped", tags: ["work"] });
+    await seedStandingCache(kv, "", [{ id: "stopped", vec: ON_TOPIC }]);
+
+    const result = await recallEntries({ query: "database preference", topK: 5, synthesize: false }, env, ctx, DEFAULTS);
+    expect(result.matches.map(m => m.id)).toEqual(["stopped"]);
+    expect(result.standing).toBeUndefined();
+  });
+
   it("a teammate never sees another workspace's standing memory", async () => {
     const { ai } = aiFor();
     const { env, ctx, sqlite, kv } = await setup({ ai });
     insertEntry(sqlite, { id: "mine", workspaceId: "ws-a" });
     await seedStandingCache(kv, "ws-a", [{ id: "mine", vec: ON_TOPIC }]);
 
-    const stranger: Identity = { userId: "u-b", role: "member", personalWorkspaceId: "ws-b", companyWorkspaceIds: [], defaultShare: "" };
+    const stranger: Identity = makeIdentity({ userId: "u-b", role: "member", personalWorkspaceId: "ws-b", companyWorkspaceIds: [], defaultShare: "" });
     const result = await recallEntries(
       { query: "database preference", topK: 5, synthesize: false }, env, ctx, DEFAULTS,
       { identity: stranger },
     );
     expect(result.standing ?? []).toHaveLength(0);
+  });
+
+  it("GET /recall says when the team would refuse to stop one, and nothing more to anyone else", async () => {
+    const asked = async (mode: string) => {
+      resetDatabaseInit();
+      resetStandingIsolateState();
+      const { ai } = aiFor();
+      const { env, ctx, sqlite, kv } = await setup({ ai });
+      (env as any).AUTH_TOKEN = "owner-token";
+      await initializeDatabase(env);
+      const { companyWorkspaceId } = await ensureTenantBootstrap(env);
+      const { token } = await createMember(env, { name: "Cy" });
+      await sqlite.db.prepare(`UPDATE workspaces SET share_mode = ? WHERE id = ?`).bind(mode, companyWorkspaceId).run();
+      insertEntry(sqlite, { id: "s1", workspaceId: companyWorkspaceId });
+      await seedStandingCache(kv, companyWorkspaceId, [{ id: "s1", vec: ON_TOPIC }]);
+      const res = await worker.fetch(new Request("http://localhost/recall?query=database+preference&synthesize=0", { headers: { Authorization: `Bearer ${token}` } }), env, ctx);
+      return ((await res.json()) as any).standing[0];
+    };
+    const open = await asked("open");
+    expect(open.id).toBe("s1");
+    expect("edit_refusal" in open).toBe(false);
+    expect((await asked("restricted")).edit_refusal).toBe("This locker limits who can add to it. Ask one of its owners.");
   });
 
   it("keyword-only recall makes no AI call and does not fire", async () => {

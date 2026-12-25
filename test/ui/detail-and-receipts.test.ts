@@ -91,6 +91,10 @@ function load(fetchImpl?: (url: string, init?: any) => Promise<any>): any {
     },
     WORKER_URL: "https://example.test",
     AUTH_TOKEN: "t",
+    // Which locker a memory is in: js/teams.js, tested whole in lockers.test.ts.
+    TEAM_MODE: false,
+    cardTeam: () => "",
+    hasOpenLockers: () => false,
   };
   ctx.globalThis = ctx;
   ctx.window = ctx;
@@ -300,7 +304,7 @@ describe("capture receipts", () => {
 
   it("reports the plain case as stored, with what it was filed under", () => {
     const html = headline({ ok: true, id: "x", tags: ["work", "pricing", "kind:episodic"] });
-    expect(html).toContain("stored to brain");
+    expect(html).toContain("stored");
     expect(html).toContain("work");
     expect(html).toContain("pricing");
     // System tags are the brain's bookkeeping, not something to report back.
@@ -365,6 +369,16 @@ describe("removing a link", () => {
     await ctx.loadRelated("m1", el);
     return { ctx, el };
   }
+
+  it("shortens a long related memory after a whole word, never inside one", async () => {
+    const content = "The harbour ferry leaves from the northern pier every second Wednesday morning throughout winter and spring";
+    const ctx = load(async () => ({ ok: true, json: async () => ({ ok: true, connections: [{ ...CONNECTIONS.connections[0], content }] }) }));
+    const el = relatedContainer();
+    await ctx.loadRelated("m1", el);
+    const shown = el.innerHTML.match(/The harbour[^<]*/)![0].trim();
+    expect(shown).toMatch(/…$/);
+    expect(content.startsWith(shown.slice(0, -1).trimEnd() + " ")).toBe(true);
+  });
 
   it("asks in the app's own sheet rather than a browser dialog", async () => {
     const { ctx, el } = await openedSheet();
@@ -454,7 +468,7 @@ describe("the history of a shared memory", () => {
     ctx.renderViewTimeline({ workspace: "company", actor_name: "Bob", timeline });
     const html = ctx.__els.get("view-timeline").innerHTML as string;
     expect(html).toContain("Captured");
-    expect(html).toContain("Shared with the team");
+    expect(html).toContain("Moved to another locker");
     expect(html).toContain("Status changed");
     for (const raw of ["created", "shared", "status_changed"]) {
       expect(html, raw).not.toContain(raw);
@@ -472,8 +486,8 @@ describe("the history of a shared memory", () => {
       "Text added",
       "Moved to the trash",
       "Status changed",
-      "Shared with the team",
-      "Made personal again",
+      "Moved to another locker",
+      "Moved to My Locker",
     ]);
   });
 
@@ -489,7 +503,7 @@ describe("the history of a shared memory", () => {
     const ctx = load();
     ctx.initI18n("it");
     ctx.renderViewTimeline({ workspace: "company", actor_name: "Bob", timeline });
-    expect(ctx.__els.get("view-timeline").innerHTML).toContain("Condiviso col team");
+    expect(ctx.__els.get("view-timeline").innerHTML).toContain("Spostato in un altro Locker");
   });
 
   it("hides History entirely when there is nothing to say: no events, no lock", () => {
@@ -545,7 +559,7 @@ describe("who may change a shared memory", () => {
       expect(btn.disabled, id).toBe(true);
       expect(btn.classList.contains("view-btn--locked"), id).toBe(true);
       expect(btn.getAttribute("aria-disabled"), id).toBe("true");
-      expect(btn.title, id).toBe("Only the author can change a shared memory");
+      expect(btn.title, id).toBe("Only its author can change this memory");
     }
   });
 
@@ -616,7 +630,7 @@ describe("Append is gated by the same server rule as Edit", () => {
     expect(btn.disabled).toBe(true);
     expect(btn.classList.contains("view-btn--locked")).toBe(true);
     expect(btn.getAttribute("aria-disabled")).toBe("true");
-    expect(btn.title).toBe("Only the author can change a shared memory");
+    expect(btn.title).toBe("Only its author can change this memory");
   });
 
   it("stays available on a memory with no flag at all", () => {
@@ -663,5 +677,62 @@ describe("a double-tapped link removal", () => {
     release();
     await first;
     expect((ctx.calls as any[]).filter((c) => c.url.includes("/unlink")).length).toBe(1);
+  });
+});
+
+describe("a refused link removal", () => {
+  it("shows the server's reason", async () => {
+    const ctx = load(async (url: string) => url.includes("/connections")
+      ? { ok: true, json: async () => ({ ok: true, connections: [{ id: "c1", type: "relates_to", label: "Relates to", provenance: "explicit", content: "The other memory", linkedAt: 1 }] }) }
+      : { ok: false, status: 403, json: async () => ({ ok: false, error: "Ask a team owner." }) });
+    const toasts: string[] = [];
+    ctx.showToast = (m: string) => { toasts.push(m); };
+    const unlink = { onclick: null as any };
+    const row = { dataset: { id: "c1", type: "relates_to" }, querySelector: (sel: string) => (sel === ".related-open" ? {} : unlink) };
+    await ctx.loadRelated("m1", { style: {}, innerHTML: "", querySelectorAll: () => [row] });
+    await unlink.onclick();
+    await ctx.runConfirmAction();
+    expect(toasts).toEqual(["Ask a team owner."]);
+  });
+});
+
+describe("a refused undo", () => {
+  it("shows a team's own reason, and keeps the translated line for the author lock", async () => {
+    let body: Record<string, unknown> = { ok: false, error: "Ask a team owner.", code: "team_restricted" };
+    const ctx: any = {
+      WORKER_URL: "", AUTH_TOKEN: "", toasts: [] as string[], t: (k: string) => k, orgSamePerson: () => () => true,
+      showToast: (m: string) => { ctx.toasts.push(m); },
+      fetch: async () => ({ ok: false, status: 403, json: async () => body }),
+    };
+    vm.runInNewContext(readFileSync(resolve(ROOT, "public/js/undo.js"), "utf8"), ctx);
+    expect(ctx.undoResultToast(await ctx.apiUndo("a"))).toEqual({ changed: false });
+    await ctx.undoMany(["a"]);
+    body = { ok: false, error: "Only the entry's author" };
+    ctx.undoResultToast(await ctx.apiUndo("a"));
+    expect(ctx.toasts).toEqual(["Ask a team owner.", "undo.bulkSummary · Ask a team owner.", "undo.forbidden"]);
+  });
+});
+
+describe("the tag digest button", () => {
+  async function digest(body: Record<string, unknown>) {
+    const src = readFileSync(resolve(ROOT, "public/js/settings.js"), "utf8");
+    const row = { innerHTML: "" };
+    const ctx: any = {
+      WORKER_URL: "", AUTH_TOKEN: "", t: (k: string) => k, tPlural: (k: string) => k, escHtml: (x: unknown) => String(x), orgSamePerson: () => () => true,
+      document: { getElementById: () => row }, setTimeout: (f: () => void, ms: number) => { if (ms === 700) f(); },
+      fetch: async () => ({ json: async () => body }),
+      refusedWords: (_code: string, said: string) => said, digestLeftOut: (data: any) => data.message || "",
+    };
+    const start = src.indexOf("async function runDigest");
+    vm.runInNewContext(src.slice(start, src.indexOf("\nfunction ", start)), ctx);
+    const btn = { classList: { add() {}, remove() {} }, style: {}, innerHTML: "" };
+    await ctx.runDigest("work", btn);
+    return row.innerHTML + btn.innerHTML;
+  }
+
+  it("names the teams left out, with or without a digest, and shows a refusal", async () => {
+    expect(await digest({ synthesis: "S", source_count: 12, message: "Left out: Platform." })).toContain("Left out: Platform.");
+    expect(await digest({ error: "Nothing yet.", message: "Left out: Platform." })).toContain("Nothing yet. Left out: Platform.");
+    expect(await digest({ ok: false, error: "Ask a team owner." })).toContain("Ask a team owner.");
   });
 });

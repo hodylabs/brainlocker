@@ -18,6 +18,7 @@ function escHtml(s) {
 /* Escape text for safe insertion into a single-quoted HTML attribute / inline JS string. */
 function escAttr(s) {
   return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;')
     .replace(/\\/g, '\\\\')
     .replace(/'/g, "\\'")
     .replace(/"/g, '&quot;')
@@ -83,12 +84,14 @@ function titleLine(content, max = 90) {
 
 /**
  * The weekly insight pass appends its own provenance to what it writes —
- * `\n\n[Insight: <shape> — drawn from N memories]` — so the one stored string
+ * `\n\n[Insight: <shape>, drawn from N memories]`, so the one stored string
  * can answer both "what should a person read" and "what shape of observation
  * is this" (src/insight/weekly.ts). Every surface that displays a pending
  * insight's content reads it back through here, so the sentence a person
  * judges and the bookkeeping that produced it never appear as one blob of
  * text.
+ *
+ * Insights written before this fork used a dash there, so both are read.
  *
  * An insight with no such suffix (or content that is not a pending insight at
  * all) just gets trimmed and returned with shape: null — this is safe to call
@@ -96,7 +99,7 @@ function titleLine(content, max = 90) {
  */
 function splitInsightShape(content) {
   const s = String(content ?? '')
-  const m = s.match(/\n\n\[Insight:\s*(contradiction|throughline|connection)\s*—[^\]]*\]\s*$/)
+  const m = s.match(/\n\n\[Insight:\s*(contradiction|throughline|connection)(?:,|\s*\u2014)[^\]]*\]\s*$/)
   return m ? { text: s.slice(0, m.index).trim(), shape: m[1] } : { text: s.trim(), shape: null }
 }
 
@@ -375,11 +378,16 @@ function normalizeEntry(e) {
 function vectorizeHealthBanner(health) {
   if (!health || !health.vectorize || health.vectorize.ok) return null;
   const name = health.vectorize.indexName || 'brainlocker-vectors';
+  // The index exists but was made for a model with another vector size: that one cannot be resized, so it needs a new name.
+  const size = health.vectorize.expectedDimensions;
+  const target = size ? name + '-gemma2-' + size : name;
   return {
-    title: t('upkeep.vectorizeBannerTitle', { name }),
-    command: 'npx wrangler vectorize create ' + name + ' --dimensions=384 --metric=cosine\n\n' +
-      'npx wrangler vectorize create-metadata-index ' + name + ' --propertyName=workspace_id --type=string',
-    gui: t('upkeep.vectorizeBannerGui'),
+    title: size
+      ? t('upkeep.vectorizeBannerSizeTitle', { name, dimensions: health.vectorize.dimensions, expected: size })
+      : t('upkeep.vectorizeBannerTitle', { name }),
+    command: health.vectorize.rebuildFixes ? '' : 'npx wrangler vectorize create ' + target + ' --dimensions=' + (size || 512) + ' --metric=cosine\n\n' +
+      'npx wrangler vectorize create-metadata-index ' + target + ' --propertyName=workspace_id --type=string',
+    gui: health.vectorize.rebuildFixes ? t('upkeep.vectorizeBannerRebuild') : size ? t('upkeep.vectorizeBannerSizeGui', { target }) : t('upkeep.vectorizeBannerGui'),
   };
 }
 
@@ -389,8 +397,10 @@ function vectorizeBannerHtml(banner) {
   return (
     '<strong>' + escHtml(banner.title) + '</strong> ' +
     '<details style="margin-top:6px"><summary style="cursor:pointer">' + escHtml(t('upkeep.vectorizeBannerHowToFix')) + '</summary>' +
-    '<p style="margin:6px 0 2px">' + escHtml(t('upkeep.vectorizeBannerRunOnce')) + '</p>' +
-    '<pre style="white-space:pre-wrap;background:rgba(0,0,0,0.25);padding:8px;border-radius:6px;margin:0">' + escHtml(banner.command) + '</pre>' +
+    (banner.command
+      ? '<p style="margin:6px 0 2px">' + escHtml(t('upkeep.vectorizeBannerRunOnce')) + '</p>' +
+        '<pre style="white-space:pre-wrap;background:rgba(0,0,0,0.25);padding:8px;border-radius:6px;margin:0">' + escHtml(banner.command) + '</pre>'
+      : '') +
     '<p style="margin:6px 0 0">' + escHtml(banner.gui) + '</p></details>'
   );
 }
@@ -900,16 +910,15 @@ function assignGraphClusters(nodes, edges) {
 
 /**
  * Narrows a graph to one author's nodes, pruning edges that no longer join two
- * surviving nodes. Matches by actor_name (the server never puts actor_id on
- * /graph nodes (src/graph/types.ts), only the resolved display name, the same
- * "You" / real name / "Owner" / "Former member" string GET /list and GET
- * /recall already print), so the caller has to resolve the selected filter's
- * user id to that same name (loadGraph in graph-canvas.js does this) before
- * calling in here. A falsy name is "no filter": returns the input unchanged.
+ * surviving nodes. The server never puts actor_id on /graph nodes
+ * (src/graph/types.ts), so `actor` is `{ you: true }` for the viewer's own,
+ * which the server marks, or `{ name }`, the resolved display name GET /list
+ * and GET /recall already print (loadGraph in graph-canvas.js works it out).
+ * No actor is "no filter": returns the input unchanged.
  */
-function filterGraphByActor(nodes, edges, name) {
-  if (!name) return { nodes, edges: edges || [] };
-  const kept = new Set((nodes || []).filter((n) => n.actor_name === name).map((n) => n.id));
+function filterGraphByActor(nodes, edges, actor) {
+  if (!actor) return { nodes, edges: edges || [] };
+  const kept = new Set((nodes || []).filter((n) => (actor.you ? n.actor_is_you : !n.actor_is_you && n.actor_name === actor.name)).map((n) => n.id));
   return {
     nodes: (nodes || []).filter((n) => kept.has(n.id)),
     edges: (edges || []).filter((e) => kept.has(e.source) && kept.has(e.target)),
@@ -982,40 +991,6 @@ function packGraphCircles(radii, gap) {
 }
 
 /**
- * Which of the four "Auto → …" strings describes where a member's next
- * capture lands, and whose choice that is.
- *
- * The PRECEDENCE is not decided here and must never be. Explicit request →
- * member override → org default → personal lives in src/lib/scope.ts, and GET
- * /team/me returns the answer it produced as `effectiveDefault`. This reads
- * that verbatim. The only question it asks of `defaultShare` is one of
- * ATTRIBUTION — did the member's own override produce that answer, or the
- * org's fallback — which changes the sentence, never the outcome.
- *
- * Shared so the composer hint (js/home.js) and the Team screen's readout
- * (js/team.js) cannot end up describing one profile two different ways.
- *
- * There used to be a SURFACE parameter that gave the override case a second
- * voice on the Team screen — "(set for you)" instead of the composer's "(your
- * setting)" — justified by only an admin being able to write `defaultShare`.
- * POST /team/me/default-share makes the member the owner of that value on
- * both screens, so "(your setting)" is true wherever this is read, and a
- * helper whose whole job is to stop one profile being described two ways has
- * no business carrying a parameter whose job was to describe it two ways.
- *
- * @param profile {{ effectiveDefault?: string, defaultShare?: string }|null}
- * @returns an i18n key path, or null when nothing is known yet.
- */
-function captureDefaultKey(profile) {
-  if (!profile) return null
-  const own = !!profile.defaultShare
-  if (profile.effectiveDefault === 'company') {
-    return own ? 'home.autoSharedYours' : 'home.autoSharedOrg'
-  }
-  return own ? 'home.autoPersonalYours' : 'home.autoPersonalOrg'
-}
-
-/**
  * One CSV cell, RFC 4180 and spreadsheet-safe.
  *
  * Always quoted, never conditionally: a conditional quote is a rule about
@@ -1036,8 +1011,11 @@ function captureDefaultKey(profile) {
  * still just a name, and "a=b" is still just a value.
  */
 function csvCell(value) {
-  let s = value == null ? '' : String(value)
-  if (/^[\t\r]|^\s*[=+\-@]/.test(s)) s = `'${s}`
+  const raw = value == null ? '' : String(value)
+  // Also after a semicolon, tab or line break: Excel in Italian or German starts a new cell there, whatever the quotes say.
+  // No lookbehind, which would do it in one: a browser that lacks it (Safari before 16.4) would not load this file at all.
+  let s = raw.replace(/[;\t\r\n](?=[\s"]*[=+\-@\uFF1D\uFF0B\uFF0D\uFF20])/g, "$&'")
+  if (/^[\t\r]|^[\s"]*[=+\-@\uFF1D\uFF0B\uFF0D\uFF20]/.test(raw)) s = `'${s}`
   return `"${s.replace(/"/g, '""')}"`
 }
 
@@ -1083,11 +1061,33 @@ function downloadTextFile(doc, content, filename, mime) {
  *
  * Personal rows and system rows get nothing. That is the same silence the
  * card has always kept — a badge on every row is not a badge.
+ *
+ * `team` is the locker's name (cardTeam, js/teams.js), '' until the lists have answered.
  */
-function layerChipHtml(entry, teamMode) {
+function layerChipHtml(entry, teamMode, team) {
   if (!teamMode || !entry || entry.workspace !== 'company') return ''
-  const who = entry.actor_name ? `${t('memories.sharedChip')} · ${entry.actor_name}` : t('memories.sharedChip')
-  return `<span class="tag-chip tag-chip--shared" title="${escAttr(t('memories.sharedTitle'))}"><i class="ti ti-users-group"></i> ${escHtml(who)}</span>`
+  const where = team || t('memories.sharedChip')
+  const by = entry.actor_is_you ? t('memories.authorYou') : actorLabel(entry)
+  const who = by ? `${where} · ${by}` : where
+  return `<span class="tag-chip tag-chip--shared" title="${escHtml(t('memories.sharedTitle', { locker: where }))}"><i class="ti ti-users-group"></i> ${escHtml(who)}</span>`
+}
+
+/** Waits for `promise`, but no longer than a person would: past the limit, undefined. */
+function atMost(promise) {
+  return Promise.race([promise, new Promise((resolve) => setTimeout(resolve, 3000))])
+}
+
+/**
+ * A layer menu's value, both ways: '' (all), 'personal', 'company', or
+ * 'team:<id>' for one team, which is always on the company layer.
+ */
+function layerChoice(value) {
+  const team = String(value || '').startsWith('team:') ? value.slice('team:'.length) : ''
+  return { layer: team ? 'company' : value || null, team }
+}
+
+function layerValue(layer, team) {
+  return team ? `team:${team}` : layer || ''
 }
 
 /**
@@ -1172,9 +1172,43 @@ function editedCanonicalAt(tags) {
   return null
 }
 
+/** Enter and Space on an element that is not a button but opens something. */
+function pressOnKey(e) {
+  if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return
+  e.preventDefault()
+  e.currentTarget.click()
+}
+
+/** Action modals that can open over a sheet; while one is up it owns Escape and Tab. */
+const SHEET_COVERS = ['confirm-dialog', 'append-sheet', 'edit-sheet', 'view-sheet']
+
+/**
+ * Escape closes `sheet` and Tab stays inside it, for sheets that open over
+ * Settings or a page with no dialog code of their own (trash.js, patterns.js, nav.js). A confirm
+ * over the sheet goes first: its listener is registered earlier and prevents default.
+ */
+function sheetKeydown(e, sheet, close) {
+  if (e.defaultPrevented || !sheet || !sheet.classList.contains('open')) return
+  if (SHEET_COVERS.some((id) => id !== sheet.id && document.getElementById(id)?.classList.contains('open'))) return
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    close()
+    return
+  }
+  if (e.key !== 'Tab') return
+  const focusable = [...sheet.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter(
+    (el) => !el.disabled && el.getClientRects().length > 0,
+  )
+  if (!focusable.length) return
+  const at = focusable.indexOf(document.activeElement)
+  const next = e.shiftKey ? focusable[(at <= 0 ? focusable.length : at) - 1] : focusable[at === focusable.length - 1 ? 0 : at + 1]
+  e.preventDefault()
+  next.focus()
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   // downloadTextFile is deliberately absent: it needs a live URL and Blob, and
   // it is exercised through its two callers (exportMemories in js/settings.js
   // and exportActivityCsv in js/activity.js) rather than in isolation.
-  module.exports = { escHtml, escAttr, toDateStr, parseRecallResult, normalizeEntry, vectorizeHealthBanner, vectorizeBannerHtml, syncVectorizeBanner, workspaceFilterChip, syncWorkspaceFilterChip, isSystemTag, humanTags, projectTagsOf, projectChipsHtml, assignGraphClusters, packGraphNodes, packGraphCircles, filterGraphByActor, captureDefaultKey, csvCell, csvDocument, layerChipHtml, standingBadgeHtml, heldReason, heldChipHtml, editedCanonicalAt, providerName };
+  module.exports = { escHtml, escAttr, toDateStr, parseRecallResult, normalizeEntry, vectorizeHealthBanner, vectorizeBannerHtml, syncVectorizeBanner, workspaceFilterChip, syncWorkspaceFilterChip, isSystemTag, humanTags, projectTagsOf, projectChipsHtml, assignGraphClusters, packGraphNodes, packGraphCircles, filterGraphByActor, csvCell, csvDocument, layerChipHtml, standingBadgeHtml, heldReason, heldChipHtml, editedCanonicalAt, providerName };
 }

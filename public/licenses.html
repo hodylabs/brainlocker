@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Licenses · Brain Locker</title>
+  <link rel="icon" href="/sb-mark-square.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/help/help.css" />
+  <script src="/help/help.js"></script>
+</head>
+<body>
+<!-- A browser on a phone shows a plain text file too small to read. The text itself stays in one place, licenses.txt. -->
+<div class="columns">
+<main id="main">
+<h1>Licenses</h1>
+<p><a class="open" href="/licenses.txt">Open as a plain text file</a></p>
+<pre><code id="text"></code></pre>
+</main>
+</div>
+<script>
+  fetch('/licenses.txt')
+    .then((r) => (r.ok ? r.text() : Promise.reject()))
+    .catch(() => 'The text could not be loaded. Open the plain text file above.')
+    .then((text) => { document.getElementById('text').textContent = text })
+</script>
+</body>
+</html>

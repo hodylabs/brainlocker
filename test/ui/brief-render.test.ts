@@ -82,7 +82,7 @@ describe("the daily brief", () => {
     // The home greeting carries "N memories · N this week"; a second count
     // here was the same fact twice.
     expect(html).toContain("Where from");
-    expect(html).toContain("Your brain, lately");
+    expect(html).toContain("Your locker, lately");
     expect(ctx.__els.get("recall-welcome").style.display).toBe("none");
   });
 
@@ -117,7 +117,7 @@ describe("the daily brief", () => {
     expect(sentence.length).toBeGreaterThan(140);
     ctx.renderBrief({
       ...empty,
-      patterns: [{ id: "p1", content: `${sentence}\n\n[Insight: throughline — drawn from 2 memories]` }],
+      patterns: [{ id: "p1", content: `${sentence}\n\n[Insight: throughline, drawn from 2 memories]` }],
     });
     const html = ctx.__els.get("brief").innerHTML;
     // The whole sentence, verbatim. Confirm/Dismiss ask for a decision on

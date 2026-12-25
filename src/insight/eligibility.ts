@@ -59,6 +59,15 @@ export function isAssistantAuthored(tags: string[]): boolean {
   return tags.some(t => ASSISTANT_TAGS.has(t.toLowerCase()));
 }
 
+/**
+ * `isAssistantAuthored` as SQL, for a query that must agree with it without
+ * loading rows. The tags column is a JSON array, so each tag is matched as a
+ * quoted string (LIKE is case-insensitive for ASCII, as the toLowerCase above is).
+ */
+export function assistantAuthoredSqlFor(alias: string): string {
+  return `(${[...ASSISTANT_TAGS].map(t => `${alias}.tags LIKE '%"${t}"%'`).join(" OR ")})`;
+}
+
 export function topicTagsOf(tags: string[]): Set<string> {
   return new Set(
     tags.filter(t => {

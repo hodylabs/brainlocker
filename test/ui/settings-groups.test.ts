@@ -32,6 +32,7 @@ function load() {
     console,
     WORKER_URL: "https://example.test",
     AUTH_TOKEN: "t",
+    orgSamePerson: () => () => true,
     vectorizeGraceMs: 300000,
     fetch: () => Promise.reject(new Error("no network here")),
     document: {
@@ -55,7 +56,7 @@ function load() {
   return ctx;
 }
 
-const CHORES = ["patterns-section", "digest-section", "vectorize-section", "classify-section", "restore-section"];
+const CHORES = ["patterns-section", "digest-section", "vectorize-section", "rebuild-section", "classify-section", "restore-section"];
 
 describe("the Upkeep heading", () => {
   it("disappears on a brain with no chores pending", () => {
@@ -83,6 +84,49 @@ describe("the Upkeep heading", () => {
 
     ctx.renderRestoreProgress("Restoring…", 10, 100);
     expect(ctx.__els.get("upkeep-group").hidden).toBe(false);
+  });
+});
+
+describe("Upkeep in the Settings list", () => {
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+  /** The section starts off screen, as in index.html. */
+  const loadOffScreen = () => {
+    const ctx = load();
+    ctx.document.getElementById("settings-section-upkeep").hidden = true;
+    for (const id of CHORES) ctx.document.getElementById(id).style.display = "none";
+    return ctx;
+  };
+
+  it("is listed, with its badge, only while a chore waits", () => {
+    const ctx = loadOffScreen();
+    ctx.syncUpkeepGroup();
+    expect([ctx.__els.get("settings-nav-upkeep").hidden, ctx.__els.get("settings-badge-upkeep").hidden]).toEqual([true, true]);
+    ctx.document.getElementById("classify-section").style.display = "";
+    ctx.syncUpkeepGroup();
+    expect([ctx.__els.get("settings-nav-upkeep").hidden, ctx.__els.get("settings-badge-upkeep").hidden]).toEqual([false, false]);
+    expect(ctx.__els.get("settings-badge-upkeep").textContent).toBe("To do");
+  });
+
+  it("on screen and empty, it stays listed and says so, but only once the counts have answered", async () => {
+    const ctx = load();
+    for (const id of CHORES) ctx.document.getElementById(id).style.display = "none";
+    ctx.syncUpkeepGroup();
+    expect(ctx.__els.get("settings-nav-upkeep").hidden).toBe(false);
+    expect(ctx.__els.get("settings-upkeep-none").hidden).toBe(true);
+    // /stats fails here (no network), which still settles the counts as nothing to do.
+    await ctx.loadMenuStats();
+    await settle();
+    expect(ctx.__els.get("settings-upkeep-none").hidden).toBe(false);
+  });
+
+  it("a restore started from Data and retention shows Upkeep, where its progress is", async () => {
+    const ctx = load();
+    const shown: string[] = [];
+    ctx.showSettingsSection = (s: string) => void shown.push(s);
+    ctx.pickBackupFile = async () => ({ name: "b.json", text: async () => "not json" });
+    await ctx.restoreFromBackup();
+    expect(shown).toEqual(["upkeep"]);
+    expect(ctx.__els.get("restore-section").style.display).toBe("");
   });
 });
 
@@ -168,6 +212,7 @@ function loadForExport(payload: unknown, locale: "en" | "it" = "en") {
     console,
     WORKER_URL: "https://example.test",
     AUTH_TOKEN: "t",
+    orgSamePerson: () => () => true,
     Blob: (globalThis as any).Blob,
     URL: {
       createObjectURL: (b: any) => {
@@ -243,6 +288,15 @@ describe("the memories export, through the shared downloader", () => {
     expect(revoked).toEqual(["blob:1"]);
   });
 
+  it("says how many skill texts the file does not have because of the sign-in", async () => {
+    const { ctx } = loadForExport({ ...EXPORT_PAYLOAD, skill_versions_left_out: 2 });
+    const said: string[] = [];
+    ctx.showToast = (text: string) => { said.push(text); };
+    await ctx.exportMemories("json");
+    await ctx.exportMemories("md"); // has no skills at all
+    expect(said).toEqual([expect.stringContaining("2 skill texts that are not published were left out")]);
+  });
+
   it("hands the browser the same Markdown, under the same filename and mime", async () => {
     const { ctx, anchors, createdFrom, revoked } = loadForExport(EXPORT_PAYLOAD);
     await ctx.exportMemories("md");
@@ -267,33 +321,136 @@ describe("the memories export, through the shared downloader", () => {
   });
 });
 
-/**
- * D1.3 (T-0101.2.4): a backup is a copy of the memories only. Nothing in the
- * dashboard said that in words, and a restore or an export reader had no way
- * to know their edit history or their trash did not travel with it.
- */
-describe("the Data group's backup note", () => {
-  it("sits under the backup buttons, before the Trash entry", () => {
-    const html = readFileSync(resolve(ROOT, "public/index.html"), "utf8");
-    const dataGroup = html.match(/menu\.groupData[\s\S]*?<\/div>\s*<\/div>/)?.[0] ?? "";
-    const restoreAt = dataGroup.indexOf('id="restore-btn"');
-    const noteAt = dataGroup.indexOf("menu.backupNote");
-    const trashAt = dataGroup.indexOf('id="menu-trash-btn"');
-    expect(restoreAt, "restore-btn found in the Data group").toBeGreaterThanOrEqual(0);
-    expect(noteAt, "the backup note found in the Data group").toBeGreaterThan(restoreAt);
-    expect(trashAt, "the Trash entry found in the Data group").toBeGreaterThan(noteAt);
+describe("a restore running while someone is on another section", () => {
+  it("the Upkeep badge reads Restoring until the import ends", async () => {
+    const ctx = load();
+    ctx.showSettingsSection = () => {};
+    ctx.pickBackupFile = async () => ({ name: "b.json", text: async () => JSON.stringify({ entries: [{ id: "e1" }] }) });
+    let fail: (e: Error) => void = () => {};
+    ctx.fetch = () => new Promise((_ok, no) => (fail = no));
+    // The lists and the question before it are teams.js and confirm-sheet.js: test/ui/restore-lockers.test.ts.
+    ctx.lockers = { lockers: [] };
+    ctx.loadTeams = async () => true;
+    ctx.atMost = (p: Promise<unknown>) => p;
+    ctx.askRestore = async () => ({});
+    const running = ctx.restoreFromBackup();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(ctx.__els.get("settings-badge-upkeep").textContent).toBe("Restoring");
+    expect(ctx.__els.get("settings-badge-upkeep").hidden).toBe(false);
+    fail(new Error("down"));
+    await running;
+    expect(ctx.__els.get("settings-badge-upkeep").textContent).toBe("To do");
   });
 
-  it("both locales carry the note, and they read differently", () => {
-    const ctx = { console };
-    (ctx as any).globalThis = ctx;
+  it("reads Ripristino in Italian", () => {
+    const ctx = { console } as any;
+    ctx.globalThis = ctx;
     vm.createContext(ctx);
-    installI18n(ctx as any, "en");
-    const en = (ctx as any).t("menu.backupNote");
-    (ctx as any).initI18n("it");
-    const it_ = (ctx as any).t("menu.backupNote");
-    expect(en).toBe("Backups include your memories, but not their history or the trash.");
-    expect(it_).not.toBe(en);
-    expect(it_).toContain("cronologia");
+    installI18n(ctx, "it");
+    expect(ctx.t("settingsPage.upkeepRestoring")).toBe("Ripristino");
+  });
+});
+
+describe("rebuilding search", () => {
+  const status = { ok: true, needed: "continue", state: { processed: 12, totalAtStart: 40 } };
+  function owner(answers: Record<string, any>, isOwner = true) {
+    const ctx = load();
+    const sent: any[] = [];
+    const toasts: string[] = [];
+    Object.assign(ctx, {
+      settingsStatusLoaded: Promise.resolve(), settingsIsOwner: () => isOwner, showToast: (m: string) => toasts.push(m), refreshAll() {}, loadPatternCount: async () => {},
+      fetch: async (url: string, init: any = {}) => {
+        const path = url.replace("https://example.test", "");
+        sent.push([path, init.body && JSON.parse(init.body)]);
+        const answer = Array.isArray(answers[path]) ? answers[path].shift() : answers[path] ?? {};
+        return { ok: !answer.status, status: answer.status ?? 200, json: async () => answer };
+      },
+    });
+    return { ctx, sent, toasts, el: (id: string) => ctx.document.getElementById(id) };
+  }
+
+  it("shows after a reload how far it got, with the warning, and only to the owner", async () => {
+    const { ctx, el } = owner({ "/migration/status": status });
+    await ctx.loadMenuStats();
+    expect(el("rebuild-section").style.display).toBe("");
+    expect(el("rebuild-section").innerHTML).toMatch(/matches only words.*12 of 40 done\..*Continue/s);
+    expect(el("upkeep-group").hidden).toBe(false);
+    const member = owner({ "/migration/status": status }, false);
+    await member.ctx.loadMenuStats();
+    expect(member.el("rebuild-section").style.display).toBe("none");
+    expect(member.sent.map(([p]) => p)).not.toContain("/migration/status");
+  });
+
+  it("can be pressed again when the rebuild and the look after it both fail", async () => {
+    const { ctx, el, toasts } = owner({ "/migration/reembed": { status: 500 }, "/migration/status": { status: 500 } });
+    const btn = el("rebuild-btn");
+    btn.innerHTML = "Continue";
+    await ctx.runRebuild(btn);
+    expect(toasts).toHaveLength(1);
+    expect([btn.disabled, btn.innerHTML]).toEqual([false, "Continue"]);
+  });
+
+  it("says so when another window has just started it, and nothing when it is finished there", async () => {
+    for (const [running, said] of [[true, [expect.stringContaining("started in another window")]], [undefined, []]] as const) {
+      const { ctx, el, toasts } = owner({ "/migration/reembed": { status: 409, running }, "/migration/status": status });
+      await ctx.runRebuild(el("rebuild-btn"));
+      expect(toasts).toEqual(said);
+    }
+  });
+
+  it("goes on batch by batch until done, asking for a start only once", async () => {
+    const batch = (remaining: number, done = false) => ({ total: 40, remaining, done, stalled: false });
+    const { ctx, el, sent, toasts } = owner({ "/migration/reembed": [batch(20), batch(5), batch(0, true)], "/migration/status": { needed: null } });
+    await ctx.runRebuild(el("rebuild-btn"));
+    expect(sent.filter(([p]) => p === "/migration/reembed").map(([, b]) => b.start)).toEqual([true, false, false]);
+    expect(toasts).toEqual(["Search is rebuilt."]);
+    expect(el("rebuild-section").style.display).toBe("none");
+  });
+
+  it.each([["budget", /AI units are used up/], ["failing", /could not be read/]])("stops when it stalls (%s) and says why", async (stalledReason, says) => {
+    const { ctx, el, sent, toasts } = owner({ "/migration/reembed": { total: 40, remaining: 20, done: false, stalled: true, stalledReason }, "/migration/status": status });
+    await ctx.runRebuild(el("rebuild-btn"));
+    expect(sent.filter(([p]) => p === "/migration/reembed")).toHaveLength(1);
+    expect(toasts[0]).toMatch(says);
+    expect(el("rebuild-section").innerHTML).toContain("Continue");
+  });
+
+  it("links to the memory it stopped at, or gives only the ID of one the owner cannot open, and forgets it on the next run", async () => {
+    const stop = { total: 40, remaining: 20, done: false, stalled: true, stalledReason: "failing", failedId: 'a"b' };
+    const run = async (entry: any) => {
+      const o = owner({ "/migration/reembed": [stop, { status: 500 }], "/migration/status": status, "/entry?id=a%22b": entry });
+      await o.ctx.runRebuild(o.el("rebuild-btn"));
+      return { ...o, html: o.el("rebuild-section").innerHTML as string };
+    };
+    const open = await run({ ok: true, entry: { id: 'a"b', content: "secret text" } });
+    expect(open.html).toMatch(/edit that memory or move it to the trash.*data-id="a&quot;b".*Open that memory.*Continue/s);
+    await open.ctx.runRebuild(open.el("rebuild-btn"));
+    expect(open.el("rebuild-section").innerHTML).not.toContain("Open that memory");
+    const hidden = await run({ status: 404 });
+    expect(hidden.html).toContain("only its ID is shown: a&quot;b");
+    expect(hidden.html).not.toContain("Open that memory");
+    expect(hidden.html + open.html).not.toContain("secret text");
+  });
+
+  it("can be pressed again when a start is refused", async () => {
+    const { ctx, el, sent, toasts } = owner({ "/migration/reembed": { status: 500 }, "/migration/status": status });
+    await ctx.runRebuild(el("rebuild-btn"));
+    expect(toasts).toHaveLength(1);
+    expect(el("rebuild-section").innerHTML).toContain("Continue");
+    await ctx.runRebuild(el("rebuild-btn"));
+    expect(sent.filter(([p]) => p === "/migration/reembed")).toHaveLength(2);
+  });
+});
+
+describe("the display name in General", () => {
+  it("fills from the profile, but never over a name being typed", async () => {
+    const ctx = load();
+    ctx.fetch = async () => ({ ok: true, json: async () => ({ profile: { name: "Ada" } }) });
+    ctx.__els.set("profile-name", { value: "" });
+    await ctx.loadProfileName();
+    expect(ctx.__els.get("profile-name").value).toBe("Ada");
+    ctx.__els.get("profile-name").value = "Ada Lovel";
+    await ctx.loadProfileName();
+    expect(ctx.__els.get("profile-name").value).toBe("Ada Lovel");
   });
 });

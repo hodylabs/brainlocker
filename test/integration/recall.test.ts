@@ -1,3 +1,4 @@
+import "../helpers/auto-rewrite-on";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import worker from "../../src/index"; import { captureEntry } from "../../src/capture/entry";
 import { makeTestEnv, makeTestDb, makeVectorizeMock } from "../helpers/make-env";
@@ -12,8 +13,8 @@ import { setDbReady } from "../../src/runtime/state";
 function makeContradictionAI(response: string): Ai {
   return {
     run: vi.fn().mockImplementation(async (model: string) => {
-      if (model === "@cf/baai/bge-small-en-v1.5")
-        return { data: [new Array(384).fill(0.1)] };
+      if (model === "@cf/google/embeddinggemma-2")
+        return { data: [new Array(512).fill(0.1)] };
       return new ReadableStream({
         start(c) {
           c.enqueue(new TextEncoder().encode(`data: {"response":${JSON.stringify(response)}}\n\n`));
@@ -35,10 +36,10 @@ function makeMatch(id: string, score: number, overrides: Record<string, any> = {
   };
 }
 
-// The AI mock embeds every query as 384 dims of 0.1 (make-env.ts) —
+// The AI mock embeds every query as 512 dims of 0.1 (make-env.ts):
 // SIMILAR_VEC scores cosine 1.0 against it, DISSIMILAR_VEC scores ~0.
-const SIMILAR_VEC = new Array(384).fill(0.1);
-const DISSIMILAR_VEC = Array.from({ length: 384 }, (_, i) => (i % 2 === 0 ? 0.1 : -0.1));
+const SIMILAR_VEC = new Array(512).fill(0.1);
+const DISSIMILAR_VEC = Array.from({ length: 512 }, (_, i) => (i % 2 === 0 ? 0.1 : -0.1));
 
 describe("GET /recall", () => {
   let env: Env;
@@ -247,9 +248,9 @@ describe("GET /recall", () => {
     expect(data.results[0].id).toBe("entry-1");
   });
 
-  it("returns empty results when all of the tag's vectors are stale", async () => {
+  it("finds a tagged note by its words when the index holds none of its vectors", async () => {
     db.entries.push(
-      { id: "entry-1", content: "Orphaned memory", tags: '["work"]', source: "api", created_at: 1000, vector_ids: '["entry-1"]', recall_count: 0, importance_score: 0 },
+      { id: "entry-1", content: "Memory not in this index yet", tags: '["work"]', source: "api", created_at: 1000, vector_ids: '["entry-1"]', recall_count: 0, importance_score: 0 },
     );
     const getByIdsMock = vi.fn().mockResolvedValue([]);
     env = makeTestEnv(db, { VECTORIZE: makeVectorizeMock({ getByIds: getByIdsMock }) });
@@ -257,7 +258,7 @@ describe("GET /recall", () => {
     const res = await worker.fetch(req("GET", "/recall?query=memory&tag=work"), env, ctx);
     const data = await res.json() as any;
     expect(data.ok).toBe(true);
-    expect(data.results).toEqual([]);
+    expect(data.results.map((r: any) => r.id)).toEqual(["entry-1"]);
     expect(getByIdsMock).toHaveBeenCalledWith(["entry-1"]);
   });
 
@@ -367,7 +368,7 @@ describe("GET /recall", () => {
       { id: "entry-1", content: "Work meeting notes", tags: '["work"]', source: "api", created_at: 1000, vector_ids: '["entry-1"]', recall_count: 0, importance_score: 0 },
     );
     const aiRun = vi.fn().mockImplementation(async (model: string) => {
-      if (model === "@cf/baai/bge-small-en-v1.5") return { data: [new Array(384).fill(0.1)] };
+      if (model === "@cf/google/embeddinggemma-2") return { data: [new Array(512).fill(0.1)] };
       return new ReadableStream({
         start(c) {
           c.enqueue(new TextEncoder().encode('data: {"response":"work"}\n\n'));
@@ -387,7 +388,7 @@ describe("GET /recall", () => {
     expect(res.status).toBe(200);
     // "work" is a known tag AND appears as a keyword in the query → LLM not called for inference
     // (embed call uses BGE model; only LLM calls use other models)
-    const llmCalls = aiRun.mock.calls.filter((args: any[]) => args[0] !== "@cf/baai/bge-small-en-v1.5");
+    const llmCalls = aiRun.mock.calls.filter((args: any[]) => args[0] !== "@cf/google/embeddinggemma-2");
     expect(llmCalls).toHaveLength(0);
   });
 
@@ -438,7 +439,7 @@ describe("GET /recall", () => {
       { id: "entry-1", content: "Office lease renewal", tags: '["work"]', source: "api", created_at: 1000, vector_ids: '["entry-1"]', recall_count: 0, importance_score: 0 },
     );
     const aiRun = vi.fn().mockImplementation(async (model: string) => {
-      if (model === "@cf/baai/bge-small-en-v1.5") return { data: [new Array(384).fill(0.1)] };
+      if (model === "@cf/google/embeddinggemma-2") return { data: [new Array(512).fill(0.1)] };
       return new ReadableStream({
         start(c) {
           c.enqueue(new TextEncoder().encode('data: {"response":"work"}\n\n'));
@@ -458,7 +459,7 @@ describe("GET /recall", () => {
     const res = await worker.fetch(req("GET", "/recall?query=quarterly+planning"), env, ctx);
     expect(res.status).toBe(200);
     // only the embedding runs; tag inference costs no AI call
-    const llmCalls = aiRun.mock.calls.filter((args: any[]) => args[0] !== "@cf/baai/bge-small-en-v1.5");
+    const llmCalls = aiRun.mock.calls.filter((args: any[]) => args[0] !== "@cf/google/embeddinggemma-2");
     expect(llmCalls).toHaveLength(0);
   });
 

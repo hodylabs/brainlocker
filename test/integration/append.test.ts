@@ -34,7 +34,7 @@ describe("POST /append", () => {
     db.entries.push({ id: "neighbor", content: "Related memory", tags: "[]", source: "api", created_at: 1, vector_ids: "[]" });
     env = makeTestEnv(db, {
       VECTORIZE: makeVectorizeMock({
-        query: vi.fn().mockResolvedValue({ matches: [{ id: "neighbor", score: 0.85, metadata: { parentId: "neighbor" } }] }),
+        query: vi.fn().mockResolvedValue({ matches: [{ id: "neighbor", score: 0.92, metadata: { parentId: "neighbor" } }] }),
       }),
     });
 
@@ -51,7 +51,7 @@ describe("POST /append", () => {
     db.entries.push({ id: "target", content: "Original note", tags: "[]", source: "api", created_at: 1, vector_ids: "[]" });
     env = makeTestEnv(db, {
       VECTORIZE: makeVectorizeMock({
-        query: vi.fn().mockResolvedValue({ matches: [{ id: "loose", score: 0.6, metadata: { parentId: "loose" } }] }),
+        query: vi.fn().mockResolvedValue({ matches: [{ id: "loose", score: 0.765, metadata: { parentId: "loose" } }] }),
       }),
     });
 
@@ -191,10 +191,8 @@ describe("POST /append", () => {
     // the new content and then deletes every vector.
     const deleteByIdsMock = vi.fn().mockResolvedValue({ mutationId: "m" });
     env = makeTestEnv(db, {
-      VECTORIZE: makeVectorizeMock({
-        upsert: vi.fn().mockRejectedValue(new Error("Vectorize down")),
-        deleteByIds: deleteByIdsMock,
-      }),
+      AI: { run: vi.fn().mockRejectedValue(new Error("AI down")) } as any,
+      VECTORIZE: makeVectorizeMock({ deleteByIds: deleteByIdsMock }),
     });
     db.entries.push({
       id: "entry-1",
@@ -251,7 +249,7 @@ describe("POST /append", () => {
       tags: '["work","idea"]',
       source: "api",
       created_at: Date.now(),
-      vector_ids: "[]",
+      vector_ids: '["tagged-entry-0"]',
     });
 
     const res = await worker.fetch(
@@ -266,20 +264,18 @@ describe("POST /append", () => {
     expect(vectors[0].metadata).toMatchObject({ tag_work: true, tag_idea: true });
   });
 
-  it("returns 500 when appendToEntry throws due to Vectorize failure (short path)", async () => {
+  it("returns 500 when the addition cannot be embedded (short path)", async () => {
     db.entries.push({
       id: "fail-entry",
       content: "Short content",
       tags: "[]",
       source: "api",
       created_at: Date.now(),
-      vector_ids: "[]",
+      vector_ids: '["fail-entry-0"]',
     });
 
     const failEnv = makeTestEnv(db, {
-      VECTORIZE: makeVectorizeMock({
-        insert: vi.fn().mockRejectedValue(new Error("Vectorize unavailable")),
-      }),
+      AI: { run: vi.fn().mockRejectedValue(new Error("AI down")) } as any,
     });
 
     const res = await worker.fetch(
@@ -289,5 +285,6 @@ describe("POST /append", () => {
     expect(res.status).toBe(500);
     const data = await res.json() as any;
     expect(data.ok).toBe(false);
+    expect(db.entries[0]).toMatchObject({ content: "Short content", vector_ids: '["fail-entry-0"]' });
   });
 });

@@ -22,6 +22,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { BRAINLOCKER_VERSION, FULL_VERSION } from "../../src/env";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 const read = (p: string) => readFileSync(resolve(ROOT, p), "utf8");
@@ -75,7 +76,7 @@ function workerVersion(): string {
 /**
  * The version MCP clients see on initialize is the `version` passed to
  * `new McpServer(...)`. SDK 1.30 returns that object as `serverInfo`.
- * It has to be the `SB_VERSION` binding: a string literal, even one that
+ * It has to be the `FULL_VERSION` binding (Brain Locker's version, then SB_VERSION): a string literal, even one that
  * matches today, is what release bumps leave behind.
  */
 function mcpInitializeVersion(): { arg: string; value: string } {
@@ -83,15 +84,16 @@ function mcpInitializeVersion(): { arg: string; value: string } {
   const ctor = src.match(/new McpServer\(\{[^}]*\bversion:\s*([^,}\n]+)/);
   if (!ctor) throw new Error("McpServer constructor version not found in src/mcp/server.ts");
   const arg = ctor[1].trim();
-  if (arg === "SB_VERSION") {
-    if (!/import\s*\{[^}]*\bSB_VERSION\b[^}]*\}\s*from\s*"\.\.\/env"/.test(src)) {
-      throw new Error("MCP constructor passes SB_VERSION but src/mcp/server.ts does not import it from ../env");
+  if (arg === "FULL_VERSION") {
+    if (!/import\s*\{[^}]*\bFULL_VERSION\b[^}]*\}\s*from\s*"\.\.\/env"/.test(src)) {
+      throw new Error("MCP constructor passes FULL_VERSION but src/mcp/server.ts does not import it from ../env");
     }
-    return { arg, value: workerVersion() };
+    expect(FULL_VERSION).toMatch(/^\d+\.\d+\.\d+\.\d+\.\d+\.\d+$/);
+    return { arg, value: FULL_VERSION.split(".").slice(3).join(".") };
   }
   const literal = arg.match(/^["']([^"']+)["']$/);
   if (literal) return { arg, value: literal[1] };
-  throw new Error(`MCP constructor version must be the SB_VERSION binding from src/env.ts, found ${arg}`);
+  throw new Error(`MCP constructor version must be the FULL_VERSION binding from src/env.ts, found ${arg}`);
 }
 
 const sources: [string, () => string][] = [
@@ -109,7 +111,7 @@ describe("desktop app version is consistent", () => {
     expect(
       distinct.length,
       `app version differs across files:\n${found.map(([n, v]) => `  ${v}  ${n}`).join("\n")}\n` +
-        "Bump with `npm run deploy:app -- <version|patch|minor|major>`, which writes all five.",
+        "They change together, with an upstream sync.",
     ).toBe(1);
   });
 
@@ -152,12 +154,25 @@ describe("MCP, Worker, and desktop app versions match", () => {
       `version differs across MCP initialize, the Worker, and the desktop app:\n${found
         .map(([n, v]) => `  ${v}  ${n}`)
         .join("\n")}\n` +
-        "These stay together. MCP initialize must pass SB_VERSION, and the app files are written with it.",
+        "These stay together. MCP initialize must pass FULL_VERSION, and the app files are written with it.",
     ).toBe(1);
     expect(
       mcp.arg,
-      `MCP constructor version is ${mcp.arg}. Pass SB_VERSION so a later release bump cannot leave initialize behind.`,
-    ).toBe("SB_VERSION");
+      `MCP constructor version is ${mcp.arg}. Pass FULL_VERSION so a later release bump cannot leave initialize behind.`,
+    ).toBe("FULL_VERSION");
+  });
+});
+
+describe("Brain Locker's own version is the same everywhere", () => {
+  it("package.json, its lockfile and server.json carry BRAINLOCKER_VERSION", () => {
+    const lock = JSON.parse(read("package-lock.json"));
+    const found = {
+      "package.json": JSON.parse(read("package.json")).version,
+      "package-lock.json": lock.version,
+      'package-lock.json packages[""]': lock.packages[""].version,
+      "server.json": JSON.parse(read("server.json")).version,
+    };
+    for (const [file, version] of Object.entries(found)) expect([file, version]).toEqual([file, BRAINLOCKER_VERSION]);
   });
 });
 

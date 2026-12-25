@@ -210,8 +210,8 @@ fn about_metadata(app: &AppHandle, locale: Locale) -> AboutMetadata<'_> {
         version: Some(version),
         credits: Some(crate::credits::credits_text(locale)),
         authors: Some(crate::credits::author_names()),
-        copyright: Some(format!("© {}", crate::credits::CREATOR.name)),
-        license: Some("MIT".into()),
+        copyright: Some(format!("© 2026 HodyLabs LLC. Parts © 2026 {} (MIT)", crate::credits::CREATOR.name)),
+        license: Some("Brain Locker License 1.0".into()),
         website: Some("https://github.com/hodylabs/brainlocker".into()),
         website_label: Some("GitHub".into()),
         ..Default::default()
@@ -424,7 +424,8 @@ mod tests {
     #[test]
     fn about_metadata_carries_the_full_roster() {
         let credits = crate::credits::credits_text(crate::i18n::Locale::En);
-        assert!(credits.contains("Created by"), "credits text has no creator line");
+        assert!(credits.contains(crate::credits::MAKER), "credits text has no maker");
+        assert!(credits.contains(crate::credits::CREATOR.name), "credits text has no creator");
         for person in crate::credits::MAINTAINERS {
             assert!(
                 credits.contains(person.name),

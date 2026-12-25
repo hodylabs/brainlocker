@@ -1,3 +1,4 @@
+import "../helpers/auto-rewrite-on";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { compressTag } from "../../src/compression/digest";
 import { runWeeklyInsights } from "../../src/insight/weekly";
@@ -21,9 +22,9 @@ function makeAI(decision: () => string) {
   return {
     run: vi.fn().mockImplementation(async (model: string, opts: any) => {
       // R20's batchEmbeds sends every chunk in one call: answer with one vector per requested text.
-      if (model.startsWith("@cf/baai/bge")) {
-        const texts = Array.isArray(opts?.text) ? opts.text : [opts?.text];
-        return { data: texts.map(() => new Array(384).fill(0.1)) };
+      if (model.startsWith("@cf/google/embeddinggemma")) {
+        const texts = opts.input as string[];
+        return { data: texts.map(() => new Array(512).fill(0.1)) };
       }
       const prompt = String(opts?.messages?.[0]?.content ?? "");
       if (prompt.includes("Choose exactly one action") || prompt.includes("checking if a new memory contradicts")) return sse(decision());
@@ -36,7 +37,7 @@ describe("ADV systemWrite", () => {
   // Real system row: actor "" plus a system tag, as the digest itself writes.
   let sqlite: SqliteD1;
   let target = "";
-  let score = 0.9;
+  let score = 0.958;
   let decision = () => "";
   let env: Env;
   beforeEach(async () => {
@@ -73,7 +74,7 @@ describe("ADV systemWrite", () => {
 
   it("F: a digest replaces an unreviewed auto-insight and rolls its sources up onto a recall-hidden row", async () => {
     sqlite.seed({ id: "ins", content: "You priced work at nine dollars then moved to usage billing.\n\n[Insight: contradiction — drawn from 2 memories]", createdAt: now - 3 * DAY, tags: ["auto-insight"], source: "system" });
-    target = "ins"; score = 0.9;
+    target = "ins"; score = 0.958;
     decision = () => JSON.stringify({ action: "replace", target_id: "ins" });
     await compressTag("work", env, ctx);
     const rows = sqlite.rows();
@@ -89,7 +90,7 @@ describe("ADV systemWrite", () => {
   it("F2: an insight cannot merge into a digest either", async () => {
     sqlite.seed({ id: "dig", content: "[Synthesized from 12 entries tagged \"work\"]\n\nA digest", createdAt: now - 3 * DAY, tags: ["synthesized", "work"], source: "system" });
     seedPair();
-    target = "dig"; score = 0.9;
+    target = "dig"; score = 0.958;
     decision = () => JSON.stringify({ action: "merge", target_id: "dig", merged_content: "digest plus model guess" });
     insightAI();
     await runWeeklyInsights(env, ctx);
@@ -104,7 +105,7 @@ describe("ADV systemWrite", () => {
       await env.DB.prepare(`INSERT INTO edges (id, source_id, target_id, type, weight, provenance, metadata, created_at, updated_at) VALUES (?, 'ins-old', ?, 'drawn_from', 1, 'system', '{}', 1, 1)`).bind(`e-${t}`, t).run();
     }
     seedPair();
-    target = "ins-old"; score = 0.9;
+    target = "ins-old"; score = 0.958;
     decision = () => JSON.stringify({ action: "replace", target_id: "ins-old" });
     insightAI();
     await runWeeklyInsights(env, ctx);
@@ -117,7 +118,7 @@ describe("ADV systemWrite", () => {
     sqlite.seed({ id: "mine", content: "my evidence", createdAt: now - 9 * DAY, tags: [] });
     await env.DB.prepare(`INSERT INTO edges (id, source_id, target_id, type, weight, provenance, metadata, created_at, updated_at) VALUES ('e-user', 'ins-old', 'mine', 'drawn_from', 1, 'explicit', '{}', 1, 1)`).run();
     seedPair();
-    target = "ins-old"; score = 0.9;
+    target = "ins-old"; score = 0.958;
     decision = () => JSON.stringify({ action: "replace", target_id: "ins-old" });
     insightAI();
     await runWeeklyInsights(env, ctx);
@@ -127,7 +128,7 @@ describe("ADV systemWrite", () => {
 
   it("N: a user edit landing between the merge's read and its UPDATE survives; the system text lands as its own row", async () => {
     sqlite.seed({ id: "old-digest", content: "Older digest", createdAt: now - 3 * DAY, tags: ["synthesized", "work"], source: "system" });
-    target = "old-digest"; score = 0.9;
+    target = "old-digest"; score = 0.958;
     decision = () => JSON.stringify({ action: "merge", target_id: "old-digest", merged_content: "combined digest text" });
     const upserts: { id: string; metadata: any }[] = [];
     (env.VECTORIZE as any).upsert = async (v: any[]) => { upserts.push(...v); return { mutationId: "m" }; };
@@ -182,10 +183,10 @@ describe("ADV systemWrite", () => {
   it("P2: lost merge + restore embed failure leaves the user row indexed by the system text", async () => {
     sqlite.seed({ id: "d", content: "Older digest", createdAt: now - 3 * DAY, tags: ["synthesized", "work"], source: "system", vectorIds: ["d"] });
     const store = statefulVectors(); store.set("d", { content: "Older digest", parentId: "d" });
-    target = "d"; score = 0.9;
+    target = "d"; score = 0.958;
     decision = () => JSON.stringify({ action: "merge", target_id: "d", merged_content: LONG });
     const ai = env.AI as any; const base = ai.run.getMockImplementation(); let failEmbeds = false;
-    ai.run.mockImplementation(async (m: string, o: any) => { if (failEmbeds && m.startsWith("@cf/baai/bge")) throw new Error("embed 503"); return base(m, o); });
+    ai.run.mockImplementation(async (m: string, o: any) => { if (failEmbeds && m.startsWith("@cf/google/embeddinggemma")) throw new Error("embed 503"); return base(m, o); });
     raceOnMergeUpdate(() => { sqlite.db.prepare(`UPDATE entries SET content = 'MY EDIT', tags = '["synthesized","work","user-edited"]' WHERE id = 'd'`).run(); failEmbeds = true; });
     await compressTag("work", env, ctx);
     // No vector of the lost merge's system text survives under the user's row.
@@ -198,16 +199,57 @@ describe("ADV systemWrite", () => {
   it("P3: row forgotten during the merge re-embed leaves the merge's vectors orphaned", async () => {
     sqlite.seed({ id: "d", content: "Older digest", createdAt: now - 3 * DAY, tags: ["synthesized", "work"], source: "system", vectorIds: ["d"] });
     const store = statefulVectors(); store.set("d", { content: "Older digest", parentId: "d" });
-    target = "d"; score = 0.9;
+    target = "d"; score = 0.958;
     decision = () => JSON.stringify({ action: "merge", target_id: "d", merged_content: LONG });
     raceOnMergeUpdate(() => { sqlite.db.prepare(`DELETE FROM entries WHERE id = 'd'`).run(); store.delete("d"); });
     await compressTag("work", env, ctx);
     expect([...store.entries()].filter(([, m]) => m.parentId === "d").map(([k]) => k)).toEqual([]); // gets d-chunk-0..2
   });
 
+  it.each([
+    ["merge", 0.958, { action: "merge", target_id: "other", merged_content: "both topics in one" }],
+    ["replace", 0.958, { action: "replace", target_id: "other" }],
+    ["contradiction", 0.72, { contradicts: true, conflicting_id: "other", reason: "different" }],
+  ])("a digest leaves the digest of another topic as it is, and lands under its own: %s", async (_name, near, answer) => {
+    sqlite.seed({ id: "other", content: "Garden digest", createdAt: now - 3 * DAY, tags: ["synthesized", "garden"], source: "system" });
+    const before = sqlite.rows().find(x => x.id === "other");
+    target = "other"; score = near;
+    decision = () => JSON.stringify(answer);
+    const made = await compressTag("work", env, ctx);
+    const rows = sqlite.rows();
+    expect(rows.find(x => x.id === "other")).toEqual(before);
+    const digest = rows.find(x => x.id === made.synthesizedId)!;
+    expect(JSON.parse(String(digest.tags))).toEqual(expect.arrayContaining(["synthesized", "work"]));
+    expect(rows.filter(x => String(x.tags).includes('"rolled-up"'))).toHaveLength(12);
+  });
+
+  it("a hashtag in the text of the new digest does not make its older digest one of another topic", async () => {
+    sqlite.seed({ id: "d", content: "Older digest", createdAt: now - 3 * DAY, tags: ["synthesized", "work"], source: "system" });
+    target = "d"; score = 0.958;
+    decision = () => JSON.stringify({ action: "merge", target_id: "d", merged_content: "combined digest text" });
+    const ai = env.AI as any, base = ai.run.getMockImplementation();
+    ai.run.mockImplementation(async (model: string, opts: any) => {
+      const prompt = String(opts?.messages?.[0]?.content ?? "");
+      const other = !opts?.stream || prompt.includes("Choose exactly one action") || prompt.includes("checking if a new memory contradicts");
+      return other ? base(model, opts) : sse("The work on #launch is done.");
+    });
+    expect((await compressTag("work", env, ctx)).synthesizedId).toBe("d");
+  });
+
+  it("sources are not marked when the digest they went into lost the topic meanwhile", async () => {
+    sqlite.seed({ id: "d", content: "Older digest", createdAt: now - 3 * DAY, tags: ["synthesized", "work"], source: "system" });
+    target = "d"; score = 0.958;
+    decision = () => {
+      sqlite.db.prepare(`UPDATE entries SET tags = '["synthesized","garden"]' WHERE id = 'd'`).run();
+      return JSON.stringify({ action: "merge", target_id: "d", merged_content: "combined digest text" });
+    };
+    expect(await compressTag("work", env, ctx)).toMatchObject({ synthesizedId: null, entriesUsed: 0 });
+    expect(sqlite.rows().filter(x => String(x.tags).includes('"rolled-up"'))).toEqual([]);
+  });
+
   it("I: a legacy row (empty actor, ordinary source) a user tagged synthesized is not a system row", async () => {
     sqlite.seed({ id: "legacy", content: "My own note that I tagged synthesized", createdAt: now - 3 * DAY, tags: ["synthesized", "work"], source: "api" });
-    target = "legacy"; score = 0.9;
+    target = "legacy"; score = 0.958;
     decision = () => JSON.stringify({ action: "merge", target_id: "legacy", merged_content: "combined digest text" });
     await compressTag("work", env, ctx);
     expect(String(sqlite.rows().find(x => x.id === "legacy")!.content)).toBe("My own note that I tagged synthesized");
@@ -218,7 +260,7 @@ describe("ADV systemWrite", () => {
     sqlite.seed({ id: "old-digest", content: "Older digest", createdAt: now - 3 * DAY, tags: ["synthesized", "work"], source: "system" });
     await appendToEntry(env, "old-digest", "Older digest", "my addendum", ["synthesized", "work"], "system", undefined, undefined, { workspaceId: "", actorId: "u1" }, { actorId: "u1", channel: "rest" }, undefined, "");
     expect(JSON.parse(String(sqlite.rows().find(x => x.id === "old-digest")!.tags))).toContain("user-edited");
-    target = "old-digest"; score = 0.9;
+    target = "old-digest"; score = 0.958;
     decision = () => JSON.stringify({ action: "merge", target_id: "old-digest", merged_content: "combined digest text" });
     await compressTag("work", env, ctx);
     expect(String(sqlite.rows().find(x => x.id === "old-digest")!.content)).toContain("my addendum");
@@ -227,7 +269,7 @@ describe("ADV systemWrite", () => {
   it("K: a user capture that merges into a digest marks it user-edited", async () => {
     const { captureEntry } = await import("../../src/capture/entry");
     sqlite.seed({ id: "old-digest", content: "Older digest", createdAt: now - 3 * DAY, tags: ["synthesized", "work"], source: "system" });
-    target = "old-digest"; score = 0.9;
+    target = "old-digest"; score = 0.958;
     decision = () => JSON.stringify({ action: "merge", target_id: "old-digest", merged_content: "digest with my fact" });
     const r = await captureEntry("my fact", [], "api", env, ctx, undefined, { workspaceId: "", actorId: "u1" });
     expect(r.status).toBe("merged");
@@ -245,7 +287,7 @@ describe("ADV systemWrite", () => {
     const { updateEntryContent } = await import("../../src/capture/store");
     sqlite.seed({ id: "old-digest", content: "Older digest", createdAt: now - 3 * DAY, tags: ["synthesized", "work"], source: "system" });
     await updateEntryContent(env, "old-digest", "MY OWN CORRECTION: the launch is in March, not May", undefined, undefined, undefined, { workspaceId: "", actorId: "owner" }, { actorId: "owner", channel: "rest" }, "");
-    target = "old-digest"; score = 0.9;
+    target = "old-digest"; score = 0.958;
     decision = () => JSON.stringify({ action: "merge", target_id: "old-digest", merged_content: "combined digest text" });
     await compressTag("work", env, ctx);
     expect(String(sqlite.rows().find(x => x.id === "old-digest")!.content)).toContain("MY OWN CORRECTION"); // the digest text does not replace it

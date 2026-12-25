@@ -20,6 +20,7 @@ import { tokenizeQuery } from "../../src/text/tokenize";
 import { FTS_READY_KV_KEY, QUERY_SATURATION_FRACTION } from "../../src/constants";
 import type { Env } from "../../src/env";
 import type { Identity } from "../../src/lib/identity";
+import { makeIdentity } from "../helpers/make-identity";
 
 /** Deterministic PRNG (mulberry32), so a failing trial is reproducible from its seed. */
 function mulberry32(seed: number) {
@@ -215,13 +216,13 @@ describe("T-0059 cost: the FTS count path never scans entries or entries_fts in 
   });
 });
 
-const memberOf = (personal: string): Identity => ({
+const memberOf = (personal: string): Identity => (makeIdentity({
   userId: "u1",
   role: "member",
   personalWorkspaceId: personal,
   companyWorkspaceIds: [],
   defaultShare: "" as const,
-});
+}));
 
 function seedIn(sqlite: SqliteD1, id: string, workspaceId: string, content: string, createdAt: number) {
   sqlite.seed({ id, content, createdAt });
@@ -307,7 +308,7 @@ describe("T-0065: entry_counts' total equals the scoped COUNT(*) for every calle
 
   it("personal-only caller", async () => {
     const { sqlite, env } = await setupWorkspaces();
-    const identity: Identity = { userId: "u1", role: "member", personalWorkspaceId: "ws-personal", companyWorkspaceIds: ["ws-team-a", "ws-team-b"], defaultShare: "" };
+    const identity: Identity = makeIdentity({ userId: "u1", role: "member", personalWorkspaceId: "ws-personal", companyWorkspaceIds: ["ws-team-a", "ws-team-b"], defaultShare: "" });
 
     const out = await distillToRareTerms("atlas ledger quartz", env, undefined, {}, identity, "personal");
 
@@ -319,7 +320,7 @@ describe("T-0065: entry_counts' total equals the scoped COUNT(*) for every calle
 
   it("company-layer caller sums every company workspace it belongs to", async () => {
     const { sqlite, env } = await setupWorkspaces();
-    const identity: Identity = { userId: "u1", role: "member", personalWorkspaceId: "ws-personal", companyWorkspaceIds: ["ws-team-a", "ws-team-b"], defaultShare: "" };
+    const identity: Identity = makeIdentity({ userId: "u1", role: "member", personalWorkspaceId: "ws-personal", companyWorkspaceIds: ["ws-team-a", "ws-team-b"], defaultShare: "" });
 
     const out = await distillToRareTerms("atlas ledger quartz", env, undefined, {}, identity, "company");
 
@@ -331,7 +332,7 @@ describe("T-0065: entry_counts' total equals the scoped COUNT(*) for every calle
 
   it("teamId-narrowed caller sees only that one team, even though it belongs to more", async () => {
     const { sqlite, env } = await setupWorkspaces();
-    const identity: Identity = { userId: "u1", role: "member", personalWorkspaceId: "ws-personal", companyWorkspaceIds: ["ws-team-a", "ws-team-b"], defaultShare: "" };
+    const identity: Identity = makeIdentity({ userId: "u1", role: "member", personalWorkspaceId: "ws-personal", companyWorkspaceIds: ["ws-team-a", "ws-team-b"], defaultShare: "" });
 
     const out = await distillToRareTerms("atlas ledger quartz", env, undefined, {}, identity, "company", "ws-team-b");
 
@@ -588,7 +589,7 @@ describe("pricing the df counts with entries_fts_vocab", () => {
   });
 
   const sixteen = ["atlas", "ledger", "widget", "harbor", "cactus", "budget", "report", "kernel", "socket", "canvas", "meadow", "quartz", "cobalt", "lumen", "forge", "printer"];
-  const memberOfTeams = (n: number): Identity => ({ userId: "u1", role: "member", personalWorkspaceId: "ws-personal", companyWorkspaceIds: Array.from({ length: n }, (_, i) => `ws-team-${i}`), defaultShare: "" });
+  const memberOfTeams = (n: number): Identity => (makeIdentity({ userId: "u1", role: "member", personalWorkspaceId: "ws-personal", companyWorkspaceIds: Array.from({ length: n }, (_, i) => `ws-team-${i}`), defaultShare: "" }));
 
   it("drops the price, not the combined counts, when the vocabulary probes would pass D1's bound-parameter limit", async () => {
     const { sqlite, env } = await brain(10);

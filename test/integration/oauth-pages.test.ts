@@ -10,10 +10,10 @@ const PAYLOAD = "<img src=x onerror=alert(1)>";
 const ESCAPED = "&lt;img src=x onerror=alert(1)&gt;";
 
 describe("OAuth pages escaping", () => {
-  // No request can carry text into these slots (every served value is a
+  // No request can carry text into the error slots (every served value is a
   // constant), so the builders are asserted on directly.
   it("escapes the sign-in page error text", () => {
-    const html = loginHtml(PAYLOAD);
+    const html = loginHtml([], PAYLOAD);
     expect(html).toContain(ESCAPED);
     expect(html).not.toContain(PAYLOAD);
   });

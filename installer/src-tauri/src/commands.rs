@@ -10,9 +10,8 @@ use crate::cf::provision::{self, ProvisionError, ProvisionOutcome};
 use crate::cf::types::{Account, CfApiError};
 use crate::app_menus::AppMenus;
 use crate::i18n::{self, AppLocale, Key, Locale};
-use crate::rotate::{self, RotateOutcome};
 use crate::worker_url::subdomain_of;
-use crate::{cli_config, cli_install, hook_install, mcp_config, node_launcher, node_runtime, password_check, secure_store, windows, worker_bundle};
+use crate::{cli_config, cli_install, hook_install, mcp_config, node_launcher, node_runtime, secure_store, setup_code, windows, worker_bundle};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -24,29 +23,33 @@ use tauri_plugin_opener::OpenerExt;
 /// nothing here is persisted except through `secure_store` on success.
 pub struct SetupSession {
     pub dry_run: bool,
-    password: Mutex<Option<String>>,
     tokens: Mutex<Option<Tokens>>,
     accounts: Mutex<Vec<Account>>,
     outcome: Mutex<Option<ProvisionOutcome>>,
     /// Set when the main window should boot straight into the Worker-update
     /// flow instead of the normal setup flow.
     pending_worker_update: Mutex<bool>,
-    /// Set when the main window should boot into the change-your-password flow
-    /// (#235, Door A). Mirrors `pending_worker_update` exactly, including being
-    /// read before any keychain access — see [`get_app_state`].
-    pending_rotation: Mutex<bool>,
+    /// Set when the main window should boot into the "Lost access?" flow.
+    /// Mirrors `pending_worker_update` exactly, including being read before any
+    /// keychain access: see [`get_app_state`].
+    pending_lost_access: Mutex<bool>,
     /// Set at launch when the brain refused the password this computer has
     /// stored, which means it was changed somewhere else. The window then asks
     /// for the new one instead of opening a dashboard that only 401s.
     stale_password: Mutex<bool>,
+    /// Set when this Brain Locker signs nobody in with a token: at launch, or
+    /// when setup or a connection here found it so. The dashboard then opens in
+    /// the normal browser, and whatever needs a token says so instead of failing.
+    tokens_off: Mutex<bool>,
     /// Account id + workers.dev subdomain from the most recent scan, held until
     /// a brain is actually connected. Non-secret, but pointless — and possibly
     /// wrong — to persist for a scan the user abandoned.
     cf_hints: Mutex<Option<(String, String)>>,
     /// Fixed-name resources created by this process, scoped to their Cloudflare
     /// account. This is the in-session retry bridge for a provision that failed
-    /// after creating storage but before deploying the Worker; it is never
-    /// persisted and cannot authorize residue from another app session.
+    /// part way; it is never persisted and cannot authorize residue from another
+    /// app session. Forgotten once setup succeeds or a setup code was shown, so
+    /// nothing here can deploy over a Brain Locker somebody may have signed in to.
     created_resources: Mutex<HashMap<String, provision::CreatedResources>>,
     /// Demo mode's stand-in for the outstanding-index note. Dry-run must never
     /// reach the keychain — every read there can raise an OS password prompt,
@@ -59,13 +62,13 @@ impl SetupSession {
     pub fn new(dry_run: bool) -> Self {
         Self {
             dry_run,
-            password: Mutex::new(None),
             tokens: Mutex::new(None),
             accounts: Mutex::new(Vec::new()),
             outcome: Mutex::new(None),
             pending_worker_update: Mutex::new(false),
-            pending_rotation: Mutex::new(false),
+            pending_lost_access: Mutex::new(false),
             stale_password: Mutex::new(false),
+            tokens_off: Mutex::new(false),
             cf_hints: Mutex::new(None),
             created_resources: Mutex::new(HashMap::new()),
             demo_previous_index: Mutex::new(None),
@@ -73,20 +76,18 @@ impl SetupSession {
     }
 
     fn reset(&self) {
-        *self.password.lock().unwrap() = None;
         *self.tokens.lock().unwrap() = None;
         self.accounts.lock().unwrap().clear();
         *self.outcome.lock().unwrap() = None;
         *self.pending_worker_update.lock().unwrap() = false;
-        *self.pending_rotation.lock().unwrap() = false;
+        *self.pending_lost_access.lock().unwrap() = false;
         *self.stale_password.lock().unwrap() = false;
+        *self.tokens_off.lock().unwrap() = false;
         *self.cf_hints.lock().unwrap() = None;
         self.created_resources.lock().unwrap().clear();
         *self.demo_previous_index.lock().unwrap() = None;
     }
 }
-
-const MIN_PASSWORD_LEN: usize = 12;
 
 fn locale_of(app: &AppHandle) -> Locale {
     app.try_state::<AppLocale>()
@@ -241,11 +242,11 @@ fn app_mode(session: &SetupSession) -> &'static str {
     // unsigned dev builds, which would block the setup UI's first paint).
     //
     // Every in-memory flag has to be tested before that read for the same
-    // reason, which is why the two #235 modes sit up here with the Worker
+    // reason, which is why these two modes sit up here with the Worker
     // update rather than beside the branch they most resemble. A demo run
     // reaching `load_setup()` at all is the bug — see #252.
-    if *session.pending_rotation.lock().unwrap() {
-        "change-password"
+    if *session.pending_lost_access.lock().unwrap() {
+        "lost-access"
     } else if *session.stale_password.lock().unwrap() {
         "stale-password"
     } else if *session.pending_worker_update.lock().unwrap() {
@@ -255,39 +256,6 @@ fn app_mode(session: &SetupSession) -> &'static str {
     } else {
         "setup"
     }
-}
-
-/// Strength + breach check for the password screen. Runs entirely in Rust so
-/// the password only crosses the IPC boundary the same way submit does; the
-/// breach lookup sends a 5-character hash prefix and nothing else.
-#[tauri::command]
-pub async fn check_password(password: String) -> Result<password_check::PasswordCheck, String> {
-    Ok(password_check::check(password.trim()).await)
-}
-
-/// A fresh strong password for the "generate one for me" button.
-#[tauri::command]
-pub fn generate_password() -> String {
-    password_check::generate()
-}
-
-#[tauri::command]
-pub fn submit_password(
-    password: String,
-    app: AppHandle,
-    session: State<'_, SetupSession>,
-) -> Result<(), String> {
-    let locale = locale_of(&app);
-    let trimmed = password.trim();
-    if trimmed.len() < MIN_PASSWORD_LEN {
-        return Err(i18n::t_fmt(
-            locale,
-            Key::ErrorPasswordTooShort,
-            &[("min", &MIN_PASSWORD_LEN.to_string())],
-        ));
-    }
-    *session.password.lock().unwrap() = Some(trimmed.to_string());
-    Ok(())
 }
 
 #[tauri::command]
@@ -410,6 +378,20 @@ pub async fn discover_brains(
     Ok(found.brains)
 }
 
+/// A Brain Locker that was just created, and the one-time code that opens its
+/// setup page. The code is made here, sent with the deploy and handed to the one
+/// screen that shows it: it is not stored, not logged and not in any address.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FreshSetup {
+    #[serde(flatten)]
+    outcome: ProvisionOutcome,
+    #[serde(flatten)]
+    setup: NewSetupCode,
+    /// Said beside the code instead of failing: an error here would lose it.
+    warning: Option<String>,
+}
+
 #[tauri::command]
 pub async fn start_provisioning(
     account_id: String,
@@ -418,14 +400,11 @@ pub async fn start_provisioning(
     team_mode: Option<bool>,
     app: AppHandle,
     session: State<'_, SetupSession>,
-) -> Result<ProvisionOutcome, StartProvisioningError> {
+) -> Result<FreshSetup, StartProvisioningError> {
     let locale = locale_of(&app);
-    let password = session
-        .password
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or_else(|| user_err(locale, Key::ErrorChoosePasswordFirst))?;
+    // New on every attempt. A code from one that failed was never shown to
+    // anybody, and this one replaces it.
+    let code = setup_code::generate();
     let manifest = worker_bundle::manifest();
 
     let progress_app = app.clone();
@@ -434,7 +413,7 @@ pub async fn start_provisioning(
     };
 
     let outcome = if session.dry_run {
-        provision::provision(&DryRunBackend, manifest, "Demo Space", &password, progress)
+        provision::provision(&DryRunBackend, manifest, "Demo Space", &code, progress)
             .await
             .map_err(|e| {
                 log::warn!("dry-run provision failed: {e}");
@@ -457,7 +436,7 @@ pub async fn start_provisioning(
             .ok_or_else(|| user_err(locale, Key::ErrorCfSignInFirst))?;
 
         // Refresh proactively if the access token already aged out (the user
-        // may have sat on the password/progress screens for a while).
+        // may have sat on another screen for a while).
         if tokens.expires_at <= std::time::Instant::now() {
             tokens = oauth::refresh(&tokens).await.map_err(|e| {
                 log::warn!("proactive token refresh failed: {e}");
@@ -528,7 +507,7 @@ pub async fn start_provisioning(
                 &backend,
                 manifest,
                 &account_name,
-                &password,
+                &code,
                 &mut created,
                 progress,
             )
@@ -547,6 +526,13 @@ pub async fn start_provisioning(
                     })?;
                     *session.tokens.lock().unwrap() = Some(tokens.clone());
                 }
+                Err(ProvisionError::SearchIndexNotReady) => {
+                    log::warn!("provisioning stopped: the search index filter is not listed yet");
+                    return Err(StartProvisioningError::Structured(ProvisioningErrorPayload::ProvisioningFailed {
+                        error_key: "ErrorSearchIndexNotReady",
+                        message: user_err(locale, Key::ErrorSearchIndexNotReady),
+                    }));
+                }
                 Err(e) => {
                     log::warn!("provisioning failed: {e}");
                     return Err(provisioning_failed_error(locale));
@@ -555,27 +541,31 @@ pub async fn start_provisioning(
         }
     };
 
+    session.created_resources.lock().unwrap().remove(&account_id);
+
+    let mut warning = None;
     if !session.dry_run {
-        secure_store::save_setup(&outcome.worker_url, &password).map_err(|e| {
-            log::error!("secure store save failed: {e}");
-            user_err(locale, Key::ErrorSecureStoreSetup)
-        })?;
-        // The wizard's choice lands beside the credentials it describes, with
-        // the same failure handling: without it the Connection window would
-        // silently show the wrong surface. connect_existing deliberately never
-        // writes this key — a connected brain's mode is unknown.
+        // The wizard's choice lands beside the address it describes: without it
+        // the Connection window would silently show the wrong surface.
+        // connect_existing deliberately never writes this key: a connected
+        // brain's mode is unknown.
         let mode = if team_mode.unwrap_or(false) {
             secure_store::MODE_TEAM
         } else {
             secure_store::MODE_PERSONAL
         };
-        secure_store::save_team_mode(mode).map_err(|e| {
+        if let Err(e) = secure_store::save_setup(&outcome.worker_url, None)
+            .and_then(|()| secure_store::save_team_mode(mode))
+        {
             log::error!("secure store save failed: {e}");
-            user_err(locale, Key::ErrorSecureStoreSetup)
-        })?;
+            warning = Some(user_err(locale, Key::ErrorSecureStoreSetup));
+        }
     }
+    *session.tokens_off.lock().unwrap() = true;
     *session.outcome.lock().unwrap() = Some(outcome.clone());
-    Ok(outcome)
+    // The demo's own address: the stand-in one does not resolve.
+    let base = if session.dry_run { crate::demo_brain::base_url() } else { outcome.worker_url.clone() };
+    Ok(FreshSetup { outcome, setup: NewSetupCode::at(&base, code), warning })
 }
 
 /// Turns whatever the user pasted into a canonical `https://host` origin:
@@ -615,6 +605,9 @@ fn normalize_worker_url(input: &str, locale: Locale) -> Result<String, String> {
 /// The "Already have a Brain Locker?" path: validate the address + password
 /// against the live Worker, then save them — no Cloudflare sign-in, no
 /// provisioning, nothing in the user's account is touched.
+///
+/// One that signs nobody in with a token needs only its address: whatever was
+/// typed as a password would open nothing, so it is neither sent nor kept.
 #[tauri::command]
 pub async fn connect_existing(
     address: String,
@@ -625,11 +618,16 @@ pub async fn connect_existing(
     let locale = locale_of(&app);
     let worker_url = normalize_worker_url(&address, locale)?;
     let password = password.trim().to_string();
-    if password.is_empty() {
+    let tokens_off = if session.dry_run {
+        crate::cf::api::tokens_are_off(&crate::demo_brain::base_url()).await
+    } else {
+        crate::cf::api::tokens_are_off(&worker_url).await
+    };
+    if password.is_empty() && !tokens_off {
         return Err(credential_error(locale, Key::ErrorEmptyPassword));
     }
 
-    if !session.dry_run {
+    if !session.dry_run && !tokens_off {
         use crate::cf::api::{probe_worker, WorkerProbe};
         match probe_worker(&worker_url, &password).await {
             Ok(WorkerProbe::Valid) => {}
@@ -644,7 +642,10 @@ pub async fn connect_existing(
                 return Err(user_err(locale, Key::ErrorCantReach).into());
             }
         }
-        secure_store::save_setup(&worker_url, &password).map_err(|e| {
+    }
+    if !session.dry_run {
+        let token = (!tokens_off).then_some(password.as_str());
+        secure_store::save_setup(&worker_url, token).map_err(|e| {
             log::error!("secure store save failed: {e}");
             user_err(locale, Key::ErrorSecureStoreConnect)
         })?;
@@ -669,6 +670,7 @@ pub async fn connect_existing(
     // a chance to disagree — tells the user again that their password was changed
     // elsewhere, about a password that now works. Only a restart cleared it.
     *session.stale_password.lock().unwrap() = false;
+    *session.tokens_off.lock().unwrap() = tokens_off;
 
     let outcome = ProvisionOutcome {
         mcp_url: format!("{worker_url}/mcp"),
@@ -700,6 +702,9 @@ pub struct ConnectionDetailsResponse {
     /// True only when setup provisioned in team mode. Absent/unknown reads as
     /// false — brains connected without provisioning are personal by default.
     pub team_mode: bool,
+    /// This Brain Locker signs nobody in with a token, so the window sends
+    /// whatever needs one to the dashboard in the browser.
+    pub tokens_off: bool,
 }
 
 /// Records the personal/team choice for an ALREADY-CONNECTED brain. The new-
@@ -742,6 +747,7 @@ pub fn get_connection_details(
         worker_url: outcome.worker_url,
         mcp_url: outcome.mcp_url,
         team_mode,
+        tokens_off: *session.tokens_off.lock().unwrap(),
     })
 }
 
@@ -875,6 +881,9 @@ pub enum HooksOutcome {
     /// This computer's shared settings file belongs to a different Second
     /// Brain, so the hooks were not set up rather than repoint it.
     OtherBrain,
+    /// MCP is connected, but no key for scripts is saved on this computer yet,
+    /// and the hooks do nothing without one. Nothing was installed.
+    NeedsKey,
 }
 
 impl HooksOutcome {
@@ -1030,10 +1039,11 @@ fn should_clean_up_runtime(outcome: HooksOutcome, recorded: bool) -> bool {
     outcome == HooksOutcome::Installed && recorded
 }
 
-/// Picks (or downloads) the node for the hooks, writes the shared credentials
-/// file, then installs the tool's session hooks from the bundled copy. The
-/// token goes into the file only: never onto a command line, into the log, or
-/// back to the webview.
+/// Picks (or downloads) the node for the hooks, then installs the tool's
+/// session hooks from the bundled copy. They read the key for scripts the
+/// person saved in the shared file ([`save_script_key`]); without one there is
+/// nothing to install yet. The key never goes onto a command line, into the
+/// log, or back to the webview.
 ///
 /// The download happens here, before [`hook_install::install`] takes its
 /// lock, so another tool's Connect is never stuck behind it.
@@ -1045,17 +1055,21 @@ async fn install_hooks(app: &AppHandle, tool: mcp_config::Tool, tool_id: &str, h
     let check_home = home.clone();
     let checked = tauri::async_runtime::spawn_blocking(move || {
         let info = secure_store::load_setup()?;
-        let other = cli_config::names_other_brain(&check_home, &info.worker_url);
-        Some((info, other))
+        Some(match cli_config::names_other_brain(&check_home, &info.worker_url) {
+            Ok(true) => Ok(Err(HooksOutcome::OtherBrain)),
+            Ok(false) => cli_config::saved_key(&check_home, &info.worker_url)
+                .map(|key| key.ok_or(HooksOutcome::NeedsKey)),
+            Err(e) => Err(e),
+        })
     })
     .await;
-    let info = match checked {
-        Ok(Some((info, Ok(false)))) => info,
-        Ok(Some((_, Ok(true)))) => {
-            log::info!("hook install skipped: config.json points at a different Brain Locker");
-            return HooksOutcome::OtherBrain;
+    let script_key = match checked {
+        Ok(Some(Ok(Ok(key)))) => key,
+        Ok(Some(Ok(Err(outcome)))) => {
+            log::info!("hook install skipped: {outcome:?}");
+            return outcome;
         }
-        Ok(Some((_, Err(e)))) => {
+        Ok(Some(Err(e))) => {
             // Damaged or unreadable: left exactly as it is, and no download.
             log::warn!("hook install: credentials file cannot be used: {e}");
             return HooksOutcome::from_config_error(&e);
@@ -1080,18 +1094,7 @@ async fn install_hooks(app: &AppHandle, tool: mcp_config::Tool, tool_id: &str, h
         }
     };
     let (outcome, recorded) = tauri::async_runtime::spawn_blocking(move || {
-        match cli_config::write_config_for_hooks(&home, &info.worker_url, &info.auth_token) {
-            Ok(cli_config::SharedConfig::Written) => {}
-            Ok(cli_config::SharedConfig::OtherBrain) => {
-                log::info!("hook install skipped: config.json points at a different Brain Locker");
-                return (HooksOutcome::OtherBrain, false);
-            }
-            Err(e) => {
-                log::warn!("hook install: credentials file write failed: {e}");
-                return (HooksOutcome::from_config_error(&e), false);
-            }
-        }
-        if let Err(e) = hook_install::install(tool, &info.auth_token, node.registered().as_deref()) {
+        if let Err(e) = hook_install::install(tool, &script_key, node.registered().as_deref()) {
             log::warn!("hook install for {tool:?} failed: {e}");
             let outcome = if e.needs_attention() { HooksOutcome::NeedsAttention } else { HooksOutcome::Failed };
             return (outcome, false);
@@ -1263,50 +1266,73 @@ pub async fn detect_cli(session: State<'_, SetupSession>) -> Result<CliStatus, S
     .unwrap_or(CliStatus { installed: false, app_location: None }))
 }
 
-/// What the CLI row's setup did with the shared config file.
+/// What saving a key for scripts did with the shared config file.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
-pub enum CliConnect {
-    /// The file now names this Brain Locker.
-    Written { path: String },
+pub enum SaveKey {
+    /// The file now names this Brain Locker, with the pasted key.
+    Written,
+    /// That was not a key for scripts, so nothing was written.
+    NotAKey,
     /// The file names a different Brain Locker and was left as it was. The
     /// webview asks the person, then calls again with `force`. Only the other
-    /// brain's host is carried, never its token.
+    /// brain's host is carried, never its key.
     OtherBrain { host: String },
 }
 
-/// Demo-only switch that shows the "different Brain Locker" question on the CLI
+/// Demo-only switch that shows the "different Brain Locker" question on the key
 /// row. Ignored outside dry-run.
 fn demo_cli_other_brain(dry_run: bool) -> bool {
     dry_run && std::env::var_os("BRAINLOCKER_DEMO_CLI_OTHER_BRAIN").is_some()
 }
 
-/// Writes the CLI's config file so `brain` uses this Brain Locker immediately.
-/// Reads the Worker URL + token straight from secure storage — they never reach
-/// the webview. When the file already names a different Brain Locker nothing is
-/// written and `OtherBrain` comes back, unless `force` says the person chose to
-/// switch (the session hooks read the same file, so they switch too).
+/// Whether this computer has a key for scripts saved for this Brain Locker.
+/// The CLI and the session hooks cannot do anything without one.
 #[tauri::command]
-pub fn connect_cli(app: AppHandle, session: State<'_, SetupSession>, force: Option<bool>) -> Result<CliConnect, String> {
+pub fn has_script_key(app: AppHandle, session: State<'_, SetupSession>) -> Result<bool, String> {
+    if session.dry_run {
+        return Ok(true);
+    }
+    let locale = locale_of(&app);
+    let info = secure_store::load_setup().ok_or_else(|| user_err(locale, Key::ErrorSetupNotFinished))?;
+    let home = dirs::home_dir().ok_or_else(|| user_err(locale, Key::ErrorNoHomeFolder))?;
+    cli_config::saved_key(&home, &info.worker_url).map(|key| key.is_some()).map_err(|e| {
+        log::warn!("cli config read failed: {e}");
+        user_err(locale, Key::ErrorCliConfigFailed)
+    })
+}
+
+/// Saves a key for scripts, pasted by the person, into the file the CLI and
+/// the session hooks read. The app's own sign-in is never written there: the
+/// file is plain text and that opens everything. The key is not logged and
+/// does not come back to the webview.
+#[tauri::command]
+pub fn save_script_key(
+    app: AppHandle,
+    session: State<'_, SetupSession>,
+    key: String,
+    force: Option<bool>,
+) -> Result<SaveKey, String> {
     let locale = locale_of(&app);
     let force = force.unwrap_or(false);
+    let Some(key) = cli_config::parse_script_key(&key) else { return Ok(SaveKey::NotAKey) };
     if session.dry_run {
         if !force && demo_cli_other_brain(true) {
-            return Ok(CliConnect::OtherBrain { host: "brainlocker.example.workers.dev".into() });
+            return Ok(SaveKey::OtherBrain { host: "brainlocker.example.workers.dev".into() });
         }
-        return Ok(CliConnect::Written { path: "(demo) no changes written".into() });
+        return Ok(SaveKey::Written);
     }
     let info = secure_store::load_setup().ok_or_else(|| user_err(locale, Key::ErrorSetupNotFinished))?;
     let home = dirs::home_dir().ok_or_else(|| user_err(locale, Key::ErrorNoHomeFolder))?;
-    let written = cli_config::write_config_for_cli(&home, &info.worker_url, &info.auth_token, force).map_err(|e| {
+    let written = cli_config::save_script_key(&home, &info.worker_url, key, force).map_err(|e| {
         log::warn!("cli config write failed: {e}");
         user_err(locale, Key::ErrorCliConfigFailed)
     })?;
     Ok(match written {
-        cli_config::CliWrite::Written(path) => CliConnect::Written { path: path.display().to_string() },
-        cli_config::CliWrite::OtherBrain { host } => {
-            log::info!("cli setup paused: config.json points at a different Brain Locker");
-            CliConnect::OtherBrain { host }
+        cli_config::KeyWrite::Written => SaveKey::Written,
+        cli_config::KeyWrite::OtherBrain { host } => {
+            log::info!("key not saved yet: config.json points at a different Brain Locker");
+            SaveKey::OtherBrain { host }
         }
     })
 }
@@ -1357,18 +1383,26 @@ pub fn copy_text(text: String, app: AppHandle) -> Result<(), String> {
         .map_err(|_| user_err(locale_of(&app), Key::ErrorClipboardFailed))
 }
 
+/// The only places the webview may open: what the UI links to, nothing else.
+fn may_open(url: &str) -> bool {
+    // This one page exactly. A prefix would let in every repository whose name starts the same way.
+    url == "https://github.com/hodylabs/brainlocker"
+        || [
+            "https://chatgpt.com/",
+            "https://claude.ai/",
+            "https://github.com/rahilp/",
+            "https://community.obsidian.md/",
+            "obsidian://",
+            "mailto:",
+        ]
+        .iter()
+        .any(|allowed| url.starts_with(allowed))
+}
+
 /// Opens a URL in the default browser (or the Obsidian app for `obsidian://`).
-/// Restricted to the destinations the UI legitimately links to — the webview
-/// cannot use this to open anything else.
 #[tauri::command]
 pub fn open_external(url: String, app: AppHandle) -> Result<(), String> {
-    let allowed = url.starts_with("https://chatgpt.com/")
-        || url.starts_with("https://claude.ai/")
-        || url.starts_with("https://github.com/rahilp/")
-        || url.starts_with("https://community.obsidian.md/")
-        || url.starts_with("obsidian://")
-        || url.starts_with("mailto:");
-    if !allowed {
+    if !may_open(&url) {
         return Err(user_err(locale_of(&app), Key::ErrorLinkNotAllowed));
     }
     app.opener()
@@ -1421,6 +1455,7 @@ pub struct IntegrationStatus {
 /// Reads connection status for every integration from the user's own Worker.
 #[tauri::command]
 pub async fn integration_status(app: AppHandle) -> Result<Vec<IntegrationStatus>, String> {
+    let (worker_url, token, locale) = settings_target(&app)?;
     if app.state::<SetupSession>().dry_run {
         let demo = |provider: &str, name: &str, category: &str, connected: bool| IntegrationStatus {
             provider: provider.into(),
@@ -1440,12 +1475,10 @@ pub async fn integration_status(app: AppHandle) -> Result<Vec<IntegrationStatus>
             demo("email-icloud", "iCloud Mail", "email", false),
         ]);
     }
-    let locale = locale_of(&app);
-    let info = secure_store::load_setup().ok_or_else(|| user_err(locale, Key::ErrorSetupNotFinished))?;
-    let worker = info.worker_url.trim_end_matches('/');
+    let worker = worker_url.trim_end_matches('/');
     let resp = reqwest::Client::new()
         .get(format!("{worker}/integrations"))
-        .bearer_auth(&info.auth_token)
+        .bearer_auth(&token)
         .timeout(std::time::Duration::from_secs(15))
         .send()
         .await
@@ -1473,9 +1506,8 @@ pub async fn integration_status(app: AppHandle) -> Result<Vec<IntegrationStatus>
 
 /// Runs Notion sync to completion against a Worker. The endpoint syncs one
 /// bounded batch per call and reports `remaining`, so this loops until it drains
-/// (capped so a runaway can't spin forever). Reusable by the command and the
-/// menu-bar action.
-pub async fn notion_sync(
+/// (capped so a runaway can't spin forever).
+async fn notion_sync(
     worker_url: &str,
     auth_token: &str,
     locale: Locale,
@@ -1523,12 +1555,11 @@ pub async fn notion_sync(
 /// Runs Notion sync to completion.
 #[tauri::command]
 pub async fn sync_notion(app: AppHandle) -> Result<String, String> {
-    let locale = locale_of(&app);
+    let (worker_url, token, locale) = settings_target(&app)?;
     if app.state::<SetupSession>().dry_run {
         return Ok(user_err(locale, Key::ErrorNotionUpToDate));
     }
-    let info = secure_store::load_setup().ok_or_else(|| user_err(locale, Key::ErrorSetupNotFinished))?;
-    notion_sync(&info.worker_url, &info.auth_token, locale).await
+    notion_sync(&worker_url, &token, locale).await
 }
 
 /// Opens the dashboard and drops the user straight into the Integrations panel.
@@ -1545,24 +1576,21 @@ pub async fn open_dashboard_integrations(
     session: State<'_, SetupSession>,
 ) -> Result<(), String> {
     let locale = locale_of(&app);
-    let (worker_url, token) = if session.dry_run {
-        let outcome = details_from_anywhere(&session)
-            .ok_or_else(|| user_err(locale, Key::ErrorSetupNotFinished))?;
-        (outcome.worker_url, "demo".to_string())
-    } else {
-        let info = secure_store::load_setup().ok_or_else(|| user_err(locale, Key::ErrorSetupNotFinished))?;
-        (info.worker_url, info.auth_token)
-    };
+    let (worker_url, token) = dashboard_credentials(&session, locale)?;
+    let Some(token) = token else { return open_in_browser(&app, &worker_url) };
     windows::open_wrapper_window_integrations(&app, &worker_url, &token)
         .map_err(|_| user_err(locale, Key::OpenDashboardFailed))?;
     close_setup_windows(&app);
     Ok(())
 }
 
+/// Where the brain is, and the token that opens it from this computer: `None`
+/// when it signs nobody in with one.
 fn dashboard_credentials(
     session: &SetupSession,
     locale: Locale,
-) -> Result<(String, String), String> {
+) -> Result<(String, Option<String>), String> {
+    let tokens_off = *session.tokens_off.lock().unwrap();
     if session.dry_run {
         // No keychain read, and no connected-yet check.
         //
@@ -1581,17 +1609,12 @@ fn dashboard_credentials(
         // settings and migration run their actual HTTP paths against real data.
         //
         // The password is asked of the brain rather than written here as a
-        // literal. A real run re-reads it from the keychain, which a rotation has
-        // just updated; demo mode has no keychain, so the equivalent is to ask
-        // the demo brain what it currently answers to. With the literal in place
-        // every settings and dashboard window 401s for the rest of the run the
-        // moment a demo rotation happens — which is the whole flow this is meant
-        // to make demonstrable.
-        Ok((crate::demo_brain::base_url(), crate::demo_brain::auth_token()))
+        // literal, so it is the one the brain answers to.
+        Ok((crate::demo_brain::base_url(), (!tokens_off).then(crate::demo_brain::auth_token)))
     } else {
         let info = secure_store::load_setup()
             .ok_or_else(|| user_err(locale, Key::OpenDashboardNotSetup))?;
-        Ok((info.worker_url, info.auth_token))
+        Ok((info.worker_url, info.auth_token.filter(|_| !tokens_off)))
     }
 }
 
@@ -1599,34 +1622,32 @@ fn dashboard_credentials(
 pub fn open_dashboard_impl(app: &AppHandle, session: &SetupSession) -> Result<(), String> {
     let locale = locale_of(app);
     let (worker_url, token) = dashboard_credentials(session, locale)?;
+    let Some(token) = token else {
+        clear_pending_lost_access(session);
+        return open_in_browser(app, &worker_url);
+    };
     windows::open_wrapper_window(app, &worker_url, &token)
         .map_err(|_| user_err(locale, Key::OpenDashboardFailed))?;
-    // Reaching the dashboard is how a password change is abandoned — "Not now"
-    // on the change-password screen lands exactly here, and the setup window is
-    // closed on the next line.
-    //
-    // Cleared because `pending_rotation` was otherwise only unset on success or
-    // on logout, and `get_app_state` consults it first: the flag survived, so the
-    // next "Update your Brain Locker" opened the *password-change* flow instead
-    // of the update, and nothing short of restarting the app put it right.
+    // Reaching the dashboard is how "Lost access?" is abandoned ("Not now" lands
+    // exactly here). `app_mode` reads this flag ahead of every other mode, so
+    // left set it would open that flow in place of the next thing asked for.
     //
     // `stale_password` is deliberately not cleared here. That flag records
-    // something about the brain — that the password this computer holds no longer
-    // opens it — and walking over to the dashboard does not make it untrue. It is
-    // cleared where it is actually resolved: `connect_existing` and a completed
-    // rotation.
-    clear_pending_rotation(session);
+    // something about the brain (the password this computer holds no longer
+    // opens it), and walking over to the dashboard does not make it untrue. It is
+    // cleared where it is actually resolved: `connect_existing`.
+    clear_pending_lost_access(session);
     close_setup_windows(app);
     Ok(())
 }
 
-/// Leaves the change-your-password flow without having changed anything.
+/// Leaves the "Lost access?" flow.
 ///
 /// One function rather than an assignment at each exit, because the flag is read
 /// by `app_mode` ahead of every other mode: an exit that forgets to clear it does
 /// not fail, it silently redirects the *next* thing the user asks for.
-fn clear_pending_rotation(session: &SetupSession) {
-    *session.pending_rotation.lock().unwrap() = false;
+fn clear_pending_lost_access(session: &SetupSession) {
+    *session.pending_lost_access.lock().unwrap() = false;
 }
 
 fn close_setup_windows(app: &AppHandle) {
@@ -1724,6 +1745,9 @@ enum LaunchCheck {
     /// the user got a dashboard that silently 401ed with no route back except
     /// Disconnect.
     StalePassword,
+    /// The brain refused it because it no longer signs anybody in with a token.
+    /// Nobody changed a password, so nothing may say so.
+    TokensOff(String),
 }
 
 /// The launch-time probe. One authenticated `GET /health`, and both facts come
@@ -1743,12 +1767,21 @@ async fn launch_check(dry_run: bool) -> LaunchCheck {
     // from here — but it can certainly have had its password changed on another
     // computer, and its owner deserves the same screen. The cost is one GET at
     // launch for custom-domain users, who previously skipped it.
-    let deployed = match crate::cf::api::worker_version(&info.worker_url, &info.auth_token).await {
+    let Some(token) = info.auth_token else {
+        return LaunchCheck::TokensOff(info.worker_url);
+    };
+    let deployed = match crate::cf::api::worker_version(&info.worker_url, &token).await {
         Ok(version) => version,
         // The brain refused this computer's password — a password problem, not
         // a Cloudflare one. `Unauthorized` here would mean the *Cloudflare* API
         // rejected the request, which is an `Err(e)` like any other.
-        Err(CfApiError::WorkerAuthRejected) => return LaunchCheck::StalePassword,
+        Err(CfApiError::WorkerAuthRejected) => {
+            return if crate::cf::api::tokens_are_off(&info.worker_url).await {
+                LaunchCheck::TokensOff(info.worker_url)
+            } else {
+                LaunchCheck::StalePassword
+            };
+        }
         // Offline, or a brain having a moment. Neither is a password problem, and
         // telling someone their password changed because their wifi dropped is
         // worse than saying nothing at all.
@@ -1761,10 +1794,10 @@ async fn launch_check(dry_run: bool) -> LaunchCheck {
     if subdomain_of(&info.worker_url).is_none() {
         return LaunchCheck::Nothing;
     }
-    let bundled = worker_bundle::manifest().worker_version.clone();
+    let bundled = worker_bundle::manifest().product_version.clone();
     if crate::version::is_behind(deployed.as_deref(), &bundled) {
         let crosses_major = crate::version::crosses_major(deployed.as_deref(), &bundled);
-        let is_owner = is_worker_update_owner(&info.worker_url, &info.auth_token).await;
+        let is_owner = is_worker_update_owner(&info.worker_url, &token).await;
         LaunchCheck::Update(WorkerUpdateInfo {
             deployed_version: deployed,
             available_version: bundled,
@@ -1776,12 +1809,50 @@ async fn launch_check(dry_run: bool) -> LaunchCheck {
     }
 }
 
+/// The version a Brain Locker runs, when it says: to a token, or to anybody
+/// once it signs nobody in with one.
+async fn running_version(worker_url: &str, token: Option<&str>) -> Option<String> {
+    if let Some(token) = token {
+        if let Ok(Some(version)) = crate::cf::api::worker_version(worker_url, token).await {
+            return Some(version);
+        }
+    }
+    crate::cf::api::sign_in_answer(worker_url).await?.version
+}
+
+/// Asked right before a deploy: the window that offered it may have been open
+/// since before a newer version went out.
+async fn refuse_downgrade(worker_url: &str, token: Option<&str>, locale: Locale) -> Result<(), String> {
+    let running = running_version(worker_url, token).await;
+    if crate::version::is_ahead(running.as_deref(), &worker_bundle::manifest().product_version) {
+        return Err(user_err(locale, Key::ErrorNewerThanApp));
+    }
+    Ok(())
+}
+
+/// What to offer once tokens are off. A version that is not told is offered
+/// with no `deployed_version`: nobody can say whether it is behind.
+fn update_without_token(deployed: Option<String>, bundled: &str) -> Option<WorkerUpdateInfo> {
+    if deployed.is_some() && !crate::version::is_behind(deployed.as_deref(), bundled) {
+        return None;
+    }
+    Some(WorkerUpdateInfo {
+        crosses_major: crate::version::crosses_major(deployed.as_deref(), bundled),
+        deployed_version: deployed,
+        available_version: bundled.to_string(),
+        is_owner: false,
+    })
+}
+
 /// Core check, usable outside a command context (the launch-time offer). None
-/// when up to date, unknown, on a custom domain, in dry-run, or not set up.
+/// when up to date, on a custom domain, in dry-run, or not set up.
 async fn compute_worker_update(dry_run: bool) -> Option<WorkerUpdateInfo> {
     match launch_check(dry_run).await {
         LaunchCheck::Update(info) => Some(info),
-        LaunchCheck::Nothing | LaunchCheck::StalePassword => None,
+        LaunchCheck::TokensOff(url) if subdomain_of(&url).is_some() => {
+            update_without_token(running_version(&url, None).await, &worker_bundle::manifest().product_version)
+        }
+        LaunchCheck::Nothing | LaunchCheck::StalePassword | LaunchCheck::TokensOff(_) => None,
     }
 }
 
@@ -1865,10 +1936,12 @@ async fn worker_update_is_offerable() -> bool {
     if !secure_store::is_team_mode() {
         return true;
     }
-    let Some(info) = secure_store::load_setup() else {
+    let Some(secure_store::SetupInfo { worker_url, auth_token: Some(token) }) =
+        secure_store::load_setup()
+    else {
         return false;
     };
-    let probe = fetch_connection_role(&info.worker_url, &info.auth_token).await;
+    let probe = fetch_connection_role(&worker_url, &token).await;
     update_prompt_is_offerable(true, &probe)
 }
 
@@ -1886,6 +1959,10 @@ pub fn check_brain_at_launch(app: &AppHandle) {
             LaunchCheck::Nothing => return,
             LaunchCheck::StalePassword => {
                 show_stale_password(&app);
+                return;
+            }
+            LaunchCheck::TokensOff(worker_url) => {
+                show_in_browser_instead(&app, &worker_url);
                 return;
             }
             LaunchCheck::Update(update) => update,
@@ -1940,6 +2017,22 @@ fn show_stale_password(app: &AppHandle) {
     let _ = windows::open_setup_window(app);
 }
 
+/// The dashboard moves to the normal browser, where a passkey or a sign-in
+/// service works; this app's window could only sign in with the token.
+///
+/// The details window opens before the dashboard window closes, so the app is
+/// never left without a window.
+pub fn show_in_browser_instead(app: &AppHandle, worker_url: &str) {
+    *app.state::<SetupSession>().tokens_off.lock().unwrap() = true;
+    let _ = windows::open_details_window(app);
+    if let Some(window) = app.get_webview_window("brain") {
+        let _ = window.close();
+    }
+    if let Err(e) = open_in_browser(app, worker_url) {
+        log::warn!("could not open the dashboard in the browser: {e}");
+    }
+}
+
 /// Puts the main window into Worker-update mode and shows it. Called from the
 /// launch-time prompt and the Connection details button.
 ///
@@ -1955,6 +2048,16 @@ pub async fn begin_worker_update(
         .map_err(|_| user_err(locale_of(&app), Key::ErrorOpenWindowFailed))
 }
 
+/// What the window shows after an update. `needs_rebuild`: everything works, but
+/// search by meaning is off until the owner rebuilds the search data.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkerUpdateOutcome {
+    #[serde(flatten)]
+    outcome: ProvisionOutcome,
+    needs_rebuild: bool,
+}
+
 /// Runs the preserve-everything redeploy. Requires a prior `connect_cloudflare`
 /// (so the session holds a Cloudflare token + account list). Resolves the
 /// account that hosts the Worker by matching its workers.dev subdomain.
@@ -1962,7 +2065,7 @@ pub async fn begin_worker_update(
 pub async fn start_worker_update(
     app: AppHandle,
     session: State<'_, SetupSession>,
-) -> Result<ProvisionOutcome, String> {
+) -> Result<WorkerUpdateOutcome, String> {
     let locale = locale_of(&app);
     let manifest = worker_bundle::manifest();
 
@@ -1976,16 +2079,14 @@ pub async fn start_worker_update(
             worker_url: "https://brainlocker.demo.workers.dev".into(),
             mcp_url: "https://brainlocker.demo.workers.dev/mcp".into(),
         };
-        provision::update_worker(
+        let needs_rebuild = provision::update_worker(
             &DryRunBackend,
             manifest,
             &outcome.worker_url,
             // Not the literal "demo": an update's health poll is made with the
-            // password the app already holds, and after a demo rotation that is
-            // no longer the default. A 401 there is terminal (it means a redeploy
-            // dropped the secret), so a hard-coded token turns every demo update
-            // after a demo rotation into a reported failure.
-            &crate::demo_brain::auth_token(),
+            // password the app already holds, or with none after a demo setup.
+            // A 401 there is terminal (it means a redeploy dropped the secret).
+            dashboard_credentials(&session, locale)?.1.as_deref(),
             provision::VectorizeTarget::shipped(manifest),
             progress,
         )
@@ -1995,25 +2096,27 @@ pub async fn start_worker_update(
                 user_err(locale, Key::ErrorFriendlyRetry)
             })?;
         *session.pending_worker_update.lock().unwrap() = false;
-        return Ok(outcome);
+        return Ok(WorkerUpdateOutcome { outcome, needs_rebuild });
     }
 
     let info = secure_store::load_setup().ok_or_else(|| user_err(locale, Key::ErrorComputerNotSetup))?;
 
+    refuse_downgrade(&info.worker_url, info.auth_token.as_deref(), locale).await?;
+
     // Resolving which Cloudflare account holds this brain used to be written out
     // here as well as in `cloudflare_client_for_brain`. It now has a third caller
-    // (`rotate_password`), and three copies of "match the address's subdomain
+    // (`new_setup_code`), and three copies of "match the address's subdomain
     // against every signed-in account" is three places for #257 to come back.
     let backend = LiveBackend {
         client: cloudflare_client_for_brain(&info.worker_url, &session, locale).await?,
     };
     // A routine update stays on whatever index this build ships with. Only an
     // embedding migration moves it, and that goes through its own command.
-    provision::update_worker(
+    let needs_rebuild = provision::update_worker(
         &backend,
         manifest,
         &info.worker_url,
-        &info.auth_token,
+        info.auth_token.as_deref(),
         provision::VectorizeTarget::shipped(manifest),
         progress,
     )
@@ -2025,6 +2128,7 @@ pub async fn start_worker_update(
                 // subdomain check above is ever removed — the message is right
                 // either way.
                 ProvisionError::NotAWorkersDevAddress => user_err(locale, Key::ErrorCustomDomain),
+                ProvisionError::SearchIndexNotReady => user_err(locale, Key::ErrorSearchIndexNotReady),
                 // The updated brain refused the password this computer kept.
                 // "Nothing is lost, try again" would be the one thing worse than
                 // silence here: the likeliest cause is a password changed on
@@ -2036,136 +2140,148 @@ pub async fn start_worker_update(
             }
         })?;
 
+    // The last screen says where a rebuild is done, and that depends on how it is now, not when the app started.
+    if crate::cf::api::tokens_are_off(&info.worker_url).await {
+        *session.tokens_off.lock().unwrap() = true;
+    }
     *session.pending_worker_update.lock().unwrap() = false;
-    Ok(ProvisionOutcome {
+    let outcome = ProvisionOutcome {
         mcp_url: format!("{}/mcp", info.worker_url.trim_end_matches('/')),
         worker_url: info.worker_url,
-    })
+    };
+    Ok(WorkerUpdateOutcome { outcome, needs_rebuild })
 }
 
-// ── Changing the password (#235) ─────────────────────────────────────────────
+// ── Lost access ──────────────────────────────────────────────────────────────
 
-/// Why a password change did not finish, in the only shapes that differ in what
-/// may honestly be said afterwards.
-///
-/// `Result<(), String>` is not sufficient here, and that is load-bearing rather
-/// than fastidious. A string cannot separate "the change never reached
-/// Cloudflare, so your old password still works" from "the change was accepted
-/// and never confirmed, so your new password may already be the only one that
-/// opens your brain". Those are opposite instructions. With one string every
-/// failure has to hedge — so a user whose Cloudflare sign-in merely expired is
-/// told their password may already have changed, which teaches people to
-/// disbelieve that warning on the one occasion it is real.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+/// A new one-time setup code, and the page it is typed into.
+#[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct RotateError {
-    /// Selects the screen, and with it what may be claimed:
-    ///   `"notSent"`     — nothing reached Cloudflare; the old password still works.
-    ///   `"unconfirmed"` — the secret may have been accepted; health never went
-    ///                     green. Never tell the user the old password still works.
-    ///   `"blocked"`     — refused on purpose, with somewhere to go. Nothing was
-    ///                     sent, but "try again" is the wrong offer.
-    ///   `"local"`       — the brain has the new password; a local write failed.
-    pub stage: &'static str,
-    /// Already localised; rendered into the failure screen's detail slot rather
-    /// than being the screen. Bare text — the "What went wrong: …" framing is the
-    /// front end's.
-    pub detail: String,
+pub struct NewSetupCode {
+    pub code: String,
+    pub setup_url: String,
 }
 
-impl RotateError {
-    fn not_sent(detail: String) -> Self {
-        Self { stage: "notSent", detail }
-    }
-    fn unconfirmed(detail: String) -> Self {
-        Self { stage: "unconfirmed", detail }
-    }
-    /// A refusal this app made on purpose, with a route out of it.
-    ///
-    /// Its own stage rather than a `notSent` with an unusual detail. `notSent`'s
-    /// screen is "Nothing was changed / Try again", and for a rebuild that is in
-    /// flight *every part of that is wrong*: trying again in ten seconds fails the
-    /// same way, the real instruction (wait, or reset the rebuild from Advanced
-    /// Settings) arrives as a footnote under a button that will not work, and an
-    /// abandoned ledger blocks rotation permanently with no escape offered at all.
-    fn blocked(detail: String) -> Self {
-        Self { stage: "blocked", detail }
-    }
-    fn local(detail: String) -> Self {
-        Self { stage: "local", detail }
+impl NewSetupCode {
+    fn at(worker_url: &str, code: String) -> Self {
+        Self { code, setup_url: format!("{}/setup", worker_url.trim_end_matches('/')) }
     }
 }
 
-/// Maps a `rotate_secret` failure onto what the user may honestly be told.
+/// Puts the main window into the "Lost access?" flow and shows it.
 ///
-/// The dividing line is `put_secret`, not the error's variant, and every caller
-/// of this function is downstream of `rotate_secret` — so the question is only
-/// ever "was the PUT entered before this was raised?".
+/// `async` for the same Windows WebView2 IPC deadlock as `open_dashboard`.
+#[tauri::command]
+pub async fn begin_lost_access(
+    app: AppHandle,
+    session: State<'_, SetupSession>,
+) -> Result<(), String> {
+    *session.pending_lost_access.lock().unwrap() = true;
+    windows::open_setup_window(&app)
+        .map_err(|_| user_err(locale_of(&app), Key::ErrorOpenWindowFailed))
+}
+
+/// Writes a fresh `SETUP_CODE` on the Brain Locker's Worker, so its owner can
+/// open `/setup` and make a new passkey.
 ///
-/// `NotAWorkersDevAddress` is the one failure raised before it: the script name is
-/// derived from the address first, precisely so a custom-domain brain is refused
-/// without a half-started progress screen. Everything else comes out of
-/// `put_secret` or the health poll that follows it.
+/// `SETUP_CODE` and never `AUTH_TOKEN`. Changing `AUTH_TOKEN` gives nobody
+/// their way back in once tokens are off, and it ends every session and
+/// connection made with the old one.
 ///
-/// **Which is why the old catch-all was wrong.** It sent `CfApiError::Network`
-/// and `Http` to `notSent`, whose screen states in as many words that the old
-/// password still works and everything is exactly as it was. `send_impl` returns
-/// `Network` only after exhausting its retries, which includes the case where the
-/// PUT reached Cloudflare and only the *response* was lost — and `Http` is an
-/// unparseable body, which can arrive with any status at all. Neither supports a
-/// positive claim about remote state.
-///
-/// `Unauthorized` is the one that looks safe and is not. A 401 is an authorization
-/// decision made before the secrets handler runs, so *that attempt* changed
-/// nothing — but `send_impl` retries, and a first attempt that died on the wire
-/// with the PUT already applied, followed by a retry that 401s on an access token
-/// that expired in between, produces exactly this error over a brain whose
-/// password has already moved.
-///
-/// The asymmetry decides the doubtful cases. A wrong `unconfirmed` shows the
-/// password with "this may already be live, save it" and a re-check button that
-/// settles it in one request. A wrong `notSent` tells someone their old password
-/// still works, so they close the window without saving the new one, and the next
-/// launch locks them out of their own brain with nothing left to recover from.
-///
-/// Matched exhaustively on purpose. A new `ProvisionError` variant should not
-/// quietly inherit a default here; it should stop the build until someone decides
-/// which side of the PUT it is raised on.
-fn rotation_failure(error: ProvisionError, locale: Locale) -> RotateError {
-    match error {
-        // Refused before the PUT, by the same #257 guard the update path uses —
-        // and the only failure in `rotate_secret` that is.
-        ProvisionError::NotAWorkersDevAddress => {
-            RotateError::not_sent(user_err(locale, Key::ErrorCustomDomain))
-        }
-        ProvisionError::HealthCheckFailed | ProvisionError::WorkerAuthRejected => {
-            RotateError::unconfirmed(user_err(locale, Key::ErrorRotateNotConfirmed))
-        }
-        // From `put_secret`. The detail still names the real cause — the stage
-        // says what may be claimed, the detail says what went wrong, and those
-        // are different questions.
-        ProvisionError::Api(CfApiError::Unauthorized) => {
-            RotateError::unconfirmed(user_err(locale, Key::ErrorCfSignInExpired))
-        }
-        ProvisionError::Api(_) => {
-            RotateError::unconfirmed(user_err(locale, Key::ErrorRotateNotConfirmed))
-        }
-        // Not reachable from `rotate_secret`, which neither captures nor registers
-        // a subdomain. Listed rather than swept into a `_` so the exhaustiveness
-        // above is real, and sent to `unconfirmed` because an unreachable arm that
-        // becomes reachable should fail towards the claim that cannot lock anyone
-        // out.
-        ProvisionError::CaptureFailed | ProvisionError::SubdomainUnavailable => {
-            RotateError::unconfirmed(user_err(locale, Key::ErrorRotateNotConfirmed))
+/// A failure is harmless whichever side of the write it is on: a code nobody
+/// saw opens nothing for anybody, and trying again writes another.
+#[tauri::command]
+pub async fn new_setup_code(
+    address: String,
+    app: AppHandle,
+    session: State<'_, SetupSession>,
+) -> Result<NewSetupCode, String> {
+    let locale = locale_of(&app);
+    if session.dry_run {
+        return demo_setup_code(&session, locale).await;
+    }
+    // Refuses http, like every address typed into this app.
+    let worker_url = normalize_worker_url(&address, locale)?;
+    let script = crate::worker_url::script_of(&worker_url)
+        .ok_or_else(|| user_err(locale, Key::ErrorSetupCodeCustomDomain))?;
+    confirm_target_is_a_brain(&worker_url, &session, locale).await?;
+    // Before anything is written: on a Worker from before the setup page, the
+    // code would be saved and open nothing.
+    match crate::cf::api::has_setup_page(&worker_url).await {
+        Ok(true) => {}
+        Ok(false) => return Err(user_err(locale, Key::ErrorSetupPageMissing)),
+        Err(e) => {
+            log::warn!("could not ask for the setup page: {e}");
+            return Err(user_err(locale, Key::ErrorReachBrain));
         }
     }
+    let client = cloudflare_client_for_brain(&worker_url, &session, locale).await?;
+    let made = save_setup_code(&LiveBackend { client }, &script, &worker_url, locale).await?;
+    // Somebody is about to see this one, so no setup may deploy over it any more.
+    session.created_resources.lock().unwrap().clear();
+    Ok(made)
+}
+
+/// The demo half of [`new_setup_code`]: the same write against the demo
+/// backend, and no secure storage. The stand-in address names the script,
+/// because loopback has none.
+async fn demo_setup_code(session: &SetupSession, locale: Locale) -> Result<NewSetupCode, String> {
+    let (demo_url, _) = dashboard_credentials(session, locale)?;
+    save_setup_code(&DryRunBackend, "brainlocker", &demo_url, locale).await
+}
+
+/// The write itself. The code goes into the request and back to the one screen
+/// that shows it: not into the address, and not into the log.
+async fn save_setup_code<B: provision::Backend>(
+    backend: &B,
+    script: &str,
+    worker_url: &str,
+    locale: Locale,
+) -> Result<NewSetupCode, String> {
+    let code = setup_code::generate();
+    backend.put_secret(script, "SETUP_CODE", &code).await.map_err(|e| {
+        log::warn!("could not save a setup code: {}", for_log(&e));
+        user_err(
+            locale,
+            match e {
+                CfApiError::Unauthorized => Key::ErrorCfSignInExpired,
+                _ => Key::ErrorSetupCodeNotSaved,
+            },
+        )
+    })?;
+    Ok(NewSetupCode::at(worker_url, code))
+}
+
+/// Opens the setup page in the normal browser, where passkeys work. Takes the
+/// address of the Brain Locker and adds the path itself, so this cannot be
+/// used to open anything else on it.
+#[tauri::command]
+pub fn open_setup_page(
+    address: String,
+    app: AppHandle,
+    session: State<'_, SetupSession>,
+) -> Result<(), String> {
+    let locale = locale_of(&app);
+    let base = if session.dry_run {
+        dashboard_credentials(&session, locale)?.0
+    } else {
+        normalize_worker_url(&address, locale)?
+    };
+    open_in_browser(&app, &format!("{}/setup", base.trim_end_matches('/')))
+}
+
+/// The person's normal browser, never one of this app's own windows.
+fn open_in_browser(app: &AppHandle, url: &str) -> Result<(), String> {
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|_| user_err(locale_of(app), Key::ErrorOpenBrowserFailed))
 }
 
 /// How much of a failure a log line is allowed to carry.
 ///
 /// `CfApiError::Http` holds up to 600 characters of whatever Cloudflare returned
 /// when the body would not parse, and `{e}` on a `ProvisionError` renders all of
-/// it. A password change is exactly the moment a user is likeliest to be asked
+/// it. A failed write is exactly the moment a user is likeliest to be asked
 /// for their log, so one failure pasting most of an edge error page — request
 /// ids, ray ids, whatever else the response echoed — into it is both unreadable
 /// and more than they meant to share.
@@ -2185,98 +2301,23 @@ fn for_log(detail: impl std::fmt::Display) -> String {
     }
 }
 
-/// Normalises an address typed into the rotation flow, and refuses cleartext.
-///
-/// `normalize_worker_url` now rejects `http` for every user-entered connection.
-/// The second scheme check here deliberately remains as defence in depth for the
-/// password-changing path: if the shared normaliser is ever relaxed for a local
-/// development flow, rotation must continue to reject cleartext with its own
-/// established error key.
-///
-/// Only the typed address goes through here. A Door A address came out of this
-/// app's own secure storage, where it was written after a successful connection,
-/// and demo mode runs against a loopback brain that has no certificate — neither
-/// is a user typing a scheme they did not think about.
-fn rotation_address(input: &str, locale: Locale) -> Result<String, String> {
-    let normalized = normalize_worker_url(input, locale)?;
-    let scheme = url::Url::parse(&normalized)
-        .map(|u| u.scheme().to_string())
-        .unwrap_or_default();
-    if scheme != "https" {
-        // Not ErrorBadUrl: `http://my-brain.acme.workers.dev` is a perfectly good
-        // address, and telling someone it does not look like one sends them
-        // hunting for a typo that is not there. The problem is the scheme, and
-        // the reason is worth stating — this is the one path that would put a
-        // brand-new password on the wire in the clear.
-        return Err(user_err(locale, Key::ErrorRotateNeedsHttps));
-    }
-    Ok(normalized)
-}
-
-/// The address a rotation should act on, and the password this computer already
-/// holds for it — `None` when it holds none.
-///
-/// `address` is Door B: the user has lost their password, so there may be nothing
-/// in secure storage to resolve and the address comes from Cloudflare discovery
-/// instead. There is then no current password, which is precisely why every check
-/// that needs one is skipped for that door rather than failed.
-///
-/// Absent, this is Door A on a computer that is already connected, and the
-/// address is resolved the way every other settings command resolves it: through
-/// `dashboard_credentials`, never `secure_store::load_setup()` directly, because
-/// that ignores dry-run and raises a Keychain prompt (#252).
-///
-/// Takes the session rather than the `AppHandle` it could pull the session out
-/// of, so it can be driven by a test — the cleartext refusal above is the sort of
-/// rule that is easy to write and easy to delete.
-fn rotation_target(
-    session: &SetupSession,
-    locale: Locale,
-    address: Option<String>,
-) -> Result<(String, Option<String>), String> {
-    match address {
-        Some(address) => Ok((rotation_address(&address, locale)?, None)),
-        None => {
-            let (url, token) = dashboard_credentials(session, locale)?;
-            Ok((url, Some(token)))
-        }
-    }
-}
-
 /// Every Vectorize index name a brain built by this app could legitimately be
 /// bound to.
 ///
-/// The shipped name, plus the one an embedding migration would have moved it to
-/// for each reading this build knows about (#248 names indexes by dimension
-/// count). Without the migrated names a user who has changed how their brain
-/// reads would be told their own brain is not a brain.
+/// Not only the current one: a locker that has not been rebuilt since the search
+/// model changed is still on an older name, and must not be told it is not one.
 fn brain_index_names() -> Vec<String> {
-    let manifest = worker_bundle::manifest();
-    let mut names = vec![manifest.vectorize_name.clone()];
-    for choice in crate::migration::EMBEDDING_MODELS {
-        let name = crate::migration::index_name_for(
-            &manifest.vectorize_name,
-            choice.dimensions,
-            manifest.vectorize_dimensions,
-            Some(choice.model),
-        );
-        if !names.contains(&name) {
-            names.push(name);
-        }
-    }
-    names
+    crate::migration::known_index_names(&worker_bundle::manifest().vectorize_base_name)
 }
 
 /// Confirms the Worker at `worker_url` really is a Brain Locker, from its
 /// Cloudflare bindings rather than from anything it says over HTTP.
 ///
-/// This is the #247 rule, and rotation needs it more sharply than discovery did.
-/// In lost mode the user types an address, and the Cloudflare account match
-/// cannot catch a typo that lands on a *different Worker of their own* — that
-/// script is in the right account, so the only thing left to check is what it is.
-/// Getting it wrong would overwrite an unrelated Worker's `AUTH_TOKEN` secret
-/// while telling the user their brain's password had changed: the brain stays on
-/// the old password, and something they did not name has been altered.
+/// This is the #247 rule, and "Lost access?" needs it more sharply than
+/// discovery did. The user can type an address there, and the Cloudflare account
+/// match cannot catch a typo that lands on a *different Worker of their own*:
+/// that script is in the right account, so the only thing left to check is what
+/// it is. Getting it wrong would write a secret onto an unrelated Worker.
 ///
 /// Bindings and not a probe, for the reason `cf/discover.rs` sets out at length:
 /// a Worker authors every byte of its own HTTP responses and can forge whatever
@@ -2312,52 +2353,18 @@ async fn confirm_target_is_a_brain(
 
 /// The #247 decision itself, over bindings that have already been read.
 ///
-/// Split from the fetch above so a test can drive it, on the
-/// `blocked_by_migration` precedent. Every backend reachable from a test answers
-/// `get_script_bindings` with a brain's bindings — the live one needs a real
-/// Cloudflare account, and the dry-run one describes the demo brain — so with
-/// the decision inline the *refusal* had no way of being exercised at all, and
-/// replacing the whole of it with `Ok(())` passed the entire suite.
-///
-/// What that mutation ships is the harm the caller's doc describes: a Door B
-/// typo that lands on a different Worker of the user's own is in the right
-/// Cloudflare account, so nothing else in the flow can catch it, and it has its
-/// `AUTH_TOKEN` overwritten while the user is told their brain's password
-/// changed.
+/// Split from the fetch above so a test can drive the refusal: every backend
+/// reachable from a test answers `get_script_bindings` with a brain's bindings.
 fn bindings_are_a_brains(bindings: &[serde_json::Value], locale: Locale) -> Result<(), String> {
     discover::bindings_look_like_a_brain(bindings, &brain_index_names())
         .then_some(())
         .ok_or_else(|| user_err(locale, Key::ErrorNotABrain))
 }
 
-/// Checks an address typed in lost mode before anything is done to it.
-///
-/// Exists so §2.4's screen can report a bad address where it was entered instead
-/// of failing several screens later, and it is the same check `rotate_password`
-/// runs on an explicit address — one implementation, two callers, so the screen
-/// cannot pass something the command would then refuse.
-#[tauri::command]
-pub async fn validate_brain_address(
-    address: String,
-    app: AppHandle,
-    session: State<'_, SetupSession>,
-) -> Result<(), String> {
-    let locale = locale_of(&app);
-    // Through `rotation_address`, which is the general normaliser plus this
-    // path's refusal of cleartext. The screen has to refuse exactly what the
-    // command would refuse, or it waves an address through to the place where
-    // the user has already committed to it.
-    let worker_url = rotation_address(&address, locale)?;
-    confirm_target_is_a_brain(&worker_url, &session, locale).await
-}
-
 /// Revokes every access an AI tool was granted through `/oauth/authorize`.
 ///
-/// Deliberately separate from rotation rather than part of it. Those tools hold
-/// provider-issued tokens validated against KV, not the brain's password, so a
-/// rotation genuinely does not reach them — which is right for a hygiene change
-/// and wrong for a leak. Making it explicit is what lets the done screen tell the
-/// truth about what a rotation did and did not close.
+/// Those tools hold access of their own, validated against KV, so nothing else
+/// this app does closes it.
 ///
 /// The Worker's `{ ok, revoked, failed }` is passed straight through: `failed` is
 /// the case this control exists for, and summarising it away would hide a tool
@@ -2402,406 +2409,6 @@ async fn revoke_all_tools(
     resp.json()
         .await
         .map_err(|_| user_err(locale, Key::ErrorBrainUnexpected))
-}
-
-/// Applies the ledger rule to a `GET /migration/status` body.
-///
-/// Three states, because the ledger is rewritten with `finishedAt` when a
-/// rebuild completes rather than deleted:
-///
-/// | `state`            | meaning                       | rotation |
-/// |--------------------|-------------------------------|----------|
-/// | `null`             | never migrated                | allowed  |
-/// | `finishedAt` set   | rebuild complete              | allowed  |
-/// | `finishedAt` absent| in progress **or abandoned**  | blocked  |
-///
-/// The block is not about session contention — every batch re-reads the token,
-/// so a rotation would technically survive one. It is about the failure mode: a
-/// rotation caught half-way leaves the next batch 401ing and the ledger stalling
-/// with `failed` climbing, so a recoverable password problem presents as a failed
-/// rebuild. That is the more frightening of the two and the one that invites a
-/// destructive "fix".
-///
-/// An outstanding old index is deliberately not consulted. That is the ordinary
-/// post-rebuild state, users sit in it for weeks, and rotation touches no
-/// Vectorize binding.
-fn blocked_by_migration(status: &serde_json::Value) -> bool {
-    match status.get("state") {
-        None | Some(serde_json::Value::Null) => false,
-        Some(state) => !state
-            .get("finishedAt")
-            .is_some_and(|finished| !finished.is_null()),
-    }
-}
-
-/// The refusal [`blocked_by_migration`] produces, as its own screen.
-///
-/// Split out so the stage and the wording travel together and can be asserted
-/// without a `rotate_password` in the way. A rebuild that starts mid-flow — which
-/// is the only way this is reached, since the Connection pane already hides the
-/// door — used to come back as `notSent`, whose screen reads "Nothing was
-/// changed" over a "Try again" button, with the actual reason in the detail
-/// slot. Every word of that is unhelpful here: the retry fails identically, the
-/// instruction that would work (wait for the rebuild, or reset it from Advanced
-/// Settings) reads as a footnote, and an abandoned ledger blocks forever.
-fn rotation_block(locale: Locale) -> RotateError {
-    RotateError::blocked(user_err(locale, Key::ErrorRotateBlocked))
-}
-
-/// Whether a rebuild is under way — or was abandoned — and a rotation has to
-/// wait for it, asked of the brain itself.
-///
-/// **Fails open, twice over, and both are the rule rather than an oversight.**
-///
-/// Door B has no password to ask with, so `current_password` is `None` and the
-/// answer is "not blocked" without a request: gating someone's only way back in
-/// on a question they are by definition unable to answer would be backwards.
-///
-/// And a check that could not be *made* is not a block either. A rebuild is a
-/// rare state; an unreachable brain is a Tuesday. Refusing on a failed
-/// `fetch_status` presents a network blip as "you may not change your password"
-/// on the one screen whose entire job is to change it, and leaves a Door A user
-/// with no connection unable to change theirs at all — while the block screen
-/// points them at Advanced Settings, which they cannot reach either.
-///
-/// So only a check that succeeded *and* came back blocked refuses. Split out of
-/// [`rotate_password`] so that rule can be driven by a test: that command takes
-/// an `AppHandle` and a Tauri `State`, and inverting this gate to refuse on
-/// failure compiled and passed the whole suite.
-async fn rebuild_blocks_rotation(
-    worker_url: &str,
-    current_password: Option<&str>,
-    locale: Locale,
-) -> bool {
-    let Some(password) = current_password else {
-        return false;
-    };
-    match crate::migration::fetch_status(worker_url, password, locale).await {
-        Ok(status) => blocked_by_migration(&status),
-        Err(e) => {
-            log::warn!("could not ask whether a rebuild is under way, so it is not a block: {e}");
-            false
-        }
-    }
-}
-
-/// Whether a rebuild is in flight (or was abandoned) and rotation must wait.
-///
-/// Door A only. Door B cannot ask — checking needs a working password, which is
-/// by definition what that user does not have — and gating their only way back
-/// in on a check they cannot perform would be backwards. Someone who has lost
-/// their password is not driving a rebuild from that machine anyway.
-///
-/// Deliberately *not* [`rebuild_blocks_rotation`]: this one is the Connection
-/// pane asking in advance whether to offer the door, and a failure there has to
-/// reach the pane rather than be flattened into "no". The defensive gate inside
-/// the flow answers a different question — may this rotation proceed — where the
-/// same failure must never refuse.
-#[tauri::command]
-pub async fn rotation_blocked(app: AppHandle) -> Result<bool, String> {
-    let (url, token, locale) = settings_target(&app)?;
-    let status = crate::migration::fetch_status(&url, &token, locale).await?;
-    Ok(blocked_by_migration(&status))
-}
-
-/// Read-only re-probe of `/health` with a password, for the "it may already be
-/// live" screen.
-///
-/// Writes nothing, which is what makes it safe to offer as a button on the one
-/// screen where the user does not know what happened. A wrong password is a
-/// `false`, not an error: on that screen "no" is an answer, not a fault.
-#[tauri::command]
-pub async fn recheck_password(
-    password: String,
-    address: Option<String>,
-    app: AppHandle,
-) -> Result<bool, String> {
-    let locale = locale_of(&app);
-    // Scoped so the `State` borrow is dropped before the await below.
-    let worker_url = {
-        let session = app.state::<SetupSession>();
-        rotation_target(&session, locale, address)?.0
-    };
-    password_opens_brain(&worker_url, &password, locale).await
-}
-
-/// Does this password open this brain? The whole of [`recheck_password`], split
-/// out so it can be driven by a test — the command takes an `AppHandle`.
-///
-/// **Three answers, and the screen renders three different things.** Yes, no,
-/// and could-not-ask: `recheckUnreachable` exists to carry that third one, and
-/// it only has something to carry while the three stay distinct. A wrong
-/// password is `Ok(false)` and not an error, because on the screen this serves
-/// "no" is an answer rather than a fault; collapsing it into the error arm makes
-/// a refused password look like a broken connection and sends the user off
-/// checking their network instead of trying the other password. Collapsing the
-/// other way is worse still — an unreachable brain reported as `Ok(false)` tells
-/// someone their new password does not work when nothing was ever asked.
-///
-/// `worker_auth_ok`, not `worker_health_ok`, for the same reason the rotation
-/// gate uses it: `/health` reports `ok` as the *vector index's* health, and this
-/// screen is asking one question only. A brain whose index is degraded would
-/// answer "no" about a password that is live and is now the only one that opens
-/// it — the worst answer this button can give, on the one screen that exists to
-/// end the doubt.
-async fn password_opens_brain(
-    worker_url: &str,
-    password: &str,
-    locale: Locale,
-) -> Result<bool, String> {
-    match crate::cf::api::worker_auth_ok(worker_url, password.trim()).await {
-        Ok(ok) => Ok(ok),
-        // A 401 from the brain itself *is* the "no" answer this screen exists
-        // to deliver — not a fault, and never Cloudflare's business.
-        Err(CfApiError::WorkerAuthRejected) => Ok(false),
-        Err(e) => {
-            log::warn!("password re-check could not reach the brain: {e}");
-            Err(user_err(locale, Key::ErrorReachBrain))
-        }
-    }
-}
-
-/// Puts the main window into change-your-password mode and shows it. Door A,
-/// from the Connection pane — the same shape as `begin_worker_update`.
-///
-/// `async` for the same Windows WebView2 IPC deadlock as `open_dashboard`.
-#[tauri::command]
-pub async fn begin_password_change(
-    app: AppHandle,
-    session: State<'_, SetupSession>,
-) -> Result<(), String> {
-    *session.pending_rotation.lock().unwrap() = true;
-    windows::open_setup_window(&app)
-        .map_err(|_| user_err(locale_of(&app), Key::ErrorOpenWindowFailed))
-}
-
-/// Replaces the brain's password, then writes the new one everywhere this
-/// computer keeps it.
-///
-/// The order is not negotiable. The remote change goes first and is confirmed
-/// against the *new* password before anything local is touched, so a failure
-/// before that point leaves this computer able to open its own brain. Reversing
-/// it would produce the one outcome with no recovery inside the app: local
-/// stores holding a password the brain never accepted.
-#[tauri::command]
-pub async fn rotate_password(
-    new_password: String,
-    address: Option<String>,
-    app: AppHandle,
-    session: State<'_, SetupSession>,
-) -> Result<RotateOutcome, RotateError> {
-    let locale = locale_of(&app);
-    let new_password = new_password.trim().to_string();
-    if new_password.len() < MIN_PASSWORD_LEN {
-        return Err(RotateError::not_sent(i18n::t_fmt(
-            locale,
-            Key::ErrorPasswordTooShort,
-            &[("min", &MIN_PASSWORD_LEN.to_string())],
-        )));
-    }
-
-    let progress_app = app.clone();
-    let progress = move |event: provision::StepEvent| {
-        let _ = progress_app.emit("setup-progress", &event);
-    };
-
-    if session.dry_run {
-        let refresh_app = app.clone();
-        return rotate_demo_password(&new_password, &session, locale, progress, move |token| {
-            // The demo brain's own address, for the same reason the live path
-            // uses the brain's: `refresh_wrapper_token` only writes where the
-            // window's origin matches, and demo mode's window is on loopback.
-            let url = crate::demo_brain::base_url();
-            windows::refresh_wrapper_token(&refresh_app, &url, token)
-        })
-        .await;
-    }
-
-    // 1. Which brain. Through the session-aware helper, never the keychain
-    //    directly — see `rotation_target`.
-    let door_b = address.is_some();
-    let (worker_url, current_password) =
-        rotation_target(&session, locale, address).map_err(RotateError::not_sent)?;
-
-    // 1a. On Door B the address was typed or picked rather than read back from
-    //     this computer's own store, so confirm it is a brain before writing a
-    //     secret to it. Door A's address came from secure storage, which this app
-    //     wrote itself after a successful connection.
-    if door_b {
-        confirm_target_is_a_brain(&worker_url, &session, locale)
-            .await
-            .map_err(RotateError::not_sent)?;
-    }
-
-    // 2. Refuse defensively if a rebuild is under way. The Connection pane
-    //    already hides the door, but the flow can be open across the moment a
-    //    rebuild starts on another machine.
-    //
-    //    Only a check that *succeeds* and says "blocked" refuses — both halves of
-    //    that live in `rebuild_blocks_rotation`, which is where the reasoning is
-    //    and where a test can reach them.
-    if rebuild_blocks_rotation(&worker_url, current_password.as_deref(), locale).await {
-        return Err(rotation_block(locale));
-    }
-
-    // 3. The Cloudflare account that holds this brain, matched by the subdomain
-    //    in its address rather than assumed.
-    let client = cloudflare_client_for_brain(&worker_url, &session, locale)
-        .await
-        .map_err(RotateError::not_sent)?;
-
-    // 4. The remote change, health-gated against the new password.
-    //
-    // `?`, not `.ok()`. Everything below writes the new password into stores this
-    // computer reads at launch, and doing that after a remote change that did not
-    // land is the one outcome #235 has no recovery for: the brain still answers to
-    // the old password, nothing here holds it any more, and the app has no way to
-    // ask for it back. That mutation compiled and passed the whole suite.
-    provision::rotate_secret(
-        &LiveBackend { client },
-        &worker_url,
-        &new_password,
-        progress,
-    )
-    .await
-    .map_err(|e| {
-        log::warn!("password rotation failed: {}", for_log(&e));
-        rotation_failure(e, locale)
-    })?;
-
-    // 5. Only now is it safe to write anything locally.
-    //
-    // The third row of the rotation screen's checklist, and the only one emitted
-    // from outside `rotate_secret` — which is not an oversight but the ordering
-    // itself. Nothing local may be written until the remote change has been
-    // confirmed, so the step cannot exist inside the function that does the
-    // confirming, and a row that nobody emits is a row that sits as a static
-    // bullet for the whole run.
-    let emit_local = |status: provision::StepStatus| {
-        let _ = app.emit(
-            "setup-progress",
-            provision::StepEvent { step: provision::Step::Local, status },
-        );
-    };
-    emit_local(provision::StepStatus::Running);
-
-    // Without a home directory there is nowhere for `persist` to look, so it
-    // cannot run at all and there is no outcome to report — which is what the
-    // `"local"` stage is for. `ErrorRotateSecureStore` reads correctly here: the
-    // password was changed and nothing on this computer was told, which is what
-    // the user needs to act on. Deliberately not `ErrorSecureStoreConnect`, which
-    // opens "Connected, but…" — nothing was connected, a working password was
-    // replaced.
-    //
-    // The one hard failure this step has, and so the one place it ends in
-    // `Error`. Everything `persist` itself can get wrong comes back as a flag on
-    // the outcome instead — see below.
-    let Some(home) = dirs::home_dir() else {
-        emit_local(provision::StepStatus::Error);
-        return Err(RotateError::local(user_err(locale, Key::ErrorRotateSecureStore)));
-    };
-    let refresh_app = app.clone();
-    let refresh_url = worker_url.clone();
-    let outcome = rotate::persist(
-        &home,
-        &worker_url,
-        &new_password,
-        // The one caller that supplies the real secure store. `persist` takes it
-        // as a seam so its own tests never write the process-global test map (and
-        // so the failure branch is reachable at all) — which means this line is
-        // the whole of "the keychain is actually written", and the guard below
-        // holds it in place.
-        |url, token| secure_store::save_setup(url, token).map_err(|e| e.to_string()),
-        move |token| windows::refresh_wrapper_token(&refresh_app, &refresh_url, token),
-    );
-
-    // `Done`, not a status derived from the outcome, and the distinction is the
-    // one the checklist is for. `persist` never fails as a whole — it writes each
-    // store independently and reports which ones took — so the *step* completed
-    // whatever the flags say. An `Error` row here would also contradict the screen
-    // it appears on: this returns `Ok`, the done screen renders, and it names any
-    // store that did not take in a sentence of its own. A red row above a
-    // successful screen tells the user two different things at once, and the one
-    // that is wrong is the one with no detail attached.
-    emit_local(provision::StepStatus::Done);
-
-    clear_pending_rotation(&session);
-    // A rotation is also the answer to "your password was changed elsewhere".
-    *session.stale_password.lock().unwrap() = false;
-
-    // Reported, not raised. The rotation itself succeeded — the brain is on the
-    // new password — so turning a failed local write into an `Err` would throw
-    // away the outcome that tells the screen *which* store to name, and would
-    // describe a change that did happen as one that did not. The `"local"` stage
-    // is for a local step that produced no outcome at all (above), and the front
-    // end renders the same screen from either arrival.
-    Ok(outcome)
-}
-
-/// The demo half of [`rotate_password`], split out so it can be driven by a test.
-///
-/// A Tauri `State`/`AppHandle` cannot be constructed in a unit test, and the
-/// property that matters most here — that a demo rotation reaches the keychain
-/// exactly zero times — is only observable by calling the thing that does the
-/// work. `previous_index_for` is split for the same reason.
-///
-/// This runs the real pipeline: `rotate_secret` against `DryRunBackend`, whose
-/// `put_secret` moves the demo brain onto the new password and whose `health_ok`
-/// then has to get a real 200 back from it. What it must never do is write to
-/// secure storage — demo state lives in the session and in the demo brain, per
-/// the `demo_previous_index` precedent.
-async fn rotate_demo_password(
-    new_password: &str,
-    session: &SetupSession,
-    locale: Locale,
-    progress: impl Fn(provision::StepEvent),
-    refresh_dashboard: impl FnOnce(&str) -> bool,
-) -> Result<RotateOutcome, RotateError> {
-    // Resolved the same way every other demo screen resolves it, so this path
-    // shares the no-keychain guarantee rather than restating it.
-    let (_demo_url, _demo_token) =
-        dashboard_credentials(session, locale).map_err(RotateError::not_sent)?;
-
-    // The address handed to `rotate_secret` is the `.demo.workers.dev` stand-in,
-    // not the loopback address above. `rotate_secret` derives the Worker's script
-    // name from the address it is given (#257) and loopback has no script label,
-    // so it would refuse a demo rotation before doing anything.
-    // `DryRunBackend::health_ok` resolves the stand-in back to the brain on
-    // loopback, so the gate is still a real request against a real server.
-    let worker_url = "https://brainlocker.demo.workers.dev";
-
-    provision::rotate_secret(&DryRunBackend, worker_url, new_password, progress)
-        .await
-        .map_err(|e| {
-            log::warn!("demo password rotation failed: {}", for_log(&e));
-            rotation_failure(e, locale)
-        })?;
-
-    clear_pending_rotation(session);
-    *session.stale_password.lock().unwrap() = false;
-
-    // No `rotate::persist`. Its first act is a secure-storage write, and a demo
-    // run must not put a demo password into the user's real keychain — nor a
-    // plaintext demo credential into their real CLI config. The demo brain is now
-    // answering to the new password, and `dashboard_credentials` asks it rather
-    // than remembering, so demo mode is genuinely on the new password from here
-    // without anything having been stored.
-    //
-    // The dashboard is the exception, and it is called rather than assumed. An
-    // open wrapper window holds the token it was created with in `localStorage`,
-    // which is true of the demo window exactly as it is of a real one — and it is
-    // the single behaviour the whole dry-run-fidelity argument exists to make
-    // demonstrable, since it is the one place a rotation can leave something
-    // visibly stale. Hard-coding `dashboard: true` here skipped it, so a demo
-    // rotation left the dashboard window 401ing against the demo brain and the
-    // done screen said it had not.
-    let dashboard = refresh_dashboard(new_password);
-
-    Ok(RotateOutcome {
-        keychain: true,
-        cli_config: None,
-        dashboard,
-    })
 }
 
 /// Signs this computer out: forgets the saved address + password and returns
@@ -2890,15 +2497,13 @@ async fn cloudflare_client_for_brain(
     Err(user_err(locale, Key::ErrorWrongCfAccount))
 }
 
-/// What a rebuild would involve, and which models can be chosen. Shown before
-/// anything is created.
+/// Whether a rebuild is due and what it would involve. Shown before anything is
+/// created.
 #[tauri::command]
 pub async fn migration_estimate(
     app: AppHandle,
 ) -> Result<crate::migration::MigrationEstimate, String> {
     let (url, token, locale) = settings_target(&app)?;
-    // The shipped dimension count is the fallback for a brain running a reading
-    // this build does not list.
     let manifest = worker_bundle::manifest();
     crate::migration::fetch_estimate(&url, &token, manifest.vectorize_dimensions, locale).await
 }
@@ -2911,12 +2516,11 @@ pub async fn migration_status(app: AppHandle) -> Result<serde_json::Value, Strin
     crate::migration::fetch_status(&url, &token, locale).await
 }
 
-/// Moves the brain onto a new embedding model: create the index it will use,
+/// Moves the brain onto this build's search model: create the index it will use,
 /// redeploy the binding at it, then record the model.
 ///
 /// Nothing is destroyed here. The previous index is left in place and populated,
-/// so every failure before [`finish_embedding_migration`] is recoverable by
-/// redeploying against it.
+/// so every failure before [`finish_embedding_migration`] can be retried.
 ///
 /// The order matters. The config write happens *after* the redeploy, because
 /// config lives in KV and takes effect on the very next request: writing it first
@@ -2927,24 +2531,15 @@ pub async fn migration_status(app: AppHandle) -> Result<serde_json::Value, Strin
 /// leaves recall incomplete anyway — which the UI says plainly.
 #[tauri::command]
 pub async fn begin_embedding_migration(
-    model: String,
     app: AppHandle,
     session: State<'_, SetupSession>,
 ) -> Result<(), String> {
     let locale = locale_of(&app);
     let manifest = worker_bundle::manifest();
 
-    // Reject an unknown model before touching anything. Dimensions are fixed at
-    // index creation, so a model whose size we would have to guess could produce
-    // an index that rejects every vector — and an index cannot be altered.
-    let dimensions = crate::migration::dimensions_for(&model)
-        .ok_or_else(|| user_err(locale, Key::ErrorUnknownEmbeddingModel))?;
-    let target_index = crate::migration::index_name_for(
-        &manifest.vectorize_name,
-        dimensions,
-        manifest.vectorize_dimensions,
-        Some(&model),
-    );
+    let model = crate::migration::SEARCH_MODEL;
+    let target_index = &manifest.vectorize_name;
+    let dimensions = manifest.vectorize_dimensions;
 
     let (worker_url, auth_token, _) = settings_target(&app)?;
 
@@ -2954,18 +2549,10 @@ pub async fn begin_embedding_migration(
     };
 
     if session.dry_run {
-        // What the demo brain reads NOW, before the switch — the live path reads
-        // the script binding for the same reason: afterwards the brain reports
-        // the new index as current. Derived through index_name_for, not assumed
-        // to be the shipped index: after a first demo migration the two differ,
-        // and recording the shipped name made finish_embedding_migration "free"
-        // an index that was never the leftover.
-        let current_model = crate::migration::fetch_status(&worker_url, &auth_token, locale)
-            .await?
-            .get("model")
-            .and_then(|m| m.as_str())
-            .unwrap_or_default()
-            .to_string();
+        // What the demo brain is on NOW, before the switch, for the same reason the
+        // live path reads the script binding first: afterwards it reports the new
+        // index as current.
+        let current_index = demo_index(&worker_url, &auth_token, locale).await?;
 
         // The demo brain runs on a loopback address, which has no script or
         // subdomain to derive — `update_worker` would refuse it before doing
@@ -2978,10 +2565,9 @@ pub async fn begin_embedding_migration(
             manifest,
             "https://brainlocker.demo.workers.dev",
             // The live password, for the same reason as `start_worker_update`'s
-            // dry-run branch: the health poll is authenticated, and a demo
-            // rotation has already moved this.
-            &auth_token,
-            provision::VectorizeTarget { name: &target_index, dimensions, keep_live_index: false },
+            // dry-run branch: the health poll is authenticated.
+            Some(&auth_token),
+            provision::VectorizeTarget { name: target_index, dimensions, keep_live_index: false },
             progress,
         )
         .await
@@ -2993,19 +2579,21 @@ pub async fn begin_embedding_migration(
         // the model. Without this the demo rebuild runs at the old model, the
         // old index stays "live", and the final free-up step is unreachable —
         // which would leave the most consequential screen untested.
-        crate::migration::patch_embedding_model(&worker_url, &auth_token, &model, locale).await?;
+        crate::migration::patch_embedding_model(&worker_url, &auth_token, model, locale).await?;
         // In memory, never the keychain — see demo_previous_index.
-        if let Some(previous) = previous_index_to_record(
-            &manifest.vectorize_name,
-            &current_model,
-            manifest.vectorize_dimensions,
-            &target_index,
-        ) {
-            *session.demo_previous_index.lock().unwrap() = Some(previous);
+        if current_index != target_index {
+            *session.demo_previous_index.lock().unwrap() = Some(current_index.to_string());
         }
         return crate::migration::reset(&worker_url, &auth_token, locale).await;
     }
 
+    // Tokens may have been turned off since this window opened. The redeploy would still go through on the
+    // Cloudflare sign-in, and then the model could not be saved nor the rebuild started.
+    if crate::cf::api::tokens_are_off(&worker_url).await {
+        *session.tokens_off.lock().unwrap() = true;
+        return Err(user_err(locale, Key::ErrorTokensOff));
+    }
+    refuse_downgrade(&worker_url, Some(&auth_token), locale).await?;
     let client = cloudflare_client_for_brain(&worker_url, &session, locale).await?;
 
     // What the brain reads right now, taken from the live binding rather than
@@ -3034,8 +2622,8 @@ pub async fn begin_embedding_migration(
         &backend,
         manifest,
         &worker_url,
-        &auth_token,
-        provision::VectorizeTarget { name: &target_index, dimensions, keep_live_index: false },
+        Some(&auth_token),
+        provision::VectorizeTarget { name: target_index, dimensions, keep_live_index: false },
         progress,
     )
     .await
@@ -3043,6 +2631,7 @@ pub async fn begin_embedding_migration(
         log::warn!("migration redeploy failed: {e}");
         match e {
             ProvisionError::NotAWorkersDevAddress => user_err(locale, Key::ErrorCustomDomain),
+            ProvisionError::SearchIndexNotReady => user_err(locale, Key::ErrorSearchIndexNotReady),
             _ => user_err(locale, Key::ErrorFriendlyRetry),
         }
     })?;
@@ -3053,7 +2642,7 @@ pub async fn begin_embedding_migration(
     // away is not.
     let half_switched = |_e: String| user_err(locale, Key::ErrorMigrationHalfSwitched);
 
-    crate::migration::patch_embedding_model(&worker_url, &auth_token, &model, locale)
+    crate::migration::patch_embedding_model(&worker_url, &auth_token, model, locale)
         .await
         .map_err(half_switched)?;
 
@@ -3063,32 +2652,22 @@ pub async fn begin_embedding_migration(
         .map_err(half_switched)
 }
 
-/// Which index to record as freeable after a migration deploy, given the
-/// brain's model immediately before the switch.
-///
-/// Split out of `begin_embedding_migration`'s dry-run branch so it can be
-/// tested: a Tauri `AppHandle` cannot be constructed in a unit test, and the
-/// case this exists to guard — a second migration, where "current" is no
-/// longer the shipped index — is only observable by calling the thing that
-/// does the derivation. `previous_index_for` is split for the same reason.
-///
-/// `current_model` must be derived through `index_name_for`, not assumed to
-/// be the shipped model: after a first migration the two differ, and
-/// recording the shipped name would make `finish_embedding_migration` free an
-/// index that was never the leftover.
-fn previous_index_to_record(
-    base: &str,
-    current_model: &str,
-    shipped_dimensions: u32,
-    target_index: &str,
-) -> Option<String> {
-    let current_index = crate::migration::index_name_for(
-        base,
-        crate::migration::dimensions_for(current_model).unwrap_or(shipped_dimensions),
-        shipped_dimensions,
-        Some(current_model),
-    );
-    (target_index != current_index).then_some(current_index)
+/// The index the demo brain is on. It has no Cloudflare binding to read, so this
+/// follows from what it reports; the live paths never derive a name.
+async fn demo_index(
+    worker_url: &str,
+    auth_token: &str,
+    locale: Locale,
+) -> Result<&'static str, String> {
+    let manifest = worker_bundle::manifest();
+    let estimate = crate::migration::fetch_estimate(
+        worker_url,
+        auth_token,
+        manifest.vectorize_dimensions,
+        locale,
+    )
+    .await?;
+    Ok(crate::migration::index_name_for(manifest, estimate.up_to_date))
 }
 
 /// Abandons an unfinished rebuild so the next one starts from the beginning.
@@ -3135,6 +2714,16 @@ fn previous_index_for(session: &SetupSession) -> Option<String> {
     secure_store::load_previous_index()
 }
 
+/// Whether `old_index` may be deleted, given the index the brain is bound to.
+/// Not knowing what is bound is a refusal.
+fn may_free(old_index: &str, bound: Option<&str>) -> Result<(), Key> {
+    match bound {
+        None => Err(Key::ErrorFriendlyRetry),
+        Some(live) if live == old_index => Err(Key::ErrorCannotDeleteLiveIndex),
+        Some(_) => Ok(()),
+    }
+}
+
 /// Deletes the superseded index. The one irreversible step, so the window
 /// confirms it separately and only after a rebuild has finished.
 ///
@@ -3156,42 +2745,34 @@ pub async fn finish_embedding_migration(
     }
     .ok_or_else(|| user_err(locale, Key::ErrorNoOldIndexToFree))?;
 
-    // Refuse to delete the index the brain is reading. The recorded name is
-    // trustworthy, but a redeploy could have been rolled back since, and the cost
-    // of being wrong here is unrecoverable.
-    let live_model = crate::migration::fetch_status(&worker_url, &auth_token, locale)
-        .await?
-        .get("model")
-        .and_then(|m| m.as_str())
-        .unwrap_or_default()
-        .to_string();
-    let manifest = worker_bundle::manifest();
-    let live_index = crate::migration::index_name_for(
-        &manifest.vectorize_name,
-        crate::migration::dimensions_for(&live_model).unwrap_or(manifest.vectorize_dimensions),
-        manifest.vectorize_dimensions,
-        Some(&live_model),
-    );
-    if old_index == live_index {
-        return Err(user_err(locale, Key::ErrorCannotDeleteLiveIndex));
-    }
-
     // Through the Backend trait rather than the client directly, so demo mode
     // exercises the same code path instead of returning early past it.
     use provision::Backend;
     let failed = |e: CfApiError| {
-        log::warn!("old index delete failed: {e}");
+        log::warn!("could not free the old index: {e}");
         user_err(locale, Key::ErrorFriendlyRetry)
     };
+
+    // Refuse to delete the index the brain is reading. The recorded name is
+    // trustworthy, but a redeploy could have been rolled back since, and the cost
+    // of being wrong here is unrecoverable. So the live index is the one
+    // Cloudflare reports as bound, and not being able to read it is a refusal.
     if session.dry_run {
+        may_free(&old_index, Some(demo_index(&worker_url, &auth_token, locale).await?))
+            .map_err(|key| user_err(locale, key))?;
         DryRunBackend
             .delete_vectorize(&old_index)
             .await
             .map_err(failed)?;
     } else {
+        let script = crate::worker_url::script_of(&worker_url)
+            .ok_or_else(|| user_err(locale, Key::ErrorCustomDomain))?;
         let backend = LiveBackend {
             client: cloudflare_client_for_brain(&worker_url, &session, locale).await?,
         };
+        let bindings = backend.get_script_bindings(&script).await.map_err(failed)?;
+        may_free(&old_index, provision::binding_field(&bindings, "vectorize", "index_name"))
+            .map_err(|key| user_err(locale, key))?;
         backend.delete_vectorize(&old_index).await.map_err(failed)?;
     }
 
@@ -3205,10 +2786,14 @@ pub async fn finish_embedding_migration(
     Ok(())
 }
 
+/// The brain and its token, for everything that cannot be done without one. With
+/// tokens off this is the single place that says where to go instead, so the
+/// menu, the tray and every window say the same sentence.
 fn settings_target(app: &AppHandle) -> Result<(String, String, Locale), String> {
     let locale = locale_of(app);
     let session = app.state::<SetupSession>();
     let (url, token) = dashboard_credentials(&session, locale)?;
+    let token = token.ok_or_else(|| user_err(locale, Key::ErrorTokensOff))?;
     Ok((url, token, locale))
 }
 
@@ -3360,21 +2945,19 @@ pub async fn open_settings_window(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::{
-        app_mode, bindings_are_a_brains, blocked_by_migration, brain_index_names,
-        clear_pending_rotation, cloudflare_client_for_brain, confirm_target_is_a_brain,
-        credential_error, dashboard_credentials, existing_brain_error, fetch_connection_role,
-        for_log, normalize_worker_url, provisioning_failed_error, resource_conflict_error,
-        role_probe_from_body, update_prompt_is_offerable,
-        password_opens_brain, ConnectionRoleProbe,
-        previous_index_for, previous_index_to_record, rebuild_blocks_rotation, revoke_all_tools, rotate_demo_password,
-        rotation_address, rotation_block, rotation_failure, rotation_target,
-        ConnectExistingError, ProvisioningErrorPayload, RotateError, SetupSession,
+        app_mode, bindings_are_a_brains, brain_index_names, clear_pending_lost_access,
+        cloudflare_client_for_brain, confirm_target_is_a_brain, credential_error,
+        dashboard_credentials, demo_index, demo_setup_code, existing_brain_error,
+        fetch_connection_role, for_log, may_free, normalize_worker_url,
+        previous_index_for, provisioning_failed_error, refuse_downgrade, resource_conflict_error, revoke_all_tools,
+        role_probe_from_body, update_prompt_is_offerable, update_without_token, ConnectExistingError,
+        ConnectionRoleProbe, FreshSetup, NewSetupCode, ProvisioningErrorPayload, SetupSession,
         StartProvisioningError,
         LOG_DETAIL_MAX,
     };
     use crate::cf::oauth::Tokens;
-    use crate::cf::provision::{ProvisionError, ProvisionOutcome};
-    use crate::cf::types::{Account, CfApiError};
+    use crate::cf::provision::ProvisionOutcome;
+    use crate::cf::types::Account;
     use crate::i18n::{self, Key, Locale};
 
     /// The body of a top-level `fn`, read from the source *above* the test module.
@@ -3683,7 +3266,13 @@ mod tests {
         });
         let (url, token) = dashboard_credentials(&session, Locale::En).expect("demo credentials");
         assert!(url.starts_with("http://127.0.0.1:"), "demo must use the local brain: {url}");
-        assert_eq!(token, "demo");
+        assert_eq!(token.as_deref(), Some("demo"));
+
+        // A demo setup leaves tokens off, and still nothing is read.
+        *session.tokens_off.lock().unwrap() = true;
+        assert_never_reads_the_keychain("a demo without a token", || {
+            assert_eq!(dashboard_credentials(&session, Locale::En).unwrap().1, None);
+        });
 
         // The outstanding-index note is the other path that reached the keychain.
         assert_never_reads_the_keychain("the outstanding-index note in demo mode", || {
@@ -3698,235 +3287,47 @@ mod tests {
         });
     }
 
-    // ── Which index a migration leaves behind (#? two-hop dry-run) ───────────
+    // ── Which index a migration leaves behind ────────────────────────────────
 
-    /// The ordinary case: a first migration off the shipped model. The index
-    /// to free is the shipped name, exactly as before this function existed —
-    /// no regression for the common path.
-    #[test]
-    fn first_migration_frees_the_shipped_index() {
-        assert_eq!(
-            previous_index_to_record(
-                "brainlocker-vectors",
-                "@cf/baai/bge-small-en-v1.5",
-                384,
-                "brainlocker-vectors-1024",
-            ),
-            Some("brainlocker-vectors".to_string())
-        );
+    /// The old index is what may be freed, and once the switch is made the new one
+    /// is what must not be.
+    #[tokio::test]
+    async fn the_demo_moves_from_the_old_index_to_the_new_one() {
+        let manifest = crate::worker_bundle::manifest();
+        let brain = crate::demo_brain::scoped_brain();
+        let url = brain.base_url();
+        let index = || demo_index(url, "demo", Locale::En);
+        assert_eq!(index().await.unwrap(), manifest.vectorize_base_name);
+        crate::migration::patch_embedding_model(
+            url,
+            "demo",
+            crate::migration::SEARCH_MODEL,
+            Locale::En,
+        )
+        .await
+        .unwrap();
+        assert_eq!(index().await.unwrap(), manifest.vectorize_name);
     }
 
-    /// The case this function exists for: a SECOND migration, where "current"
-    /// is no longer the shipped model. The brain already moved shipped → 1024
-    /// once, and is now moving 1024 → m3. The index to free is the 1024 index
-    /// the brain is actually on right now — not the shipped 384 index, which
-    /// was already freed (or never existed on this brain) a migration ago.
-    /// Recording the shipped name here is the exact bug this split-out
-    /// function is a regression test against.
+    /// Freeing is irreversible, so the guard reads the real binding before the
+    /// delete and never a name derived from the model.
     #[test]
-    fn second_migration_frees_the_current_index_not_the_shipped_one() {
-        assert_eq!(
-            previous_index_to_record(
-                "brainlocker-vectors",
-                "@cf/baai/bge-large-en-v1.5",
-                384,
-                &crate::migration::index_name_for(
-                    "brainlocker-vectors",
-                    1024,
-                    384,
-                    Some(crate::migration::BGE_M3_MODEL),
-                ),
-            ),
-            Some("brainlocker-vectors-1024".to_string())
-        );
-    }
-
-    /// Migrating to the index already in use — e.g. re-selecting the current
-    /// model, or two models that share an index — frees nothing.
-    #[test]
-    fn same_index_has_nothing_to_free() {
-        assert_eq!(
-            previous_index_to_record(
-                "brainlocker-vectors",
-                "@cf/baai/bge-large-en-v1.5",
-                384,
-                "brainlocker-vectors-1024",
-            ),
-            None
-        );
-    }
-
-    // ── Changing the password (#235) ─────────────────────────────────────────
-
-    /// The three failure shapes are three different things to tell the user, and
-    /// the copy on each screen is only true for one of them.
-    ///
-    /// "notSent" says the old password still works. "unconfirmed" must never say
-    /// that: the secret was accepted and only the confirmation timed out, so the
-    /// new password may already be the only one that opens the brain. Collapsing
-    /// them means every failure has to hedge — and a user whose Cloudflare
-    /// sign-in merely expired is told their password may have changed, which
-    /// teaches people to ignore that warning on the one occasion it is real.
-    #[test]
-    fn each_failure_shape_selects_the_screen_that_can_tell_the_truth() {
-        assert_eq!(
-            rotation_failure(ProvisionError::HealthCheckFailed, Locale::En).stage,
-            "unconfirmed",
-            "the secret was accepted and only the confirmation ran out of attempts"
-        );
-        assert_eq!(
-            rotation_failure(ProvisionError::NotAWorkersDevAddress, Locale::En).stage,
-            "notSent",
-            "refused by the #257 guard before the write — the script name is derived \
-             from the address before anything is emitted or sent"
-        );
-        assert_eq!(rotation_block(Locale::En).stage, "blocked");
-        assert_eq!(RotateError::local(String::new()).stage, "local");
-
-        // Distinct strings, checked as a set: two stages that happen to be spelled
-        // the same select the same screen no matter how carefully the match arms
-        // above are written.
-        let stages = [
-            RotateError::not_sent(String::new()).stage,
-            RotateError::unconfirmed(String::new()).stage,
-            RotateError::blocked(String::new()).stage,
-            RotateError::local(String::new()).stage,
-        ];
-        let mut unique = stages.to_vec();
-        unique.sort_unstable();
-        unique.dedup();
-        assert_eq!(unique.len(), 4, "two stages collapsed into one: {stages:?}");
-    }
-
-    /// Nothing raised from `put_secret` onwards may claim the old password still
-    /// works.
-    ///
-    /// `notSent`'s screen states, in as many words, that the old password still
-    /// works and everything is exactly as it was. That is a positive claim about
-    /// *remote* state, and there are only two errors this app can make it from:
-    /// one it raised itself before sending anything, and one Cloudflare raised
-    /// before the secrets handler ran. Everything else out of `rotate_secret`
-    /// comes from a request that was already in flight.
-    ///
-    /// The `_` arm that used to sit at the bottom of `rotation_failure` sent
-    /// `Network` and `Http` to `notSent`. `send_impl` returns `Network` only after
-    /// exhausting its retries — which includes a PUT that reached Cloudflare and
-    /// whose *response* was lost — and `Http` is an unparseable body that can
-    /// arrive with any status. Both were being reported as "nothing happened" over
-    /// a brain whose password may have already moved, and a user who believes that
-    /// closes the window without saving the password they now need.
-    #[test]
-    fn a_failure_after_the_put_never_claims_the_old_password_still_works() {
-        // `reqwest::Error` has no public constructor, so a request that cannot
-        // even be built stands in for the one `send_impl` returns after every
-        // attempt died on the wire — the case where the PUT may have been applied
-        // on any of them and only the response was lost.
-        let on_the_wire = CfApiError::Network(
-            reqwest::Client::new()
-                .get("http://[not a host]/")
-                .build()
-                .expect_err("an unparseable URL cannot be built into a request"),
-        );
-
-        let after_the_put = [
-            ProvisionError::Api(on_the_wire),
-            ProvisionError::Api(CfApiError::Http {
-                status: 200,
-                body: "[unparseable response] <html>…".into(),
-            }),
-            ProvisionError::Api(CfApiError::Api {
-                code: 10021,
-                message: "workers.api.error".into(),
-            }),
-            ProvisionError::Api(CfApiError::Other("Cloudflare returned no result".into())),
-            // The one that looks safe and is not. A 401 is decided before the
-            // secrets handler runs, so *that attempt* wrote nothing — but
-            // `send_impl` retries, and a first attempt that died on the wire with
-            // the PUT already applied, followed by a retry that 401s on a token
-            // that expired in between, arrives here over a brain that has moved.
-            ProvisionError::Api(CfApiError::Unauthorized),
-            ProvisionError::HealthCheckFailed,
-            // Unreachable from `rotate_secret`, and classified so that becoming
-            // reachable fails towards the claim that cannot lock anyone out.
-            ProvisionError::CaptureFailed,
-            ProvisionError::SubdomainUnavailable,
-        ];
-        for error in after_the_put {
-            let described = error.to_string();
-            assert_eq!(
-                rotation_failure(error, Locale::En).stage,
-                "unconfirmed",
-                "`{described}` was reported as notSent, whose screen tells the user \
-                 their old password still works — which this app cannot know"
-            );
-        }
-    }
-
-    /// A rebuild in flight is refused on purpose, and gets a screen that says so.
-    ///
-    /// As `notSent` it arrived as "Nothing was changed" over a "Try again" button,
-    /// with the real reason — and the only instruction that works — in the detail
-    /// slot underneath. Retrying fails identically, and an abandoned ledger blocks
-    /// rotation forever, so that screen offered a user in a permanent state a
-    /// button that could never get them out of it.
-    #[test]
-    fn a_deliberate_refusal_is_not_dressed_up_as_nothing_having_happened() {
-        let blocked = rotation_block(Locale::En);
-        assert_eq!(blocked.stage, "blocked");
-        assert_ne!(
-            blocked.stage,
-            RotateError::not_sent(String::new()).stage,
-            "a block is not a failure to send: the retry the notSent screen offers \
-             fails the same way, and an abandoned ledger never stops blocking"
-        );
-        assert_eq!(blocked.detail, i18n::t(Locale::En, Key::ErrorRotateBlocked));
-        assert_ne!(
-            rotation_block(Locale::It).detail,
-            blocked.detail,
-            "the detail must follow the app's locale"
-        );
-    }
-
-    /// The wire shape the failure screens read, pinned by name.
-    ///
-    /// `#[serde(rename_all = "camelCase")]` is one line and deleting it compiles.
-    /// Both fields here happen to be single words, so the rename is invisible
-    /// today — which is exactly why it is worth pinning before a third field
-    /// arrives and the front end starts reading `undefined` for it.
-    #[test]
-    fn the_failure_reaches_the_screen_under_the_names_it_reads() {
-        assert_eq!(
-            serde_json::to_value(RotateError::unconfirmed("nope".into()))
-                .expect("RotateError serializes"),
-            serde_json::json!({ "stage": "unconfirmed", "detail": "nope" })
-        );
-
-        // …and the attribute itself, which the assertion above genuinely cannot
-        // see. `stage` and `detail` are single lowercase words, so the rename is a
-        // no-op *today*: deleting it changes no byte of the JSON and no test can
-        // notice. The next field added will not be so lucky — `RotateOutcome`
-        // already carries `cli_config`/`cliConfig` — and the way that failure
-        // presents is a screen quietly rendering `undefined`, which nothing here
-        // would catch either. So the attribute is pinned, not inferred.
+    fn the_live_index_is_read_from_cloudflare_before_anything_is_deleted() {
         let src = include_str!("commands.rs");
-        let code = &src[..src
-            .find("\n#[cfg(test)]\nmod tests {")
-            .expect("the test module is the boundary of the scannable source")];
-        let decl = code
-            .find("pub struct RotateError {")
-            .expect("RotateError is declared above the tests");
-        let attrs = &code[code[..decl]
-            .rfind("#[derive(")
-            .expect("RotateError still derives its traits")..decl];
-        assert!(
-            attrs.contains(r#"rename_all = "camelCase""#),
-            "RotateError no longer renames its fields. Harmless while every field \
-             is one word, and a field the front end reads as `undefined` the moment \
-             one is not — with nothing on either side of the bridge to say so."
-        );
+        let start = src.find("pub async fn finish_embedding_migration(").expect("the command");
+        let body = &src[start..start + src[start..].find("\n}\n").expect("its end")];
+        let live = &body[body.find("    } else {\n        let script").expect("the live branch")..];
+        let read = live.find("get_script_bindings(").expect("reads the binding");
+        let guard = live.find("may_free(").expect("checks it");
+        let delete = live.find("delete_vectorize(").expect("then deletes");
+        assert!(read < guard && guard < delete);
+
+        assert!(may_free("old", Some("new")).is_ok());
+        assert!(matches!(may_free("old", Some("old")), Err(Key::ErrorCannotDeleteLiveIndex)));
+        assert!(matches!(may_free("old", None), Err(Key::ErrorFriendlyRetry)));
     }
 
-    /// A rotation failure is the moment a user is likeliest to be asked for their
+    /// A failed write is the moment a user is likeliest to be asked for their
     /// log, and `CfApiError::Http` carries up to 600 characters of whatever
     /// Cloudflare returned when the body would not parse. One failure used to put
     /// most of an edge error page into the log — unreadable, and more than anyone
@@ -3956,90 +3357,6 @@ mod tests {
         // UTF-8 and slicing one in half panics.
         let multibyte = "é".repeat(600);
         assert!(for_log(&multibyte).starts_with(&"é".repeat(LOG_DETAIL_MAX)));
-    }
-
-    /// The detail is what the front end drops into "What went wrong: …", so it
-    /// has to be localised rather than a Rust error's `Display`.
-    #[test]
-    fn the_failure_detail_is_localised_and_not_a_rust_error_string() {
-        let english = rotation_failure(
-            ProvisionError::Api(CfApiError::Unauthorized),
-            Locale::En,
-        );
-        assert_eq!(english.detail, i18n::t(Locale::En, Key::ErrorCfSignInExpired));
-
-        let italian = rotation_failure(
-            ProvisionError::Api(CfApiError::Unauthorized),
-            Locale::It,
-        );
-        assert_ne!(
-            italian.detail, english.detail,
-            "the detail must follow the app's locale"
-        );
-        assert!(
-            !rotation_failure(ProvisionError::HealthCheckFailed, Locale::En)
-                .detail
-                .is_empty(),
-            "an empty detail renders as an empty sentence on the screen"
-        );
-    }
-
-    /// The ledger has three states, not two: a finished rebuild leaves its record
-    /// behind with `finishedAt` set rather than deleting it.
-    #[test]
-    fn rotation_waits_only_while_a_rebuild_is_actually_outstanding() {
-        let never = serde_json::json!({ "ok": true, "state": null });
-        let finished = serde_json::json!({
-            "ok": true,
-            "state": { "model": "m", "processed": 10, "finishedAt": 1_753_000_000_000i64 }
-        });
-        let running = serde_json::json!({
-            "ok": true,
-            "state": { "model": "m", "processed": 3, "totalAtStart": 100 }
-        });
-
-        assert!(!blocked_by_migration(&never), "a brain that never migrated");
-        assert!(!blocked_by_migration(&finished), "a rebuild that completed");
-        assert!(
-            blocked_by_migration(&running),
-            "in progress, or abandoned — both block, and Advanced Settings is the \
-             escape the message points at"
-        );
-
-        // A ledger with the key present but null is not a finished one. Reading
-        // `is_some()` alone would let a half-written record unblock rotation.
-        let null_finish = serde_json::json!({ "state": { "finishedAt": null } });
-        assert!(blocked_by_migration(&null_finish));
-
-        // And a body with no `state` key at all — an older Worker — is not a
-        // reason to refuse.
-        assert!(!blocked_by_migration(&serde_json::json!({ "ok": true })));
-    }
-
-    /// An outstanding old index is the ordinary post-rebuild state. Users sit in
-    /// it for weeks, rotation touches no Vectorize binding, and treating it as a
-    /// block would make the password unchangeable until they freed an index they
-    /// were told they could keep.
-    ///
-    /// Asserted on the source rather than by planting a note: the note lives in
-    /// process-global test state that other tests clear, so a behavioural version
-    /// of this would be racing them. What is checkable is that neither function
-    /// can consult it. Scans only the function bodies, so this test's own text
-    /// cannot satisfy it.
-    #[test]
-    fn an_outstanding_old_index_is_not_a_reason_to_block_rotation() {
-        let src = include_str!("commands.rs");
-        for name in ["fn blocked_by_migration", "pub async fn rotation_blocked"] {
-            let start = src.find(name).unwrap_or_else(|| panic!("{name} exists"));
-            let body = &src[start..];
-            let body = &body[..body.find("\n}").expect("end of fn")];
-            assert!(
-                !body.contains("previous_index"),
-                "{name} consults the outstanding-index note. That note means a \
-                 rebuild finished and the old index has not been freed — which is \
-                 a state users stay in deliberately, and rotation does not care."
-            );
-        }
     }
 
     /// Who is holding the token this machine is set up with — asked of the
@@ -4330,78 +3647,6 @@ mod tests {
         assert!(!real.legacy_worker, "a body carrying the key is not a legacy Worker");
     }
 
-    /// A rebuild that could not be asked about is not a rebuild in progress.
-    ///
-    /// The gate has to fail **open**, and the only reason to state that as a rule
-    /// is that failing closed is the natural way to write it. A rebuild is a rare
-    /// state; a brain that cannot be reached for a moment is a Tuesday. Refusing
-    /// on a failed `fetch_status` turns every blip into "you may not change your
-    /// password" on the one screen that exists to change it, and hands an offline
-    /// Door A user a permanent refusal whose suggested escape — Advanced
-    /// Settings — is behind the same connection that just failed.
-    ///
-    /// Inverting that arm compiled and passed all 237 tests: the gate lived
-    /// inside `rotate_password`, which takes an `AppHandle` and a Tauri `State`,
-    /// so nothing could call it. It is its own function now for that reason.
-    #[tokio::test]
-    async fn a_rebuild_that_could_not_be_asked_about_does_not_block_a_rotation() {
-        // A brain of its own: this rotates its password, and the process-wide one
-        // is what every other test in the suite is mid-request against.
-        let brain = crate::demo_brain::scoped_brain();
-        const PASSWORD: &str = "the-password-this-rebuild-test-sets";
-        crate::demo_brain::rotate_to(PASSWORD);
-
-        // Asked and answered: a brain that has never been rebuilt does not block.
-        assert!(
-            !rebuild_blocks_rotation(brain.base_url(), Some(PASSWORD), Locale::En).await,
-            "a brain with no ledger at all was treated as mid-rebuild"
-        );
-
-        // The one that matters. Nothing is listening on port 1, so the request
-        // fails outright — and a question that could not be put is not a "yes".
-        assert!(
-            !rebuild_blocks_rotation("http://127.0.0.1:1", Some(PASSWORD), Locale::En).await,
-            "a brain that could not be reached was reported as mid-rebuild, so a \
-             network blip presents as a refusal to change a password and an \
-             offline user can never change theirs"
-        );
-
-        // The same rule for a password the brain refuses: `fetch_status` comes
-        // back as an error, and this computer holding a stale password is a
-        // reason to change it rather than grounds to forbid changing it.
-        assert!(
-            !rebuild_blocks_rotation(brain.base_url(), Some("not-this-brains-password"), Locale::En)
-                .await,
-            "a 401 from the rebuild check locked the user out of the flow that \
-             fixes exactly that"
-        );
-
-        // Door B has no password to ask with, so there is no question to put.
-        assert!(
-            !rebuild_blocks_rotation(brain.base_url(), None, Locale::En).await,
-            "someone who has lost their password was turned away by a check that \
-             needs the password they have lost"
-        );
-
-        // …and a rebuild that genuinely is outstanding still blocks, or the gate
-        // above is satisfied by a function that always says no. One batch of the
-        // demo brain's 1,620 entries leaves a ledger with no `finishedAt`, which
-        // is the in-progress state.
-        crate::migration::run_batch(brain.base_url(), PASSWORD, Locale::En)
-            .await
-            .expect("one re-embed batch against the demo brain");
-        assert!(
-            rebuild_blocks_rotation(brain.base_url(), Some(PASSWORD), Locale::En).await,
-            "a rebuild is under way and the rotation was allowed through. Caught \
-             half-way it leaves the next batch 401ing and the ledger stalling, so \
-             a recoverable password problem presents as a failed rebuild — the \
-             more frightening of the two, and the one that invites a destructive fix"
-        );
-
-        // Which Door B still cannot be asked about, rebuild or no rebuild.
-        assert!(!rebuild_blocks_rotation(brain.base_url(), None, Locale::En).await);
-    }
-
     /// Every in-memory mode is decided before secure storage is consulted.
     ///
     /// The rule this protects is not a style preference. `&&` and `else if` are
@@ -4435,13 +3680,13 @@ mod tests {
         // returned mode can see.
         fn flag_of<'a>(session: &'a SetupSession, mode: &str) -> &'a std::sync::Mutex<bool> {
             match mode {
-                "change-password" => &session.pending_rotation,
+                "lost-access" => &session.pending_lost_access,
                 "stale-password" => &session.stale_password,
                 "worker-update" => &session.pending_worker_update,
                 other => panic!("no in-memory flag selects {other}"),
             }
         }
-        for mode in ["change-password", "stale-password", "worker-update"] {
+        for mode in ["lost-access", "stale-password", "worker-update"] {
             let live = SetupSession::new(false);
             *flag_of(&live, mode).lock().unwrap() = true;
             assert_never_reads_the_keychain(mode, || {
@@ -4450,257 +3695,15 @@ mod tests {
         }
     }
 
-    /// A demo rotation runs the real pipeline and reaches the keychain zero times.
-    ///
-    /// Counted rather than grepped, for the reason `demo_mode_never_reads_the_keychain`
-    /// sets out: every read can raise an OS password prompt on an unsigned dev
-    /// build, a source scan cannot express "not inside the dry-run branch", and a
-    /// guard written that way passed while the bug was reintroduced.
-    ///
-    /// The brain is scoped to this test, which is what lets the password be a
-    /// real one. The process-wide demo brain outlives every test, so rotating
-    /// *that* to anything other than the token everyone else sends starts 401ing
-    /// whatever is mid-request against it — measured at 10 failures in 15 runs at
-    /// `RUST_TEST_THREADS=64`. Rotating it to `DEFAULT_TOKEN` was the way round
-    /// that, and it cost the assertion that matters most: a rotation that flipped
-    /// nothing looked identical to one that worked. With a brain of its own this
-    /// can set a password no other test has ever sent and then insist the brain is
-    /// holding it.
-    #[tokio::test]
-    async fn a_demo_rotation_runs_the_real_path_and_never_reads_the_keychain() {
-        let _brain = crate::demo_brain::scoped_brain();
-        const NEW: &str = "a-password-only-this-test-sets";
-
-        let session = SetupSession::new(true);
-        *session.pending_rotation.lock().unwrap() = true;
-
-        // Sampled rather than counted once. The read probe is a process-global
-        // counter and the suite runs in parallel, so a single sample can pick up
-        // another test's keychain access and report it against this path. A
-        // sample that caught someone else proves nothing either way — but a path
-        // that reads the keychain contaminates *every* sample, so one clean
-        // sample is the proof and repeated dirty ones are the failure.
-        //
-        // `checked_sub`, because another test resetting the counter mid-sample
-        // makes `after` smaller than `before`: the plain subtraction underflowed
-        // and panicked, and a saturating one would have reported the false zero
-        // that passes this test no matter what the code does.
-        crate::secure_store::probe::reset();
-        let refreshed_with = std::sync::Mutex::new(Vec::new());
-        let mut outcome = None;
-        let mut dirty = Vec::new();
-        let mut inconclusive = 0;
-        for _ in 0..8 {
-            let before = crate::secure_store::probe::reads();
-            let attempt = rotate_demo_password(
-                NEW,
-                &session,
-                Locale::En,
-                |_| {},
-                |token| {
-                    refreshed_with.lock().unwrap().push(token.to_string());
-                    true
-                },
-            )
-            .await
-            .expect("the demo brain must accept the password the demo just set");
-            match crate::secure_store::probe::reads().checked_sub(before) {
-                Some(0) => {
-                    outcome = Some(attempt);
-                    break;
-                }
-                Some(n) => dirty.push(n),
-                None => inconclusive += 1,
-            }
-        }
-        let outcome = outcome.unwrap_or_else(|| {
-            panic!(
-                "no sample of a demo rotation came back clean (reads: {dirty:?}, \
-                 {inconclusive} inconclusive) — that is the OS password prompt users \
-                 see, and a demo password has no business in a real keychain"
-            )
-        });
-
-        assert!(
-            crate::cf::backend::probe::secret_puts()
-                .contains(&("brainlocker".to_string(), "AUTH_TOKEN".to_string())),
-            "the rotation never reached the backend, so the demo proves nothing \
-             about the thing it is demonstrating"
-        );
-        assert_eq!(
-            crate::demo_brain::auth_token(),
-            NEW,
-            "the demo brain is still on the password it started with, so the \
-             rotation reported a change that did not happen — which is the one \
-             thing a demo of a password change has to get right"
-        );
-        assert_ne!(
-            NEW,
-            crate::demo_brain::DEFAULT_TOKEN,
-            "the assertion above is only worth making about a password no other \
-             caller in this suite already sends"
-        );
-        assert!(outcome.keychain);
-        assert_eq!(
-            outcome.cli_config, None,
-            "a demo run must not write a plaintext credential file"
-        );
-        // The dashboard is the one store a demo rotation genuinely has to touch,
-        // and it used to be hard-coded to `true` without anything being called.
-        // An open wrapper window keeps the token it was created with, in demo mode
-        // exactly as in a real one — so skipping it left the demo window 401ing
-        // against the demo brain while the done screen said it was fine, which is
-        // the single behaviour the dry-run-fidelity argument exists to demonstrate.
-        assert_eq!(
-            refreshed_with.lock().unwrap().last().map(String::as_str),
-            Some(NEW),
-            "the open dashboard window was never handed the new password"
-        );
-        assert!(outcome.dashboard, "…and the result is reported, not assumed");
-        assert!(
-            !*session.pending_rotation.lock().unwrap(),
-            "a finished rotation must leave the flow"
-        );
-    }
-
-    /// A refused refresh is reported as refused, in demo mode too. The `true` that
-    /// used to be written here was a constant, so nothing could have told the
-    /// difference.
-    #[tokio::test]
-    async fn a_demo_rotation_reports_a_dashboard_it_could_not_reach() {
-        let _brain = crate::demo_brain::scoped_brain();
-        let session = SetupSession::new(true);
-        let outcome = rotate_demo_password(
-            "another-password-only-this-test-sets",
-            &session,
-            Locale::En,
-            |_| {},
-            |_| false,
-        )
-        .await
-        .expect("the demo brain must accept the password the demo just set");
-        assert!(!outcome.dashboard);
-    }
-
     // ── The doors, the guards, and the order they run in ─────────────────────
 
-    /// A rotation is the one operation that sends a password the user has never
-    /// used before, as a bearer token, to an address they just typed — and then
-    /// *stores* that address. `http://` there is not a dev convenience, it is a
-    /// password in cleartext on the wire and an origin that makes every later
-    /// request from the app and from the `brain` command cleartext as well.
-    /// `reqwest` performs no HSTS upgrade, so nothing downstream corrects it.
-    #[test]
-    fn a_typed_rotation_address_may_not_be_cleartext() {
-        for input in [
-            "http://brainlocker.acme.workers.dev",
-            "HTTP://brainlocker.acme.workers.dev",
-            "http://localhost:8787",
-            "http://brainlocker.acme.workers.dev/mcp",
-        ] {
-            assert!(
-                rotation_address(input, Locale::En).is_err(),
-                "{input} was accepted, so the new password goes out unprotected and \
-                 an http:// origin is written to the keychain and the plaintext CLI \
-                 config for every request after it"
-            );
-        }
-
-        // …and the ordinary case still works, including the bare host the manual
-        // entry screen invites.
-        for input in [
-            "https://brainlocker.acme.workers.dev",
-            "brainlocker.acme.workers.dev",
-            "  brainlocker.acme.workers.dev/mcp  ",
-        ] {
-            assert_eq!(
-                rotation_address(input, Locale::En).unwrap(),
-                "https://brainlocker.acme.workers.dev",
-                "input: {input:?}"
-            );
-        }
-
-        // The shared normaliser now closes the cleartext hole for every typed
-        // connection, including local-looking addresses.
-        assert_eq!(
-            normalize_worker_url("http://localhost:8787/mcp", Locale::En).unwrap_err(),
-            i18n::t(Locale::En, Key::ErrorNeedsHttps)
-        );
-    }
-
-    /// The two doors resolve their address from different places, and the typed
-    /// one carries the cleartext refusal with it.
-    ///
-    /// Door A goes through `dashboard_credentials`, never `secure_store` directly
-    /// (#252), and comes back with the password this computer already holds —
-    /// which is what the migration check below needs and Door B does not have.
-    #[test]
-    fn each_door_resolves_the_brain_it_is_allowed_to_resolve() {
-        // Door A resolves through the demo brain, so this needs one whose password
-        // no other test can move underneath it.
-        let _brain = crate::demo_brain::scoped_brain();
-        let session = SetupSession::new(true);
-
-        // Door B: the address is typed, so there is no current password…
-        let (url, current) =
-            rotation_target(&session, Locale::En, Some("brainlocker.acme.workers.dev".into()))
-                .expect("a typed https address resolves");
-        assert_eq!(url, "https://brainlocker.acme.workers.dev");
-        assert_eq!(
-            current, None,
-            "someone who has lost their password has none to offer, which is why \
-             every check that needs one is skipped for this door rather than failed"
-        );
-
-        // …and cleartext is refused here too, not only in the screen's validator.
-        assert!(
-            rotation_target(&session, Locale::En, Some("http://brainlocker.acme.workers.dev".into()))
-                .is_err()
-        );
-
-        // Door A: resolved from the session, with the password this computer holds.
-        let (url, current) =
-            rotation_target(&session, Locale::En, None).expect("a connected computer resolves");
-        assert_eq!(url, crate::demo_brain::base_url());
-        assert_eq!(current.as_deref(), Some("demo"));
-    }
-
-    /// The screen that checks an address must refuse exactly what the command
-    /// would refuse.
-    ///
-    /// One implementation, two callers, is the whole point of `validate_brain_address`
-    /// — a screen that waves something through only moves the refusal several
-    /// screens later, to the place where the user has already committed. Pointing
-    /// it back at `normalize_worker_url` compiles, passes every behavioural test
-    /// here, and quietly re-opens the cleartext door on the one path where the
-    /// address is typed by hand.
-    #[test]
-    fn the_address_screen_refuses_exactly_what_the_command_refuses() {
-        let src = include_str!("commands.rs");
-        let body = fn_body(src, "pub async fn validate_brain_address(");
-        assert!(
-            body.contains("rotation_address"),
-            "the screen's validator no longer shares the command's check"
-        );
-        assert!(
-            !body.contains("normalize_worker_url"),
-            "the screen normalises the address itself, so it accepts the `http://` \
-             the command would refuse — and reports the problem several screens \
-             after the one that could have prevented it"
-        );
-        assert!(
-            body.contains("confirm_target_is_a_brain"),
-            "…and it must still be the same brain check, not merely a URL parse"
-        );
-    }
-
-    /// Door B's address was typed or picked, so it is confirmed to be a brain from
+    /// The address was typed or picked, so it is confirmed to be a brain from
     /// Cloudflare's own record of the account before a secret is written to it.
     ///
     /// The Cloudflare account match cannot catch a typo that lands on a *different
     /// Worker of the user's own* — that script is in the right account, so the only
-    /// thing left to check is what it is. Getting it wrong overwrites an unrelated
-    /// Worker's `AUTH_TOKEN` while telling the user their brain's password changed.
+    /// thing left to check is what it is. Getting it wrong writes a secret onto an
+    /// unrelated Worker.
     #[tokio::test]
     async fn an_address_with_no_script_to_name_is_refused_before_any_secret_is_written() {
         let session = SetupSession::new(true);
@@ -4730,11 +3733,9 @@ mod tests {
     ///
     /// The account match cannot help here, which is the whole point: every script
     /// listed below is in the user's *own* Cloudflare account, reached at their
-    /// own `workers.dev` subdomain, and a Door B typo — one letter of a script
-    /// name — is how a user lands on one. Accepted, the flow writes `AUTH_TOKEN`
-    /// onto it and reports that the brain's password has changed: the brain is
-    /// untouched and still on the old password, and something the user never
-    /// named has been altered.
+    /// own `workers.dev` subdomain, and a typo of one letter in a script
+    /// name is how a user lands on one. Accepted, the flow writes a secret onto
+    /// something the user never named.
     ///
     /// Driven through `bindings_are_a_brains` rather than
     /// `confirm_target_is_a_brain` because there is no backend a test can reach
@@ -4771,8 +3772,7 @@ mod tests {
             assert_eq!(
                 bindings_are_a_brains(&bindings, Locale::En).unwrap_err(),
                 i18n::t(Locale::En, Key::ErrorNotABrain),
-                "{what} was accepted as a brain. A Door B typo then overwrites its \
-                 AUTH_TOKEN while telling the user their brain's password changed."
+                "{what} was accepted as a brain, so a typo writes a secret onto it."
             );
         }
 
@@ -4800,234 +3800,6 @@ mod tests {
             !body.contains("\n    Ok(())"),
             "confirm_target_is_a_brain reports success without consulting anything \
              — which is the mutation this whole test exists for"
-        );
-    }
-
-    /// The order of `rotate_password`, which is the whole of its safety argument.
-    ///
-    /// Three mutations of this function compiled with all 208 tests passing:
-    /// deleting the Door B brain check, deleting the migration gate, and turning
-    /// the remote change's `?` into `.ok()` so the local writes ran even when the
-    /// remote change had failed. That last one is the outcome this module's own
-    /// doc calls unrecoverable — the brain keeps the old password, nothing on this
-    /// computer holds it, and the app has no way to ask for it back.
-    ///
-    /// Asserted on the source because the function takes an `AppHandle` and a
-    /// Tauri `State`, neither of which a unit test can construct, and because
-    /// reaching step 4 needs a live Cloudflare account. What each step *does* is
-    /// tested behaviourally elsewhere in this module; what nothing else can see is
-    /// that they are still wired together in this order.
-    #[test]
-    fn the_rotation_does_the_remote_change_first_and_only_persists_if_it_worked() {
-        let src = include_str!("commands.rs");
-        let body = fn_body(src, "pub async fn rotate_password(");
-
-        let door_b = at(body, "if door_b {");
-        let confirm = at(body, "confirm_target_is_a_brain");
-        // The gate moved into `rebuild_blocks_rotation` so that its fail-open
-        // rule could be exercised at all — see
-        // `a_rebuild_that_could_not_be_asked_about_does_not_block_a_rotation`.
-        // The ordering it has to keep is unchanged, and this is still the only
-        // thing that can see it.
-        let blocked = at(body, "rebuild_blocks_rotation");
-        let remote = at(body, "provision::rotate_secret");
-        let persist = at(body, "rotate::persist");
-
-        assert!(
-            door_b < confirm && confirm < remote,
-            "the Door B brain check must run, and must run before the secret is \
-             written — a typo that lands on another Worker of the user's own is in \
-             the right Cloudflare account and passes every other check"
-        );
-        assert!(
-            blocked < remote,
-            "the rebuild gate must refuse before the secret is written: a rotation \
-             caught half-way leaves the next batch 401ing and a recoverable password \
-             problem presenting as a failed migration"
-        );
-        assert!(
-            at(body, "return Err(rotation_block") < remote,
-            "the rebuild gate no longer returns — it computes a block and carries on"
-        );
-        assert!(
-            remote < persist,
-            "the local stores are written before the brain has taken the new \
-             password. Reversing this is the one failure #235 cannot recover from."
-        );
-
-        // The `?` itself. `.ok()` here compiles, keeps the ordering above intact,
-        // and runs every local write over a remote change that failed.
-        //
-        // Read as one statement, bounded by the blank line that ends it, rather
-        // than as everything between the call and `persist`: the local step's
-        // progress emit sits in that gap and discards its own result on purpose,
-        // which a looser scan reads as the remote failure being swallowed.
-        let call = {
-            let tail = &body[remote..];
-            &tail[..tail
-                .find("\n\n")
-                .expect("the remote change is one statement, ending in a blank line")]
-        };
-        assert!(
-            call.contains("})?;"),
-            "the remote change's failure is no longer propagated, so `persist` runs \
-             whether or not the brain took the new password"
-        );
-        for swallowed in [".ok()", ".unwrap_or", "let _ ="] {
-            assert!(
-                !call.contains(swallowed),
-                "the remote change's failure is discarded with `{swallowed}`"
-            );
-        }
-    }
-
-    /// The checklist's third row is reported by this command or by nobody.
-    ///
-    /// `rotate_secret` emits `Secret` and `Confirm` itself; `Local` cannot live
-    /// there, because nothing local may be written until that function has
-    /// returned. So the emit sits here, and an emit that only one caller can make
-    /// is an emit that goes missing quietly: the row renders as a static bullet
-    /// for the whole run, on the screen whose entire job is to show the user which
-    /// part of a password change they are waiting on.
-    ///
-    /// `Step::Local` no longer carries an `#[allow(dead_code)]`, so deleting the
-    /// emit is also a warning — this pins the ordering, which the compiler cannot
-    /// see.
-    #[test]
-    fn the_local_writes_report_themselves_to_the_checklist() {
-        let src = include_str!("commands.rs");
-        let body = fn_body(src, "pub async fn rotate_password(");
-
-        assert!(
-            at(body, "provision::Step::Local") < at(body, "rotate::persist"),
-            "the local step is declared after the writes it is meant to announce"
-        );
-        let running = at(body, "emit_local(provision::StepStatus::Running)");
-        let persist = at(body, "rotate::persist");
-        let done = at(body, "emit_local(provision::StepStatus::Done)");
-        assert!(
-            running < persist && persist < done,
-            "the row has to go Running *before* the writes and Done *after* them, \
-             or it reports a step the user has already sat through"
-        );
-
-        // The same channel as every other step. A different event name drops the
-        // row silently — the window is listening on one name and nothing errors.
-        assert!(
-            body[..running].contains(r#"app.emit(
-            "setup-progress","#),
-            "the local step is emitted on a channel the rotation screen is not \
-             listening to"
-        );
-
-        // And the one hard failure ends in `Error` rather than an unreported
-        // early return: `persist` cannot run at all without a home directory.
-        let hard_failure = at(body, "dirs::home_dir()");
-        assert!(
-            body[hard_failure..persist].contains("emit_local(provision::StepStatus::Error)"),
-            "a rotation that cannot write anything locally leaves the row spinning \
-             forever while the failure screen renders behind it"
-        );
-    }
-
-    /// `persist` takes its secure-storage write as a seam, so that one line in
-    /// `rotate_password` is the entire connection between a password change and
-    /// the store the app reads at every launch.
-    ///
-    /// The seam is what makes `persist`'s own failure branch reachable — the test
-    /// backend cannot fail — and what stops its tests writing the process-global
-    /// map that `secure_store`'s end-to-end test asserts on. The cost is this one
-    /// wire, which nothing else can see.
-    #[test]
-    fn the_rotation_hands_persist_the_real_secure_store() {
-        let src = include_str!("commands.rs");
-        let body = fn_body(src, "pub async fn rotate_password(");
-        let persist = at(body, "rotate::persist");
-        let call = &body[persist..];
-        assert!(
-            call.contains("secure_store::save_setup"),
-            "`persist` is no longer given the real store, so `keychain: true` would \
-             tell the user their computer holds a password it does not have"
-        );
-        // Searched in the tail after `persist`, not in the whole body: the
-        // dry-run branch at the top of this function refreshes a window too, and
-        // an unanchored search would find that one and prove nothing about this
-        // call.
-        assert!(
-            call.contains("windows::refresh_wrapper_token"),
-            "…and the open dashboard window is no longer told either"
-        );
-    }
-
-    /// A finished rotation leaves the change-your-password flow — on the live
-    /// path as well as the demo one.
-    ///
-    /// `a_demo_rotation_runs_the_real_path_and_never_reads_the_keychain` asserts
-    /// this of `rotate_demo_password`, which a test can call. The live half
-    /// cannot be called at all: it takes an `AppHandle` and a Tauri `State`, and
-    /// reaching its last lines needs a real Cloudflare account. So deleting the
-    /// clear from *that* half left every test green, and what it ships is
-    /// `app_mode` returning `"change-password"` for the rest of the session and
-    /// the next launch reopening the password-change screen over a password that
-    /// has just been successfully changed. That is the wedge
-    /// `walking_away_from_a_password_change_does_not_wedge_the_next_flow`
-    /// exists to prevent, reached through the door that *worked* — and the user
-    /// has no way to tell that their change did land.
-    ///
-    /// Source-scanned for that reason, and both anchors are `expect`ed: an
-    /// ordering assertion whose landmark has been deleted must fail rather than
-    /// quietly compare a missing position against something.
-    #[test]
-    fn a_finished_rotation_leaves_the_password_change_flow_on_the_live_path_too() {
-        let src = include_str!("commands.rs");
-        let body = fn_body(src, "pub async fn rotate_password(");
-
-        let persist = at(body, "rotate::persist");
-        let cleared = at(body, "clear_pending_rotation");
-        let ok = at(body, "Ok(outcome)");
-
-        assert!(
-            persist < cleared && cleared < ok,
-            "the flow is left before the rotation has finished doing its work, or \
-             not at all — it has to be cleared on the way out of the success path"
-        );
-        assert!(
-            persist < at(body, "*session.stale_password.lock().unwrap() = false"),
-            "a rotation is also the answer to \"your password was changed \
-             elsewhere\", and a flag nothing clears keeps telling the user that \
-             about the password they have just set themselves"
-        );
-    }
-
-    /// Abandoning a password change leaves the flow.
-    ///
-    /// `pending_rotation` was cleared only on success and on logout, and
-    /// `app_mode` consults it before everything else — so "Not now" left it set,
-    /// and the next "Update your Brain Locker" opened the *password-change* screen
-    /// instead of the update. Nothing short of restarting the app put it right.
-    #[test]
-    fn walking_away_from_a_password_change_does_not_wedge_the_next_flow() {
-        let session = SetupSession::new(true);
-        *session.pending_rotation.lock().unwrap() = true;
-        assert_eq!(app_mode(&session), "change-password");
-
-        clear_pending_rotation(&session);
-        assert_eq!(
-            app_mode(&session),
-            "setup",
-            "the abandoned flow still owns the window"
-        );
-
-        // …and the exit the front end actually takes is wired to it. "Not now"
-        // opens the dashboard, which closes the setup window on the next line —
-        // `open_dashboard_impl` needs an `AppHandle`, so the wiring is what is
-        // checkable here and the clearing itself is asserted above.
-        let src = include_str!("commands.rs");
-        let body = fn_body(src, "pub fn open_dashboard_impl(");
-        assert!(
-            at(body, "clear_pending_rotation") < at(body, "close_setup_windows"),
-            "leaving for the dashboard must drop the password-change flow before the \
-             window that was running it is closed"
         );
     }
 
@@ -5063,7 +3835,7 @@ mod tests {
                 "windows::open_setup_window",
             ),
             (
-                "pub async fn begin_password_change(",
+                "pub async fn begin_lost_access(",
                 "windows::open_setup_window",
             ),
             (
@@ -5089,7 +3861,7 @@ mod tests {
             "open_details_window",
             "open_settings_window",
             "begin_worker_update",
-            "begin_password_change",
+            "begin_lost_access",
             "logout",
         ] {
             assert!(
@@ -5140,6 +3912,66 @@ mod tests {
 
     /// Fixing a stale password has to *fix* it.
     ///
+    /// "Not now" opens the dashboard, which closes the setup window. The flag
+    /// must go with it: `app_mode` reads it ahead of every other mode.
+    #[test]
+    fn walking_away_from_lost_access_does_not_wedge_the_next_flow() {
+        let session = SetupSession::new(true);
+        *session.pending_lost_access.lock().unwrap() = true;
+        assert_eq!(app_mode(&session), "lost-access");
+        clear_pending_lost_access(&session);
+        assert_eq!(app_mode(&session), "setup");
+
+        let src = include_str!("commands.rs");
+        let body = fn_body(src, "pub fn open_dashboard_impl(");
+        assert!(at(body, "clear_pending_lost_access") < at(body, "close_setup_windows"));
+    }
+
+    /// The code is written under `SETUP_CODE`, is long enough for the Worker to
+    /// accept (it ignores one under 32 characters), stays out of the address,
+    /// and leaves the brain's password working. No keychain read in a demo.
+    #[tokio::test]
+    async fn a_setup_code_is_written_as_setup_code_and_the_password_still_works() {
+        let brain = crate::demo_brain::scoped_brain();
+        let session = SetupSession::new(true);
+        let before = crate::demo_brain::auth_token();
+        let first = demo_setup_code(&session, Locale::En).await.unwrap();
+        let second = demo_setup_code(&session, Locale::En).await.unwrap();
+        assert!(first.code.len() >= 32, "{}", first.code.len());
+        assert_ne!(first.code, second.code);
+        assert_eq!(first.setup_url, format!("{}/setup", brain.base_url()));
+        assert!(crate::cf::backend::probe::secret_puts()
+            .contains(&("brainlocker".to_string(), "SETUP_CODE".to_string())));
+        assert_eq!(crate::demo_brain::auth_token(), before);
+        assert!(!crate::cf::api::tokens_are_off(brain.base_url()).await);
+    }
+
+    /// The trap: a new `AUTH_TOKEN` lets nobody back in and cuts off everything
+    /// made with the old one. Nothing in this app writes one.
+    #[test]
+    fn nothing_writes_auth_token_onto_a_brain_that_exists() {
+        for (file, src) in [
+            ("commands.rs", include_str!("commands.rs")),
+            ("cf/provision.rs", include_str!("cf/provision.rs")),
+            ("migration.rs", include_str!("migration.rs")),
+        ] {
+            let code = src.split("\n#[cfg(test)]\nmod tests {").next().unwrap();
+            for call in code.split(".put_secret(").skip(1) {
+                let args = &call[..call.find(')').expect("the call closes")];
+                assert!(args.contains("\"SETUP_CODE\""), "{file}: put_secret({args})");
+            }
+        }
+    }
+
+    /// The page is asked for before the write, and the brain is confirmed
+    /// before either.
+    #[test]
+    fn a_setup_code_is_only_written_once_the_brain_can_use_it() {
+        let body = fn_body(include_str!("commands.rs"), "pub async fn new_setup_code(");
+        assert!(at(body, "confirm_target_is_a_brain") < at(body, "has_setup_page"));
+        assert!(at(body, "has_setup_page") < at(body, "save_setup_code(&LiveBackend"));
+    }
+
     /// `stale_password` is set at launch when the brain refuses the password this
     /// computer holds, and `connect_existing` is the screen's first offer — enter
     /// the new one. Nothing cleared the flag, so after a successful reconnection
@@ -5168,7 +4000,7 @@ mod tests {
 
     /// Resolving which Cloudflare account holds a brain was written out twice —
     /// once in `start_worker_update` and once in `cloudflare_client_for_brain`.
-    /// Rotation is the third caller, so the copy went. This pins the errors the
+    /// "Lost access?" is the third caller, so the copy went. This pins the errors the
     /// shared helper raises and the order it raises them in, which is what
     /// `start_worker_update` used to do inline.
     ///
@@ -5248,97 +4080,85 @@ mod tests {
         assert!(
             !body.contains("get_account_subdomain"),
             "start_worker_update still enumerates accounts itself — that is the \
-             copy rotation was meant to remove"
+             copy the shared helper was meant to remove"
         );
     }
 
-    /// The re-check has three answers, and the screen renders three things.
-    ///
-    /// Yes, no, and could-not-ask. `recheckUnreachable` is copy written for that
-    /// third one, and it only has something to carry while the three stay apart —
-    /// turning the `Unauthorized` arm into an error compiled and passed
-    /// everything, which merges "your password is not the one that works" into
-    /// "we could not reach your brain" and sends a user who only had to try their
-    /// other password off to check their network instead.
-    ///
-    /// The last section is the probe itself, which was `worker_health_ok` until
-    /// this branch changed it. `/health` reports `ok` as the *vector index's*
-    /// health, so that call answered a question about Vectorize on the one screen
-    /// that exists to tell someone whether their password changed — and a brain
-    /// with a degraded index says "no" about a password that is live and is now
-    /// the only one that opens it.
-    #[tokio::test]
-    async fn the_password_recheck_has_three_answers_and_asks_only_about_the_password() {
-        let brain = crate::demo_brain::scoped_brain();
-        const PASSWORD: &str = "the-password-this-recheck-test-sets";
-        crate::demo_brain::rotate_to(PASSWORD);
+    #[test]
+    fn without_a_token_an_update_is_offered_when_behind_or_unknown_and_never_when_current() {
+        let bundled = "0.1.0.4.2.4";
+        let behind = update_without_token(Some("0.1.0.4.2.3".into()), bundled).expect("behind");
+        assert_eq!(behind.deployed_version.as_deref(), Some("0.1.0.4.2.3"));
+        assert!(update_without_token(None, bundled).expect("unknown").deployed_version.is_none());
+        for current in [bundled, "0.2.0.4.2.4"] {
+            assert!(update_without_token(Some(current.into()), bundled).is_none(), "{current}");
+        }
+    }
 
-        assert_eq!(
-            password_opens_brain(brain.base_url(), PASSWORD, Locale::En).await,
-            Ok(true),
-            "the brain's own password did not open it"
-        );
-        assert_eq!(
-            password_opens_brain(brain.base_url(), "not-this-brains-password", Locale::En).await,
-            Ok(false),
-            "a refused password must come back as an answer, not a fault: this \
-             screen is asking a yes/no question and \"no\" is one of the answers \
-             it was opened to receive"
-        );
-        assert_eq!(
-            password_opens_brain("http://127.0.0.1:1", PASSWORD, Locale::En).await,
-            Err(i18n::t(Locale::En, Key::ErrorReachBrain).to_string()),
-            "\"could not ask\" is the third answer, and reporting it as `false` \
-             tells someone their new password does not work when nothing was ever \
-             asked — on the screen they opened because they did not know"
-        );
-
-        // Surrounding whitespace is not a wrong password. The field is one a user
-        // pastes into.
-        assert_eq!(
-            password_opens_brain(brain.base_url(), &format!("  {PASSWORD}\n"), Locale::En).await,
-            Ok(true),
-            "a pasted password with whitespace around it was reported as refused"
-        );
-
-        // The probe asks about the password and nothing else. A path the brain
-        // does not serve answers 404 *after* authenticating, so the password was
-        // accepted and the answer is still yes — where `worker_health_ok` would
-        // say no, because it reads any non-200 (and any `vectorize.ok: false`) as
-        // a refusal. Those are the same branch of the same function; the degraded
-        // index is the case that matters and no demo brain here can be made to
-        // report one, so this is the reachable half of it.
-        assert_eq!(
-            password_opens_brain(&format!("{}/not-a-route", brain.base_url()), PASSWORD, Locale::En)
-                .await,
-            Ok(true),
-            "the re-check answered \"your password does not work\" about a brain \
-             that had just accepted it, because it asked whether the brain was \
-             well rather than whether it was open"
-        );
-
-        // …and the probe named, because the case above is a stand-in for the one
-        // that cannot be staged.
+    /// The bundled Worker must not replace a newer one, whoever asks for it.
+    #[test]
+    fn both_redeploys_refuse_a_newer_worker_before_they_deploy() {
         let src = include_str!("commands.rs");
-        let body = fn_body(src, "async fn password_opens_brain(");
-        assert!(
-            body.contains("worker_auth_ok"),
-            "the re-check no longer asks whether the password is accepted"
-        );
-        assert!(
-            !body.contains("worker_health_ok"),
-            "the re-check is back on the full health contract, so a brain with a \
-             degraded vector index tells its owner their password did not change"
-        );
+        for command in ["pub async fn start_worker_update", "pub async fn begin_embedding_migration"] {
+            let body = &src[src.find(command).expect("the command")..];
+            let guard = body.find("refuse_downgrade(").expect("the guard");
+            assert!(guard < body.find("cloudflare_client_for_brain(").expect("the sign-in"), "{command}");
+        }
+    }
+
+    /// Without a token the model switch must stop before it records or deploys
+    /// anything, also when tokens went off while its window was open. And an
+    /// update looks again, so its last screen names a way that works.
+    #[test]
+    fn a_model_switch_stops_before_it_starts_once_tokens_are_off() {
+        let src = include_str!("commands.rs");
+        let body = |command: &str| {
+            let body = &src[src.find(command).expect("the command")..];
+            &body[..body.find("\n}\n").expect("end of fn")]
+        };
+        let switch = body("pub async fn begin_embedding_migration");
+        let at = |needle: &str| switch.find(needle).unwrap_or_else(|| panic!("{needle}"));
+        assert!(at("settings_target(&app)?") < at("provision::update_worker("));
+        assert!(at("tokens_are_off(&worker_url)") < at("save_previous_index("));
+        assert!(at("Key::ErrorTokensOff") < at("cloudflare_client_for_brain("));
+
+        let update = body("pub async fn start_worker_update");
+        let looked = update.find("tokens_are_off(&info.worker_url)").expect("the second look");
+        assert!(update.rfind("provision::update_worker(").unwrap() < looked);
+    }
+
+    #[tokio::test]
+    async fn only_a_worker_that_says_it_is_newer_is_refused() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        std::thread::spawn(move || loop {
+            let Ok(req) = server.recv() else { return };
+            let body = match req.url() {
+                "/newer/sign-in/options" => r#"{"tokens":false,"version":"999.0.0.4.2.4"}"#,
+                "/behind/sign-in/options" => r#"{"tokens":false,"version":"0.0.1.4.2.4"}"#,
+                "/untold/sign-in/options" => r#"{"tokens":false}"#,
+                "/token/health" => r#"{"ok":true,"product_version":"999.0.0.4.2.4"}"#,
+                // Its health does not say, as when it answers 503.
+                "/silent/sign-in/options" => r#"{"tokens":false,"version":"999.0.0.4.2.4"}"#,
+                _ => "{}",
+            };
+            let _ = req.respond(tiny_http::Response::from_string(body));
+        });
+        let base = format!("http://127.0.0.1:{port}");
+        assert!(refuse_downgrade(&format!("{base}/newer"), None, Locale::En).await.is_err());
+        assert!(refuse_downgrade(&format!("{base}/token"), Some("t"), Locale::En).await.is_err());
+        assert!(refuse_downgrade(&format!("{base}/silent"), Some("t"), Locale::En).await.is_err());
+        for path in ["behind", "untold"] {
+            assert!(refuse_downgrade(&format!("{base}/{path}"), None, Locale::En).await.is_ok(), "{path}");
+        }
     }
 
     /// Disconnecting the AI tools: the one action whose whole value is that its
     /// report can be believed, and the one command in this module that had no
     /// test of any kind.
     ///
-    /// Rotation deliberately does not reach these tools — they hold
-    /// provider-issued tokens validated against KV, not the brain's password —
-    /// which is why this is offered separately, and why what it reports is the
+    /// Nothing else this app does reaches these tools (they hold tokens of their
+    /// own, validated against KV), which is why what it reports is the
     /// only evidence the user gets that a door was closed.
     #[tokio::test]
     async fn disconnecting_ai_tools_sends_the_password_and_passes_the_count_through() {
@@ -5404,7 +4224,41 @@ mod tests {
         let (url, token) = dashboard_credentials(&session, Locale::En).unwrap();
         assert_eq!(url, crate::demo_brain::base_url());
         assert!(url.starts_with("http://127.0.0.1:"), "got {url}");
-        assert_eq!(token, "demo");
+        assert_eq!(token.as_deref(), Some("demo"));
+    }
+
+    /// What the webview reads after a setup, and what may not hold the code.
+    #[test]
+    fn a_fresh_setup_hands_its_code_to_the_screen_and_to_nothing_else() {
+        let outcome = ProvisionOutcome {
+            worker_url: "https://b.acme.workers.dev".into(),
+            mcp_url: "https://b.acme.workers.dev/mcp".into(),
+        };
+        let fresh = FreshSetup {
+            setup: NewSetupCode::at(&outcome.worker_url, "the-code".into()),
+            outcome,
+            warning: None,
+        };
+        assert_eq!(
+            serde_json::to_value(fresh).unwrap(),
+            serde_json::json!({
+                "workerUrl": "https://b.acme.workers.dev",
+                "mcpUrl": "https://b.acme.workers.dev/mcp",
+                "code": "the-code",
+                "setupUrl": "https://b.acme.workers.dev/setup",
+                "warning": null,
+            })
+        );
+
+        let body = fn_body(include_str!("commands.rs"), "pub async fn start_provisioning(");
+        assert!(body.contains("save_setup(&outcome.worker_url, None)"));
+        for line in body.lines().filter(|l| l.contains("log::") || l.contains(".emit(")) {
+            assert!(!line.contains("code"), "{line}");
+        }
+        assert!(
+            at(body, "created_resources.lock().unwrap().remove(") < at(body, "Ok(FreshSetup"),
+            "a finished setup must not be one a later run may deploy over"
+        );
     }
 }
 
@@ -5501,6 +4355,7 @@ mod hooks_tests {
             HooksOutcome::Failed,
             HooksOutcome::NeedsAttention,
             HooksOutcome::OtherBrain,
+            HooksOutcome::NeedsKey,
         ]
         .iter()
         .map(|o| serde_json::to_value(o).unwrap().as_str().unwrap().to_string())
@@ -5517,6 +4372,7 @@ mod hooks_tests {
                 "failed",
                 "needsAttention",
                 "otherBrain",
+                "needsKey",
             ]
         );
         assert_eq!(serde_json::to_value(node_runtime::CantRun::MacTooOld).unwrap(), "macTooOld");
@@ -5568,5 +4424,18 @@ mod hooks_tests {
         assert_eq!(NodeChoice::System(None).registered(), None);
         let private = NodeChoice::Private("/data/runtime/node-v1/bin/node".into());
         assert_eq!(private.registered(), Some(std::path::PathBuf::from("/data/runtime/node-v1/bin/node")));
+    }
+
+    #[test]
+    fn the_star_button_opens_this_project_and_nothing_beside_it() {
+        assert!(may_open("https://github.com/hodylabs/brainlocker"));
+        for other in [
+            "https://github.com/hodylabs/brainlocker-other",
+            "https://github.com/hodylabs/brainlocker/../other",
+            "https://github.com/hodylabs/",
+            "https://example.com/",
+        ] {
+            assert!(!may_open(other), "{other}");
+        }
     }
 }

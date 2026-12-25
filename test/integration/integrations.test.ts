@@ -239,7 +239,7 @@ describe("integrations routes", () => {
 
       const reads: string[] = [];
       const kv = env.OAUTH_KV;
-      env.OAUTH_KV = { ...kv, get: (key: string) => { reads.push(key); return kv.get(key); } } as any;
+      env.OAUTH_KV = { ...kv, get: (key: string, type?: any) => { reads.push(key); return kv.get(key, type); } } as any;
 
       const result = await (await sync()).json() as any;
 

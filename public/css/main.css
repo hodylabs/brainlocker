@@ -78,7 +78,7 @@
         /* ink */
         --text-primary: #202124;
         --text-secondary: #61646c;
-        /* Lighter than --text-secondary on purpose: DESIGN.md's palette has one
+        /* Lighter than --text-secondary on purpose: the design palette has one
            "muted" ink, but the ink ramp needs three visible steps (see
            card-stale-contrast.test.ts). Tuned to the tightest gap that still
            clears AA (4.5:1) on --bg-card and stays a visible step (>1.3:1)
@@ -288,8 +288,8 @@
         display: flex;
         flex-direction: column;
         align-items: center;
-        justify-content: center;
         width: 100%;
+        overflow-y: auto;
         animation: fade-in 0.5s var(--ease);
       }
 
@@ -302,9 +302,11 @@
         }
       }
 
+      /* The margins centre it: justify-content would put the top out of reach on a short screen. */
       .auth-card {
         width: 100%;
         max-width: 400px;
+        margin: auto;
         padding: 40px 32px;
         display: flex;
         flex-direction: column;
@@ -313,9 +315,21 @@
         border-radius: var(--r-panel);
       }
 
+      /* Shows by itself after 8 seconds, so a dead connection or a broken script never leaves a blank page. */
+      #auth-overlay.checking .auth-card {
+        visibility: hidden;
+        animation: auth-reveal 0s 8s forwards;
+      }
+
+      @keyframes auth-reveal {
+        to {
+          visibility: visible;
+        }
+      }
+
       .auth-lockup {
         display: block;
-        width: 174px;
+        width: 216px;
         height: auto;
         margin-bottom: 28px;
       }
@@ -361,7 +375,7 @@
         font-family: var(--font-sans);
         font-size: 14px;
         color: var(--text-secondary);
-        margin-bottom: 34px;
+        margin-bottom: 18px;
         text-align: center;
         line-height: 1.6;
         max-width: 300px;
@@ -419,12 +433,65 @@
         background: var(--action-hover);
       }
 
+      /* The ways to sign in without a token: a .btn at the size of the fields around it. */
+      #auth-passkey,
+      #auth-sso,
+      #auth-google,
+      #auth-email {
+        width: 100%;
+        padding: 14px;
+        margin-bottom: 12px;
+        font-size: 15px;
+        text-decoration: none;
+      }
+
+      /* Google sets these colours, its logo and white behind it, in light and dark: developers.google.com/identity/branding-guidelines */
+      #auth-google, #auth-google:hover {
+        background: #fff;
+        border: 1px solid #747775;
+        color: #1f1f1f;
+      }
+      #auth-google:hover { background: #f2f2f2; }
+      /* The middle of Google's own picture: the rest is the edge of a button without words. */
+      .google-g {
+        flex: none;
+        width: 20px;
+        height: 20px;
+        margin-right: 2px;
+        background: url(/google-g.png) center / 40px 40px;
+      }
+
+      /* With token sign-in off (setTokenSignIn() in js/state.js) its parts are gone, whatever else shows them. */
+      :root[data-token-sign-in='off'] [data-tokens='on'],
+      :root:not([data-token-sign-in='off']) [data-tokens='off'] {
+        display: none !important;
+      }
+
+      #auth-tokens-off {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+      }
+      #auth-overlay #auth-tokens-off p { margin-bottom: 12px; }
+      #auth-setup-link {
+        display: block;
+        padding: 14px;
+        font-size: 15px;
+        text-align: center;
+        text-decoration: none;
+      }
+
       #auth-error {
         font-size: 13px;
         color: var(--danger);
         text-align: center;
         margin-top: 10px;
-        min-height: 18px;
+      }
+      #auth-error:empty { display: none; }
+      #auth-owner-toggle + #auth-subtitle { margin-top: 10px; }
+      @media (max-width: 767px) {
+        #auth-overlay input { font-size: 16px; }
+        .auth-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0; }
       }
 
       /* ============ TOP BAR ============ */
@@ -754,6 +821,7 @@
          .bubble.user elsewhere in the app. The "You asked" label still
          exists for assistive tech; the bubble shape carries it visually. */
       .ex-q {
+        scroll-margin-top: 12px;
         display: flex;
         align-items: baseline;
         gap: 6px;
@@ -770,8 +838,7 @@
         animation: bubble-in 0.36s var(--ease) both;
       }
 
-      .ex-q .q-label,
-      .ex-q .q-dash {
+      .ex-q .q-label {
         position: absolute;
         width: 1px;
         height: 1px;
@@ -1186,6 +1253,16 @@
       .tag-chip--shared {
         color: var(--accent-ink);
         border-color: var(--accent-ink);
+        /* It can hold a team's name, up to 60 characters. */
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      /* The opened memory has room for the whole name. */
+      .view-meta .tag-chip--shared {
+        white-space: normal;
+        overflow-wrap: anywhere;
       }
 
       /* T7-E Task 14: same accent-ink treatment as the shared chip, since
@@ -1372,9 +1449,9 @@
          wide enough to give tags real room. At 390px the same squeeze left
          Append, Edit and the overflow button (about 170px) and the meta line
          (about 115px) almost nothing, so a tag chip rendered as one clipped
-         letter. Below 768px the tags keep their own full-width row instead
+         letter. Below 900px the tags keep their own full-width row instead
          (the general .card-footer rule further down already wraps there). */
-      @media (min-width: 768px) {
+      @media (min-width: 900px) {
         #recent-list .card-footer,
         #project-memories .card-footer {
           margin-top: 8px;
@@ -1452,12 +1529,22 @@
         border-bottom: 1px solid var(--line);
       }
 
+      /* Under an answer: together on the left, not spread over the window. */
+      #screen-home .filter-inner {
+        max-width: 360px;
+      }
+
       /* Grows to fill a phone, stops well short of it on a wide window — two
          dropdowns stretched across 1,300px read as a form, not a filter. */
       .mem-filters {
         flex: 1;
         min-width: 0;
         max-width: 560px;
+      }
+
+      /* Five menus while the authors one shows. */
+      .mem-filters:has(#actor-filter-wrap:not([style*='none'])) {
+        max-width: 720px;
       }
 
       .mem-filters[hidden],
@@ -1804,8 +1891,7 @@
       #confirm-dialog,
       #append-sheet,
       #edit-sheet,
-      #menu-sheet,
-      #integrations-sheet,
+      #settings-sheet,
       #patterns-sheet,
       #stale-sheet,
       #loops-sheet,
@@ -1836,17 +1922,19 @@
          confirm is found waiting underneath only after closing the queue.
          Reordering the markup would fix this instance and break on the next
          sheet added below them; the layer is what is actually meant. */
-      #confirm-dialog,
       #append-sheet,
       #edit-sheet {
         z-index: 60;
+      }
+      /* Over those two as well: leaving one with text in it asks. */
+      #confirm-dialog {
+        z-index: 61;
       }
 
       #confirm-dialog.open,
       #append-sheet.open,
       #edit-sheet.open,
-      #menu-sheet.open,
-      #integrations-sheet.open,
+      #settings-sheet.open,
       #patterns-sheet.open,
       #stale-sheet.open,
       #loops-sheet.open,
@@ -1882,6 +1970,8 @@
 
       .confirm-sheet {
         padding: 26px 24px calc(34px + env(safe-area-inset-bottom));
+        max-height: 90vh;
+        overflow-y: auto;
       }
       .append-inner {
         padding: 24px 22px calc(34px + env(safe-area-inset-bottom));
@@ -1925,6 +2015,14 @@
         margin-bottom: 22px;
         line-height: 1.55;
       }
+      /* A question with several facts gives each its own paragraph. */
+      #confirm-body { white-space: pre-line; overflow-wrap: anywhere; }
+
+      #confirm-facts { display: grid; gap: 12px; margin: -10px 0 14px; font-size: 13.5px; line-height: 1.45; color: var(--text-secondary); overflow-wrap: anywhere; }
+      #confirm-facts strong { display: block; font-weight: 500; color: var(--text-primary); }
+      #confirm-facts ul { list-style: none; margin: 0; padding: 0; }
+      #confirm-facts li { display: flex; flex-wrap: wrap; gap: 0 10px; justify-content: space-between; padding: 4px 0; border-bottom: 1px solid var(--line); }
+      .confirm-more { display: inline-block; margin-bottom: 14px; font-size: 13.5px; color: var(--accent-ink); }
 
       /* The sheet's optional modifier — "and also delete the memories". A full
          32px row because the whole label is the tap target, and secondary ink
@@ -1938,6 +2036,68 @@
         margin-bottom: 18px;
         min-height: 32px;
         cursor: pointer;
+      }
+
+      /* The sheet's pick-one list: the modifier row above, once per option. It
+         scrolls by itself so the buttons stay on screen past a few teams. */
+      .confirm-choices {
+        border: none;
+        min-width: 0;
+        max-height: 40vh;
+        overflow-y: auto;
+        /* Room for a row's focus ring, which the scrolling would cut off. */
+        padding: 7px;
+        margin: 0 -7px 18px;
+      }
+
+      /* The note goes under its label, always: beside it, a sentence leaves the label no room. */
+      .confirm-choices .confirm-check {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 2px 10px;
+        margin-bottom: 0;
+        padding: 6px 0;
+        color: var(--text-primary);
+      }
+
+      .confirm-choices .confirm-check span {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+
+      .confirm-choices .confirm-check small {
+        grid-column: 2;
+        color: var(--text-secondary);
+      }
+
+      .confirm-choices .confirm-check input {
+        flex-shrink: 0;
+        accent-color: var(--accent);
+      }
+
+      #confirm-accept-btn:disabled { opacity: 0.55; }
+
+      /* The sheet's extra fields (delete a team): a picker and a name to type. */
+      .confirm-extra {
+        margin-bottom: 18px;
+      }
+
+      .confirm-extra label {
+        display: block;
+        margin-top: 12px;
+        color: var(--text-primary);
+      }
+
+      .confirm-extra .filter-field {
+        display: block;
+        width: 100%;
+        box-sizing: border-box;
+        margin-top: 8px;
+        padding: 8px 10px;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: var(--bg-card);
+        color: var(--text-primary);
       }
 
       .view-header {
@@ -2061,6 +2221,15 @@
         gap: 10px;
       }
 
+      /* Both can carry a team's name, up to 60 characters with no space in it. */
+      .confirm-actions > button,
+      .composer-offers .digest-btn {
+        min-width: 0;
+        max-width: 100%;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+
       /* Secondary: transparent with a hairline border. */
       .btn-cancel,
       .btn-append-cancel {
@@ -2103,7 +2272,8 @@
       }
 
       /* Primary: --action fill, white label. */
-      .btn-append-save {
+      .btn-append-save,
+      .confirm-accept-primary {
         flex: 1;
         padding: 14px;
         background: var(--action);
@@ -2429,44 +2599,13 @@
       }
 
       .about-credits {
-        margin: 18px 0 14px;
-        padding: 14px 16px;
-        background: var(--surface-muted);
-        border: 1px solid var(--border-card);
-        border-radius: var(--r-card);
         font-size: 13px;
         color: var(--text-secondary);
         line-height: 1.5;
       }
 
-      .about-credits-label {
-        font-family: var(--font-sans);
-        font-size: 15px;
-        font-weight: 500;
-        color: var(--text-primary);
-        margin-bottom: 10px;
-      }
-
-      .about-credits-kicker {
-        font-size: 11px;
-        text-transform: uppercase;
-        letter-spacing: 0.06em;
-        font-weight: 500;
-        color: var(--text-secondary);
-        margin: 0 0 6px;
-      }
-
       .about-credits-line {
-        margin: 0 0 12px;
-      }
-
-      .about-credits-list {
-        margin: 0;
-        padding-left: 18px;
-      }
-
-      .about-credits-list li {
-        margin-bottom: 4px;
+        margin: 0 0 6px;
       }
 
       .about-credits a {
@@ -2792,37 +2931,19 @@
         color: var(--text-primary);
       }
 
-      .install-guide-cta {
-        display: block;
-        width: 100%;
-        margin-top: 14px;
-        padding: 12px 16px;
-        border: none;
-        border-radius: var(--r-chip-outline);
-        background: var(--accent);
-        color: #fff;
-        font-family: var(--font-sans);
-        font-size: 15px;
-        font-weight: 600;
-        cursor: pointer;
-      }
-
-      .install-guide-cta:hover {
-        background: var(--accent-press);
-      }
-
       .install-nudge-banner {
         position: fixed;
         left: 12px;
         right: 12px;
-        bottom: calc(12px + env(safe-area-inset-bottom));
+        /* Above #navbar, not over it. */
+        bottom: calc(86px + env(safe-area-inset-bottom));
         z-index: 45;
         display: flex;
         align-items: center;
         gap: 10px;
         background: var(--bg-card);
         border: 1px solid var(--border-card);
-        border-radius: var(--r-chip-outline);
+        border-radius: var(--r-card);
         box-shadow: var(--shadow-float);
         padding: 10px 12px;
         font-size: 13px;
@@ -2837,14 +2958,9 @@
         flex: 1;
       }
 
-      .install-nudge-action {
-        background: none;
-        border: none;
-        color: var(--accent-ink);
-        font-family: var(--font-sans);
+      #install-nudge-action {
+        padding: 8px 16px;
         font-size: 13px;
-        font-weight: 600;
-        cursor: pointer;
         white-space: nowrap;
       }
 
@@ -2855,7 +2971,10 @@
         cursor: pointer;
         display: flex;
         align-items: center;
-        padding: 4px;
+        justify-content: center;
+        min-width: 36px;
+        min-height: 36px;
+        padding: 0;
       }
 
       .digest-candidate-row {
@@ -2957,6 +3076,12 @@
 
       .integration-row {
         padding: 16px 0;
+      }
+
+      /* These can hold team names: no wider than the sheet. */
+      .integration-row .team-select {
+        max-width: 240px;
+        text-overflow: ellipsis;
       }
 
       .integration-row + .integration-row {
@@ -3106,7 +3231,7 @@
 
       .brand img {
         display: block;
-        width: 100%;
+        width: 174px;
         height: auto;
       }
 
@@ -3411,11 +3536,6 @@
         padding-bottom: max(env(safe-area-inset-bottom), 0px);
       }
 
-      #menu-sheet .menu-inner,
-      #integrations-sheet .menu-inner {
-        padding-bottom: max(env(safe-area-inset-bottom), 16px);
-      }
-
       @media (hover: hover) {
         .card-actions {
           opacity: 0;
@@ -3433,7 +3553,8 @@
       .view-meta {
         display: flex;
         flex-wrap: wrap;
-        gap: 12px;
+        align-items: center;
+        gap: 6px 12px;
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
         font-size: 11px;
         color: var(--text-secondary);
@@ -4022,6 +4143,11 @@
         color: var(--text-secondary);
       }
 
+      /* Nothing to predict yet, so it takes no room from the placeholder. */
+      .home-field:placeholder-shown + .home-mode {
+        display: none;
+      }
+
       /* The prediction, always visible and always one tap from being overridden.
          Hidden only while the field is empty, when there is nothing to predict. */
       .home-mode {
@@ -4085,8 +4211,8 @@
          leaving the composer's button transparent instead of the action-orange
          square the mockup shows. */
       #screen-home .composer .send-btn {
-        width: 42px;
-        height: 42px;
+        width: 44px;
+        height: 44px;
         flex-shrink: 0;
         border-radius: var(--r-button);
         background: var(--action);
@@ -4125,7 +4251,7 @@
       }
 
       /* The hashtag lesson repeated below the bar for widths where .hint
-         (inline in the composer) is hidden. Hidden by default; the 900px
+         (inline in the composer) is hidden. Hidden by default; the 1200px
          breakpoint below swaps the two. */
       .home-hint-mobile {
         display: none;
@@ -4134,11 +4260,21 @@
         margin: 8px 0 0;
       }
 
-      @media (max-width: 899px) {
+      @media (max-width: 1199px) {
         .hint {
           display: none;
         }
         .home-hint-mobile {
+          display: block;
+        }
+      }
+
+      /* With "Save to" in the box there is less room for the text, so it gives way sooner. */
+      @media (max-width: 1399px) {
+        .composer:has(#home-layer-wrap:not([style*='none'])) .hint {
+          display: none;
+        }
+        .composer:has(#home-layer-wrap:not([style*='none'])) ~ .home-hint-mobile {
           display: block;
         }
       }
@@ -4150,7 +4286,7 @@
       }
 
       /* Topic chips and suggestions share one row: "Ask about" plus what the
-         brain has actually been fed, then a divider, then the recall prompts
+         brain has actually been fed, then the recall prompts
          that used to appear only once a conversation had started. */
       .quick {
         display: flex;
@@ -4170,31 +4306,65 @@
         display: contents;
       }
 
-      .quick-sep {
-        width: 1px;
-        height: 20px;
-        background: var(--line);
-        margin: 0 2px;
-      }
-
       .quick .suggestions-row {
         flex: 1 0 100%;
         padding: 0;
         margin-top: 2px;
       }
 
-      @media (max-width: 767px) {
-        .quick-sep {
-          display: none;
-        }
+      /* The text gets its own line where the menus would leave too little of it. */
+      @media (max-width: 899px) {
         .composer {
           flex-wrap: wrap;
-          padding: 14px 10px 10px 16px;
+          gap: 12px 6px;
+          padding: 14px 10px 10px 14px;
         }
         .home-field {
           flex: 1 0 100%;
         }
+        /* A placeholder longer than the box goes on to a second line. */
+        .home-field:placeholder-shown {
+          field-sizing: content;
+        }
+        /* "Save to" has a line to itself; the project, the mode and Send share the next,
+           and a long project name gives way instead of pushing Send down. */
+        #home-layer-wrap {
+          flex: 1 0 100%;
+        }
+        #home-project-wrap {
+          flex: 1 1 0;
+          min-width: 0;
+          max-width: max-content;
+        }
+        #home-project-wrap .team-select-wrap {
+          display: flex;
+        }
+        #home-project {
+          min-width: 0;
+          padding-inline: 8px 22px;
+        }
+        .home-mode,
         .composer .send-btn {
+          order: 1;
+        }
+        .home-mode {
+          gap: 5px;
+          padding-inline: 7px;
+        }
+        .composer .send-btn {
+          margin-left: auto;
+        }
+      }
+      @media (min-width: 900px) and (max-width: 1199px) {
+        .composer:has(#home-layer-wrap:not([style*='none'])) {
+          flex-wrap: wrap;
+          padding-top: 14px;
+        }
+        /* The mode stands beside the text, the menus and Send go under it. */
+        .composer:has(#home-layer-wrap:not([style*='none'])) .home-field {
+          flex: 1 0 calc(100% - 150px);
+        }
+        .composer:has(#home-layer-wrap:not([style*='none'])) .send-btn {
           margin-left: auto;
         }
       }
@@ -4247,7 +4417,7 @@
         }
       }
 
-      @media (min-width: 768px) {
+      @media (min-width: 900px) {
         /* Wide enough for one row again: badge, tags, actions. */
         .card-footer {
           flex-wrap: nowrap;
@@ -4282,7 +4452,6 @@
           background: color-mix(in srgb, var(--bg) 88%, transparent);
           backdrop-filter: blur(8px);
           align-items: center;
-          justify-content: center;
           padding: 0;
         }
 
@@ -4325,8 +4494,7 @@
         #confirm-dialog,
         #append-sheet,
         #edit-sheet,
-        #menu-sheet,
-        #integrations-sheet,
+        #settings-sheet,
         #patterns-sheet,
         #stale-sheet,
         #loops-sheet,
@@ -4395,7 +4563,7 @@
       .explode-out {
         /* Was a hand-picked overshoot curve; --ease-exit is the system's
            token for exits and collapses (no overshoot in the timing
-           function itself, per DESIGN.md). */
+           function itself). */
         animation: explode-out 0.4s var(--ease-exit) forwards !important;
         pointer-events: none;
       }
@@ -4419,9 +4587,9 @@
         --dl-fg: #ffffff;
         box-sizing: border-box;
         justify-content: center;
-        gap: 9px;
+        gap: 8px;
         margin-bottom: 10px;
-        padding: 11px 14px;
+        padding: 0 12px;
         border: none;
         border-radius: var(--radius-pill);
         background: var(--dl-bg);
@@ -4430,7 +4598,7 @@
         /* "Download for Windows" is the longest label and wraps to two lines in
            a narrow sidebar, which reads as broken rather than tight. */
         white-space: nowrap;
-        font-size: 14px;
+        font-size: 13px;
         text-decoration: none;
         box-shadow: 0 1px 2px rgba(22, 22, 22, 0.14);
         transition:
@@ -4450,6 +4618,21 @@
       #sb-download-app i {
         color: inherit;
         font-size: 17px;
+      }
+
+      /* The Windows logo is four solid panes. The icon font only has it as an outline, which blurs at this size. */
+      #sb-download-app .ti-brand-windows::before {
+        content: '';
+        display: block;
+        width: 15px;
+        height: 15px;
+        background:
+          linear-gradient(currentColor 0 0) 0 0,
+          linear-gradient(currentColor 0 0) 100% 0,
+          linear-gradient(currentColor 0 0) 0 100%,
+          linear-gradient(currentColor 0 0) 100% 100%;
+        background-size: 7px 7px;
+        background-repeat: no-repeat;
       }
 
       #sb-download-app:hover {
@@ -4503,6 +4686,49 @@
         padding: 24px 28px;
       }
 
+      /* People, and a locker's page: short lines, and a page for each. */
+      #people-view { container-type: inline-size; }
+      #people-view > * { max-width: 720px; }
+      /* Down the first column, then the second: the order of the keyboard and of a screen reader. */
+      @container (min-width: 960px) {
+        #people-view > :is(#team-list, #team-member-view):has(.people-lines--many) { max-width: none; }
+        .people-lines--many { columns: 2; column-gap: 40px; }
+        .people-lines--many .page-line { break-inside: avoid; }
+        .people-lines--many .page-line:last-child { border-bottom: 1px solid var(--line); }
+      }
+      .find-field { width: 100%; margin: 0 0 6px; }
+      #team-one-find, #locker-find, #all-lockers-find { margin-top: 10px; }
+      #people-find { padding: 8px 12px; border: 1px solid var(--border-card); border-radius: var(--r-button); background: var(--surface); }
+      .page-line { padding-block: 7px; min-height: 44px; font-family: inherit; text-align: left; }
+      .page-line--still { cursor: default; }
+      .page-line--still:hover { background: transparent; }
+      .page-line .integration-category-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+      .page-line .integration-category-summary { flex: 0 1 auto; max-width: 55%; margin-left: 0; overflow-wrap: anywhere; }
+      .page-line small, .org-stream-about small { font-weight: 400; color: var(--text-secondary); }
+      .locker-lines .page-line { padding-left: 24px; }
+      #all-lockers-list small { display: block; overflow-wrap: anywhere; }
+      #all-lockers-list .digest-btn { flex-shrink: 0; margin-left: 10px; }
+      .locker-icon--off { fill: var(--text-secondary); opacity: 0.5; }
+      .people-page h2, #teams-locker h2 { overflow-wrap: anywhere; }
+      :is(.people-page, #teams-locker) h2:focus-visible, #teams-title:focus-visible { outline: none; }
+      #teams-locker h2 + :is(form, .team-actions-row) { margin-top: 12px; }
+      .people-role { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
+      .people-role:empty { display: none; }
+      .people-facts { margin: 0 0 12px; padding: 0; list-style: none; font-size: 13px; line-height: 1.6; color: var(--text-secondary); overflow-wrap: anywhere; }
+      .people-end, .locker-end { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+      .locker-more { margin: 10px 0 14px; }
+      /* A switch's line stands like the lines that open a page. */
+      #settings-lockers .locker-row { gap: 11px; min-height: 44px; padding: 0 4px; }
+      #settings-lockers .locker-about { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 11px; }
+      #settings-lockers .locker-row:last-child { border-bottom: 0; }
+      #people-one .org-sub { margin-top: 22px; }
+      #person-role { margin-bottom: 12px; }
+
+      #team-one-title { overflow-wrap: anywhere; }
+
+      /* An option can hold a name and an address: the menu must not be as wide as they are. */
+      #team-one-person { text-overflow: ellipsis; }
+
       .team-panels {
         display: flex;
         flex-direction: column;
@@ -4522,7 +4748,24 @@
       .team-open-row i { color: var(--text-secondary); }
       .team-open-row > span { color: var(--text-secondary); font-size: 13px; }
       .team-actions-row code { font-size: 12px; overflow-wrap: anywhere; }
+      .passkey-row { flex-wrap: nowrap; }
+      .passkey-about { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+      #settings-passkeys .team-actions-row { margin-top: 8px; }
+      @media (max-width: 767px) {
+        #confirm-check-row { min-height: 44px; }
+      }
       .team-add-fields { flex-wrap: wrap; }
+      /* These menus sit in the row with no box of their own, so the arrow is what says they open. One grey for both themes. */
+      .team-add-fields select.filter-field {
+        padding-right: 20px;
+        background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8a8a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6l6 -6'/%3E%3C/svg%3E") no-repeat right 2px center / 13px;
+      }
+      /* board.css sets .panel h2 to no margin, which is right above a note or a setting, and cramped above these. */
+      .team-panel > h2:has(+ form, + #team-one-people) { margin-bottom: 12px; }
+      /* Focused by script, so a screen reader starts there. Nobody can act on it, and a ring would cross the line below. */
+      .team-panel h2[tabindex='-1']:focus-visible { outline: none; }
+      #team-hook-key { margin: 18px 0; }
+      #team-hook-key h2 { margin-bottom: 6px; }
       #team-add-role { flex: 0 1 auto; }
       .team-activity-actions { margin-top: 10px; }
       .activity-filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
@@ -4694,6 +4937,21 @@
         transition: border-color 0.15s, background 0.15s;
       }
 
+      /* A select is as wide as its longest option, and these can hold team
+         names. Same cap as #home-project beside them. */
+      #home-layer,
+      #recall-layer,
+      #layer-filter-recent,
+      #graph-layer {
+        max-width: 168px;
+        text-overflow: ellipsis;
+      }
+
+      /* Its options also say who can see the note, which must be readable. */
+      #home-layer {
+        max-width: 260px;
+      }
+
       .team-select-wrap select:hover {
         border-color: var(--text-secondary);
       }
@@ -4715,6 +4973,54 @@
       .team-select-wrap select:hover + .ti {
         color: var(--text-secondary);
       }
+
+      /* "Save to" beside its menu. */
+      .save-to {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        color: var(--text-secondary);
+        white-space: nowrap;
+      }
+
+      /* Settings, Lockers: one line for each locker, its switch or button at the end. */
+      .locker-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 44px;
+        padding: 5px 0;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .locker-row--sub {
+        margin-left: 24px;
+        min-height: 40px;
+        padding: 3px 0;
+      }
+
+      .locker-about {
+        flex: 1;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+
+      .locker-about b,
+      .locker-about small {
+        display: block;
+        line-height: 1.4;
+      }
+
+      .locker-about b { font-size: 14px; font-weight: 500; }
+      .locker-about small { font-size: 12px; color: var(--text-secondary); }
+      .locker-icon { width: 14px; height: 20px; flex-shrink: 0; fill: var(--accent); }
+      .locker-row--off .locker-icon { fill: var(--text-secondary); opacity: 0.5; }
+      .locker-row .team-select-wrap { min-width: 0; max-width: 60%; }
+      .locker-row select { max-width: 100%; text-overflow: ellipsis; }
+      #settings-locker-words-value { font-size: 14px; }
+      .locker-status { margin: 8px 0; font-size: 13px; }
+      .locker-status:empty { display: none; }
 
       /* On/off switch, for a setting that is genuinely binary — a two-option
          <select> makes the reader open a menu to find out there was nothing to
@@ -4817,6 +5123,8 @@
         white-space: nowrap;
       }
 
+      /* The menu is as wide as its longest team name, and may shrink to fit a phone. */
+
       .app-toast {
         position: fixed;
         bottom: 24px;
@@ -4834,7 +5142,14 @@
         pointer-events: none;
         transition: opacity 0.2s, transform 0.2s;
         z-index: 9999;
+        /* left: 50% leaves it half the screen to wrap in, which on a phone is a few words a line. */
+        width: max-content;
         max-width: min(90vw, 420px);
+      }
+
+      /* Above the tabs, not over them. */
+      @media (max-width: 767px) {
+        .app-toast { bottom: calc(86px + env(safe-area-inset-bottom)); }
       }
 
       .app-toast.visible {
@@ -4926,9 +5241,9 @@
          home topic chips, the layer select and the send arrow all measured
          26-31px tall at 390px wide, which is under every published minimum and
          noticeably fiddly on the one screen where the composer is the whole
-         point. Raised to 32px rather than the 44px Apple suggests, because these
-         sit in dense rows and 44 would push the composer below the fold — 32 is
-         the point at which mis-taps stop, without redesigning the screen. */
+         point. They are drawn 32px tall, because these sit in dense rows and 44
+         would push the composer below the fold. What takes the tap is 44px: see
+         the ::after rule below. */
       @media (max-width: 767px) {
         .topic-chip,
         .team-select-wrap select,
@@ -4944,6 +5259,143 @@
           align-items: center;
           justify-content: center;
         }
+
+        /* A finger gets 44px and the layout stays as dense as it was: only what takes the tap grows. */
+        .topbar-menu,
+        .home-mode,
+        .suggestion-pill,
+        .topic-chip,
+        .attn,
+        .coach-mark-dismiss,
+        .view-toggle-btn,
+        .digest-btn,
+        .card-select,
+        .btn-close-icon:not(#view-close),
+        .settings-nav-item,
+        .theme-toggle button,
+        .app-toast-action,
+        #review-list .btn-sm,
+        .tag-chip--removable,
+        #recent-list .card-action-btn,
+        #project-memories .card-action-btn {
+          position: relative;
+        }
+
+        .topbar-menu::after,
+        .home-mode::after,
+        .suggestion-pill::after,
+        .topic-chip::after,
+        .attn::after,
+        .coach-mark-dismiss::after,
+        .view-toggle-btn::after,
+        .digest-btn::after,
+        .card-select::after,
+        .btn-close-icon:not(#view-close)::after,
+        .settings-nav-item::after,
+        .theme-toggle button::after,
+        .app-toast-action::after,
+        #review-list .btn-sm::after,
+        .tag-chip--removable::after,
+        #recent-list .card-action-btn::after,
+        #project-memories .card-action-btn::after {
+          content: '';
+          position: absolute;
+          inset: 50% 0 auto 50%;
+          width: max(100%, 44px);
+          height: 44px;
+          transform: translate(-50%, -50%);
+        }
+
+        /* Lines of tags 44px apart, or the tap areas of two lines lie over each other, and room for them inside: this list scrolls. */
+        .tag-chip--removable { min-height: 32px; }
+        .edit-existing-tags { row-gap: 12px; margin-block: 8px; padding-block: 6px; }
+
+        /* These rows scroll sideways, so they cut off what stands out of them. */
+        .quick .suggestions-row {
+          padding-block: 6px;
+          margin-block: -4px -6px;
+        }
+        /* What takes the tap grows into the room around the text; the box stays as it was. */
+        .home-field {
+          padding-block: 10px;
+          margin-block: -10px;
+        }
+
+        #tag-filter-recent,
+        #project-filter-recent,
+        #time-filter-recent,
+        #actor-filter-recent,
+        #tag-filter-recall,
+        #project-filter-recall,
+        #home-project {
+          min-height: 44px;
+          font-size: 16px;
+        }
+
+        /* Which locker is asked on every save and is the point of these screens, so here the full size. */
+        #home-layer,
+        #recall-layer,
+        #layer-filter-recent,
+        #graph-layer,
+        #project-layer,
+        .locker-row select,
+        #team-insights {
+          min-height: 44px;
+          font-size: 16px;
+        }
+
+        .locker-row .digest-btn,
+        .locker-row .sb-switch,
+        #settings-lockers-failed .digest-btn,
+        .home-layer-hint .digest-btn,
+        .composer-offers .digest-btn,
+        #people-lockers-btn,
+        #people-add-btn,
+        .find-field,
+        #team-locker-off-open,
+        #mem-bulk-share {
+          min-height: 44px;
+        }
+
+        .people-page .project-back,
+        #people-view .page-line,
+        :is(#people-view, #team-activity) :is(.btn, .team-icon-btn, .team-select, .filter-field) {
+          min-height: 44px;
+        }
+        #team-activity .activity-filters .btn { min-width: 44px; }
+        :is(#people-view, #team-activity) :is(.team-select, .filter-field) { font-size: 16px; }
+        #people-view .digest-btn { min-height: 44px; }
+        #profile-name { min-height: 44px; font-size: 16px; }
+        /* A line with links is as high as a finger, so that none lies over the links of the next one. */
+        .about-credits a { display: inline-block; min-width: 44px; line-height: 44px; }
+        .about-credits-line { margin: 0; }
+        /* Each on its own line, or the menus beside them leave room for two letters. */
+        :is(#people-add, #teams-locker) .team-add-fields :is(input, .btn),
+        #team-hook-format, #team-one-person,
+        #team-add-btn { flex: 1 1 100%; }
+
+        .locker-row .digest-btn { min-width: 44px; }
+        .locker-row .sb-switch { min-width: 44px; justify-content: flex-end; }
+        #all-lockers-list .digest-btn { min-height: 44px; min-width: 44px; }
+        .confirm-check { min-height: 44px; }
+        #confirm-facts ~ .confirm-check { margin-bottom: 6px; }
+        .confirm-more { line-height: 44px; margin-bottom: 4px; }
+        /* The label above its menu: beside it, "Family Locker (all 4 people)" is cut. */
+        #home-layer-wrap .save-to { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
+        #home-layer-wrap .team-select-wrap { display: flex; }
+        #home-layer { width: 100%; max-width: none; padding-inline: 8px 22px; }
+        /* The locker menu under the question, or a phone has no room left for the question. */
+        #screen-home .input-inner { flex-wrap: wrap; }
+        #recall-input { min-width: 0; }
+        #recall-layer-wrap { order: 1; flex: 1 0 100%; }
+        /* Three buttons on a line, also in Italian on the narrowest phone. */
+        .view-actions > button { padding-inline: 6px; min-width: 0; }
+
+        /* The menu under its label, so neither is cut short. */
+        #settings-locker-choices .locker-row { flex-wrap: wrap; }
+        #settings-locker-choices .locker-about { flex-basis: 100%; }
+        #settings-locker-choices .team-select-wrap { flex: 1; max-width: 100%; }
+        #settings-locker-choices select { width: 100%; }
 
         /* .filter-field carries no padding of its own — it is a bare input
            inside the 36px .filter-inner rectangle, so the rectangle looks like
@@ -4981,7 +5433,14 @@
         .team-actions {
           justify-content: flex-start;
         }
+      }
 
+      @media (max-width: 1199px) {
+        .mem-bar:has(#layer-filter-wrap:not([style*='none'])) { flex-wrap: wrap; }
+        .mem-bar:has(#layer-filter-wrap:not([style*='none'])) .mem-filters { flex: 1 0 100%; order: 2; }
+      }
+
+      @media (max-width: 899px) {
         /* The Memories bar puts the filters and the list/graph toggle on one
            row. At 390px the toggle takes what it needs first and the filter pill
            is left with ~215px for three controls, so each select collapsed to
@@ -4997,7 +5456,21 @@
           flex: 1 0 100%;
           max-width: none;
           order: 2;
+          /* Two menus on a line: five beside each other are cut to "All". */
+          display: grid;
+          grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr);
+          gap: 4px 8px;
+          padding-block: 4px;
         }
+        #time-filter-recent,
+        #layer-filter-wrap,
+        #actor-filter-wrap { grid-column: span 2; }
+        /* A chosen locker brings the authors menu, and its name can be long. */
+        .mem-filters:has(#actor-filter-wrap:not([style*='none'])) #layer-filter-wrap { grid-column: 1 / -1; order: 1; }
+        .mem-filters .team-select-wrap { display: flex; }
+        #mem-filters .team-select { flex: 1; min-width: 0; max-width: none; }
+        /* A long locker name goes on, and stands where the row of tags starts. */
+        .card-tags .tag-chip--shared { order: -1; flex-shrink: 0; white-space: normal; }
       }
 
       /* The admin roster table (renderTeam/teamMemberRow, js/team.js): at
@@ -5212,4 +5685,480 @@
         outline: 3px solid var(--accent-ink);
         outline-offset: 4px;
         border-radius: var(--r-button);
+      }
+      /* A text box drawn as part of a larger one: that one gets the ring, close around it. */
+      :is(.composer, .input-inner, .append-input-wrap) textarea:focus-visible { outline: none; }
+      :is(.composer, .input-inner, .append-input-wrap):has(textarea:focus-visible) {
+        border-color: var(--accent-ink);
+        outline: 3px solid var(--accent-ink);
+      }
+      /* This one sits at the edge of the screen, which would cut a ring around it. */
+      .input-inner:has(textarea:focus-visible) { outline-offset: -3px; box-shadow: none; }
+
+      /* ── Settings popup (plan 15, layout A) ─────────────────────────────
+         Centered and sized on a desktop, the section list fixed on the left
+         and only the section scrolling; full screen on a phone, where the
+         list becomes a row that scrolls sideways. The sheet container,
+         backdrop and .open state are the shared BOTTOM SHEETS rules above. */
+      #settings-sheet {
+        align-items: center;
+      }
+
+      .settings-popup {
+        display: flex;
+        flex-direction: column;
+        width: min(880px, calc(100vw - 32px));
+        max-height: 85vh;
+        min-height: min(560px, 85vh);
+        background: var(--bg);
+        border: 0.5px solid var(--border-card);
+        border-radius: var(--r-panel);
+        box-shadow: var(--shadow-float);
+        overflow: hidden;
+      }
+
+      .settings-popup-head {
+        padding: 20px 22px 0;
+      }
+
+      .settings-popup-body {
+        flex: 1;
+        min-height: 0;
+        display: grid;
+        grid-template-columns: 220px minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr);
+        gap: 20px;
+        padding: 0 22px 22px;
+      }
+
+      .settings-nav {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        overflow-y: auto;
+      }
+
+      /* Not on a phone: there the list is another screen. */
+      #settings-back { display: none; }
+      .settings-nav-group { display: grid; gap: 2px; }
+      .settings-nav-group + .settings-nav-group { margin-top: 10px; }
+      .settings-nav-group:not(:has(> button:not([hidden]))) { display: none; }
+      .settings-nav-group h3 { margin: 0; padding: 0 12px 2px; font-size: 12px; font-weight: 500; color: var(--text-secondary); }
+      .settings-nav--plain h3 { display: none; }
+      .settings-nav--plain .settings-nav-group + .settings-nav-group { margin-top: 2px; }
+
+      .settings-nav-item {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 40px;
+        padding: 9px 12px;
+        border: 0;
+        border-radius: var(--r-button);
+        background: none;
+        color: var(--text-secondary);
+        font-family: var(--font-sans);
+        font-size: 14px;
+        text-align: left;
+        cursor: pointer;
+      }
+
+      .settings-nav-item:hover {
+        background: var(--surface-2);
+      }
+
+      .settings-nav-item[aria-current='true'] {
+        background: var(--bg-card);
+        color: var(--text-primary);
+        font-weight: 600;
+        box-shadow: 0 0 0 1px var(--border);
+      }
+
+      .settings-badge {
+        margin-left: auto;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: var(--accent-soft);
+        color: var(--accent-ink);
+        font-size: 12px;
+        font-weight: 500;
+        white-space: nowrap;
+      }
+
+      .settings-sections {
+        min-width: 0;
+        overflow-y: auto;
+      }
+
+      /* Both scroll, which clips the 3px + 4px focus ring at their edges:
+         room for it inside, taken back outside so nothing moves. */
+      .settings-nav,
+      .settings-sections {
+        padding: 8px;
+        margin: -8px;
+      }
+
+      /* Signed in with a code by email: what that is not enough for is left out, and a line says why (src/email-codes/limits.ts). */
+      body.by-code .not-by-code,
+      body:not(.by-code) .by-code-note { display: none !important; }
+
+      /* `hidden` must win over classes that set display (.btn, .btn-close-icon). */
+      #settings-sheet [hidden] {
+        display: none;
+      }
+
+      .settings-steps {
+        margin: 8px 0 12px;
+        padding-left: 20px;
+        color: var(--text-secondary);
+        font-size: 12px;
+        line-height: 1.5;
+        overflow-wrap: anywhere;
+      }
+
+      .settings-steps li {
+        margin: 4px 0;
+      }
+
+      .settings-steps code {
+        overflow-wrap: anywhere;
+      }
+
+      .settings-steps a {
+        color: var(--accent-ink);
+      }
+
+      .settings-details summary:focus-visible {
+        outline: 3px solid var(--accent-ink);
+        outline-offset: 4px;
+        border-radius: var(--r-button);
+      }
+
+      /* A note under buttons, not above them. */
+      #settings-section-backup .team-actions-row + .digest-note {
+        margin-top: 10px;
+      }
+
+      .settings-details summary {
+        padding: 6px 0;
+        color: var(--text-secondary);
+        font-size: 12px;
+        cursor: pointer;
+      }
+
+      a.menu-item {
+        text-decoration: none;
+      }
+
+      .settings-token-meta {
+        display: block;
+        margin: 0;
+      }
+
+      /* The choices for a new script key: ticks on one row, lists on the next. Both wrap. */
+      .settings-keys-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 16px;
+        margin-top: 10px;
+        font-size: 13px;
+        color: var(--text-secondary);
+      }
+
+      .settings-keys-row label {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      #settings-keys-name,
+      #settings-backup-name {
+        width: 100%;
+        margin: 10px 0;
+      }
+
+      #settings-backup-tokens,
+      #settings-keys-list {
+        margin-top: 10px;
+      }
+
+      #settings-keys-list .team-open-row {
+        flex-wrap: nowrap;
+      }
+
+      #settings-keys-list .team-open-row > span {
+        flex: 1;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+
+      @media (max-width: 767px) {
+        .settings-keys-row:not(:has(select)) {
+          row-gap: 0;
+        }
+
+        .settings-keys-row label,
+        .settings-keys-row select,
+        #settings-keys-name,
+        #settings-backup-name,
+        #settings-backup-teams .team-open-row,
+        #settings-section-backup .digest-btn,
+        #settings-section-backup .btn-primary,
+        .settings-details summary {
+          min-height: 44px;
+        }
+
+        #settings-keys-name,
+        #settings-backup-name,
+        .settings-keys-row select {
+          font-size: 16px;
+        }
+      }
+
+      /* A saved value or the field to type one. Wraps under its label on a phone. */
+      .settings-secret > label {
+        min-width: 120px;
+        font-size: 14px;
+      }
+
+      .settings-secret .filter-field {
+        flex: 1 1 220px;
+        min-width: 0;
+      }
+
+      .settings-secret-state {
+        flex: 1 1 160px;
+        min-width: 0;
+        overflow-wrap: anywhere;
+        color: var(--text-secondary);
+        font-size: 13px;
+      }
+
+      .settings-secret-state:empty {
+        display: none;
+      }
+
+      /* Disconnect, apart from everything above it in General: one divider, not the item's own as well. */
+      .settings-disconnect-group {
+        margin-top: 8px;
+        border-top: 1px solid var(--border);
+      }
+
+      .settings-disconnect-group .menu-item {
+        border-top: 0;
+      }
+
+      /* .filter-field is a bare input, drawn for a search box that has its own frame: here it needs one. */
+      #settings-sheet .filter-field {
+        padding: 8px 10px;
+        border: 1px solid var(--border);
+        border-radius: var(--r-button);
+        background: var(--bg);
+        color: var(--text-primary);
+      }
+
+      #settings-sheet .filter-field:focus-visible {
+        border-color: var(--accent-ink);
+      }
+
+      /* Room above each group, except the one right under the page title. */
+      .settings-sections .digest-section-label {
+        margin-top: 24px;
+      }
+
+      .settings-sections h2 + .menu-group > .digest-section-label {
+        margin-top: 0;
+      }
+
+      .settings-sections > section > h2 {
+        margin-bottom: 12px;
+      }
+
+      /* AI use: one meter, then the numbers. No bars per job, by choice. */
+      .ai-usage-line { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; font-size: 13px; color: var(--text-primary); }
+      #ai-usage-reset { color: var(--text-secondary); }
+      .ai-usage-meter { appearance: none; -webkit-appearance: none; display: block; width: 100%; height: 6px; margin: 6px 0 8px; border: 0; border-radius: var(--radius-pill); overflow: hidden; background: var(--surface-3); }
+      .ai-usage-meter::-webkit-progress-bar { background: var(--surface-3); }
+      .ai-usage-meter::-webkit-progress-value { background: var(--accent); }
+      .ai-usage-meter::-moz-progress-bar { background: var(--accent); }
+      .ai-usage-table { width: 100%; border-collapse: collapse; font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+      .ai-usage-table th, .ai-usage-table td { padding: 3px 0 3px 10px; text-align: right; font-weight: 400; }
+      .ai-usage-table th:first-child { padding-left: 0; text-align: left; }
+      .ai-usage-table tr:nth-last-child(2) > * { border-top: 1px solid var(--line); color: var(--text-primary); font-weight: 500; }
+      .ai-usage-table thead tr > * { border: 0; color: var(--text-secondary); font-weight: 500; }
+      .ai-limit-units { width: 92px; padding: 5px 9px; font: inherit; font-size: 13px; color: var(--text-primary); background: var(--bg-card); border: 1px solid var(--border-input); border-radius: 9px; }
+      .ai-limit-units:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+      .ai-limit-units:disabled { opacity: 0.55; cursor: not-allowed; }
+      @media (max-width: 767px) {
+        .ai-limit-units { min-height: 44px; font-size: 16px; }
+      }
+
+      /* Settings: a list, and a page for each line (ORG_PAGES in js/organization.js). */
+      #team-activity [hidden] { display: none; }
+      .org-section h2 { margin-bottom: 8px; }
+      .org-section .integration-category-row > i.ti { color: var(--text-secondary); }
+      .org-section .integration-category-summary { text-align: right; }
+      .org-section .org-warn { color: var(--warn); }
+      .org-section .project-back { margin: -8px 0 4px -4px; }
+      .org-stream { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+      .org-stream-about { flex: 1 1 260px; min-width: 0; display: grid; gap: 2px; font-size: 13px; overflow-wrap: anywhere; }
+      .org-stream-about b { font-weight: 500; }
+      .org-stream-about small { font-size: 12px; color: var(--text-secondary); }
+      .org-need { display: flex; align-items: center; gap: 8px 12px; padding: 0 0 10px; border-bottom: 1px solid var(--line); }
+      .org-need > span { flex: 1; margin: 0; }
+      .org-section .team-open-row:has(+ .org-need:not([hidden])) { border-bottom: 0; padding-bottom: 4px; }
+      #storage-lockers + .team-open-row { border-bottom: 0; }
+      .org-pair { flex-wrap: nowrap; }
+      .org-pair > .org-stream-about { flex: 1 1 0; }
+      .org-pair > small { font-size: 12px; color: var(--text-secondary); }
+      .org-pair .team-select-wrap { flex: none; max-width: 48%; }
+      .org-pair select { max-width: 100%; text-overflow: ellipsis; }
+      .org-open { width: 100%; background: transparent; border-width: 0 0 1px; font: inherit; color: var(--text-primary); text-align: left; cursor: pointer; }
+      .org-open:hover { background: rgba(128, 128, 128, 0.08); }
+      .org-open > i { color: var(--text-secondary); }
+      .org-hold > summary { cursor: pointer; list-style: none; }
+      .org-hold > summary::-webkit-details-marker { display: none; }
+      .org-hold > summary:focus-visible { outline: 3px solid var(--accent-ink); outline-offset: 2px; border-radius: var(--r-button); }
+      .org-hold > summary > i { color: var(--text-secondary); }
+      .org-hold[open] > summary > i { transform: rotate(180deg); }
+      .org-hold-about { padding: 8px 0 12px; font-size: 13px; overflow-wrap: anywhere; }
+      .org-hold-about p { margin: 0 0 6px; }
+      .org-facts { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+      .org-picks { min-width: 0; margin: 10px 0 0; padding: 0; border: 0; }
+      .org-picks legend { padding: 0; }
+      .org-pick { display: flex; align-items: center; gap: 10px; min-height: 32px; font-size: 13px; overflow-wrap: anywhere; }
+      .org-pick input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+      #settings-moves:focus { outline: none; }
+      .org-field textarea { min-height: 0; resize: vertical; font-family: inherit; }
+      .org-sub { margin: 10px 0 6px; font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+      #networks-stopped, #sign-in-owner-note { margin-top: 10px; }
+      #siem-new { margin-top: 10px; }
+      #settings-help { text-decoration: none; }
+      #settings-help > .integration-category-chevron { margin-left: auto; }
+      #menu-trash-btn { margin: 4px 0 8px; }
+      #settings-section-backup .team-actions-row > .btn-primary { margin-top: 0; }
+      /* The form is longer than a phone: why it was not saved stays in sight of the field it is about. */
+      #storage-form:not([hidden]) + #storage-error { position: sticky; bottom: 0; z-index: 1; padding: 8px 0; background: var(--surface); }
+      #siem-key { margin-top: 10px; }
+      #siem-key-title { display: block; width: fit-content; margin-bottom: 4px; }
+      .org-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; margin-top: 10px; }
+      .org-wide { grid-column: 1 / -1; margin: 0; }
+      .org-field { display: grid; gap: 4px; align-content: start; }
+      .org-field > label:not(.team-open-row), .org-label, .org-line label { font-size: 12px; color: var(--text-secondary); }
+      .org-field .team-select-wrap, .org-field select { width: 100%; }
+      html[data-theme='dark'] #download-form input { color-scheme: dark; }
+      .org-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+      .org-end { margin-top: 10px; }
+      :is(#org-page-sso, #org-page-google, #org-page-email-codes) .team-actions-row > :is(.btn, .digest-btn) { margin-top: 10px; }
+      #settings-google-form + .digest-note { margin-top: 10px; }
+      /* The label is right above. */
+      #email-codes-code:focus-visible { outline-offset: 0; }
+      #settings-sheet .org-section .team-open-row:not(.settings-secret, .org-address) { flex-wrap: nowrap; }
+      .org-address code { font-size: 12px; overflow-wrap: anywhere; }
+      .org-address > span { flex: 1 0 70%; }
+      #settings-key-reset, #settings-key-reset > p, #account-sync-reveal { margin-bottom: 10px; }
+      #access-open { margin-top: 10px; }
+      #settings-sheet .org-section .team-open-row:not(.settings-secret, .org-address) > span:not(.team-select-wrap) { flex: 1; min-width: 0; }
+      #mem-logged-note { margin: 0; padding: 8px 20px 0; }
+      #access-more { margin-top: 8px; }
+      #access-list .activity-line { overflow-wrap: anywhere; }
+      /* Settings > Family Controls, and its question on Home. */
+      #settings-section-family .integration-category-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #settings-section-family .integration-category-summary { flex: none; margin-left: 0; }
+      #settings-section-family #family-title { overflow-wrap: anywhere; }
+      #settings-section-family .digest-btn { flex: none; }
+      .family-foot { margin-top: 10px; }
+      .family-clip { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+      .family-text { font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 10px; }
+      .family-edit { width: 100%; box-sizing: border-box; resize: vertical; line-height: 1.5; }
+      .family-question { margin-bottom: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface-muted); }
+      .family-question h2 { margin: 0 0 6px; font-size: 14px; }
+      .family-question p { margin: 0 0 10px; font-size: 13px; line-height: 1.5; }
+      #license-line [hidden], #people-waiting[hidden] { display: none; }
+      .family-answers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; max-width: 420px; }
+      .family-answers .digest-btn { white-space: normal; min-height: 36px; }
+      @media (max-width: 767px) {
+        .family-answers .digest-btn, #license-line button, #people-let-in { min-height: 44px; }
+        #license-line .whats-new-dismiss { min-width: 44px; }
+        /* Large enough to touch, without moving the words. */
+        #license-write a { display: inline-block; padding: 14px 10px; margin: -14px -10px; border: 0; text-decoration: underline; }
+        #license-write a:last-child { margin-left: 4px; }
+        .org-form { grid-template-columns: minmax(0, 1fr); }
+        .org-section .project-back { margin: -14px 0 0 -4px; }
+        #settings-sheet .org-section :is(.filter-field, select, .digest-btn, .btn-primary, .team-icon-btn, .project-back) { min-height: 44px; min-width: 44px; }
+        #settings-sheet .org-section :is(.org-open, .org-hold > summary, #holds-ended-title, .org-pick) { min-height: 44px; }
+        #settings-sheet .org-section :is(.filter-field, select) { font-size: 16px; }
+        #storage-form .team-open-row { min-height: 44px; }
+        /* With the button to go back to the default, the words get a line of their own. */
+        #settings-sheet #org-page-history .team-open-row:has(> .digest-btn:not([hidden])) { flex-wrap: wrap; }
+        #settings-sheet #org-page-history .team-open-row:has(> .digest-btn:not([hidden])) > span:not(.team-select-wrap) { flex: 1 0 calc(100% - 40px); }
+        .org-section .settings-secret { padding: 7px 0; gap: 6px 10px; }
+        .org-section .settings-steps { margin: 4px 0; }
+        #settings-sheet .org-section .sb-switch { min-height: 44px; min-width: 44px; justify-content: flex-end; }
+        #download-form { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+        #download-form .team-select-wrap, #download-form button { grid-column: 1 / -1; }
+        #download-form select { width: 100%; }
+      }
+
+      /* A row's note explains it, so the row does not draw a line between them. */
+      .settings-sections .team-open-row:has(+ .digest-note:not(:empty)),
+      .settings-sections [id^='sign-in-method-'] > .team-open-row,
+      .settings-sections .team-open-row:has(+ .settings-row-error) {
+        border-bottom: 0;
+        padding-bottom: 8px;
+      }
+
+      /* Settings > General > Updates. */
+      #org-page-updates .team-actions-row { margin-bottom: 8px; }
+      #updates-notes { color: var(--accent-ink); }
+      #update-now { display: inline-flex; align-items: center; gap: 4px; text-decoration: none; }
+
+      #settings-signin-actions,
+      #settings-email-actions,
+      #settings-section-backup .btn-primary {
+        margin-top: 12px;
+      }
+
+      .settings-sections .theme-row {
+        padding: 4px 0;
+        margin-bottom: 8px;
+      }
+
+      .settings-sections .theme-toggle button.active {
+        box-shadow: none;
+      }
+
+      .settings-sections .settings-disconnect-group {
+        margin-bottom: 0;
+      }
+
+      @media (max-width: 760px) {
+        #settings-sheet {
+          align-items: stretch;
+        }
+
+        .settings-popup {
+          width: 100%;
+          max-height: none;
+          min-height: 0;
+          height: 100%;
+          border: 0;
+          border-radius: 0;
+        }
+
+        .settings-popup-head {
+          padding: max(env(safe-area-inset-top), 16px) 16px 0;
+        }
+
+        .settings-popup-body {
+          grid-template-columns: minmax(0, 1fr);
+          padding: 0 16px max(env(safe-area-inset-bottom), 16px);
+        }
+
+        /* The list of sections, or one of them: showSettingsMenu() in js/settings-page.js. */
+        #settings-sheet:not(.settings-menu) .settings-nav,
+        #settings-sheet.settings-menu :is(.settings-sections, #settings-back) { display: none; }
+        #settings-back { display: inline-flex; }
+        .settings-nav-item { min-height: 44px; font-size: 16px; }
+        .settings-nav-item[aria-current='true'] { background: none; box-shadow: none; font-weight: 400; }
       }

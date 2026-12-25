@@ -1,0 +1,64 @@
+# Brain Locker backup for GitHub Actions.
+# Save as .github/workflows/brainlocker-backup.yml in the PRIVATE backup repo, next to backup.mjs.
+#   Settings > Secrets and variables > Actions:
+#     secret   SB_EXPORT_TOKEN   the sbx_ token (see README)
+#     variable SB_URL            https://your-brain.example.com
+name: Brain Locker backup
+
+on:
+  schedule:
+    - cron: "17 3 * * *" # daily, 03:17 UTC
+  workflow_dispatch:
+    inputs:
+      allow_shrink:
+        description: "Accept a much smaller export for this one run (you removed teams or memories on purpose)"
+        type: choice
+        options: ["no", "yes"]
+        default: "no"
+
+# The job can write to this repo and nothing else.
+permissions:
+  contents: write
+
+concurrency:
+  group: brainlocker-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch || github.ref_name }}
+
+      - name: Back up
+        env:
+          SB_URL: ${{ vars.SB_URL }}
+          SB_EXPORT_TOKEN: ${{ secrets.SB_EXPORT_TOKEN }}
+          ALLOW_SHRINK: ${{ inputs.allow_shrink == 'yes' && '1' || '' }}
+        run: |
+          set -eu
+          node --version
+          node backup.mjs
+
+      - name: Commit and push if something changed
+        env:
+          BRANCH: ${{ github.event.repository.default_branch || github.ref_name }}
+        run: |
+          set -eu
+          git config user.name "brainlocker-backup"
+          git config user.email "brainlocker-backup@users.noreply.github.com"
+          git add -A -- export.json teams
+          if git diff --cached --quiet; then
+            echo "Nothing changed."
+            exit 0
+          fi
+          git commit -m "backup: $(date -u +%Y-%m-%d)"
+          # The branch may have moved since checkout. Rebase and retry; never force.
+          for attempt in 1 2 3; do
+            if git push origin "HEAD:refs/heads/${BRANCH}"; then exit 0; fi
+            git pull --rebase origin "${BRANCH}" || { git rebase --abort || true; exit 1; }
+          done
+          exit 1

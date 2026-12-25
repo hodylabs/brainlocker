@@ -207,6 +207,20 @@ describe("GET /list and GET /recall describe a memory the same way", () => {
     expect(rows.every((r: any) => "actor_name" in r && r.actor_name === null)).toBe(true);
   });
 
+  it("marks only the reader's own shared memory as theirs, also beside a colleague called You", async () => {
+    await sqlite.db.prepare("UPDATE users SET name = 'You' WHERE id = ?").bind(bob.userId).run();
+    seed("mine-shared", roots.companyWorkspaceId, roots.ownerUserId, "On-call rotates Friday", ["oncall"]);
+    seed("their-shared", roots.companyWorkspaceId, bob.userId, "On-call rotates Monday", ["oncall"]);
+    const listed = await jsonOf(await call("/list?n=50", "test-token"));
+    const recalled = (await jsonOf(await call("/recall?query=on-call%20rotates&topK=10&synthesize=false", "test-token"))).results;
+    for (const rows of [listed, recalled]) {
+      const of = (id: string) => { const r = rows.find((x: any) => x.id === id); return [r.actor_name, r.actor_is_you]; };
+      expect([of("mine-shared"), of("their-shared")]).toEqual([["You", true], ["You", undefined]]);
+    }
+    const entry = (await jsonOf(await call("/entry?id=mine-shared", "test-token"))).entry;
+    expect([entry.actor_name, entry.actor_is_you]).toEqual(["You", true]);
+  });
+
   it("both endpoints agree on the layer and the author for one memory", async () => {
     seed("their-shared", roots.companyWorkspaceId, bob.userId, "On-call rotates Monday", ["oncall"]);
 

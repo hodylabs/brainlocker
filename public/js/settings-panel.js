@@ -53,15 +53,8 @@ function clearSettingError(key) {
 /** The effective value each select currently shows, for Undo's "prior value". */
 const settingsCurrent = { TRASH_RETENTION_DAYS: null, VERSION_KEEP: null };
 
-function openSettingsSheet() {
-  closeMenu();
-  document.getElementById('settings-sheet').classList.add('open');
-  loadSettingsPanel();
-}
-
-function closeSettingsSheet() {
-  document.getElementById('settings-sheet').classList.remove('open');
-}
+// The controls live in the Settings popup, Data and retention > History and trash;
+// settings-page.js opens it and calls loadSettingsPanel there.
 
 /**
  * Rebuild one select's options from the fixed choices, plus a "Custom
@@ -97,6 +90,14 @@ function updateResetVisibility(key, value) {
   const btn = document.getElementById(SETTINGS_RESET_BTN_ID[key]);
   if (!btn) return;
   btn.hidden = teamIsAdmin === false || value === SETTINGS_DEFAULT[key];
+  // Every new value comes by here, and the line in the list shows one.
+  if (typeof renderOrgLists === 'function') renderOrgLists();
+}
+
+/** The line in Data and retention. */
+function historyLineState() {
+  const days = settingsCurrent.TRASH_RETENTION_DAYS;
+  return [typeof days === 'number' ? retentionDaysLabel(days) : ''];
 }
 
 function applySettingsRole(admin) {
@@ -110,9 +111,11 @@ function applySettingsRole(admin) {
 }
 
 async function loadSettingsPanel() {
+  let cfg = {};
+  if (typeof aiLimitSaved === 'object') aiLimitSaved.changed = false;
   try {
     const data = await readTeamConfig();
-    const cfg = data?.config || {};
+    cfg = data?.config || {};
     settingsCurrent.TRASH_RETENTION_DAYS = cfg.TRASH_RETENTION_DAYS;
     settingsCurrent.VERSION_KEEP = cfg.VERSION_KEEP;
     renderSettingsOptions('setting-trash-retention', SETTINGS_CHOICES.TRASH_RETENTION_DAYS, cfg.TRASH_RETENTION_DAYS, retentionDaysLabel);
@@ -127,6 +130,7 @@ async function loadSettingsPanel() {
   // A solo owner's GET /team/members also answers 200 (team.js's own note on
   // teamIsAdmin), so this reads the same as team.js's own admin-only rows.
   applySettingsRole(teamIsAdmin !== false);
+  if (typeof loadAiUsage === 'function') await loadAiUsage(cfg);
 }
 
 /**
@@ -179,26 +183,31 @@ async function onSettingChange(selectId, key) {
   if (!sel) return;
   const previous = settingsCurrent[key];
   const value = Number(sel.value);
+  const same = orgSamePerson();
   try {
     await patchSetting(key, value);
+    if (!same()) return;
     settingsCurrent[key] = value;
     updateResetVisibility(key, value);
     clearSettingError(key);
     showToast(t('settingsPanel.saved'), {
       action: t('team.undo'),
       onAction: async () => {
+        if (!same()) return;
         try {
           await patchSetting(key, previous);
+          if (!same()) return;
           settingsCurrent[key] = previous;
           renderSettingsOptions(selectId, SETTINGS_CHOICES[key], previous, SETTINGS_LABEL[key]);
           updateResetVisibility(key, previous);
           clearSettingError(key);
         } catch (e) {
-          showToast(e.message || t('team.actionFailed'));
+          if (same()) showToast(e.message || t('team.actionFailed'));
         }
       },
     });
   } catch (e) {
+    if (!same()) return;
     // A refused write leaves the effective value unchanged; the select goes
     // back to it rather than sitting on a value the Worker never accepted.
     renderSettingsOptions(selectId, SETTINGS_CHOICES[key], previous, SETTINGS_LABEL[key]);
@@ -220,17 +229,20 @@ async function onSettingChange(selectId, key) {
  */
 async function resetSetting(key) {
   const selectId = SETTINGS_SELECT_ID[key];
+  const same = orgSamePerson();
   try {
     await requestConfig(`${WORKER_URL}/config/${key}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${AUTH_TOKEN}` },
     });
+    if (!same()) return;
     settingsCurrent[key] = SETTINGS_DEFAULT[key];
     renderSettingsOptions(selectId, SETTINGS_CHOICES[key], SETTINGS_DEFAULT[key], SETTINGS_LABEL[key]);
     updateResetVisibility(key, SETTINGS_DEFAULT[key]);
     clearSettingError(key);
     showToast(t('settingsPanel.wasReset'));
   } catch (e) {
+    if (!same()) return;
     if (e.status === 403) applySettingsRole(false);
     else showSettingError(key, e.message);
   }

@@ -11,6 +11,7 @@ import {
   getProject,
   knownProjectSlugs,
   listProjects,
+  parseImportedProject,
   updateProject,
 } from "../../src/projects/registry";
 import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
@@ -188,6 +189,18 @@ describe("projects registry", () => {
       expect(row).toMatchObject({ id: "website", name: "Site", description: "old", aliases: ["web"], status: "active" });
       expect(row.updated_at).toEqual(expect.any(Number));
       expect((await getProject(db, ["ws1"], "website"))[0]).toEqual(row);
+    });
+
+    it("keeps the limit over several edits, and gives a project that took another one in room for both", async () => {
+      const some = (from: number, n: number) => Array.from({ length: n }, (_, i) => `tag${from + i}`);
+      await updateProject(db, "ws1", "website", { aliases: some(0, 16) });
+      await expect(updateProject(db, "ws1", "website", { aliases: some(0, 17) })).rejects.toThrow("at most 16 aliases");
+      const both = ["project:shop", ...some(0, 32)];
+      await db.prepare(`UPDATE projects SET aliases = ? WHERE id = 'website'`).bind(JSON.stringify(both)).run();
+      expect((await updateProject(db, "ws1", "website", { aliases: both })).aliases).toEqual(both);
+      await expect(updateProject(db, "ws1", "website", { aliases: [...both, "one-more"] })).rejects.toThrow("at most 32 aliases");
+      expect(parseImportedProject({ id: "website", name: "W", aliases: both }).ok).toBe(true);
+      expect(parseImportedProject({ id: "website", name: "W", aliases: [...both, "one-more"] }).ok).toBe(false);
     });
 
     it("replaces aliases wholesale with validation", async () => {

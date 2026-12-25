@@ -19,6 +19,7 @@ import { DEFAULTS } from "../../src/config";
 import { FTS_READY_KV_KEY } from "../../src/constants";
 import type { Env } from "../../src/env";
 import type { Identity } from "../../src/lib/identity";
+import { makeIdentity } from "../helpers/make-identity";
 
 function mulberry32(seed: number) {
   return function random() {
@@ -59,7 +60,7 @@ async function brain() {
   return { sqlite, env };
 }
 
-const member = (personal: string): Identity => ({ userId: "u1", role: "member", personalWorkspaceId: personal, companyWorkspaceIds: [], defaultShare: "" });
+const member = (personal: string): Identity => (makeIdentity({ userId: "u1", role: "member", personalWorkspaceId: personal, companyWorkspaceIds: [], defaultShare: "" }));
 
 describe("df is the same on both routes", () => {
   it("the counts and the pass agree, and every LIKE match is a MATCH match, across 150 randomized mixed-Unicode corpora", async () => {
@@ -102,6 +103,14 @@ describe("df is the same on both routes", () => {
       expect(df!.get("kelvin"), route).toBe(2);
       expect(df!.get("class"), route).toBe(1);
     }
+    sqlite.close();
+  });
+
+  it("a held note's words count on neither route", async () => {
+    const { sqlite, env } = await brain();
+    for (const id of ["a", "b"]) seedIn(sqlite, id, "ws-a", "kelvin class", 1);
+    await sqlite.db.prepare(`UPDATE entries SET tags = '["quarantine:instruction"]' WHERE id = 'b'`).run();
+    for (const route of ["counts", "pass"] as const) expect([...(await dfThroughRoute(env, ["kelvin", "class"], null, route))!], route).toEqual([["kelvin", 1], ["class", 1]]);
     sqlite.close();
   });
 });

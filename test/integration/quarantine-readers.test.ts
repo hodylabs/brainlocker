@@ -102,7 +102,7 @@ describe("a held row is never an insight candidate or a graph-pass input", () =>
 
   function accrualEnv(s: SqliteD1, matches: unknown[]) {
     const vectorize = makeVectorizeMock({
-      getByIds: vi.fn().mockImplementation(async (ids: string[]) => ids.map(id => ({ id, values: new Array(384).fill(0.1) }))),
+      getByIds: vi.fn().mockImplementation(async (ids: string[]) => ids.map(id => ({ id, values: new Array(512).fill(0.1) }))),
       query: vi.fn().mockResolvedValue({ matches }),
     });
     return { env: makeTestEnv(undefined, { DB: s.db as any, VECTORIZE: vectorize, OAUTH_KV: makeMemoryKV() }), vectorize };

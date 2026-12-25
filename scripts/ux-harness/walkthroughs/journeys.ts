@@ -114,9 +114,9 @@ export const journeys: Journey[] = [
     },
     async run(ctx) {
       await gotoHome(ctx.page, ctx.baseUrl);
-      // #mem-trash-link (Memories foot) and #menu-trash-btn (inside the closed #menu-sheet) both
+      // #mem-trash-link (Memories foot) and #menu-trash-btn (inside the closed Settings popup) both
       // call this same global; calling it directly is the robust way in here, the way gotoMemory
-      // already calls window.switchTab -- clicking through the menu's own open/close animation is
+      // already calls window.switchTab -- clicking through the popup's own open/close animation is
       // the fragile part, not the entry point's existence.
       const opened = await ctx.page.evaluate(() => {
         const fn = (window as unknown as { openTrashSheet?: () => unknown }).openTrashSheet;
@@ -541,24 +541,6 @@ export const journeys: Journey[] = [
       const versionKeep = await ctx.page.waitForSelector("#settings-sheet #setting-version-keep", { timeout: 3000 }).catch(() => null);
       if (!versionKeep) throw new NotBuilt("UX-H.3: settings panel", "no #setting-version-keep control in #settings-sheet");
       await ctx.shot("panel", "the settings panel with VERSION_KEEP");
-    },
-  },
-  {
-    id: "w20",
-    title: "What's-new line: upgrade a 3.7 seed, dismiss, reload",
-    async setup() {},
-    async run(ctx) {
-      await gotoHome(ctx.page, ctx.baseUrl);
-      const line = await ctx.page.$("#whats-new-line");
-      if (!line) throw new NotBuilt("UX-H.4: what's-new line", "no #whats-new-line element on the home board");
-      const visible = await ctx.page.evaluate(el => (el as HTMLElement).offsetParent !== null, line);
-      if (!visible) throw new NotBuilt("UX-H.4: what's-new line", "#whats-new-line exists but is not shown on a freshly-seeded 4.0 brain (needs a 3.7-shaped seed to be meaningful)");
-      await ctx.shot("line", "the what's-new line on the home board");
-      const dismiss = await ctx.page.$("#whats-new-dismiss");
-      if (dismiss) {
-        await dismiss.click();
-        await ctx.shot("dismissed", "the home board after dismissing the what's-new line");
-      }
     },
   },
   {

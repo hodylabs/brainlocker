@@ -8,6 +8,7 @@ import { calibrationQuery, decisionsActionable, parseDecisionOutcomeRow } from "
 import { calibrate } from "../../src/decisions/calibration";
 import type { Identity } from "../../src/lib/identity";
 import type { ScopeClause } from "../../src/lib/scope";
+import { makeIdentity } from "../helpers/make-identity";
 
 let sq: SqliteD1 | null = null;
 afterEach(() => {
@@ -17,13 +18,13 @@ afterEach(() => {
 
 const GATES = { minN: 10, minBucketN: 5, minTopicN: 5 };
 
-const AUTH: Identity = {
+const AUTH: Identity = makeIdentity({
   userId: "u1",
   role: "member",
   personalWorkspaceId: "ws-personal",
   companyWorkspaceIds: ["ws-company"],
   defaultShare: "",
-};
+});
 
 const READ_SCOPE: ScopeClause = { clause: "workspace_id IN (?, ?)", bindings: ["ws-personal", "ws-company"] };
 

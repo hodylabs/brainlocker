@@ -13,7 +13,9 @@ import { initializeDatabase, resetDatabaseInit } from "../../src/db/init";
 import { ensureTenantBootstrap } from "../../src/lib/tenancy";
 import { snapshotStatement, pruneStatement, type VersionReason } from "../../src/memory/versions";
 import { VERSIONS_SINCE_KV_KEY } from "../../src/constants";
+import { SPENT_CODES_KEPT_KEY } from "../../src/passkeys/setup";
 import type { Env } from "../../src/env";
+import { organizationSettings } from "../../src/lib/organization-settings";
 
 const ctx = { waitUntil: (_: Promise<any>) => {} } as ExecutionContext;
 
@@ -63,6 +65,10 @@ describe("GET /entry: history and timeline", () => {
     // pays one extra fallback statement (MIN(created_at)) the very first time, which is a one-off
     // cost this route's own budget does not carry.
     await env.OAUTH_KV.put(VERSIONS_SINCE_KV_KEY, "500");
+    // Nor the one read, once per install, of the setup codes used earlier.
+    await env.OAUTH_KV.put(SPENT_CODES_KEPT_KEY, "done");
+    // The access log's settings are read once a minute for each isolate (src/lib/organization-settings.ts): not this call's cost.
+    await organizationSettings(env);
     sqlite.issued.length = 0;
     const res = await worker.fetch(req("GET", "/entry?id=e1"), env, ctx);
     expect(res.status).toBe(200);
@@ -117,6 +123,7 @@ describe("GET /entry/version", () => {
     await seedRow("v1", "first");
     await edit("v1", "second", { now: 2000 });
 
+    await organizationSettings(env);
     sqlite.issued.length = 0;
     const res = await worker.fetch(req("GET", "/entry/version?id=v1&seq=1"), env, ctx);
     expect(res.status).toBe(200);

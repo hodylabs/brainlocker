@@ -175,7 +175,7 @@ async function save(): Promise<void> {
  * a sequence of Worker-side operations - create, redeploy, re-read in batches,
  * then free the old search data - and the last of those cannot be undone. So it
  * is deliberately NOT part of `staged`/`stagedModel`: Save must not be able to
- * commit it, Cancel must not look like it can stop it, and the chosen target
+ * commit it, Cancel must not look like it can stop it, and the search model
  * must never reach `apply_settings`' patch. Only `begin_embedding_migration`
  * writes it, after the new search data exists.
  *
@@ -185,28 +185,19 @@ async function save(): Promise<void> {
  *
  * Every state has a way out, which is the property the phase list is arranged
  * around. `running` has Pause. A stall that waiting cannot fix, and a loop that
- * stops moving, both have Start over. Both terminal screens have a route back to
- * the picker. A rebuild that leaves search incomplete with no button to press is
- * the failure mode this flow is designed against.
+ * stops moving, both have Start over. A rebuild that leaves search incomplete
+ * with no button to press is the failure mode this flow is designed against.
  */
-
-/**
- * One offerable way of reading memories.
- *
- * `level` is a copy key ("standard" | "finer" | "finest"), and it is what the
- * picker shows. Dimensions are deliberately not in the payload: a number like
- * 768 on a decision screen is exactly what the named level replaces.
- */
-/** `exceedsFreeStorage` is computed on the Rust side, because the window
- *  deliberately never sees dimension counts. */
-type EmbeddingChoice = { model: string; level: string; exceedsFreeStorage: boolean };
 
 type MigrationEstimate = {
   entries: number;
   chunksAtLeast: number;
-  currentModel: string;
-  /** Already ordered coarsest first by the Worker side; never re-sorted here. */
-  models: EmbeddingChoice[];
+  /** The search model a rebuild moves to. There is only one, so nothing is picked. */
+  model: string;
+  /** Already on that model, with an index that holds the memories. */
+  upToDate: boolean;
+  /** Computed on the Rust side: this window deliberately never sees dimension counts. */
+  exceedsFreeStorage: boolean;
 };
 
 /** A rebuild the Worker has on record, finished or not. */
@@ -244,7 +235,7 @@ type MigrationPhase =
   | "loadFailed"
   /** Estimate shown, nothing created yet. */
   | "idle"
-  /** Target picked, warning shown, waiting for an explicit yes. */
+  /** Warning shown, waiting for an explicit yes. */
   | "confirm"
   | "starting"
   | "running"
@@ -269,8 +260,6 @@ type MigrationPhase =
 const migration = {
   phase: "unloaded" as MigrationPhase,
   estimate: null as MigrationEstimate | null,
-  /** The picked target. Not staged - see the note above. */
-  target: null as string | null,
   /** Honest k-of-n, straight from the last step's `total - remaining`. */
   progress: null as { done: number; total: number; failed: number } | null,
   error: null as string | null,
@@ -308,38 +297,6 @@ function roundsFor(chunks: number): number {
   return Math.max(1, Math.round(chunks / CHUNKS_PER_ROUND));
 }
 
-/** The `level` a model is offered under, or null if the Worker doesn't offer it. */
-function levelOf(model: string): string | null {
-  return migration.estimate?.models.find(m => m.model === model)?.level ?? null;
-}
-
-/**
- * The name a user reads. Never the model id: an id was the last thing read
- * before a one-way operation, and it asked the reader to reason about the
- * position of an opaque string in a list.
- *
- * Falls back to the id only for a model the Worker does not offer - a reader set
- * outside the app, which must still show as selected rather than vanish.
- */
-function levelName(model: string): string {
-  const level = levelOf(model);
-  if (!level) return model;
-  const key = `settingsPanel.migration.levels.${level}.name` as const;
-  const name = t(key);
-  // t() returns the path when a key is missing; a dotted path on screen would be
-  // worse than the id it replaced.
-  return name === key ? model : name;
-}
-
-/** The trade-off, in plain language, for whichever level is selected. */
-function levelNotice(model: string): string | null {
-  const level = levelOf(model);
-  if (!level) return null;
-  const key = `settingsPanel.migration.levels.${level}.notice` as const;
-  const notice = t(key);
-  return notice === key ? null : notice;
-}
-
 /**
  * Whether there is leftover search data to free, by name.
  *
@@ -356,14 +313,8 @@ async function refreshOldIndex(): Promise<void> {
   }
 }
 
-/**
- * Estimate before anything is created, and any rebuild already on record.
- *
- * `forcePicker` is the "Change this again" route: a finished run stays on record,
- * so re-reading status would land straight back on the done screen and the two
- * terminal states would have no way out of the window.
- */
-async function loadMigration(forcePicker = false): Promise<void> {
+/** Estimate before anything is created, and any rebuild already on record. */
+async function loadMigration(): Promise<void> {
   try {
     const status = await invoke<MigrationStatus>("migration_status");
     // A status the Worker itself calls not-ok must not be read as "no rebuild in
@@ -377,17 +328,21 @@ async function loadMigration(forcePicker = false): Promise<void> {
     const estimate = await invoke<MigrationEstimate>("migration_estimate");
     migration.estimate = estimate;
     migration.error = null;
-    const run = status.state;
-    if (forcePicker || !run) {
-      migration.target = estimate.currentModel;
+    // A run on record counts only if it was for this model. One finished for an
+    // older one says nothing about whether the memories need reading again now.
+    const run = status.state?.model === estimate.model ? status.state : null;
+    await refreshOldIndex();
+    if (!run || (run.finishedAt && !estimate.upToDate)) {
+      // Old search data on record with no run means the switch was made and the
+      // reading never started. The new index can still hold something by then:
+      // whatever was saved since.
+      if (migration.oldIndex !== null) estimate.upToDate = false;
       migration.progress = null;
       migration.confirmFree = false;
       migration.phase = "idle";
     } else {
-      migration.target = run.model;
       migration.progress = { done: run.processed, total: run.totalAtStart, failed: run.failed };
       migration.phase = run.finishedAt ? "done" : "interrupted";
-      if (run.finishedAt) await refreshOldIndex();
     }
   } catch (e) {
     migration.phase = "loadFailed";
@@ -397,10 +352,9 @@ async function loadMigration(forcePicker = false): Promise<void> {
 }
 
 async function beginMigration(): Promise<void> {
-  const model = migration.target;
-  if (!model || migrationBusy()) return;
+  if (migrationBusy()) return;
   // A brain with no memories skips the warning screen, so a failed begin has to
-  // land back on the picker rather than on a screen that was never shown.
+  // land back on the first screen rather than on a screen that was never shown.
   const back: MigrationPhase = (migration.estimate?.entries ?? 1) === 0 ? "idle" : "confirm";
   migration.phase = "starting";
   migration.error = null;
@@ -409,10 +363,10 @@ async function beginMigration(): Promise<void> {
   try {
     // Creates the new search data, points the brain at it, and redeploys. The
     // reader is written here and nowhere else.
-    await invoke("begin_embedding_migration", { model });
+    await invoke("begin_embedding_migration");
   } catch (e) {
     // The old search data is still bound, so the brain is exactly as it was.
-    // Back with the target kept, so one click retries.
+    // One click retries.
     migration.phase = back;
     migration.error = errorText(e);
     render();
@@ -518,8 +472,8 @@ async function resumeMigration(): Promise<void> {
  * exit at all - every Carry on reruns the same batch. It costs AI allowance for
  * work already paid for once, which is why the screens that offer it say so.
  *
- * It does not land on the picker afterwards. The brain is already reading the new
- * search data, so stopping here would leave search incomplete with nothing
+ * It does not land on the first screen afterwards. The brain is already reading
+ * the new search data, so stopping here would leave search incomplete with nothing
  * running to complete it; starting the batches again is what "start over" means.
  */
 async function restartMigration(): Promise<void> {
@@ -635,43 +589,8 @@ function estimateCount(e: MigrationEstimate): string {
   return t("settingsPanel.migration.entries", { entries: num(e.entries) });
 }
 
-function migrationPicker(e: MigrationEstimate): HTMLElement[] {
-  const select = h("select", { class: "locale-select" }) as HTMLSelectElement;
-  // Already ordered coarsest first, and there is nothing left to sort by:
-  // dimensions no longer reach this window at all.
-  const label = (model: string) =>
-    model === e.currentModel
-      ? t("settingsPanel.migration.inUse", { name: levelName(model) })
-      : levelName(model);
-  for (const choice of e.models) {
-    select.append(h("option", { value: choice.model }, [label(choice.model)]));
-  }
-  // A reader set outside the app must still show as selected rather than
-  // silently reading as the first entry.
-  if (!e.models.some(m => m.model === e.currentModel)) {
-    select.append(h("option", { value: e.currentModel }, [label(e.currentModel)]));
-  }
-  select.value = migration.target ?? e.currentModel;
-
-  // The one warning that is about a hard limit rather than a cost. On the free
-  // plan, running out of stored space makes writes fail - there is no billing to
-  // absorb it - and the peak comes during the rebuild, while both the old and new
-  // search data are kept so the change can still be undone.
-  const storageWarning = () => {
-    const target = select.value;
-    const chosen = e.models.find(m => m.model === target);
-    return chosen?.exceedsFreeStorage && target !== e.currentModel
-      ? t("settingsPanel.migration.storageWarning")
-      : null;
-  };
-  select.disabled = locked();
-  select.addEventListener("change", () => {
-    migration.target = select.value;
-    migration.error = null;
-    render();
-  });
-
-  const sameAsCurrent = migration.target === null || migration.target === e.currentModel;
+function migrationOffer(e: MigrationEstimate): HTMLElement[] {
+  if (e.upToDate) return [migrationNote(t("settingsPanel.migration.upToDate"))];
   // Starting a rebuild locks the action bar, which would strand staged edits
   // with no way to save them. Ask for a clean slate first, and say so.
   const blockedByEdits = isDirty();
@@ -687,26 +606,20 @@ function migrationPicker(e: MigrationEstimate): HTMLElement[] {
     migration.error = null;
     render();
   });
-  (start as HTMLButtonElement).disabled = locked() || sameAsCurrent || blockedByEdits;
+  (start as HTMLButtonElement).disabled = locked() || blockedByEdits;
 
   const out: HTMLElement[] = [
     h("div", { class: "settings-migration-count" }, [estimateCount(e)]),
-    h("div", { class: "url-label settings-migration-pick" }, [
-      t("settingsPanel.migration.pickLabel"),
-    ]),
-    select,
+    migrationNote(t("settingsPanel.migration.offer")),
   ];
-  // What the selected level actually trades away, so the choice is not made by
-  // reading positions in a list.
-  const notice = levelNotice(migration.target ?? e.currentModel);
-  if (notice) out.push(migrationNote(notice));
-  out.push(migrationNote(t("settingsPanel.migration.pickNote")));
-  // Placed with the choice rather than on the warning screen: it is a reason to
-  // pick differently, not a step to acknowledge on the way past.
-  const storage = storageWarning();
-  if (storage) out.push(migrationNote(storage, "warn"));
-  if (sameAsCurrent) out.push(migrationNote(t("settingsPanel.migration.sameAsCurrent")));
-  else if (blockedByEdits) out.push(migrationNote(t("settingsPanel.migration.dirtyNote")));
+  // The one warning that is about a hard limit rather than a cost. On the free
+  // plan, running out of stored space makes writes fail - there is no billing to
+  // absorb it - and the peak comes during the rebuild, while both the old and new
+  // search data are kept so the change can still be undone.
+  if (e.exceedsFreeStorage) {
+    out.push(migrationNote(t("settingsPanel.migration.storageWarning"), "warn"));
+  }
+  if (blockedByEdits) out.push(migrationNote(t("settingsPanel.migration.dirtyNote")));
   out.push(migrationActions(start));
   return out;
 }
@@ -725,7 +638,7 @@ function migrationConfirm(): HTMLElement[] {
     migration.error ? t("common.tryAgain") : t("settingsPanel.migration.confirmButton"),
     () => void beginMigration(),
   );
-  // The same block as on the picker, repeated here: this screen stays up while
+  // The same block as on the first screen, repeated here: this screen stays up while
   // the user visits another pane, so edits can appear between the two clicks.
   const blockedByEdits = isDirty();
   (go as HTMLButtonElement).disabled = locked() || blockedByEdits;
@@ -734,7 +647,6 @@ function migrationConfirm(): HTMLElement[] {
     migration.error = null;
     render();
   });
-  const target = migration.target ?? "";
   const out = [
     migrationTitle(t("settingsPanel.migration.confirmTitle")),
     // One sentence at full weight. Everything under it is grey, and a screen
@@ -742,36 +654,19 @@ function migrationConfirm(): HTMLElement[] {
     h("div", { class: "settings-migration-lead" }, [t("settingsPanel.migration.confirmLead")]),
     migrationNote(t("settingsPanel.migration.confirmBody")),
     points,
-    // The named level, not the id: this is the last label before commitment.
-    h("div", { class: "settings-migration-target" }, [
-      t("settingsPanel.migration.targetLine", { name: levelName(target) }),
-    ]),
   ];
   // The id earns its place only here, as secondary text, for anyone who wants to
   // check exactly what they are about to be moved onto.
-  if (levelOf(target)) {
+  if (e) {
     out.push(
       h("div", { class: "settings-migration-model" }, [
-        t("settingsPanel.migration.modelLine", { name: target }),
+        t("settingsPanel.migration.modelLine", { name: e.model }),
       ]),
     );
   }
   if (blockedByEdits) out.push(migrationNote(t("settingsPanel.migration.dirtyNote")));
   out.push(migrationActions(go, back));
   return out;
-}
-
-/**
- * Both terminal screens were dead ends inside this window: the only route back
- * to the picker was closing it and opening it again.
- */
-function changeAgainButton(): HTMLElement {
-  return migrationButton("btn-ghost", t("settingsPanel.migration.changeAgain"), () => {
-    migration.phase = "loading";
-    migration.error = null;
-    render();
-    void loadMigration(true);
-  });
 }
 
 function startOverButton(): HTMLElement {
@@ -787,10 +682,7 @@ function migrationDone(): HTMLElement[] {
   ];
   // Nothing recorded as outstanding means nothing to free. Silently, with no
   // apology: there is no leftover data and therefore nothing to explain.
-  if (migration.oldIndex === null) {
-    out.push(migrationActions(changeAgainButton()));
-    return out;
-  }
+  if (migration.oldIndex === null) return out;
   out.push(
     h("div", { class: "url-label settings-migration-free" }, [
       t("settingsPanel.migration.freeLabel"),
@@ -804,7 +696,6 @@ function migrationDone(): HTMLElement[] {
           migration.confirmFree = true;
           render();
         }),
-        changeAgainButton(),
       ),
     );
     return out;
@@ -845,7 +736,7 @@ function migrationBody(): HTMLElement[] {
       ];
     case "idle":
       return migration.estimate
-        ? migrationPicker(migration.estimate)
+        ? migrationOffer(migration.estimate)
         : [migrationNote(t("settingsPanel.migration.loadFailed"))];
     case "confirm":
       return migrationConfirm();
@@ -956,7 +847,6 @@ function migrationBody(): HTMLElement[] {
       return [
         migrationTitle(t("settingsPanel.migration.freedTitle")),
         migrationNote(t("settingsPanel.migration.freedBody")),
-        migrationActions(changeAgainButton()),
       ];
   }
 }
@@ -1065,8 +955,7 @@ function controlCard(c: ControlView, readOnly = false): HTMLElement {
 /**
  * Both model dropdowns (LLM_MODEL and INSIGHT_LLM_MODEL) draw from the same
  * curated catalogue and show the id itself - there is no friendly-name layer
- * for these the way the migration picker has for embedding models, so the
- * option text is the id.
+ * for these, so the option text is the id.
  */
 function modelSelect(models: string[], current: string, onChange: (value: string) => void): HTMLSelectElement {
   const select = h("select", { class: "locale-select" }) as HTMLSelectElement;
@@ -1257,6 +1146,16 @@ async function boot(): Promise<void> {
   document.title = t("settingsPanel.title");
   void getCurrentWindow().setTitle(t("settingsPanel.title"));
   app.replaceChildren(h("p", { class: "settings-lede" }, [t("settingsPanel.saving")]));
+  const connection = await invoke<{ tokensOff?: boolean }>("get_connection_details").catch(() => null);
+  if (connection?.tokensOff) {
+    const open = h("button", { class: "btn-secondary" }, [t("integrations.openInBrowser")]);
+    open.addEventListener("click", () => void invoke("open_dashboard"));
+    app.replaceChildren(
+      h("h1", { class: "settings-title" }, [t("settingsPanel.title")]),
+      h("div", { class: "settings-status" }, [h("p", { class: "settings-lede" }, [t("settingsPanel.tokensOff")]), open]),
+    );
+    return;
+  }
   try {
     saved = await invoke<SettingsView>("get_brain_settings");
     try {

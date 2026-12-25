@@ -19,6 +19,7 @@ import { resolveEntryAction } from "../../src/memory/actions";
 import { readAgentBrief } from "../../src/brief/compute";
 import { VERSIONS_SINCE_KV_KEY } from "../../src/constants";
 import type { Env } from "../../src/env";
+import { organizationSettings } from "../../src/lib/organization-settings";
 
 let sqlite: SqliteD1;
 let env: Env;
@@ -151,6 +152,8 @@ describe("M2 history scope", () => {
     // A warm brain (any version ever written) has versions:since cached already; a cold one pays
     // one extra one-off fallback statement the first time, not a per-call cost.
     await env.OAUTH_KV.put(VERSIONS_SINCE_KV_KEY, "500");
+    // The access log's settings are read once a minute for each isolate (src/lib/organization-settings.ts): not this call's cost.
+    await organizationSettings(env);
     sqlite.issued.length = 0;
     await call("history", { id: "m" }, alice);
     // Before BE-11: entries (1) + entry_events (1, JOIN-based labels, no separate users read) +

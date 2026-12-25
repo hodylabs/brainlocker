@@ -26,16 +26,57 @@ const REDACTED = '[redacted]';
  * a file path or an English sentence: every pattern needs either a provider's
  * own prefix or an explicit `secret-ish name =` label in front of it.
  */
+/**
+ * Private key blocks (PEM, PGP), whole: the key is the payload, not the marker line. With an END line the block
+ * runs to it, unless another header comes first. With none (cut off, or quoted in part) it is only a key if 40+
+ * base64 characters follow the header within 400, and then it ends with the last piece of key, however the lines
+ * were pasted (escaped line breaks, indents, quotes), so prose around a header that was only mentioned survives.
+ */
+const PRIVATE_KEY_HEADER = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/g;
+const PRIVATE_KEY_END = /-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/g;
+const KEY_RUN = /[A-Za-z0-9+/=]{40,}/g;
+// What joins key lines, then a key line: a PEM or PGP field, a long base64 run, or a short one that ends its line.
+const KEY_PIECE =
+  /(?:\\+[nrt]|[\s>"'`,#*])*(?:(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset|MessageID): [^\n\\]*|[A-Za-z0-9+/=]{16,}|[A-Za-z0-9+/=]{1,15}(?=[ \t]*(?:["'`\r\n]|\\+[nr]|$)))/y;
+function redactPrivateKeys(text) {
+  const headers = [...text.matchAll(PRIVATE_KEY_HEADER)];
+  const ends = [...text.matchAll(PRIVATE_KEY_END)];
+  let out = '';
+  let at = 0;
+  let e = 0;
+  headers.forEach((h, i) => {
+    if (h.index < at) return;
+    const from = h.index + h[0].length;
+    const next = i + 1 < headers.length ? headers[i + 1].index : text.length;
+    while (e < ends.length && ends[e].index < from) e++;
+    let stop = from;
+    if (e < ends.length && ends[e].index < next) {
+      stop = ends[e].index + ends[e][0].length;
+    } else {
+      const near = text.slice(from, Math.min(from + 400, next)).split('-----')[0];
+      // Only hex is a hash and only slashes a path, not a key.
+      const run = [...near.matchAll(KEY_RUN)].find((r) => !/^(?:[0-9a-fA-F]+|[/=]+)$/.test(r[0]));
+      if (!run) return;
+      const eat = () => { KEY_PIECE.lastIndex = stop; while (stop < text.length && KEY_PIECE.test(text)) stop = KEY_PIECE.lastIndex; };
+      eat();
+      if (stop <= from + run.index) { stop = from + run.index; eat(); }
+    }
+    out += text.slice(at, h.index) + REDACTED;
+    at = stop;
+  });
+  return out + text.slice(at);
+}
+
 const SECRET_PATTERNS = [
-  // The whole PEM block, not just the marker line: the key is the payload.
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-  /\bsk-[A-Za-z0-9_-]{16,}/g,                       // OpenAI / Anthropic
-  /\bgh[posur]_[A-Za-z0-9]{20,}/g,                  // GitHub classic and OAuth
-  /\bgithub_pat_[A-Za-z0-9_]{20,}/g,                // GitHub fine-grained
-  /\bxox[baprs]-[A-Za-z0-9-]{10,}/g,                // Slack
-  /\bAKIA[0-9A-Z]{16}\b/g,                          // AWS access key id
-  /\bAIza[0-9A-Za-z_-]{35,}/g,                      // Google API key
-  /\b[rs]k_(?:live|test)_[A-Za-z0-9]{16,}/g,        // Stripe
+  // An escaped line break (\n, \r, \t) or a %XX escape just before a token is a separator, not part of the word.
+  /(?:\b|(?<=\\[nrt]|%[0-9A-Fa-f]{2}))sk-[A-Za-z0-9_-]{16,}/g,                  // OpenAI (also sk-proj-, sk-svcacct-, sk-admin-) / Anthropic
+  /(?:\b|(?<=\\[nrt]|%[0-9A-Fa-f]{2}))gh[posur]_[A-Za-z0-9]{20,}/g,             // GitHub classic and OAuth
+  /(?:\b|(?<=\\[nrt]|%[0-9A-Fa-f]{2}))github_pat_[A-Za-z0-9_]{20,}/g,           // GitHub fine-grained
+  /(?:\b|(?<=\\[nrt]|%[0-9A-Fa-f]{2}))glpat-[A-Za-z0-9_-]{20,}/g,               // GitLab
+  /(?:\b|(?<=\\[nrt]|%[0-9A-Fa-f]{2}))xox[baprs]-[A-Za-z0-9-]{10,}/g,           // Slack
+  /(?:\b|(?<=\\[nrt]|%[0-9A-Fa-f]{2}))(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,            // AWS access key id (long-lived and temporary)
+  /(?:\b|(?<=\\[nrt]|%[0-9A-Fa-f]{2}))AIza[0-9A-Za-z_-]{35,}/g,                 // Google API key
+  /(?:\b|(?<=\\[nrt]|%[0-9A-Fa-f]{2}))[rs]k_(?:live|test)_[A-Za-z0-9]{16,}/g,   // Stripe
   /\bnpm_[A-Za-z0-9]{30,}/g,                        // npm
   /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, // JWT
   // Any other long token: 32+ chars mixing digits, upper and lower case.
@@ -46,7 +87,7 @@ const SECRET_PATTERNS = [
 // `Bearer <token>` and `NAME=<value>` keep their prefix so the sentence still reads.
 const BEARER_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/g;
 // `scheme://user:password@host` keeps the user and host.
-const URL_CREDENTIALS = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:@/]+:)[^\s@/]{3,}@/gi;
+const URL_CREDENTIALS = /(?:\b|(?<=%[0-9A-Fa-f]{2}))([a-z][a-z0-9+.-]*:\/\/[^\s:@/]*:)[^\s@/]+@/gi;
 const ASSIGNMENT_PATTERN =
   /\b([A-Za-z0-9_.-]*(?:auth[_-]?token|access[_-]?token|api[_-]?key|apikey|token|secret|password|passwd|passphrase|credentials?|private[_-]?key|[_-]key))(\s*[:=]\s*)(["'`]?)([^\s"'`,;]{8,})\3/gi;
 
@@ -68,6 +109,7 @@ function redactSecrets(text, token) {
   if (typeof token === 'string' && token.trim().length >= 8) {
     out = out.split(token.trim()).join(REDACTED);
   }
+  out = redactPrivateKeys(out);
   for (const re of SECRET_PATTERNS) out = out.replace(re, REDACTED);
   out = out.replace(BEARER_PATTERN, `Bearer ${REDACTED}`);
   out = out.replace(URL_CREDENTIALS, `$1${REDACTED}@`);
@@ -305,8 +347,9 @@ async function main() {
   }
   if (!res.ok) {
     let detail = '';
-    try { const j = await res.json(); detail = String(j?.error ?? j?.code ?? ''); } catch { /* not JSON */ }
-    return fail(`session capture failed: HTTP ${res.status}${detail ? ` ${detail}` : ''}${hintFor(res.status)}`);
+    let code;
+    try { const j = await res.json(); code = j?.code; detail = String(j?.error ?? j?.code ?? ''); } catch { /* not JSON */ }
+    return fail(`session capture failed: HTTP ${res.status}${detail ? ` ${detail}` : ''}${hintFor(res.status, code)}`);
   }
 }
 

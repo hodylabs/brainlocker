@@ -1,3 +1,5 @@
+import { keptNoteSql, noteKept } from "../hold/condition";
+import { lockerClosedSql } from "../lib/lockers";
 import { getKind, type MemoryKind } from "../memory/kind";
 import type { Env } from "../env";
 import { EDGE_TYPES, type EdgeProvenance, type EdgeType } from "./types";
@@ -28,7 +30,7 @@ const DEFAULT_EDGE_WEIGHT = 0.5;
  * forbids introducing.
  */
 export const CROSS_WORKSPACE_LINK_MESSAGE =
-  "Both memories must be in the same workspace — move one into the other's workspace first";
+  "Both memories must be in the same workspace: move one into the other's workspace first";
 
 export function isValidEdgeType(type: string): type is EdgeType {
   return Object.prototype.hasOwnProperty.call(EDGE_TYPES, type);
@@ -92,7 +94,7 @@ export const GRAPH_FOLLOWS_WINDOW_MS = 30 * 60_000;
  */
 export function kindMismatchMessage(type: EdgeType): string {
   const allowed = allowedKindsFor(type)?.join(" or ") ?? "";
-  return `${edgeLabel(type)} links only ${allowed} memories — both entries must be classified ${allowed} first`;
+  return `${edgeLabel(type)} links only ${allowed} memories: both entries must be classified ${allowed} first`;
 }
 
 /** The kind on an entry row whose `tags` column was projected, or null. */
@@ -109,12 +111,12 @@ export function kindOfRow(row: { tags?: string | null }): MemoryKind | null {
  * the actor can read. `readable` is a SQL expression for a JSON array of workspace ids, normally
  * readableWorkspaces(identity) bound as one parameter; a system job passes the workspace it acts in.
  * Checked in the statement that writes the edge, so an endpoint moved out of reach after the caller's
- * own check gets no edge, and a private id never lands in an edge its readers could export.
+ * own check, or a locker that closed since, gets no edge, and a private id never lands in an edge its readers could export.
  */
 export function edgeEndpointsReadableSql(source: string, target: string, readable: string): string {
   const inReadable = (alias: string, id: string) =>
     // scope-checked: workspace_id IN the actor's readable workspaces, passed in as a JSON array
-    `EXISTS (SELECT 1 FROM entries ${alias} WHERE ${alias}.id = ${id} AND ${alias}.workspace_id IN (SELECT value FROM json_each(${readable})))`;
+    `EXISTS (SELECT 1 FROM entries ${alias} WHERE ${alias}.id = ${id} AND ${alias}.workspace_id IN (SELECT value FROM json_each(${readable})) AND NOT ${lockerClosedSql(`${alias}.workspace_id`)})`;
   return `${inReadable("es", source)} AND ${inReadable("et", target)}`;
 }
 
@@ -228,19 +230,21 @@ export async function deleteEdge(
   targetId: string,
   type: string | undefined,
   env: Env,
-): Promise<number> {
-  // scope-exempt: by-id: both endpoints checked readable at the route/MCP edge
-  let sql = `DELETE FROM edges WHERE ((source_id = ? AND target_id = ?) OR (source_id = ? AND target_id = ?))`;
+): Promise<number | "on_hold"> {
+  // scope-exempt: by-id: both endpoints checked readable at the route/MCP edge. hold: asks
+  let sql = `DELETE FROM edges WHERE ((source_id = ? AND target_id = ?) OR (source_id = ? AND target_id = ?))
+    AND NOT ${keptNoteSql("edges.source_id")} AND NOT ${keptNoteSql("edges.target_id")}`;
   const bindings: string[] = [sourceId, targetId, targetId, sourceId];
   if (type) {
     sql += ` AND type = ?`;
     bindings.push(type);
   }
   const result = await env.DB.prepare(sql).bind(...bindings).run();
-  return result.meta.changes ?? 0;
+  const deleted = result.meta.changes ?? 0;
+  return !deleted && (await noteKept(env.DB, sourceId, targetId)) ? "on_hold" : deleted;
 }
 
-const EDGE_INFER_THRESHOLD = 0.78;
+const EDGE_INFER_THRESHOLD = 0.88;
 const EDGE_INFER_MAX = 3;
 
 export async function inferEdgesOnWrite(
@@ -393,6 +397,7 @@ export async function inferEdgesOnWrite(
       // the old edge or the new one.
       statements.push(env.DB.prepare(
         // scope-exempt: by-id: the pair whose typed edge is being written, both endpoints already workspace-checked above
+        // hold: not asked: a guess of the app, and a better one takes its place
         `DELETE FROM edges
          WHERE ((source_id = ? AND target_id = ?) OR (source_id = ? AND target_id = ?))
            AND type = 'relates_to' AND provenance = 'inferred'`,

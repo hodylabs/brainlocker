@@ -50,7 +50,7 @@ describe("junk-link suppression", () => {
       present("new", "the-duplicate", "related");
       await inferEdgesOnWrite(
         "new",
-        [{ id: "the-duplicate", score: 0.97 }, { id: "related", score: 0.83 }],
+        [{ id: "the-duplicate", score: 0.997 }, { id: "related", score: 0.909 }],
         env,
         { suppressId: "the-duplicate" },
       );
@@ -75,7 +75,7 @@ describe("junk-link suppression", () => {
         weight: 0.85, provenance: "inferred", metadata: "{}", created_at: 1, updated_at: 1,
       });
 
-      await inferEdgesOnWrite("new", [{ id: "related", score: 0.83 }], env);
+      await inferEdgesOnWrite("new", [{ id: "related", score: 0.909 }], env);
 
       expect(db.edges.map((e: any) => e.type)).toEqual(["follows"]);
     });
@@ -84,7 +84,7 @@ describe("junk-link suppression", () => {
       present("new", "the-duplicate", "related");
       await inferEdgesOnWrite(
         "new",
-        [{ id: "the-duplicate", score: 0.97 }, { id: "related", score: 0.83 }],
+        [{ id: "the-duplicate", score: 0.997 }, { id: "related", score: 0.909 }],
         env,
       );
       const linked = db.edges.flatMap((e: any) => [e.source_id, e.target_id]).filter((id: string) => id !== "new");
@@ -98,7 +98,7 @@ describe("junk-link suppression", () => {
       return makeTestEnv(db, {
         VECTORIZE: makeVectorizeMock({
           query: vi.fn().mockResolvedValue({
-            matches: [{ id: "near", score: 0.88, metadata: { parentId: "near" } }],
+            matches: [{ id: "near", score: 0.943, metadata: { parentId: "near" } }],
           }),
         }),
       });
@@ -133,8 +133,8 @@ describe("junk-link suppression", () => {
         VECTORIZE: makeVectorizeMock({
           query: vi.fn().mockResolvedValue({
             matches: [
-              { id: "near", score: 0.88, metadata: { parentId: "near" } },
-              { id: "other", score: 0.81, metadata: { parentId: "other" } },
+              { id: "near", score: 0.943, metadata: { parentId: "near" } },
+              { id: "other", score: 0.897, metadata: { parentId: "other" } },
             ],
           }),
         }),
@@ -163,7 +163,7 @@ describe("junk-link suppression", () => {
         // Any candidate at all: the point is which entries are OFFERED to
         // inference, not what the index returns for them.
         VECTORIZE: {
-          query: async () => ({ matches: [{ id: "partner", score: 0.95, metadata: {} }] }),
+          query: async () => ({ matches: [{ id: "partner", score: 0.995, metadata: {} }] }),
           insert: async () => ({}), upsert: async () => ({}), deleteByIds: async () => ({}),
           getByIds: async () => [],
         } as any,
@@ -192,7 +192,7 @@ describe("junk-link suppression", () => {
         DB: sqlite.db as unknown as Env["DB"],
         OAUTH_KV: makeMemoryKV(),
         VECTORIZE: {
-          query: async () => ({ matches: [{ id: "first", score: 0.9, metadata: { parentId: "first" } }] }),
+          query: async () => ({ matches: [{ id: "first", score: 0.958, metadata: { parentId: "first" } }] }),
           insert: async () => ({}), upsert: async () => ({}), deleteByIds: async () => ({}), getByIds: async () => [],
         } as any,
       });
@@ -301,7 +301,7 @@ describe("junk-link suppression", () => {
         DB: sqlite.db as unknown as Env["DB"],
         OAUTH_KV: makeMemoryKV(),
         VECTORIZE: {
-          query: async () => ({ matches: [{ id: "ghost", score: 0.9, metadata: { parentId: "ghost" } }] }),
+          query: async () => ({ matches: [{ id: "ghost", score: 0.958, metadata: { parentId: "ghost" } }] }),
           insert: async () => ({}), upsert: async () => ({}), deleteByIds: async () => ({}), getByIds: async () => [],
         } as any,
       });

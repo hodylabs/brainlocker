@@ -81,6 +81,7 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
   window.addEventListener('beforeinstallprompt', (event) => {
     event.preventDefault()
     deferredInstallPrompt = event
+    labelInstallNudge()
   })
 }
 
@@ -112,23 +113,12 @@ function installGuideStepsHtml(platform) {
     .join('')
 }
 
-/**
- * Fills #install-guide-body. Android Chromium with a live native prompt skips
- * instructions entirely and leads with the real Install button (requirement:
- * "the guide's primary button is a REAL Install that calls prompt()").
- * Everything else gets a numbered step card in the platform's own words.
- */
+/** Fills #install-guide-body with the steps, in the platform's own words. */
 function renderInstallGuideBody() {
   const body = document.getElementById('install-guide-body')
   if (!body) return
 
   const why = `<p class="digest-note">${escHtml(t('installGuide.why'))}</p>`
-
-  if (hasNativeInstallPrompt()) {
-    body.innerHTML = why +
-      `<button class="install-guide-cta" type="button" onclick="triggerNativeInstallPrompt()">${escHtml(t('installGuide.installButton'))}</button>`
-    return
-  }
 
   const platform = detectPlatform()
   body.innerHTML = why +
@@ -137,8 +127,13 @@ function renderInstallGuideBody() {
 }
 
 /** Mirrors due.js's openDueSheet/closeDueSheet — same bottom-sheet convention, not a new modal system. */
+// Opens over Settings, Notifications without closing it (SETTINGS_ABOVE in settings-page.js), or from the nudge.
+// Where the browser can install by itself, that is the whole job: the steps are only for browsers that cannot.
 function openInstallGuide() {
-  if (typeof closeMenu === 'function') closeMenu()
+  if (hasNativeInstallPrompt()) {
+    dismissInstallNudge() // the prompt works once, so a banner still saying "Install" would be wrong
+    return void triggerNativeInstallPrompt()
+  }
   const sheet = document.getElementById('install-guide-sheet')
   if (sheet) sheet.classList.add('open')
   renderInstallGuideBody()
@@ -165,9 +160,19 @@ function shouldShowInstallNudge() {
   }
 }
 
+/** "Install" where one tap does it, "How to install" where the browser needs the steps. */
+function labelInstallNudge() {
+  const btn = typeof document !== 'undefined' && document.getElementById('install-nudge-action')
+  if (!btn) return
+  const native = hasNativeInstallPrompt()
+  btn.setAttribute('data-i18n', native ? 'installGuide.installButton' : 'installGuide.nudgeAction')
+  btn.textContent = native ? t('installGuide.installButton') : t('installGuide.nudgeAction')
+}
+
 function showInstallNudge() {
   if (!shouldShowInstallNudge()) return
   try { sessionStorage.setItem(INSTALL_NUDGE_SESSION_KEY, '1') } catch {}
+  labelInstallNudge()
   const el = document.getElementById('install-nudge-banner')
   if (el) el.hidden = false
 }

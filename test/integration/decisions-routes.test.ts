@@ -14,6 +14,7 @@ import { resolveIdentityByUserId, type Identity } from "../../src/lib/identity";
 import { updateEntryContent } from "../../src/capture/store";
 import { DEFAULTS } from "../../src/config";
 import type { Env } from "../../src/env";
+import { organizationSettings } from "../../src/lib/organization-settings";
 
 let sqlite: SqliteD1;
 let env: Env;
@@ -130,6 +131,8 @@ describe("GET /decisions/calibration", () => {
 describe("budgets", () => {
   it("GET /decisions costs two statements plus identity; GET /decisions/calibration costs one plus identity", async () => {
     seedDecision("b1");
+    // The access log's settings are read once a minute for each isolate (src/lib/organization-settings.ts): not this call's cost.
+    await organizationSettings(env);
     const issued = (fn: () => Promise<unknown>) => {
       const before = sqlite.issued.length;
       return fn().then(() => sqlite.issued.length - before);

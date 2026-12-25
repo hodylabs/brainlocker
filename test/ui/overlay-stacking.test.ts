@@ -21,7 +21,12 @@ import { describe, it, expect } from "vitest";
 const ROOT = resolve(import.meta.dirname, "../..");
 // Comments stripped first: they sit immediately above a rule and would
 // otherwise be read as part of its first selector.
-const CSS = readFileSync(resolve(ROOT, "public/css/main.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+// trash.css after main.css, the order index.html links them in: #trash-sheet's own rule lives there.
+const CSS = ["public/css/main.css", "public/css/trash.css"]
+  .map((f) => readFileSync(resolve(ROOT, f), "utf8"))
+  .join("\n")
+  .replace(/\/\*[\s\S]*?\*\//g, "");
+const HTML = readFileSync(resolve(ROOT, "public/index.html"), "utf8");
 
 /**
  * Every z-index declared for a selector, across all rules including media
@@ -50,7 +55,10 @@ function zIndexesFor(selector: string): number[] {
 const ACTION_MODALS = ["#confirm-dialog", "#append-sheet", "#edit-sheet"];
 
 /** Surfaces that hold a list and can launch an action modal from a row. */
-const CONTAINER_SHEETS = ["#stale-sheet", "#patterns-sheet", "#menu-sheet", "#integrations-sheet"];
+const CONTAINER_SHEETS = ["#stale-sheet", "#patterns-sheet", "#settings-sheet", "#trash-sheet"];
+
+/** Sheets a button inside the Settings popup opens, over it (SETTINGS_ABOVE in settings-page.js). */
+const OPENED_FROM_SETTINGS = ["#trash-sheet", "#patterns-sheet", "#install-guide-sheet"];
 
 describe("overlay stacking", () => {
   it("declares a z-index for every overlay it is guarding", () => {
@@ -75,6 +83,17 @@ describe("overlay stacking", () => {
           `${modal} must paint above ${sheet}, else a tap inside the sheet opens a dialog behind it`,
         ).toBeGreaterThan(effective(sheet));
       }
+    }
+  });
+
+  it("puts every sheet Settings opens above the popup", () => {
+    // Same z-index means later in index.html wins; a higher one wins outright.
+    const effective = (sel: string) => zIndexesFor(sel).at(-1) as number;
+    const at = (sel: string) => HTML.indexOf(`id="${sel.slice(1)}"`);
+    for (const sheet of OPENED_FROM_SETTINGS) {
+      expect(at(sheet), `${sheet} is in index.html`).toBeGreaterThan(0);
+      const above = effective(sheet) > effective("#settings-sheet") || (effective(sheet) === effective("#settings-sheet") && at(sheet) > at("#settings-sheet"));
+      expect(above, `${sheet} must paint above #settings-sheet, else it opens behind the popup`).toBe(true);
     }
   });
 });

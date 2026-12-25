@@ -23,7 +23,7 @@ async function main() {
   );
   if (!health.ok) {
     console.error(
-      `GET /health -> HTTP ${health.status}. Token or URL is wrong.`,
+      `GET /health -> HTTP ${health.status}. The URL is wrong, or the key is: it may be switched off or past its end date.`,
     );
     process.exit(1);
   }

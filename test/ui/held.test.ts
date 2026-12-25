@@ -138,7 +138,7 @@ describe("card shows the Held chip", () => {
 
   it("makeRecentCard shows the Held chip on a held memory and not on an ordinary one", () => {
     const ctx = baseCtx();
-    run(ctx, ["public/utils.js", "public/js/state.js", "public/js/recent.js"]);
+    run(ctx, ["public/utils.js", "public/js/state.js", "public/js/teams.js", "public/js/recent.js"]);
     const held = ctx.makeRecentCard({ id: "m1", content: "A very long note", tags: '["quarantine:too_long"]', created_at: Date.now(), source: "claude-desktop" });
     const ordinary = ctx.makeRecentCard({ id: "m2", content: "The pricing floor is $6k", tags: '["work"]', created_at: Date.now(), source: "claude-desktop" });
     expect(held.innerHTML).toContain("tag-chip--held");
@@ -147,7 +147,7 @@ describe("card shows the Held chip", () => {
 
   it("hides the redundant Not indexed chip on a held card: the Held chip already says so", () => {
     const ctx = baseCtx();
-    run(ctx, ["public/utils.js", "public/js/state.js", "public/js/recent.js"]);
+    run(ctx, ["public/utils.js", "public/js/state.js", "public/js/teams.js", "public/js/recent.js"]);
     const old = Date.now() - 7 * 86400000 // outside the vectorize grace window, where an ordinary unindexed card would show "Not indexed"
     const held = ctx.makeRecentCard({ id: "m1", content: "A very long note", tags: '["quarantine:too_long"]', created_at: old, source: "claude-desktop" });
     const ordinary = ctx.makeRecentCard({ id: "m2", content: "The pricing floor is $6k", tags: '["work"]', created_at: old, source: "claude-desktop" });

@@ -1,9 +1,12 @@
 import type { Env } from "../env";
 import { D1_MAX_BOUND_PARAMS } from "../constants";
-import { edgeEndpointsReadableSql, isSymmetric, isValidEdgeType } from "../graph/edges";
+import { edgeEndpointsReadableSql, isSymmetric, isValidEdgeType, kindOfRow, kindsAllowEdge } from "../graph/edges";
 import type { EdgeProvenance } from "../graph/types";
 import { PROVENANCE_VALUES } from "../graph/types";
-import { OWNER_WRITE_CONTEXT, type WriteContext } from "../lib/scope";
+import type { Identity } from "../lib/identity";
+import { lockerClosedSql, teamClosedSql } from "../lib/lockers";
+import { assertLockerOpen, FOREIGN_TEAM_MESSAGE, openTeams, OWNER_WRITE_CONTEXT, type WriteContext } from "../lib/scope";
+import { teamUnavailable } from "../lib/team-policy";
 import type { ChangeContext } from "../lib/audit";
 // MAX_ENTRY_ID_BYTES: the one bound on a caller-chosen entry id, applied through boundedEntryId.
 import { boundedEntryId } from "../vectorize/ids";
@@ -17,6 +20,9 @@ import { scoreWrite, type SignalHit } from "../quarantine/score";
 import { holdDecision, heldTagsFor, holdStatements, type PlaceholderSink } from "../quarantine/hold";
 import { Params, pruneStatement, snapshotStatement } from "../memory/versions";
 import { changedRows } from "../memory/trash";
+import { findSecret } from "../secrets/guard";
+import { findSensitive, sensitiveMode } from "../secrets/sensitive";
+import { importSkillsPage, IMPORT_SKILLS_PAGE, type ExportSkill, type SkillImportCounts, type SkillImportResult } from "../skills/backup";
 
 /**
  * Default page size: array positions examined per call, inserts and skips alike.
@@ -47,9 +53,10 @@ export const EDGE_ENDPOINT_QUERY_BATCH = Math.floor(D1_MAX_BOUND_PARAMS / 2);
 // versioning: exempt: creation — an imported row has no prior state to keep
 // scope-exempt: by-id existence probes across every workspace: an id is unique deployment-wide
 const ENTRY_INSERT_SQL_TEMPLATE =
-  `INSERT INTO entries (id, content, tags, source, created_at, updated_at, vector_ids, recall_count, importance_score, contradiction_wins, contradiction_losses, workspace_id, actor_id, valid_from, valid_until)
-   SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15
-   WHERE NOT EXISTS (SELECT 1 FROM entries WHERE id = ?1) AND NOT EXISTS (SELECT 1 FROM entries_trash WHERE id = ?1)`;
+  `INSERT INTO entries (id, content, tags, source, created_at, updated_at, vector_ids, recall_count, importance_score, contradiction_wins, contradiction_losses, workspace_id, actor_id, valid_from, valid_until, text_changed_at)
+   SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?18
+   WHERE NOT EXISTS (SELECT 1 FROM entries WHERE id = ?1) AND NOT EXISTS (SELECT 1 FROM entries_trash WHERE id = ?1)
+     AND (?16 = '' OR EXISTS (SELECT 1 FROM workspaces iw WHERE iw.id = ?16 AND iw.deleting = '' AND NOT ${teamClosedSql("iw.id")} AND COALESCE(iw.share_mode, '') NOT IN (SELECT value FROM json_each(?17))))`;
 
 function parseInsertColumns(sql: string): readonly string[] {
   const match = sql.match(/INSERT INTO entries \(([^)]+)\)/i);
@@ -88,7 +95,7 @@ export interface ImportProjectResult {
   detail?: string;
 }
 
-export type ImportResultItem = ImportEntryResult | ImportEdgeResult | ImportProjectResult;
+export type ImportResultItem = ImportEntryResult | ImportEdgeResult | ImportProjectResult | SkillImportResult;
 
 export interface ExportEntry {
   id: string;
@@ -97,6 +104,8 @@ export interface ExportEntry {
   source?: string;
   created_at?: number;
   updated_at?: number;
+  /** Absent in exports taken before 0.3.3: the note then counts as changed at updated_at. */
+  text_changed_at?: number | null;
   recall_count?: number;
   importance_score?: number;
   contradiction_wins?: number;
@@ -104,6 +113,8 @@ export interface ExportEntry {
   /** Track 2 (T-0089.2.1): absent in exports taken before validity windows; restored as NULL. */
   valid_from?: number | null;
   valid_until?: number | null;
+  /** Which workspace the row came from; used only by a restore that asks for teams. */
+  workspace_id?: string;
 }
 
 export interface ExportEdge {
@@ -113,10 +124,12 @@ export interface ExportEdge {
   weight?: number;
   provenance?: string;
   created_at?: number;
+  workspace_id?: string;
 }
 
 export interface ExportProject {
   id: string;
+  workspace_id?: string;
   name: string;
   description?: string;
   aliases?: string[];
@@ -131,9 +144,29 @@ export interface ExportPayload {
   edges?: ExportEdge[];
   /** Absent in exports taken before projects existed (version 2). */
   projects?: ExportProject[];
+  /** Absent in exports taken before skills existed. */
+  skills?: ExportSkill[];
+  /** The exporter's teams. Absent in files taken before teams were exported. */
+  teams?: { id: string; name?: string }[];
+  /** Old team ID to a team the importer is on, or to "personal". Checked by teamPlacement before any write. */
+  team_map?: unknown;
 }
 
 export interface ImportOptions {
+  /**
+   * Where a row from `exported` (its workspace_id in the file) is written. Absent: everything goes
+   * to writeCtx.workspaceId, the importer's personal memory.
+   */
+  resolveWorkspace?: (exported: string | undefined) => string;
+  /** Workspaces a link's memories may be read from. Defaults to the importer's personal one. */
+  readable?: string[];
+  /** The modes of a team in which this person may not add, checked again by each insert (stoppedModes in team-policy.ts). */
+  stoppedModes?: (workspaceId: string) => string[];
+  /**
+   * For a script key that may save and not read: the reply does not tell a project that was saved from one that was
+   * already there, so it cannot be used to ask which projects exist.
+   */
+  hideExistingProjects?: boolean;
   /** Page size — how many array positions of `entries` (then `edges`) one call examines. */
   limit?: number;
   /** Index into `entries` where this call's page starts. */
@@ -142,42 +175,63 @@ export interface ImportOptions {
   edgeOffset?: number;
   /** Index into `projects` where this call's page starts. */
   projectOffset?: number;
+  /** Index into `skills` where this call's page starts. */
+  skillOffset?: number;
+  /** The person, when they are signed in themselves. Absent for a token or a key: neither may write a skill. */
+  skillsFor?: Identity;
   /**
    * Whose workspace/actor the imported rows and edges are stamped with. Defaults
    * to OWNER_WRITE_CONTEXT ('', '') so existing unit fixtures compile — routes
    * that have a real Identity must pass one resolved at the edge.
    */
   writeCtx?: WriteContext;
-  /** Present, a standing:active row landing on this page invalidates the importer's own workspace cache (spec 15 2.6). */
+  /** Present, a standing:active row landing on this page invalidates the standing cache of each workspace it landed in (spec 15 2.6). */
   ctx?: ExecutionContext;
 }
 
-export interface ImportSummary {
+export interface ImportSummary extends SkillImportCounts {
   ok: true;
   imported: number;
   skipped: number;
-  /** Of `skipped`, ids in the importer's own trash: restore them instead of importing over them. */
+  /** Of `skipped`, ids in the trash of a workspace this import can read: restore them instead of importing over them. */
   skipped_in_trash: number;
   /** Rahil's decision (18-copy-deck.md 6.8): entries skipped for being over the 128 KB cap, a
    * subset of `skipped` broken out so the dashboard's "{n} memory was too long to import"
    * summary line has its own clear count. */
   skipped_too_large: number;
+  /** Rows skipped for holding a credential (SECRET_CHECK), also counted in `skipped`. They are not "already present". */
+  skipped_credential: number;
+  /** Rows for a shared locker that hold a card number or the like: skipped in mode block (also in `skipped`), or saved in mode warn (also in `imported`). */
+  skipped_sensitive: number;
+  saved_sensitive: number;
   failed: number;
   edges_imported: number;
   edges_skipped: number;
   edges_failed: number;
-  projects_imported: number;
-  projects_skipped: number;
+  projects_imported?: number;
+  projects_skipped?: number;
+  /** Instead of the two above with hideExistingProjects: saved now, or there already. Without the ones that hold a credential. */
+  projects_saved_or_present?: number;
   projects_failed: number;
+  /** Projects skipped for holding a credential (SECRET_CHECK), also counted in projects_skipped. */
+  projects_skipped_credential: number;
+  /** The same two counts for projects. */
+  projects_skipped_sensitive: number;
+  projects_saved_sensitive: number;
+  /** Memories and skills from a team the file lists that could not be placed in a team and went to personal. */
+  redirected_to_personal: number;
   remaining_entries: number;
   remaining_edges: number;
   remaining_projects: number;
+  remaining_skills: number;
   /** Pass back as ?offset= to continue. Equals entries.length when entries are done. */
   next_offset: number;
   /** Pass back as ?edge_offset= to continue. Advances only once entries are done. */
   next_edge_offset: number;
   /** Pass back as ?project_offset= to continue. Advances only once entries are done. */
   next_project_offset: number;
+  /** Pass back as ?skill_offset= to continue. Advances only once entries are done. */
+  next_skill_offset: number;
   results: ImportResultItem[];
   vectorize_hint: string;
 }
@@ -189,12 +243,23 @@ interface PendingEdge {
   weight: number;
   provenance: EdgeProvenance;
   created_at: number;
+  /** Set once both memories are known to be in this workspace. */
+  workspaceId?: string;
 }
 
 const DEFAULT_EDGE_WEIGHT = 0.5;
 
 interface PendingInsert {
   id: string;
+  workspaceId: string;
+  /** The workspace_id the file gave the row, if it was a string. */
+  fromWorkspace?: string;
+  /** Went to personal though the file names its team; counted only once the row is really inserted. */
+  redirected?: boolean;
+  /** Holds a card number or the like and is saved all the same (mode warn); counted as `redirected` is. */
+  sensitive?: boolean;
+  /** For a row going to a team: ImportOptions.stoppedModes, as JSON. */
+  stoppedModes?: string;
   /** The export's own id, when it was over MAX_ENTRY_ID_BYTES and the row takes a minted one instead. */
   originalId?: string;
   content: string;
@@ -203,6 +268,7 @@ interface PendingInsert {
   created_at: number;
   /** Validated payload value, defaulted to created_at — camelCase per the in-memory convention (see recall's updatedAt). */
   updatedAt: number;
+  textChangedAt: number | null;
   recall_count: number;
   importance_score: number;
   contradiction_wins: number;
@@ -280,6 +346,7 @@ export function parseImportBody(
   if (o.version !== undefined && o.version !== 2 && o.version !== 3) return { ok: false, error: "version must be 2 or 3" };
   if (!Array.isArray(o.entries)) return { ok: false, error: "entries must be an array" };
   if (o.projects !== undefined && !Array.isArray(o.projects)) return { ok: false, error: "projects must be an array" };
+  if (o.skills !== undefined && !Array.isArray(o.skills)) return { ok: false, error: "skills must be an array" };
   return {
     ok: true,
     payload: {
@@ -287,6 +354,55 @@ export function parseImportBody(
       entries: o.entries as ExportEntry[],
       edges: o.edges as ExportEdge[] | undefined,
       projects: o.projects as ExportProject[] | undefined,
+      skills: o.skills as ExportSkill[] | undefined,
+      teams: Array.isArray(o.teams) ? o.teams as ExportPayload["teams"] : undefined,
+      team_map: o.team_map,
+    },
+  };
+}
+
+/**
+ * Where a restore puts each row. Without `restore`, nothing is resolved and everything stays
+ * personal; a `team_map` then is a mistake, not something to ignore. With it, a row goes to its
+ * mapped team ("personal" is the caller's own memory: the dashboard's answer for a locker that cannot
+ * take its rows back), else to its own team if the caller is on it, else to personal. Checked before any
+ * write, so a bad map leaves nothing half-restored. Map keys are looked up in a Map built from
+ * the file's own keys, so `__proto__` or `constructor` can never resolve to anything.
+ */
+export function teamPlacement(
+  who: Pick<Identity, "personalWorkspaceId" | "companyWorkspaceIds" | "closedLockers">,
+  restore: boolean,
+  teamMap: unknown,
+): { ok: true; resolveWorkspace?: (exported: string | undefined) => string; readable?: string[] } | { ok: false; error: string } {
+  if (!restore) {
+    return teamMap === undefined ? { ok: true } : { ok: false, error: "team_map only works together with restore_teams=1" };
+  }
+  const map = new Map<string, string>();
+  if (teamMap !== undefined) {
+    if (!isImportRecordObject(teamMap)) return { ok: false, error: "team_map must be an object of old team IDs to team IDs" };
+    for (const [from, to] of Object.entries(teamMap)) {
+      if (typeof to !== "string") return { ok: false, error: "team_map must be an object of old team IDs to team IDs" };
+      if (to === "personal") {
+        map.set(from, who.personalWorkspaceId);
+        continue;
+      }
+      if (!who.companyWorkspaceIds.includes(to)) return { ok: false, error: FOREIGN_TEAM_MESSAGE };
+      assertLockerOpen(who, to);
+      map.set(from, to);
+    }
+  }
+  const teams = new Set(who.companyWorkspaceIds);
+  return {
+    ok: true,
+    readable: [who.personalWorkspaceId, ...openTeams(who)],
+    resolveWorkspace: exported => {
+      if (exported === undefined) return who.personalWorkspaceId;
+      const mapped = map.get(exported);
+      if (mapped !== undefined) return mapped;
+      if (!teams.has(exported)) return who.personalWorkspaceId;
+      // Refused, not put in My Locker: the file's shared memories would end up in the wrong place without a word.
+      assertLockerOpen(who, exported);
+      return exported;
     },
   };
 }
@@ -333,6 +449,7 @@ async function loadExistingIds(env: Env, ids: string[], withTrash = true): Promi
 function orphanVersionsDelete(env: Env, ids: string[]) {
   return env.DB.prepare(
     // scope-exempt: by-id: history of ids this batch inserts fresh; an imported row starts with none
+    // hold: not asked: history of a note that is neither there nor in the trash, so no hold can be on it
     `DELETE FROM entry_versions WHERE entry_id IN (SELECT value FROM json_each(?1))
        AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.id = entry_versions.entry_id)
        AND NOT EXISTS (SELECT 1 FROM entries_trash t WHERE t.id = entry_versions.entry_id)`,
@@ -445,6 +562,12 @@ export function parseCreatedAt(
   return { ok: true, value };
 }
 
+/** A row a restore placed in a team, not in the importer's own writeCtx workspace. */
+const inTeam = (row: PendingInsert, writeCtx: WriteContext) => row.workspaceId !== writeCtx.workspaceId;
+
+// The row's own workspace (the importer's actor still authors it). ?16, for a row going to a team, is teamStillLive
+// (team-policy.ts) in this statement's numbered form: a team deleted since resolveWorkspace takes nothing. ?17 is the
+// other half of modeStillAllows: neither does one whose rules changed.
 function bindInsert(env: Env, row: PendingInsert, writeCtx: WriteContext) {
   return env.DB.prepare(ENTRY_INSERT_SQL).bind(
     row.id,
@@ -458,10 +581,13 @@ function bindInsert(env: Env, row: PendingInsert, writeCtx: WriteContext) {
     row.importance_score,
     row.contradiction_wins,
     row.contradiction_losses,
-    writeCtx.workspaceId,
+    row.workspaceId,
     writeCtx.actorId,
     row.valid_from,
     row.valid_until,
+    inTeam(row, writeCtx) ? row.workspaceId : "",
+    row.stoppedModes ?? "[]",
+    row.textChangedAt,
   );
 }
 
@@ -510,12 +636,22 @@ async function attemptInsertRow(
  */
 async function retryInsertRow(
   env: Env, row: PendingInsert, writeCtx: WriteContext, change: ChangeContext, config: Readonly<Config>, now: number,
-  existingIds: Set<string>, results: ImportResultItem[], counters: { imported: number; failed: number },
+  existingIds: Set<string>, results: ImportResultItem[], counters: { imported: number; failed: number; redirected: number; sensitive: number },
 ): Promise<void> {
+  // Not a collision: the team it was going to was deleted (or claimed for deletion) after this import read it.
+  // Or its locker was closed, or its rules changed.
+  const unavailable = inTeam(row, writeCtx) ? await teamUnavailable(env.DB, row.workspaceId, JSON.parse(row.stoppedModes ?? "[]")) : null;
+  if (unavailable) {
+    counters.failed++;
+    results.push({ id: row.id, status: "failed", reason: unavailable.code ?? "foreign_team", detail: unavailable.message });
+    return;
+  }
   try {
     if (await attemptInsertRow(env, row, writeCtx, change, config, now)) {
       existingIds.add(row.id);
       counters.imported++;
+      if (row.redirected) counters.redirected++;
+      if (row.sensitive) counters.sensitive++;
       results.push(importedResult(row));
       return;
     }
@@ -533,6 +669,8 @@ async function retryInsertRow(
     if (await attemptInsertRow(env, fresh, writeCtx, change, config, now)) {
       existingIds.add(fresh.id);
       counters.imported++;
+      if (row.redirected) counters.redirected++;
+      if (row.sensitive) counters.sensitive++;
       results.push(importedResult(fresh));
       return;
     }
@@ -549,7 +687,7 @@ async function flushInsertBatch(
   batch: PendingInsert[],
   existingIds: Set<string>,
   results: ImportResultItem[],
-  counters: { imported: number; failed: number },
+  counters: { imported: number; failed: number; redirected: number; sensitive: number },
   writeCtx: WriteContext,
   config: Readonly<Config>,
 ): Promise<void> {
@@ -573,6 +711,8 @@ async function flushInsertBatch(
       if (insertLanded(written[offset])) {
         existingIds.add(row.id);
         counters.imported++;
+        if (row.redirected) counters.redirected++;
+        if (row.sensitive) counters.sensitive++;
         results.push(importedResult(row));
       } else {
         collided.push(row);
@@ -588,22 +728,25 @@ async function flushInsertBatch(
   }
 }
 
-/** Endpoint ids the importer can read: an id outside its workspaces reads exactly like a missing one. */
-async function loadReadableIds(env: Env, ids: string[], readable: string[]): Promise<Set<string>> {
-  const found = new Set<string>();
+/** Endpoint ids the importer can read, with the workspace and kind of each: an id outside its workspaces reads exactly like a missing one. */
+async function loadReadableIds(env: Env, ids: string[], readable: string[]): Promise<Map<string, { workspaceId: string; kind: ReturnType<typeof kindOfRow> }>> {
+  const found = new Map<string, { workspaceId: string; kind: ReturnType<typeof kindOfRow> }>();
   const step = D1_MAX_BOUND_PARAMS - 1;
   for (let i = 0; i < ids.length; i += step) {
     const batch = ids.slice(i, i + step);
     const { results } = await env.DB.prepare(
       // scope-checked: workspace_id IN the importer's readable workspaces, bound as one JSON array
-      `SELECT id FROM entries WHERE id IN (${batch.map(() => "?").join(", ")}) AND workspace_id IN (SELECT value FROM json_each(?))`,
-    ).bind(...batch, JSON.stringify(readable)).all() as { results: { id: string }[] };
-    for (const row of results) found.add(row.id);
+      `SELECT id, workspace_id, tags FROM entries WHERE id IN (${batch.map(() => "?").join(", ")}) AND workspace_id IN (SELECT value FROM json_each(?))`,
+    ).bind(...batch, JSON.stringify(readable)).all() as { results: { id: string; workspace_id: string; tags: string }[] };
+    for (const row of results) found.set(row.id, { workspaceId: row.workspace_id, kind: kindOfRow(row) });
   }
   return found;
 }
 
-function bindEdgeInsert(env: Env, edge: PendingEdge, writeCtx: WriteContext, readable: string[]) {
+/** The link lives in the one workspace both its memories are in; the guard re-checks that in the write. */
+function bindEdgeInsert(env: Env, edge: PendingEdge) {
+  const workspaceId = edge.workspaceId as string;
+  const readable = [workspaceId];
   let source = edge.source_id;
   let target = edge.target_id;
   if (isValidEdgeType(edge.type) && isSymmetric(edge.type) && source > target) {
@@ -612,14 +755,14 @@ function bindEdgeInsert(env: Env, edge: PendingEdge, writeCtx: WriteContext, rea
   const now = Date.now();
   const readableJson = JSON.stringify(readable);
   return env.DB.prepare(
-    // scope-exempt: by-id: the guard reads only this edge's endpoints, scoped by the importer's readable workspaces
+    // scope-exempt: by-id: the guard reads only this edge's endpoints, scoped to the one workspace the link lives in
     `INSERT INTO edges (id, source_id, target_id, type, weight, provenance, metadata, created_at, updated_at, workspace_id)
      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
      WHERE ${edgeEndpointsReadableSql("?", "?", "?")}
      ON CONFLICT(source_id, target_id, type) DO UPDATE SET weight = max(weight, excluded.weight), updated_at = excluded.updated_at`,
   ).bind(
     crypto.randomUUID(), source, target, edge.type, edge.weight, edge.provenance, "{}", edge.created_at, now,
-    writeCtx.workspaceId, source, readableJson, target, readableJson,
+    workspaceId, source, readableJson, target, readableJson,
   );
 }
 
@@ -629,12 +772,10 @@ async function flushEdgeBatch(
   existingEdgeKeys: Set<string>,
   results: ImportResultItem[],
   counters: { imported: number; failed: number; skipped: number },
-  writeCtx: WriteContext,
-  readable: string[],
 ): Promise<void> {
   if (!batch.length) return;
 
-  const stmts = batch.map(row => bindEdgeInsert(env, row, writeCtx, readable));
+  const stmts = batch.map(row => bindEdgeInsert(env, row));
   try {
     const written = await env.DB.batch(stmts);
     for (const [i, row] of batch.entries()) {
@@ -653,7 +794,7 @@ async function flushEdgeBatch(
   } catch {
     for (const row of batch) {
       try {
-        const res = await bindEdgeInsert(env, row, writeCtx, readable).run();
+        const res = await bindEdgeInsert(env, row).run();
         const key = normalizedEdgeKey(row.source_id, row.target_id, row.type);
         existingEdgeKeys.add(key);
         if ((res?.meta?.changes ?? 1) === 0) { counters.skipped++; continue; }
@@ -680,75 +821,120 @@ async function flushEdgeBatch(
 }
 
 const PROJECT_INSERT_SQL =
-  `INSERT INTO projects (id, workspace_id, name, description, aliases, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(workspace_id, id) DO NOTHING`;
+  `INSERT INTO projects (id, workspace_id, name, description, aliases, status, created_at, updated_at) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE NOT ${lockerClosedSql("?2")} ON CONFLICT(workspace_id, id) DO NOTHING`;
 
-async function loadExistingProjectIds(env: Env, workspaceId: string, ids: string[]): Promise<Set<string>> {
+const projectKey = (workspaceId: string, id: string) => `${workspaceId}\0${id}`;
+
+/** Which of these (workspace, id) pairs exist: one lookup limited to the workspaces this page writes to, matched on the pair here. */
+async function loadExistingProjectKeys(env: Env, workspaceIds: string[], ids: string[]): Promise<Set<string>> {
   const found = new Set<string>();
-  // The workspace id takes one of the bound parameters.
+  // The workspace list takes one of the bound parameters, as one JSON array.
   const chunk = D1_MAX_BOUND_PARAMS - 1;
   for (let i = 0; i < ids.length; i += chunk) {
     const batch = ids.slice(i, i + chunk);
     const { results } = await env.DB.prepare(
-      `SELECT id FROM projects WHERE workspace_id = ? AND id IN (${batch.map(() => "?").join(", ")})`,
-    ).bind(workspaceId, ...batch).all() as { results: { id: string }[] };
-    for (const row of results) found.add(row.id);
+      `SELECT workspace_id, id FROM projects WHERE workspace_id IN (SELECT value FROM json_each(?)) AND id IN (${batch.map(() => "?").join(", ")})`,
+    ).bind(JSON.stringify(workspaceIds), ...batch).all() as { results: { workspace_id: string; id: string }[] };
+    for (const row of results) found.add(projectKey(row.workspace_id, row.id));
   }
   return found;
 }
 
-function bindProjectInsert(env: Env, p: ImportedProject, writeCtx: WriteContext) {
+function bindProjectInsert(env: Env, p: ImportedProject, workspaceId: string) {
   return env.DB.prepare(PROJECT_INSERT_SQL).bind(
-    p.id, writeCtx.workspaceId, p.name, p.description, JSON.stringify(p.aliases), p.status, p.created_at, p.updatedAt,
+    p.id, workspaceId, p.name, p.description, JSON.stringify(p.aliases), p.status, p.created_at, p.updatedAt,
   );
 }
 
+/** Inserts that wrote nothing: either the project is there by now (a skip), or its locker was closed meanwhile (a failure, also when it is open again). */
+async function settleRefusedProjects(
+  env: Env,
+  refused: { project: ImportedProject; workspaceId: string }[],
+  results: ImportResultItem[],
+  counts: { skipped: number; failed: number },
+): Promise<void> {
+  if (!refused.length) return;
+  const workspaceIds = [...new Set(refused.map(p => p.workspaceId))];
+  const there = await loadExistingProjectKeys(env, workspaceIds, refused.map(p => p.project.id));
+  const why = new Map<string, Awaited<ReturnType<typeof teamUnavailable>>>();
+  for (const ws of workspaceIds) why.set(ws, await teamUnavailable(env.DB, ws));
+  for (const { project, workspaceId } of refused) {
+    if (there.has(projectKey(workspaceId, project.id))) { counts.skipped++; continue; }
+    const unavailable = why.get(workspaceId);
+    counts.failed++;
+    results.push({
+      project_id: project.id, status: "failed", reason: unavailable?.code ?? "insert_error",
+      detail: unavailable?.message ?? "The project was not saved. Restore the file again.",
+    });
+  }
+}
+
 /**
- * One page of projects, into the caller's workspace. An existing (workspace, id) keeps
+ * One page of projects, each into the workspace placeOf gives it. An existing (workspace, id) keeps
  * its row, as an existing entry id does. Nothing is queried for an empty page.
  */
 async function importProjectsPage(
   env: Env,
   page: ExportProject[],
-  writeCtx: WriteContext,
+  placeOf: (exported: unknown) => string,
   results: ImportResultItem[],
-): Promise<{ imported: number; skipped: number; failed: number }> {
-  const counts = { imported: 0, skipped: 0, failed: 0 };
+  config: Readonly<Config>,
+  hideExisting = false,
+): Promise<{ imported: number; skipped: number; failed: number; skippedCredential: number; skippedSensitive: number; savedSensitive: number }> {
+  const counts = { imported: 0, skipped: 0, failed: 0, skippedCredential: 0, skippedSensitive: 0, savedSensitive: 0 };
   if (!page.length) return counts;
 
-  const parsed = page.map(raw => parseImportedProject(raw));
-  const existing = await loadExistingProjectIds(env, writeCtx.workspaceId, parsed.flatMap(p => (p.ok ? [p.project.id] : [])));
+  const parsed = page.map(raw => ({ parsed: parseImportedProject(raw), workspaceId: placeOf((raw as { workspace_id?: unknown } | null)?.workspace_id) }));
+  const existing = await loadExistingProjectKeys(env, [...new Set(parsed.map(p => p.workspaceId))], parsed.flatMap(p => (p.parsed.ok ? [p.parsed.project.id] : [])));
 
-  const pending: ImportedProject[] = [];
-  for (const p of parsed) {
+  const pending: { project: ImportedProject; workspaceId: string; sensitive: boolean }[] = [];
+  for (const { parsed: p, workspaceId } of parsed) {
+    let sensitive: "off" | "warn" | "block" = "off";
     if (!p.ok) {
       counts.failed++;
       results.push({ project_id: p.id, status: "failed", reason: "invalid_project", detail: p.detail });
-    } else if (existing.has(p.project.id)) {
+    } else if (!hideExisting && existing.has(projectKey(workspaceId, p.project.id))) {
       counts.skipped++;
+    } else if (findSecret(config, p.project.name, p.project.description, p.project.aliases)) {
+      counts.skipped++;
+      counts.skippedCredential++;
+      results.push({ project_id: p.project.id, status: "skipped", reason: "credential" });
+    } else if ((sensitive = await sensitiveMode(env, workspaceId, findSensitive(p.project.id, p.project.name, p.project.description, p.project.aliases))) === "block") {
+      counts.skipped++;
+      counts.skippedSensitive++;
+      results.push({ project_id: findSensitive(p.project.id) ? "" : p.project.id, status: "skipped", reason: "sensitive" });
+    } else if (existing.has(projectKey(workspaceId, p.project.id))) {
+      counts.skipped++; // Only with hideExisting: the credential is told first, whether the project is there or not.
     } else {
       // Queued ids count as seen, so a duplicate later in the page is a skip.
-      existing.add(p.project.id);
-      pending.push(p.project);
+      existing.add(projectKey(workspaceId, p.project.id));
+      pending.push({ project: p.project, workspaceId, sensitive: sensitive === "warn" });
     }
   }
 
   for (let i = 0; i < pending.length; i += IMPORT_D1_BATCH_SIZE) {
     const chunk = pending.slice(i, i + IMPORT_D1_BATCH_SIZE);
-    const settle = (p: ImportedProject) => { counts.imported++; results.push({ project_id: p.id, status: "imported" }); };
+    const refused: typeof pending = [];
+    const settle = (p: (typeof pending)[number], res: Parameters<typeof insertLanded>[0]) => {
+      if (!insertLanded(res)) { refused.push(p); return; }
+      counts.imported++;
+      if (p.sensitive) counts.savedSensitive++;
+      if (!hideExisting) results.push({ project_id: p.project.id, status: "imported" });
+    };
     try {
-      await env.DB.batch(chunk.map(p => bindProjectInsert(env, p, writeCtx)));
-      chunk.forEach(settle);
+      const written = await env.DB.batch(chunk.map(p => bindProjectInsert(env, p.project, p.workspaceId)));
+      chunk.forEach((p, n) => settle(p, written[n]));
     } catch {
       for (const p of chunk) {
         try {
-          await bindProjectInsert(env, p, writeCtx).run();
-          settle(p);
+          settle(p, await bindProjectInsert(env, p.project, p.workspaceId).run());
         } catch (e) {
           counts.failed++;
-          results.push({ project_id: p.id, status: "failed", reason: "insert_error", detail: formatDbError(e) });
+          results.push({ project_id: p.project.id, status: "failed", reason: "insert_error", detail: formatDbError(e) });
         }
       }
     }
+    await settleRefusedProjects(env, refused, results, counts);
   }
   return counts;
 }
@@ -803,15 +989,26 @@ export async function importExportPayload(
   const edgeOffset = Math.min(Math.max(opts.edgeOffset ?? 0, 0), edges.length);
   const projects = body.projects ?? [];
   const projectOffset = Math.min(Math.max(opts.projectOffset ?? 0, 0), projects.length);
+  const skills = body.skills ?? [];
+  const skillOffset = Math.min(Math.max(opts.skillOffset ?? 0, 0), skills.length);
   const writeCtx = opts.writeCtx ?? OWNER_WRITE_CONTEXT;
-  // Import edges are automatic (round 5): both endpoints in the importer's own workspace, where the
-  // imported entries land and the edge is stamped. Anything else is skipped like a missing endpoint.
-  const readable = [writeCtx.workspaceId];
+  // Import edges are automatic (round 5): both endpoints in ONE workspace, where the edge is stamped.
+  // Anything else is skipped like a missing endpoint. Without a team restore that workspace is the
+  // importer's personal one, where every imported entry lands.
+  const readable = opts.readable ?? [writeCtx.workspaceId];
+  const restoring = opts.resolveWorkspace !== undefined;
+  const placeOf = (exported: unknown): string =>
+    opts.resolveWorkspace?.(typeof exported === "string" ? exported : undefined) ?? writeCtx.workspaceId;
+  // Teams the file names: a row from one of them that ends up personal is counted.
+  const fileTeams = new Set((body.teams ?? []).flatMap(t => (t && typeof t.id === "string" ? [t.id] : [])));
+  let redirected_to_personal = 0;
 
   const results: ImportResultItem[] = [];
   let imported = 0;
   let skipped = 0;
   let skipped_too_large = 0;
+  let skipped_credential = 0;
+  let skipped_sensitive = 0;
   let failed = 0;
   let edges_imported = 0;
   let edges_skipped = 0;
@@ -830,7 +1027,7 @@ export async function importExportPayload(
   // chunked query over exactly the ids that might insert.
   const parsedPage: ({ row: PendingInsert } | { failure: ImportEntryResult })[] = [];
   for (const entry of page) {
-    const parsed = parseEntryRow(entry);
+    const parsed = parseEntryRow(entry, placeOf);
     // One rule for every caller-chosen id (T-0089.1.1): over MAX_ENTRY_ID_BYTES it would leave no room
     // for the per-upload vector suffix under Vectorize's 64-byte limit, so the row takes a minted id.
     if ("row" in parsed) {
@@ -854,8 +1051,8 @@ export async function importExportPayload(
   let skipped_in_trash = 0;
 
   const pendingBatch: PendingInsert[] = [];
-  const batchCounters = { imported: 0, failed: 0 };
-  let importedStanding = false;
+  const batchCounters = { imported: 0, failed: 0, redirected: 0, sensitive: 0 };
+  const standingWorkspaces = new Set<string>();
   for (const p of parsedPage) {
     if ("failure" in p) {
       // "skipped" (currently only the too_large case) is not a validation failure: the record
@@ -872,9 +1069,9 @@ export async function importExportPayload(
     }
     if (trashedIds.has(p.row.id)) {
       skipped++;
-      // Only the importer's own trash is named (restore it instead); another workspace's trash row
-      // is a plain skip, the same as a live id elsewhere, so the reply never says where an id lives.
-      if (trashedIds.get(p.row.id) === writeCtx.workspaceId) {
+      // Only trash in the workspaces this import can read is named (restore it instead); any other
+      // workspace's trash row is a plain skip, the same as a live id elsewhere, so the reply never says where an id lives.
+      if (readable.includes(trashedIds.get(p.row.id) ?? "")) {
         skipped_in_trash++;
         results.push({ id: p.row.id, status: "skipped", reason: "in_trash" });
       }
@@ -884,12 +1081,31 @@ export async function importExportPayload(
       skipped++;
       continue;
     }
+    // A row that holds a key is skipped, not stored; the rest of the page goes on. Before the id is queued for a write.
+    if (findSecret(config, p.row.id, p.row.content, p.row.tags, p.row.source)) {
+      skipped++;
+      skipped_credential++;
+      // The id is left out of the reply when it is what holds the key.
+      results.push({ id: findSecret(config, p.row.id) ? "" : p.row.id, status: "skipped", reason: "credential" });
+      continue;
+    }
+    // Nobody is there to ask: in mode warn the row is saved and counted.
+    const sensitive = await sensitiveMode(env, p.row.workspaceId, findSensitive(p.row.id, p.row.content, p.row.tags, p.row.source));
+    if (sensitive === "block") {
+      skipped++;
+      skipped_sensitive++;
+      results.push({ id: findSensitive(p.row.id) ? "" : p.row.id, status: "skipped", reason: "sensitive" });
+      continue;
+    }
+    p.row.sensitive = sensitive === "warn";
     // Marking the id as seen at queue time makes a duplicate later in the same page
     // a skip; letting it into the batch would be a PRIMARY KEY conflict that fails
     // the whole batch into the per-row fallback.
     existingIds.add(p.row.id);
+    if (inTeam(p.row, writeCtx)) p.row.stoppedModes = JSON.stringify(opts.stoppedModes?.(p.row.workspaceId) ?? []);
     pendingBatch.push(p.row);
-    if (p.row.tags.includes("standing:active")) importedStanding = true;
+    if (p.row.tags.includes("standing:active")) standingWorkspaces.add(p.row.workspaceId);
+    p.row.redirected = restoring && p.row.workspaceId === writeCtx.workspaceId && fileTeams.has(p.row.fromWorkspace ?? "");
 
     if (pendingBatch.length >= IMPORT_D1_BATCH_SIZE) {
       await flushInsertBatch(env, pendingBatch.splice(0), existingIds, results, batchCounters, writeCtx, config);
@@ -899,8 +1115,9 @@ export async function importExportPayload(
     await flushInsertBatch(env, pendingBatch.splice(0), existingIds, results, batchCounters, writeCtx, config);
   }
   imported += batchCounters.imported;
+  redirected_to_personal += batchCounters.redirected;
   failed += batchCounters.failed;
-  if (opts.ctx && importedStanding) standingTouched(env, opts.ctx, await resolveConfig(env), [writeCtx.workspaceId]);
+  if (opts.ctx && standingWorkspaces.size) standingTouched(env, opts.ctx, await resolveConfig(env), [...standingWorkspaces]);
 
   const remaining_entries = entries.length - next_offset;
 
@@ -909,7 +1126,8 @@ export async function importExportPayload(
   // name either predates this import or was written by an earlier page.
   let next_edge_offset = edgeOffset;
   let next_project_offset = projectOffset;
-  let projectCounts = { imported: 0, skipped: 0, failed: 0 };
+  let projectCounts = { imported: 0, skipped: 0, failed: 0, skippedCredential: 0, skippedSensitive: 0, savedSensitive: 0 };
+  const skillPage = remaining_entries === 0 ? skills.slice(skillOffset, skillOffset + Math.min(limit, IMPORT_SKILLS_PAGE)) : [];
   if (remaining_entries === 0) {
     const edgePage = edges.slice(edgeOffset, edgeOffset + limit);
     next_edge_offset = edgeOffset + edgePage.length;
@@ -945,7 +1163,12 @@ export async function importExportPayload(
       }
       const { source_id, target_id, type } = p.edge;
       // Missing or not readable: the same plain skip, so the reply never says an id exists elsewhere.
-      if (!readableIds.has(source_id) || !readableIds.has(target_id)) {
+      // Both ends must really be in one workspace (a link across two would show one's id in the other).
+      const source = readableIds.get(source_id);
+      const target = readableIds.get(target_id);
+      // In a team the notes can be other people's: only a link that POST /link would accept there.
+      if (!source || !target || source.workspaceId !== target.workspaceId
+        || (source.workspaceId !== writeCtx.workspaceId && isValidEdgeType(type) && !kindsAllowEdge(type, source.kind, target.kind))) {
         edges_skipped++;
         continue;
       }
@@ -955,14 +1178,14 @@ export async function importExportPayload(
         continue;
       }
       existingEdgeKeys.add(edgeKey);
-      pendingEdgeBatch.push(p.edge);
+      pendingEdgeBatch.push({ ...p.edge, workspaceId: source.workspaceId });
 
       if (pendingEdgeBatch.length >= IMPORT_D1_BATCH_SIZE) {
-        await flushEdgeBatch(env, pendingEdgeBatch.splice(0), existingEdgeKeys, results, edgeBatchCounters, writeCtx, readable);
+        await flushEdgeBatch(env, pendingEdgeBatch.splice(0), existingEdgeKeys, results, edgeBatchCounters);
       }
     }
     if (pendingEdgeBatch.length) {
-      await flushEdgeBatch(env, pendingEdgeBatch.splice(0), existingEdgeKeys, results, edgeBatchCounters, writeCtx, readable);
+      await flushEdgeBatch(env, pendingEdgeBatch.splice(0), existingEdgeKeys, results, edgeBatchCounters);
     }
     edges_imported += edgeBatchCounters.imported;
     edges_failed += edgeBatchCounters.failed;
@@ -972,8 +1195,12 @@ export async function importExportPayload(
     // that only knows entries and edges still restores the first page of them.
     const projectPage = projects.slice(projectOffset, projectOffset + limit);
     next_project_offset = projectOffset + projectPage.length;
-    projectCounts = await importProjectsPage(env, projectPage, writeCtx, results);
+    projectCounts = await importProjectsPage(env, projectPage, placeOf, results, config, opts.hideExistingProjects);
   }
+  const { redirected, ...skillCounts } = await importSkillsPage(
+    env, opts.skillsFor, skillPage, placeOf, (exported) => typeof exported === "string" && fileTeams.has(exported), config, results,
+  );
+  redirected_to_personal += redirected;
 
   return {
     ok: true,
@@ -981,26 +1208,37 @@ export async function importExportPayload(
     skipped,
     skipped_in_trash,
     skipped_too_large,
+    skipped_credential,
+    skipped_sensitive,
+    saved_sensitive: batchCounters.sensitive,
     failed,
     edges_imported,
     edges_skipped,
     edges_failed,
-    projects_imported: projectCounts.imported,
-    projects_skipped: projectCounts.skipped,
+    ...(opts.hideExistingProjects
+      ? { projects_saved_or_present: projectCounts.imported + projectCounts.skipped - projectCounts.skippedCredential - projectCounts.skippedSensitive }
+      : { projects_imported: projectCounts.imported, projects_skipped: projectCounts.skipped }),
     projects_failed: projectCounts.failed,
+    projects_skipped_credential: projectCounts.skippedCredential,
+    projects_skipped_sensitive: projectCounts.skippedSensitive,
+    projects_saved_sensitive: projectCounts.savedSensitive,
+    ...skillCounts,
+    redirected_to_personal,
     remaining_entries,
     remaining_edges: edges.length - next_edge_offset,
     remaining_projects: projects.length - next_project_offset,
+    remaining_skills: skills.length - skillOffset - skillPage.length,
     next_offset,
     next_edge_offset,
     next_project_offset,
+    next_skill_offset: skillOffset + skillPage.length,
     results,
     vectorize_hint: "POST /vectorize-pending until remaining is 0",
   };
 }
 
 /** Parse one entry row into an insertable record, or the failure to report. */
-function parseEntryRow(entry: ExportEntry): { row: PendingInsert } | { failure: ImportEntryResult } {
+function parseEntryRow(entry: ExportEntry, placeOf: (exported: unknown) => string): { row: PendingInsert } | { failure: ImportEntryResult } {
   if (!isImportRecordObject(entry)) {
     return { failure: { id: "", status: "failed", reason: "invalid_entry" } };
   }
@@ -1039,7 +1277,8 @@ function parseEntryRow(entry: ExportEntry): { row: PendingInsert } | { failure: 
 
   const createdAtParsed = parseCreatedAt(entry.created_at);
   if (!createdAtParsed.ok) return { failure: { id, status: "failed", reason: createdAtParsed.reason } };
-  const created_at = createdAtParsed.value;
+  // Never a date to come, as for updated_at below: such a note would outlast the time its locker keeps notes.
+  const created_at = Math.min(createdAtParsed.value, Date.now());
 
   // Absent in exports taken before /export carried the field; created_at is what the
   // column would have coalesced to anyway. A restore must not launder a bad value into
@@ -1055,6 +1294,10 @@ function parseEntryRow(entry: ExportEntry): { row: PendingInsert } | { failure: 
   // clamped against this column) inherit the poisoned value forever. An uncapped import launders
   // exactly the bad value the check above already refuses to accept unbounded.
   const updatedAt = Math.min(rawUpdatedAt, Date.now());
+  const rawTextChangedAt = entry.text_changed_at ?? null;
+  if (rawTextChangedAt !== null && (typeof rawTextChangedAt !== "number" || !Number.isFinite(rawTextChangedAt))) {
+    return { failure: { id, status: "failed", reason: "invalid_text_changed_at" } };
+  }
 
   const recallCountParsed = parseOptionalNumber(entry.recall_count, "invalid_recall_count");
   if (!recallCountParsed.ok) return { failure: { id, status: "failed", reason: recallCountParsed.reason } };
@@ -1068,11 +1311,14 @@ function parseEntryRow(entry: ExportEntry): { row: PendingInsert } | { failure: 
   return {
     row: {
       id,
+      workspaceId: placeOf(entry.workspace_id),
+      fromWorkspace: typeof entry.workspace_id === "string" ? entry.workspace_id : undefined,
       content: contentParsed.value,
       tags: tagsParsed.tags,
       source,
       created_at,
       updatedAt,
+      textChangedAt: rawTextChangedAt === null ? null : Math.min(rawTextChangedAt, Date.now()),
       recall_count: recallCountParsed.value,
       importance_score: importanceParsed.value,
       contradiction_wins: winsParsed.value,

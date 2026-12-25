@@ -1,0 +1,56 @@
+name: Release files
+# Makes the two files of a release and signs them: the code as an archive, and the list of the parts it runs. Start it on
+# main BEFORE the release: GitHub locks the files of a release when it is published. The steps are in docs/FORK.md.
+#
+# It has no right to change the code, a tag or a release, and it installs no package. The signature is GitHub's proof of
+# which workflow made a file, from which commit. Nobody holds a key. It also goes into a public log that forgets nothing.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  files:
+    # Not in copies of this repository. Only what is on main went through a pull request.
+    if: github.repository == 'hodylabs/brainlocker' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # the proof of who signs
+      attestations: write # keep the signature on GitHub
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Make the archive and the parts list
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^export const BRAINLOCKER_VERSION = "\(.*\)";$/\1/p' src/env.ts)
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::src/env.ts has no version"
+            exit 1
+          fi
+          # Of an annotated tag the last line, with ^{}, is its commit.
+          released=$(git ls-remote origin "refs/tags/v$version" "refs/tags/v$version^{}" | tail -n 1)
+          if [ -n "$released" ] && [ "${released%%[[:space:]]*}" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::v$version exists already, with other code. Raise the version first."
+            exit 1
+          fi
+          node scripts/ci/license-keys.mjs
+          node scripts/ci/license-texts.mjs
+          mkdir release-files
+          git archive --format=tar.gz --prefix="brainlocker-$version/" -o "release-files/brainlocker-$version.tar.gz" HEAD
+          node scripts/build-sbom.mjs > "release-files/brainlocker-$version.cdx.json"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release-files/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: release-files/
+          if-no-files-found: error

@@ -2,7 +2,7 @@
 .SYNOPSIS
   Wires up Brain Locker for Claude Code and Codex CLI in one shot:
     - installs or updates global system instructions in ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md
-    - registers the /mcp endpoint as an MCP server via OAuth (no token ever stored here)
+    - registers the /mcp endpoint as an MCP server; you approve each app by signing in, in your browser
 
 .USAGE
   iex "& { $(irm <raw-url>/scripts/connect-ai-clients.ps1) } -WorkerUrl https://YOUR-WORKER-URL"
@@ -17,13 +17,13 @@ $ErrorActionPreference = "Stop"
 $RawBase = "https://raw.githubusercontent.com/hodylabs/brainlocker/main"
 
 if ([string]::IsNullOrWhiteSpace($WorkerUrl)) {
-  $WorkerUrl = Read-Host "Enter your Brain Locker worker URL (e.g. https://your-worker.workers.dev)"
+  $WorkerUrl = Read-Host "Enter the address of your Brain Locker (e.g. https://your-worker.workers.dev)"
 }
 
 $WorkerUrl = $WorkerUrl.TrimEnd("/")
 
-if ($WorkerUrl -notmatch "^https?://") {
-  Write-Error "Worker URL must start with http:// or https:// (got: $WorkerUrl)"
+if ($WorkerUrl -notmatch '^(https://|http://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?(/|$))') {
+  Write-Error "Worker URL must start with https:// (got: $WorkerUrl)"
   exit 1
 }
 
@@ -106,20 +106,21 @@ if ($RemoveTempHelper -and (Test-Path $InstructionBlockHelper)) {
 }
 Write-Host ""
 
-Write-Host "-- MCP server registration (OAuth - no token needed here) --"
+Write-Host "-- MCP server registration (you sign in from your browser) --"
 
 if (Get-Command claude -ErrorAction SilentlyContinue) {
   $alreadyRegistered = $false
-  try { claude mcp get brainlocker *> $null; $alreadyRegistered = $true } catch { $alreadyRegistered = $false }
+  try { claude mcp get brainlocker *> $null; $alreadyRegistered = ($LASTEXITCODE -eq 0) } catch { $alreadyRegistered = $false }
 
   if ($alreadyRegistered) {
     Write-Host "[Claude Code] 'brainlocker' MCP server is already registered - skipping."
   } else {
     try {
-      claude mcp add --transport http brainlocker $McpUrl
-      Write-Host "[Claude Code] Registered 'brainlocker'. You'll be prompted to authorize in your browser on first use."
+      claude mcp add --transport http --scope user brainlocker $McpUrl
+      if ($LASTEXITCODE -ne 0) { throw "claude mcp add exited with code $LASTEXITCODE" }
+      Write-Host "[Claude Code] Registered 'brainlocker'. Now sign in: claude mcp login brainlocker"
     } catch {
-      Write-Warning "[Claude Code] Failed to register 'brainlocker' - you can add it manually with:`n  claude mcp add --transport http brainlocker `"$McpUrl`""
+      Write-Warning "[Claude Code] Failed to register 'brainlocker' - you can add it manually with:`n  claude mcp add --transport http --scope user brainlocker `"$McpUrl`""
     }
   }
 } else {
@@ -128,16 +129,17 @@ if (Get-Command claude -ErrorAction SilentlyContinue) {
 
 if (Get-Command codex -ErrorAction SilentlyContinue) {
   $alreadyRegistered = $false
-  try { codex mcp get brainlocker *> $null; $alreadyRegistered = $true } catch { $alreadyRegistered = $false }
+  try { codex mcp get brainlocker *> $null; $alreadyRegistered = ($LASTEXITCODE -eq 0) } catch { $alreadyRegistered = $false }
 
   if ($alreadyRegistered) {
     Write-Host "[Codex CLI] 'brainlocker' MCP server is already registered - skipping."
   } else {
     try {
       codex mcp add brainlocker --url $McpUrl
-      Write-Host "[Codex CLI] Registered 'brainlocker' and started the OAuth login flow."
+      if ($LASTEXITCODE -ne 0) { throw "codex mcp add exited with code $LASTEXITCODE" }
+      Write-Host "[Codex CLI] Registered 'brainlocker' and started the sign-in."
     } catch {
-      Write-Warning "[Codex CLI] Failed to register 'brainlocker' - you can add it manually with:`n  codex mcp add brainlocker --url `"$McpUrl`""
+      Write-Warning "[Codex CLI] Failed to register 'brainlocker' - you can add it manually with:`n  codex mcp add brainlocker --url `"$McpUrl`"`nIf it was added but the sign-in failed, run:`n  codex mcp login brainlocker"
     }
   }
 } else {
@@ -147,18 +149,19 @@ if (Get-Command codex -ErrorAction SilentlyContinue) {
 Write-Host ""
 Write-Host "-- Done --"
 Write-Host "Reminders:"
-Write-Host "  - On first use you'll be prompted in your browser to enter your AUTH_TOKEN -"
-Write-Host "    that's the one-time OAuth handshake. (If you connect both Claude Code and"
-Write-Host "    Codex in the same browser session, you may only be asked once.)"
-Write-Host "  - Also using Cursor? Install the agent rule - see AI_Instructions/CURSOR_INSTRUCTIONS.md"
-Write-Host "    or the wiki Cursor Instructions page. Quick copy (PowerShell):"
-Write-Host '    New-Item -ItemType Directory -Force -Path (Join-Path $env:USERPROFILE ".cursor\rules") | Out-Null'
-Write-Host "    Invoke-WebRequest -Uri `"$RawBase/.cursor/rules/brainlocker-memory.mdc`" -OutFile (Join-Path `$env:USERPROFILE `".cursor\rules\brainlocker-memory.mdc`")"
-Write-Host "  - Also using the ChatGPT or Claude apps (not Codex CLI / Claude Code)? Their"
-Write-Host "    personalization / custom-instruction settings are account-level and have no"
-Write-Host "    public write API - paste AI_Instructions/CHATGPT_INSTRUCTIONS.md into ChatGPT's"
-Write-Host "    Settings -> Personalization -> Custom Instructions, and a similar block into"
-Write-Host "    claude.ai's profile preferences, by hand."
-Write-Host "  - Team Edition (v3.0.0): re-run this script after upgrades to refresh AI_Instructions/*.md."
-Write-Host "    v3.0.0 ships one shared team per brain; optional team/list_teams params are API plumbing"
-Write-Host "    for a future multi-team release. See CHANGELOG.md."
+Write-Host "  - Each app opens Brain Locker in your browser. Sign in there the way you always do, with your"
+Write-Host "    passkey or your company sign-in, check that the page names the app you are connecting, and"
+Write-Host "    approve it. No password or key goes into the app."
+Write-Host "    To sign in later or again:"
+Write-Host "      claude mcp login brainlocker"
+Write-Host "      codex mcp login brainlocker"
+Write-Host "  - Also using Cursor? Paste AI_Instructions/CURSOR_INSTRUCTIONS.md into Customize -> Rules as a user rule,"
+Write-Host "    or run this in a project folder to add the rule to that project only:"
+Write-Host '    New-Item -ItemType Directory -Force -Path ".cursor\rules" | Out-Null'
+Write-Host "    Invoke-WebRequest -Uri `"$RawBase/.cursor/rules/brainlocker-memory.mdc`" -OutFile `".cursor\rules\brainlocker-memory.mdc`""
+Write-Host "  - Also using the ChatGPT or Claude apps? Paste AI_Instructions/CHATGPT_INSTRUCTIONS.md into ChatGPT's"
+Write-Host "    Settings -> Personalization -> Custom instructions, and AI_Instructions/CLAUDE_INSTRUCTIONS.md into the"
+Write-Host "    instructions field in Claude's settings. ChatGPT Free and Go take 1,500 characters, too few for that file."
+Write-Host "  - Also using the Gemini app? Paste AI_Instructions/GEMINI_INSTRUCTIONS.md into Settings -> Personal Intelligence ->"
+Write-Host "    Instructions for Gemini."
+Write-Host "  - Run this script again after you update Brain Locker, to refresh the instructions."

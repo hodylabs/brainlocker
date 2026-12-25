@@ -757,6 +757,13 @@ describe("validateCalendarUrl", () => {
     );
   });
 
+  it("never repeats the private address when the connection fails", async () => {
+    vi.stubGlobal("fetch", async (url: string) => { throw new Error(`could not connect to ${url}`); });
+    const e = await validateCalendarUrl("https://cal.example.org/private-abc123/basic.ics").catch((x) => x);
+    expect(e.message).toMatch(/Couldn't reach that calendar link/);
+    expect(e.message).not.toContain("private-abc123");
+  });
+
   it("rejects when the body is not an iCal document", async () => {
     stubFetch(() => ({ ok: true, status: 200, text: async () => "<html><body>not a calendar</body></html>" }));
     await expect(validateCalendarUrl("https://example.com/page.html")).rejects.toThrow(

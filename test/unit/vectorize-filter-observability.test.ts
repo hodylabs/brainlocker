@@ -67,7 +67,7 @@ describe("GET /health — workspaceFilter", () => {
     const db = makeTestDb();
     const kv = makeMemoryKV();
     const env = makeTestEnv(db, {
-      VECTORIZE: makeVectorizeMock({ describe: vi.fn().mockResolvedValue({ dimensions: 384 }) }),
+      VECTORIZE: makeVectorizeMock({ describe: vi.fn().mockResolvedValue({ dimensions: 512 }) }),
       OAUTH_KV: kv,
     });
     const ctx = { waitUntil: (p: Promise<unknown>) => p } as unknown as ExecutionContext;
@@ -89,7 +89,7 @@ describe("GET /health — workspaceFilter", () => {
   it("reports supported: null and latchedAt: null on a fresh isolate that never rejected a filter", async () => {
     const db = makeTestDb();
     const env = makeTestEnv(db, {
-      VECTORIZE: makeVectorizeMock({ describe: vi.fn().mockResolvedValue({ dimensions: 384 }) }),
+      VECTORIZE: makeVectorizeMock({ describe: vi.fn().mockResolvedValue({ dimensions: 512 }) }),
     });
     const ctx = { waitUntil: (p: Promise<unknown>) => p } as unknown as ExecutionContext;
 
@@ -103,7 +103,7 @@ describe("GET /health — workspaceFilter", () => {
     const kv = makeMemoryKV();
     await kv.put("vectorize:workspace-filter-unsupported", "1700000000000");
     const env = makeTestEnv(db, {
-      VECTORIZE: makeVectorizeMock({ describe: vi.fn().mockResolvedValue({ dimensions: 384 }) }),
+      VECTORIZE: makeVectorizeMock({ describe: vi.fn().mockResolvedValue({ dimensions: 512 }) }),
       OAUTH_KV: kv,
     });
     const ctx = { waitUntil: (p: Promise<unknown>) => p } as unknown as ExecutionContext;
@@ -118,7 +118,7 @@ describe("GET /health — workspaceFilter", () => {
     const kv = makeKVMock();
     (kv.get as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("KV is down"));
     const env = makeTestEnv(db, {
-      VECTORIZE: makeVectorizeMock({ describe: vi.fn().mockResolvedValue({ dimensions: 384 }) }),
+      VECTORIZE: makeVectorizeMock({ describe: vi.fn().mockResolvedValue({ dimensions: 512 }) }),
       OAUTH_KV: kv,
     });
     const ctx = { waitUntil: (p: Promise<unknown>) => p } as unknown as ExecutionContext;

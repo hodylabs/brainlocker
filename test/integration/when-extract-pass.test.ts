@@ -236,14 +236,16 @@ describe("runWhenExtractPass — budget", () => {
 
     expect((ai.run as any).mock.calls.length).toBeLessThanOrEqual(WHEN_EXTRACT_PER_NIGHT);
     expect(summary.whenJudged).toBe(WHEN_EXTRACT_PER_NIGHT);
-    // One SELECT (the prefilter) plus one BATCH (every persisted commitment,
-    // however many) — the whole point of collecting writes instead of running
-    // them as they are decided.
+    // One SELECT (the prefilter) plus one BATCH for every five judged (every persisted
+    // commitment among them, however many): the whole point of collecting writes instead
+    // of running them as they are decided.
     expect(sq.issued.length).toBeLessThanOrEqual(10);
-    expect(sq.issued.length).toBe(2);
+    // MOVED 2 -> 3 (daily AI limit): one read of today's AI use before the first model call.
+    // MOVED 3 -> 6: four batches of up to five instead of one of twenty, so a run that is ended on its way keeps what it was told.
+    expect(sq.issued.length).toBe(6);
   });
 
-  it("costs one SELECT and no batch when nothing is a commitment", async () => {
+  it("costs one SELECT, the AI use read and no batch when nothing is a commitment", async () => {
     sq = await migrated();
     seedOpenLoop(sq, "loop-1", "Just checking in", 1000);
     const env = makeTestEnv(dbOf(sq) as any, { OAUTH_KV: makeMemoryKV(), AI: makeAI(`{"is_commitment": false}`) });
@@ -251,7 +253,8 @@ describe("runWhenExtractPass — budget", () => {
     sq.issued.length = 0;
     await runWhenExtractPass(env, ctx, null);
 
-    expect(sq.issued.length).toBe(1);
+    // MOVED 1 -> 2 (daily AI limit): one read of today's AI use before the first model call.
+    expect(sq.issued.length).toBe(2);
   });
 });
 

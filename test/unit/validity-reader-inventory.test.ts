@@ -110,12 +110,12 @@ const SHARED_FILE_EXEMPT_LINES: Record<string, number[]> = {
   // MOVED (merge of release/v4 1cbc817b into v4/gate-fx2): this lane's own round 3 NOT_HELD_SQL
   // swap and FX1's own finding-8 comment block are independently-tracked deltas from the same
   // base; recomputed against the real scanner output on the merged tree, not hand-combined.
-  "src/brief/compute.ts": [125, 133, 142, 157, 483, 486],
+  "src/brief/compute.ts": [126, 134, 143, 158, 492, 495],
   // MOVED (merge of release/v4 c870e5ac into v4/t34-w, T-0089.4.2): v4/t34-w's own class E
   // held-row exclusions and release/v4's own Track 2 lane B deltas shifted these; recomputed
   // against the real scanner output on the merged tree.
-  "src/compression/digest.ts": [146, 184, 258, 287, 297],
-  "src/insight/weekly.ts": [360],
+  "src/compression/digest.ts": [152, 190, 266, 295, 305],
+  "src/insight/weekly.ts": [414],
   // REMOVED mcp/server.ts:489 (T-0089.2.1 fix round, release/v4 d3b5b25c): the digest tool's read
   // now carries its own `validity: current` marker and predicate.
   "src/mcp/server.ts": [],
@@ -130,9 +130,29 @@ const SHARED_FILE_EXEMPT_LINES: Record<string, number[]> = {
   // filter and FX3's own member-removal vector-delete cap are independently-tracked deltas from
   // the same base; recomputed against the real scanner output on the merged tree, not hand-combined.
   // MOVED -1 (7b69dde6 comment trim): a comment above admin.ts's own life filter shrank by 1 line.
-  "src/routes/admin.ts": [636, 649, 661, 686, 759, 784, 833, 882, 887, 1026, 1033, 1150, 1156, 1485, 1576, 1606, 1722],
+  // MOVED +65 (default team): the two default-team routes and a helper were added above every one of these.
+  // MOVED +3 (export tokens): the token-rotation route gained its export-token revoke and an import.
+  // MOVED +5 (approvals): an import, and GET /team/workspaces says whether approvals are possible.
+  // MOVED -14 (pending deletes): member removal's vector delete moved into deleteOrQueueEntryVectors.
+  // MOVED +4/+8 (script keys): token reset lists them apart, /vectorize-pending checks one. entries.ts +1: an import.
+  // MOVED +5 (token sign-in switch): adding a person also makes their invite.
+  // MOVED +1/+5 (full search index): an import, and /vectorize-pending says when the index refused.
+  // MOVED +3 (codes by email): an import, and GET /team/me says byCode.
+  // MOVED +2 (confirmed addresses): an import, and POST /team/profile tells the old address.
+  // MOVED -19 (settings in the activity log): the routes no longer write lines the change itself writes.
+  "src/routes/admin.ts": [942, 955, 967, 992, 1065, 1090, 1139, 1188, 1193, 1326, 1333, 1458, 1464, 1801, 1908, 1941, 2057],
   // MOVED +1 (R16): entries.ts imports supersededBySql.
-  "src/routes/entries.ts": [42, 64, 95],
+  // MOVED +1/+1/+6 (export teams): entries.ts imports the team helpers and GET /export reads
+  // ?workspace=/?team=. ADDED 109: GET /export's edge query selects ids FROM entries (a CTE) only to keep
+  // a link whose two memories are both in the file; same scope clause, validity-agnostic like the
+  // export's own entries read at 101.
+  // MOVED +1/+1/+14/+14 (export tokens): an import above, and GET /export now resolves an export token first.
+  // MOVED +1 (approvals): an import above.
+  // MOVED +1/+1/+3/+3 (closed lockers): entries.ts imports lockerClosedSql and GET /export names its clause.
+  // GONE 133, 141: what GET /export reads moved to src/entries/export.ts, marked there.
+  // MOVED +1/+1 (warnings about odd activity): an import above.
+  // MOVED +2: imports, codes by email and a yes for one locker.
+  "src/routes/entries.ts": [56, 78],
 };
 
 /**

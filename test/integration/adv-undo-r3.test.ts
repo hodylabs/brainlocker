@@ -1,5 +1,6 @@
 // Round-3 adversary reproductions for revertEntry (T-0089.1.3), against the fixes at 9109feea.
 // Each test asserts the CORRECT behaviour, so each one fails until its finding is fixed.
+import "../helpers/auto-rewrite-on";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
 import { makeAIMock, makeMemoryKV, makeTestEnv, makeVectorizeMock } from "../helpers/make-env";
@@ -38,11 +39,11 @@ function statefulVectorize(matchId?: string) {
     deleteByIds: vi.fn(async (ids: string[]): Promise<any> => { for (const i of ids) store.delete(i); return { mutationId: "m" }; }),
     getByIds: vi.fn(async (ids: string[]): Promise<any> => ids.map(i => store.get(i)).filter(Boolean)),
   };
-  if (matchId) overrides.query = vi.fn().mockResolvedValue({ matches: [{ id: matchId, score: 0.9, metadata: { parentId: matchId } }] });
+  if (matchId) overrides.query = vi.fn().mockResolvedValue({ matches: [{ id: matchId, score: 0.958, metadata: { parentId: matchId } }] });
   return makeVectorizeMock(overrides as any);
 }
 const decisionAI = (decision: string) =>
-  ({ run: vi.fn(async (model: string) => model.startsWith("@cf/baai/bge") ? { data: [new Array(384).fill(0.1)] } : stream(decision)) }) as any;
+  ({ run: vi.fn(async (model: string) => model.startsWith("@cf/google/embeddinggemma") ? { data: [new Array(512).fill(0.1)] } : stream(decision)) }) as any;
 
 beforeEach(async () => {
   resetDatabaseInit();
@@ -88,7 +89,7 @@ function beforeRevertBatch(base: Env, race: () => Promise<void>): Env {
 /** A merge decider whose merged text is the target's current text plus the incoming capture, like a real merge. */
 function mergingEnv(target: string) {
   const ai = { run: vi.fn(async (model: string, input: any) => {
-    if (model.startsWith("@cf/baai/bge")) return { data: (Array.isArray(input?.text) ? input.text : [input?.text]).map(() => new Array(384).fill(0.1)) };
+    if (model.startsWith("@cf/google/embeddinggemma")) return { data: (input.input as string[]).map(() => new Array(512).fill(0.1)) };
     return stream(JSON.stringify({ action: "merge", target_id: target, merged_content: `${currentContent(target)} ${pending.shift() ?? ""}` }));
   }) } as any;
   return makeTestEnv(undefined, { DB: sqlite.db as any, OAUTH_KV: makeMemoryKV(), VECTORIZE: statefulVectorize(target), AI: ai }) as Env;

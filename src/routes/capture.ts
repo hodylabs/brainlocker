@@ -1,15 +1,22 @@
-import { validInputTags, projectSlugError, projectTagError, withProjectTag, MAX_INPUT_TAGS, MAX_INPUT_TAG_CHARS, reservedTagsNote, stripNewReservedTags } from "../tags/system";
+import { validInputTags, projectSlugError, projectTagError, withProjectTag, MAX_INPUT_TAGS, MAX_INPUT_TAG_CHARS, reservedTagsNote, stripNewReservedTags, withoutTrustTags } from "../tags/system";
 import { autoCreateProject } from "../projects/autocreate";
 import type { Env } from "../env";
 import { resolveConfig, type Config } from "../config";
-import { VECTORIZE_FIX_HINT } from "../constants";
+import { INDEX_LATER_DETAIL, INDEX_REFUSED_DETAIL, VECTORIZE_FIX_HINT } from "../constants";
+import { classifyD1DailyLimitError } from "../lib/daily-limit";
 import { json } from "../lib/http";
 import { requireIdentity, type Identity } from "../lib/identity";
 import { assertCanEditContent, getReadableEntry } from "../lib/entry-access";
-import { scopeWrite, effectiveWriteTarget, readTeamParam, type WriteContext } from "../lib/scope";
-import { captureEntry } from "../capture/entry";
+import type { ClosedLocker } from "../lib/lockers";
+import { assertKeyHasLocker, ScopeWriteError, scopeWrite, effectiveWriteTarget, fellBackFrom, fellBackNote, readTeamParam, type WriteContext } from "../lib/scope";
+import { teamWrittenTo } from "../lib/team-admin";
+import { assertTeamWrite, DATES_CANNOT_WAIT_MESSAGE, modeStillAllows, needsApproval, pickedByDefault } from "../lib/team-policy";
+import { sendEdit, sendSaved } from "../approvals/requests";
+import { captureEntry, sensitiveInCapture } from "../capture/entry";
 import { partitionIgnoredTags, t7ReplyText, validateT7Capture, validateT7RestFields, type T7CaptureInput } from "../capture/t7-capture";
 import { appendToEntry, EntryGoneError, updateEntryContent, WriteConflictError } from "../capture/store";
+import { SecretRefusedError } from "../secrets/detect";
+import { confirmation, refuseSensitive, SensitiveWarningError } from "../secrets/sensitive";
 import { isManagedMirror, mirrorEditError } from "../integrations/mirror";
 import { auditEvent } from "../lib/audit";
 import { maybeMarkFollowed } from "../recall/log";
@@ -30,15 +37,27 @@ export async function writeContextFor(
   identity: Identity,
   target?: unknown,
   team?: unknown,
-): Promise<WriteContext | Response> {
+): Promise<(WriteContext & { fellBack?: ClosedLocker }) | Response> {
+  const to = await destination(env, identity, target, team);
+  if (to instanceof Response) return to;
+  assertTeamWrite(identity, to.workspaceId, "create", to.byDefault);
+  return { workspaceId: to.workspaceId, actorId: identity.userId, ...(to.fellBack && { fellBack: to.fellBack }) };
+}
+
+/** For a reply about something that went to My Locker because the default locker is closed. */
+export const fellBackFields = (locker?: ClosedLocker) => (locker ? { fell_back_from: { id: locker.id, name: locker.name } } : {});
+
+async function destination(
+  env: Env, identity: Identity, target?: unknown, team?: unknown,
+): Promise<{ workspaceId: string; byDefault: boolean; fellBack?: ClosedLocker } | Response> {
   const orgDefault = (await resolveConfig(env)).TEAM_DEFAULT_WORKSPACE;
-  const resolvedTarget = effectiveWriteTarget(identity, target, orgDefault);
+  const resolvedTarget = effectiveWriteTarget(identity, target, orgDefault, team);
   const teamRead = readTeamParam(team, identity, resolvedTarget);
   if (teamRead.error) return json({ ok: false, error: teamRead.error }, 400);
-  return {
-    workspaceId: scopeWrite(identity, resolvedTarget, teamRead.teamId),
-    actorId: identity.userId,
-  };
+  // Both may throw ScopeWriteError (several teams and no default, or a team that limits who adds);
+  // src/index.ts answers it with a 400 or 403 JSON.
+  const workspaceId = scopeWrite(identity, resolvedTarget, teamRead.teamId);
+  return { workspaceId, byDefault: pickedByDefault(identity, target, teamRead.teamId), fellBack: fellBackFrom(identity, target, orgDefault, team) };
 }
 
 function readVolatility(raw: unknown): { value?: Volatility; error?: string } {
@@ -82,12 +101,14 @@ export async function handleCaptureRoutes(
     let body: {
       content?: string; tags?: string[]; source?: string; volatility?: unknown; workspace?: unknown; team?: unknown; project?: unknown; when?: unknown; when_kind?: unknown;
       standing?: unknown; decision?: unknown; confidence?: unknown; confidence_source?: unknown; review_by?: unknown; owed_by?: unknown; owed_to?: unknown;
-      valid_from?: unknown; valid_until?: unknown;
+      valid_from?: unknown; valid_until?: unknown; confirm_sensitive?: unknown;
     };
     try { body = await request.json(); } catch { return json({ ok: false, error: "Invalid JSON" }, 400); }
     if (body.tags !== undefined && !validInputTags(body.tags)) return json({ ok: false, error: `tags must contain at most ${MAX_INPUT_TAGS} NUL-free strings of at most ${MAX_INPUT_TAG_CHARS} characters` }, 400);
     const badProjectTag = body.tags === undefined ? null : projectTagError(body.tags);
     if (badProjectTag) return json({ ok: false, error: badProjectTag }, 400);
+    const byKey = identity.auth.via === "key";
+    if (byKey && body.tags) body.tags = withoutTrustTags(body.tags) as string[];
     if (typeof body.content === "string" && body.content.includes("\0")) return json({ ok: false, error: "NUL is not allowed" }, 400);
     if (!body.content?.trim()) return json({ ok: false, error: "content is required" }, 400);
     // Rahil's decision (18-copy-deck.md 6.8): 128 KB per note, so a very large paste cannot
@@ -99,6 +120,9 @@ export async function handleCaptureRoutes(
 
     const captureVol = readVolatility(body.volatility);
     if (captureVol.error) return json({ ok: false, error: captureVol.error }, 400);
+
+    // An AI follows a standing memory, so only a person makes one.
+    if (byKey && body.standing) return json({ ok: false, error: "A key cannot save a standing memory. Save it from the dashboard." }, 403);
 
     // Every T7 field's type/range is checked here, unconditionally, before anything below
     // branches on `decision` or reads a field under a different path (the class of bug a
@@ -165,18 +189,30 @@ export async function handleCaptureRoutes(
     // Design 1.3: a T7-namespace tag gets its own specific note, kept out of the
     // generic reserved-tags sentence so it is never named in both.
     const { ignored: allIgnoredTags } = stripNewReservedTags(body.tags ?? []);
-    const { t7Notes, otherIgnored: ignoredReservedTags } = partitionIgnoredTags(body.tags ?? [], allIgnoredTags);
+    const { t7Notes: tagNotes, otherIgnored: ignoredReservedTags } = partitionIgnoredTags(body.tags ?? [], allIgnoredTags);
 
-    const writeCtx = await writeContextFor(env, identity, body.workspace, body.team);
-    if (writeCtx instanceof Response) return writeCtx;
+    const to = await destination(env, identity, body.workspace, body.team);
+    if (to instanceof Response) return to;
+    const t7Notes = to.fellBack ? [...tagNotes, fellBackNote(to.fellBack)] : tagNotes;
+    // A team that reviews what it is given: saved to personal, then sent to an approver.
+    const reviewedBy = needsApproval(identity, to.workspaceId, "create") ? to.workspaceId : null;
+    if (!reviewedBy) assertTeamWrite(identity, to.workspaceId, "create", to.byDefault);
+    const writeCtx: WriteContext = reviewedBy
+      ? { workspaceId: identity.personalWorkspaceId, actorId: identity.userId }
+      : { workspaceId: to.workspaceId, actorId: identity.userId, onlyIf: modeStillAllows(identity, to.workspaceId) };
+    assertKeyHasLocker(writeCtx.workspaceId, reviewedBy ? "This locker reviews what is added to it, and a key for one shared locker cannot send it for review." : undefined);
 
-    const result = await captureEntry(body.content, captureTags, body.source ?? "api", env, ctx, undefined, writeCtx, when, { channel: "rest", t7: t7Input, validity: validity.value });
+    const confirmSensitive = confirmation(body.confirm_sensitive);
+    // The save itself goes to My Locker, so ask here, before it: asking afterwards would save the text twice.
+    if (reviewedBy) await refuseSensitive(env, reviewedBy, sensitiveInCapture(body.content, captureTags, body.source ?? "api", t7Input), confirmSensitive);
+    const result = await captureEntry(body.content, captureTags, body.source ?? "api", env, ctx, undefined, writeCtx, when, { channel: "rest", t7: t7Input, validity: validity.value, standalone: !!reviewedBy, alwaysNew: identity.auth.saveOnly, confirmSensitive });
 
     if (result.status === "t7_refused") {
       return json({ ok: false, error: result.error }, 400);
     }
 
-    if (projectSlug && result.status !== "blocked") {
+    // One that waits gets its project in the team, once it is approved.
+    if (projectSlug && result.status !== "blocked" && !reviewedBy) {
       await autoCreateProject(env, ctx, { workspaceId: writeCtx.workspaceId, actorId: identity.userId, slug: projectSlug });
     }
 
@@ -201,28 +237,45 @@ export async function handleCaptureRoutes(
       }
     }
 
+    // Additive, and only for someone on several teams: which team the memory went to.
+    const landedIn = result.status === "blocked" ? undefined : await teamWrittenTo(env, identity, writeCtx.workspaceId);
+    const teamField = { ...(landedIn && { team: landedIn }), ...fellBackFields(to.fellBack) };
+
     if (result.status === "blocked") {
       return json({
         ok: false,
         duplicate: true,
         matchId: result.matchId,
         score: parseFloat((result.score * 100).toFixed(1)),
-        message: "Near-exact duplicate detected. Not stored.",
+        message: reviewedBy
+          ? "You already have this in My Locker, so it was not saved again and not sent for approval. Share that memory instead."
+          : "Exact duplicate detected. Not stored.",
       });
     }
     const t7Message = async () => result.t7 && t7ReplyText(result.id, result.t7, {
       timezone: (await resolveConfig(env)).TIMEZONE, hasProject: !!projectSlug, commitmentWhenAt: when?.at,
     });
+    if (reviewedBy) {
+      const held = "held" in result ? result.held : undefined;
+      const sent = await sendSaved(env, ctx, identity, { entryId: result.id, teamId: reviewedBy, channel: "rest", held: !!held, confirmSensitive });
+      return json(withReservedNote({
+        ok: true, id: result.id, tags: "tags" in result ? result.tags : [],
+        ...("pending" in sent ? { status: "pending", pending: sent.pending } : { not_sent: sent.notSent, not_sent_code: sent.notSentCode }),
+        held: held ? { reason: held.reasons[0] } : null,
+        message: [sent.message, await t7Message()].filter(Boolean).join(" "),
+      }, ignoredReservedTags, t7Notes), "pending" in sent ? 202 : 200);
+    }
     if (result.status === "contradiction") {
       const supersede = result.supersede
         ? { closed_id: result.supersede.closedId, at: result.supersede.at, direction: result.supersede.direction }
         : null;
-      return json(withReservedNote({ ok: true, id: result.id, resolved_conflict: result.resolvedConflict, reason: result.reason, supersede, message: await t7Message() }, ignoredReservedTags, t7Notes));
+      return json(withReservedNote({ ok: true, id: result.id, ...teamField, resolved_conflict: result.resolvedConflict, reason: result.reason, supersede, message: await t7Message() }, ignoredReservedTags, t7Notes));
     }
     if (result.status === "contradiction_protected") {
       return json(withReservedNote({
         ok: true,
         id: result.id,
+        ...teamField,
         status: result.entryStatus,
         kept_canonical: result.canonicalId,
         reason: result.reason,
@@ -230,16 +283,17 @@ export async function handleCaptureRoutes(
       }, ignoredReservedTags, t7Notes));
     }
     if (result.status === "replaced") {
-      return json(withReservedNote({ ok: true, id: result.id, action: "replaced", message: "The new memory replaced an older one." }, ignoredReservedTags, t7Notes));
+      return json(withReservedNote({ ok: true, id: result.id, ...teamField, action: "replaced", message: "The new memory replaced an older one." }, ignoredReservedTags, t7Notes));
     }
     if (result.status === "merged") {
-      return json(withReservedNote({ ok: true, id: result.id, action: "merged", message: "Merged into an existing memory." }, ignoredReservedTags, t7Notes));
+      return json(withReservedNote({ ok: true, id: result.id, ...teamField, action: "merged", message: "Merged into an existing memory." }, ignoredReservedTags, t7Notes));
     }
-    if (result.status === "flagged") {
+    if (result.status === "flagged" && !identity.auth.saveOnly) {
       const message = await t7Message();
       return json(withReservedNote({
         ok: true,
         id: result.id,
+        ...teamField,
         warning: "similar",
         matchId: result.matchId,
         score: parseFloat((result.score * 100).toFixed(1)),
@@ -250,7 +304,9 @@ export async function handleCaptureRoutes(
     // Additive: older clients ignore the extra field, and the dashboard uses it
     // to show what was filed under what.
     return json(withReservedNote({
-      ok: true, id: result.id, tags: result.tags ?? [],
+      ok: true, id: result.id, ...teamField,
+      // Its tags would say that it looks like another note.
+      ...(result.status === "stored" && !identity.auth.saveOnly && { tags: result.tags ?? [] }),
       held: result.held ? { reason: result.held.reasons[0] } : null,
       message: result.held?.reasons[0] === "too_long" ? TOO_LONG_MESSAGE : await t7Message(),
     }, ignoredReservedTags, t7Notes));
@@ -262,7 +318,7 @@ export async function handleCaptureRoutes(
     if (auth instanceof Response) return auth;
     const identity = auth;
 
-    let body: { id?: string; addition?: string; volatility?: unknown };
+    let body: { id?: string; addition?: string; volatility?: unknown; confirm_sensitive?: unknown };
     try { body = await request.json(); } catch { return json({ ok: false, error: "Invalid JSON" }, 400); }
     if (!body.id?.trim()) return json({ ok: false, error: "id is required" }, 400);
     if (typeof body.addition === "string" && body.addition.includes("\0")) return json({ ok: false, error: "NUL is not allowed" }, 400);
@@ -275,16 +331,18 @@ export async function handleCaptureRoutes(
     const addition = body.addition.trim();
 
     const row = await getReadableEntry(env, identity, id, "id, workspace_id, actor_id, content, tags, source");
-    if (!row) return json({ ok: false, error: `No memory found with ID: ${id}` }, 404);
+    if (!row) return json({ ok: false, error: `No memory found with ID: ${id}`, code: "memory_gone" }, 404);
     const denied = assertCanEditContent(identity, row);
-    if (denied) return json({ ok: false, error: denied.message }, 403);
+    if (denied) return json({ ok: false, error: denied.message, code: "forbidden" }, 403);
+    const reviewed = needsApproval(identity, row.workspace_id, "edit");
+    if (!reviewed) assertTeamWrite(identity, row.workspace_id, "edit");
 
     const existingContent = row.content as string;
     const tags: string[] = JSON.parse(row.tags ?? "[]");
     const source = row.source as string;
 
     if (await isManagedMirror(source, env)) {
-      return json({ ok: false, error: mirrorEditError(source) }, 409);
+      return json({ ok: false, error: mirrorEditError(source), code: "synced_note" }, 409);
     }
 
     // Rahil's decision (18-copy-deck.md 6.8): checks the RESULTING total, not the addition
@@ -293,19 +351,26 @@ export async function handleCaptureRoutes(
     if (contentByteLength(existingContent) + contentByteLength(addition) > MAX_CONTENT_BYTES) {
       return json(tooLargeRestBody(), 413);
     }
+    if (reviewed) {
+      return json({ ok: true, id, status: "pending", ...(await sendEdit(env, ctx, identity, row, { content: addition, append: true, volatility: appendVol.value, confirmSensitive: confirmation(body.confirm_sensitive) }, "rest")) }, 202);
+    }
 
     const cfg = await resolveConfig(env);
     let appendResult: Awaited<ReturnType<typeof appendToEntry>>;
     try {
-      const writeCtx = await writeContextFor(env, identity);
+      // Only the actor is used: the row keeps its own workspace, so no team is chosen here.
+      const writeCtx = await writeContextFor(env, identity, "personal");
       if (writeCtx instanceof Response) return writeCtx;
-      appendResult = await appendToEntry(env, id, existingContent, addition, tags, source, cfg, appendVol.value, writeCtx, { actorId: identity.userId, channel: "rest" }, undefined, row.workspace_id as string, ctx);
+      appendResult = await appendToEntry(env, id, existingContent, addition, tags, source, cfg, appendVol.value, writeCtx, { actorId: identity.userId, channel: "rest", byKey: identity.auth.via === "key", confirmSensitive: confirmation(body.confirm_sensitive) }, undefined, row.workspace_id as string, ctx);
     } catch (e) {
-      if (e instanceof WriteConflictError) return json({ ok: false, error: "Entry changed while saving, try again" }, 409);
-      if (e instanceof EntryGoneError) return json({ ok: false, error: e.message }, 404);
-      return json({ ok: false, error: `Append failed: ${(e as Error).message}` }, 500);
+      if (e instanceof SecretRefusedError || e instanceof SensitiveWarningError) throw e; // src/index.ts answers it with a 422 or 409
+      if (classifyD1DailyLimitError(e)) throw e; // and this with a 429
+      if (e instanceof WriteConflictError) return json({ ok: false, error: "Entry changed while saving, try again", code: "changed" }, 409);
+      if (e instanceof EntryGoneError) return json({ ok: false, error: e.message, code: "memory_gone" }, 404);
+      console.error("Append failed:", e);
+      return json({ ok: false, error: "Couldn't add to it just now. Try again in a few minutes.", code: "search_unavailable" }, 500);
     }
-    const { indexed, held, wasCanonical, eventId } = appendResult;
+    const { indexed, indexLater, indexRefused, held, wasCanonical, eventId } = appendResult;
 
     auditEvent(env, ctx, {
       id: eventId,
@@ -333,7 +398,8 @@ export async function handleCaptureRoutes(
       semantic_unavailable: !indexed,
       message: indexed
         ? "Update appended successfully with timestamp"
-        : `Update appended, but not indexed for semantic search (Vectorize unavailable) — it is still findable by keyword. Fix: ${VECTORIZE_FIX_HINT}.`,
+        : indexLater ? `Update appended. ${indexRefused ? INDEX_REFUSED_DETAIL : INDEX_LATER_DETAIL}`
+        : `Update appended, but not indexed for semantic search (Vectorize unavailable). It is still findable by keyword. Fix: ${VECTORIZE_FIX_HINT}.`,
     });
   }
 
@@ -343,7 +409,7 @@ export async function handleCaptureRoutes(
     if (auth instanceof Response) return auth;
     const identity = auth;
 
-    let body: { id?: string; content?: string; volatility?: unknown; tags?: unknown; valid_from?: unknown; valid_until?: unknown };
+    let body: { id?: string; content?: string; volatility?: unknown; tags?: unknown; valid_from?: unknown; valid_until?: unknown; confirm_sensitive?: unknown };
     try { body = await request.json(); } catch { return json({ ok: false, error: "Invalid JSON" }, 400); }
     if (!body.id?.trim()) return json({ ok: false, error: "id is required" }, 400);
 
@@ -361,20 +427,23 @@ export async function handleCaptureRoutes(
       if (r.status === "updated") return { status: 200, body: { validity: { valid_from: r.effectiveFrom, valid_from_stated: r.validFrom !== null, valid_until: r.validUntil, propagated: r.propagated } } };
       if (r.status === "refused") return { status: 400, body: { ok: false, error: r.error, field: r.field } };
       if (r.status === "no_change") return { status: 200, body: { validity: null, changed: false } };
-      if (r.status === "conflict") return { status: 409, body: { ok: false, error: "Entry changed while saving, try again" } };
-      return { status: 404, body: { ok: false, error: `No entry found with ID: ${body.id!.trim()}` } };
+      if (r.status === "conflict") return { status: 409, body: { ok: false, error: "Entry changed while saving, try again", code: "changed" } };
+      return { status: 404, body: { ok: false, error: `No entry found with ID: ${body.id!.trim()}`, code: "memory_gone" } };
     };
     if (body.content === undefined) {
       const target = await getReadableEntry(env, identity, body.id.trim(), "id, workspace_id, actor_id");
-      if (!target) return json({ ok: false, error: `No entry found with ID: ${body.id.trim()}` }, 404);
+      if (!target) return json({ ok: false, error: `No entry found with ID: ${body.id.trim()}`, code: "memory_gone" }, 404);
       const refused = assertCanEditContent(identity, target);
-      if (refused) return json({ ok: false, error: refused.message }, 403);
+      if (refused) return json({ ok: false, error: refused.message, code: "forbidden" }, 403);
+      assertTeamWrite(identity, target.workspace_id, "edit");
       const out = validityBody(await setValidity(target.workspace_id as string));
       return json(out.status === 200 ? { ok: true, id: body.id.trim(), ...out.body } : out.body, out.status);
     }
     if (body.tags !== undefined && !validInputTags(body.tags)) return json({ ok: false, error: `tags must contain at most ${MAX_INPUT_TAGS} NUL-free strings of at most ${MAX_INPUT_TAG_CHARS} characters` }, 400);
     const badProjectTag = body.tags === undefined ? null : projectTagError(body.tags);
     if (badProjectTag) return json({ ok: false, error: badProjectTag }, 400);
+    const byKey = identity.auth.via === "key";
+    if (byKey && body.tags) body.tags = withoutTrustTags(body.tags) as string[];
     if (typeof body.content === "string" && body.content.includes("\0")) return json({ ok: false, error: "NUL is not allowed" }, 400);
     if (!body.content?.trim()) return json({ ok: false, error: "content is required" }, 400);
     // Rahil's decision (18-copy-deck.md 6.8): 128 KB per note, checked before anything is written.
@@ -401,42 +470,49 @@ export async function handleCaptureRoutes(
     // the rest for itself, and keeping the mirror guard out here is what stops
     // capture/store.ts having to depend on the integrations registry (see #289).
     const row = await getReadableEntry(env, identity, id, "id, workspace_id, actor_id, source");
-    if (!row) return json({ ok: false, error: `No memory found with ID: ${id}` }, 404);
+    if (!row) return json({ ok: false, error: `No memory found with ID: ${id}`, code: "memory_gone" }, 404);
     const denied = assertCanEditContent(identity, row);
-    if (denied) return json({ ok: false, error: denied.message }, 403);
+    if (denied) return json({ ok: false, error: denied.message, code: "forbidden" }, 403);
+    const reviewed = needsApproval(identity, row.workspace_id, "edit");
+    if (!reviewed) assertTeamWrite(identity, row.workspace_id, "edit");
+    else if (hasValidity) throw new ScopeWriteError(403, DATES_CANNOT_WAIT_MESSAGE);
 
     if (await isManagedMirror(row.source as string, env)) {
-      return json({ ok: false, error: mirrorEditError(row.source as string) }, 409);
+      return json({ ok: false, error: mirrorEditError(row.source as string), code: "synced_note" }, 409);
     }
 
-    const writeCtx = await writeContextFor(env, identity);
+    const writeCtx = await writeContextFor(env, identity, "personal");
     if (writeCtx instanceof Response) return writeCtx;
 
     // Computed on the caller's raw tags — updateEntryContent strips these again on its
     // own path (applyTagReplacement), this is purely for telling the caller honestly.
     // Absent (undefined) means "leave the tags alone", so nothing was ignored.
     const { ignored: ignoredReservedTags } = stripNewReservedTags(replaceTags ?? []);
+    if (reviewed) {
+      const sent = await sendEdit(env, ctx, identity, row, { content: newContent, tags: replaceTags, volatility: updateVol.value, confirmSensitive: confirmation(body.confirm_sensitive) }, "rest");
+      return json(withReservedNote({ ok: true, id, status: "pending", ...sent }, ignoredReservedTags), 202);
+    }
 
     const cfg = await resolveConfig(env);
-    const result = await updateEntryContent(env, id, newContent, cfg, updateVol.value, replaceTags, writeCtx, { actorId: identity.userId, channel: "rest" }, row.workspace_id as string, ctx);
+    const result = await updateEntryContent(env, id, newContent, cfg, updateVol.value, replaceTags, writeCtx, { actorId: identity.userId, channel: "rest", byKey, confirmSensitive: confirmation(body.confirm_sensitive) }, row.workspace_id as string, ctx);
 
     // Only reachable if the entry was deleted between the guard read and the write.
     if (result.status === "not_found") {
-      return json({ ok: false, error: `No memory found with ID: ${id}` }, 404);
+      return json({ ok: false, error: `No memory found with ID: ${id}`, code: "memory_gone" }, 404);
     }
 
     // R2-5: the row is still there, just moved out of this caller's reach mid-edit — a conflict to
     // retry, not a memory that vanished.
     if (result.status === "moved") {
-      return json({ ok: false, error: "Entry changed while saving, try again" }, 409);
+      return json({ ok: false, error: "Entry changed while saving, try again", code: "changed" }, 409);
     }
 
     if (result.status === "reembed_failed") {
-      return json({ ok: false, error: "Couldn't update: search did not update. The memory is unchanged. Try again." }, 500);
+      return json({ ok: false, error: "Couldn't update: search did not update. The memory is unchanged. Try again.", code: "search_unavailable" }, 500);
     }
 
     if (result.status === "conflict") {
-      return json({ ok: false, error: "Entry changed while saving, try again" }, 409);
+      return json({ ok: false, error: "Entry changed while saving, try again", code: "changed" }, 409);
     }
 
     // Only a write that happened is audited.
@@ -471,14 +547,14 @@ export async function handleCaptureRoutes(
       }, ignoredReservedTags));
     }
 
-    if (!result.vectorIds) {
+    if (!result.vectorIds?.length) {
       return json(withReservedNote({
         ...endFields,
         ok: true,
         id,
         vectors: 0,
         semantic_unavailable: true,
-        message: `Updated. Search by meaning is unavailable because Vectorize is unavailable, so it is findable by its words only. Fix: ${VECTORIZE_FIX_HINT}.`,
+        message: result.vectorIds ? `Updated. ${result.indexRefused ? INDEX_REFUSED_DETAIL : INDEX_LATER_DETAIL}` : `Updated. Search by meaning is unavailable because Vectorize is unavailable, so it is findable by its words only. Fix: ${VECTORIZE_FIX_HINT}.`,
       }, ignoredReservedTags));
     }
 

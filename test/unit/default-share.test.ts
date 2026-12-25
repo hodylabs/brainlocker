@@ -9,8 +9,9 @@ import { createMember, setMemberDefaultShare } from "../../src/lib/team-admin";
 import { resolveIdentity } from "../../src/lib/identity";
 import type { Env } from "../../src/env";
 import type { Identity } from "../../src/lib/identity";
+import { makeIdentity } from "../helpers/make-identity";
 
-const identity = (overrides: Partial<Identity> = {}): Identity => ({
+const identity = (overrides: Partial<Identity> = {}): Identity => makeIdentity({
   userId: "u1",
   role: "member",
   personalWorkspaceId: "ws-p",
@@ -56,13 +57,13 @@ describe("capture-visibility precedence", () => {
     expect((await resolveIdentity(request, env))?.defaultShare).toBe("");
 
     // Admin pins Ada to company; identity carries it; scope honours it.
-    await setMemberDefaultShare(env, member.userId, "company");
+    await setMemberDefaultShare(env, member.userId, "company", member.userId);
     const resolved = await resolveIdentity(request, env);
     expect(resolved?.defaultShare).toBe("company");
     expect(scopeWrite(resolved!, effectiveWriteTarget(resolved!, undefined, "personal"))).toBe(resolved!.companyWorkspaceIds[0]);
 
     // "inherit" clears the override back to ''.
-    await setMemberDefaultShare(env, member.userId, "inherit");
+    await setMemberDefaultShare(env, member.userId, "inherit", member.userId);
     expect((await resolveIdentity(request, env))?.defaultShare).toBe("");
   });
 });

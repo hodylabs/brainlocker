@@ -1,0 +1,121 @@
+/* The Skills screen and the skills on Review (js/skills.js). Only what the app did not have: colours, type and
+   radii are its own tokens, and rows, panels and fields are the ones of projects.css and history.css. */
+.skills-view [hidden], .skills-bar-actions[hidden] { display: none !important; }
+#screen-skills h2:focus, .skills-view [tabindex="-1"]:focus { outline: none; }
+.skills-view { max-width: 880px; }
+.skills-bar-actions { display: flex; gap: 8px; margin-left: auto; }
+
+/* The list */
+.skills-filters { display: flex; gap: 8px; margin-bottom: 8px; }
+.skills-filters .filter-inner { flex: 1; min-width: 0; padding-block: 0; }
+.skills-filters .filter-inner:focus-within { border-color: var(--accent); }
+.skills-filters .filter-field { height: 34px; }
+.skills-filters select { min-height: 36px; font-size: 13px; }
+.skill-row { display: grid; grid-template-columns: minmax(0, 1fr) 40px; align-items: center; gap: 14px; padding-right: 16px; border-top: 1px solid var(--line); }
+.skill-row:first-child { border-top: 0; }
+.skill-row:hover { background: var(--surface-muted); }
+.skill-row .project-row { display: grid; grid-template-columns: minmax(0, 1fr) 128px 158px; gap: 14px; min-height: 58px; padding: 9px 0 9px 16px; border: 0; }
+.skill-row .project-row:hover { background: none; }
+.skill-where, .skill-state { min-width: 0; font-size: 12.5px; line-height: 1.45; color: var(--text-secondary); }
+.skill-where b { display: block; font-weight: 500; color: var(--text-primary); }
+.skill-row--off .project-row-name { color: var(--text-secondary); }
+.skills-none { padding: 24px 16px; font-size: 14px; text-align: center; color: var(--text-secondary); }
+
+/* One skill */
+.skill-head-actions { display: flex; gap: 8px; margin-left: auto; }
+.skill-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 16px; margin: 12px 0; }
+.skill-facts dt { font-size: 12px; color: var(--text-secondary); }
+.skill-facts dd { font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
+.skill-facts small { display: block; font-size: 12px; color: var(--text-secondary); }
+.skills-view .project-head { margin-bottom: 12px; }
+.skills-view .project-sections { gap: 12px; }
+.skills-view .locker-row { margin-bottom: 12px; border-top: 1px solid var(--line); }
+.skills-view .view-content { margin: 8px 0 0; overflow: visible; font-size: 14.5px; }
+.skills-view .view-held { margin-bottom: 12px; }
+.skills-view .view-held > div { width: 100%; }
+/* On this tint the accent is too pale to read. */
+#skill-newer-compare, #skill-other-compare { color: var(--text-primary); text-decoration: underline; }
+:is(#skill-newer, #skill-other) .skill-diff { margin-bottom: 0; }
+.skills-view .history-item { padding: 8px 12px; }
+.skill-version { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.skill-version .history-meta { flex: 1 1 260px; }
+.skill-version .history-meta b { font-weight: 500; color: var(--text-primary); }
+
+/* What changed: a sign, a colour and a word for screen readers */
+.skill-diff { margin: 8px 0 10px; border: 1px solid var(--line); border-radius: var(--r-input); overflow: hidden; font-size: 14px; line-height: 1.5; }
+.skill-line { display: grid; grid-template-columns: 24px minmax(0, 1fr); padding: 4px 10px 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.skill-line > i { font-style: normal; text-align: center; color: var(--text-secondary); }
+.skill-line--add > i { color: var(--text-primary); }
+.skill-line--add { background: color-mix(in srgb, var(--good) 13%, transparent); }
+.skill-line--del { background: var(--danger-soft); color: var(--text-secondary); }
+.skill-line--del span { text-decoration: line-through; }
+.skill-same { display: block; width: 100%; padding: 4px 10px 4px 24px; min-height: 32px; border: 0; background: var(--surface-muted); color: var(--text-secondary); font: 500 12.5px var(--font-sans); text-align: left; cursor: pointer; }
+.skill-mark { padding: 6px 10px 6px 24px; border-left: 3px solid var(--warn); font-size: 12.5px; line-height: 1.45; color: var(--text-primary); background: color-mix(in srgb, var(--warn) 12%, transparent); }
+.skill-mark .ti { color: var(--warn); }
+.skill-title { margin: 0 0 2px; font-size: 17px; }
+
+/* Write, and where to save */
+.skill-hint { font-size: 12.5px; line-height: 1.45; color: var(--text-secondary); }
+#skill-error { margin-bottom: 10px; }
+.skill-foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.skill-place { flex: 1 1 340px; min-width: 0; }
+.skill-place .skill-hint { display: flex; gap: 6px; margin-top: 6px; color: var(--text-primary); }
+.skill-place .skill-hint .ti { margin-top: 2px; color: var(--accent-ink); }
+.skill-place select { min-height: 34px; font-size: 13px; max-width: 100%; }
+.skills-view .project-create { padding: 16px 18px; }
+.skills-view .project-field { margin-bottom: 12px; }
+#skill-text { min-height: 210px; }
+
+.skill-label { font-size: 13px; font-weight: 500; }
+.skill-hint + .project-field, #review-skills .skill-hint + .project-create-actions { margin-top: 12px; }
+.skill-left + .skill-hint { margin-top: 8px; }
+.skill-fixed { font-size: 14px; overflow-wrap: anywhere; }
+.skill-place select:disabled { opacity: 1; cursor: default; }
+
+/* Import */
+.skill-stays-out { display: flex; gap: 8px; margin-bottom: 12px; }
+.skill-stays-out .ti { margin-top: 2px; }
+.skill-drop { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 16px 18px; border: 1px dashed var(--border-soft); border-radius: var(--r-panel); }
+.skill-drop p { flex: 1 1 280px; font-size: 14px; color: var(--text-secondary); }
+.skill-drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.skill-drop input:focus-visible + label { outline: 3px solid var(--accent-ink); outline-offset: 4px; }
+.skill-left { margin: 6px 0 0; padding: 0; list-style: none; font-size: 14px; }
+.skill-left li { display: flex; gap: 8px; padding: 5px 0; border-top: 1px solid var(--line); }
+.skill-left li:first-child { border-top: 0; }
+.skill-left code { font-size: 12.5px; overflow-wrap: anywhere; }
+
+@media (max-width: 767px) {
+  .skills-content { padding: 12px 16px; }
+  .skills-filters .filter-field { height: 44px; font-size: 16px; }
+  .skills-filters select, .skill-place select { min-height: 44px; font-size: 16px; }
+  .skills-filters .team-select-wrap { max-width: 46%; }
+  .skills-filters select { width: 100%; text-overflow: ellipsis; }
+  .skill-row { padding-right: 12px; gap: 10px; }
+  .skill-row .sb-switch { min-height: 44px; min-width: 44px; justify-content: flex-end; }
+  .skill-row .project-row { display: flex; flex-wrap: wrap; gap: 3px 10px; padding: 9px 0 9px 12px; }
+  .skill-row .project-row-main { flex: 1 0 100%; }
+  .skill-state br { display: none; }
+  .skill-row .project-row-desc { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .skill-where b { display: inline; }
+  .skill-where b::after { content: ' · '; }
+  .skill-state:empty { display: none; }
+  .skill-state .tag-chip { margin-left: 4px; }
+  .skill-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .skill-head-actions { margin-left: 0; width: 100%; flex-wrap: wrap; }
+  .skill-foot > .project-create-actions { width: 100%; }
+  .skill-place, .skill-place .save-to { width: 100%; }
+  .skill-place .save-to { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
+  .skill-place .team-select-wrap { display: flex; }
+  .skill-place select { width: 100%; }
+  .skills-view .locker-row .sb-switch { min-height: 44px; min-width: 44px; justify-content: flex-end; }
+  .skills-view input.project-input, .skill-same { min-height: 44px; }
+  .skills-view .history-link-btn { min-height: 44px; min-width: 44px; padding-inline: 6px; }
+  /* Its room for the finger lies over the space that is there anyway. */
+  #skill-newer-compare, #skill-other-compare { margin: -2px -6px; }
+  /* The app's own way: the finger gets 44px, the button stays as it was drawn. */
+  :is(#screen-skills, #review-skills) :is(.btn, .project-back, .projects-archived-toggle) { position: relative; }
+  :is(#screen-skills, #review-skills) :is(.btn, .project-back, .projects-archived-toggle)::after { content: ''; position: absolute; inset: 50% 0 auto 50%; width: max(100%, 44px); height: 44px; transform: translate(-50%, -50%); }
+  /* Six tabs: the number moves from beside the word to the corner of the icon. */
+  #navbar .nav-tab { min-width: 0; min-height: 44px; }
+  #navbar .tag-chip { position: absolute; top: 2px; left: calc(50% + 9px); padding: 0 5px; font-size: 11px; line-height: 16px; }
+}

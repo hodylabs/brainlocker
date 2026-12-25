@@ -22,6 +22,14 @@ function load(): any {
 }
 
 describe("extractChatChunkText()", () => {
+  it("reads a recorded Llama 4 answer with its quote marks", () => {
+    const ctx = load();
+    let out = "";
+    const rest = ctx.feedChatStream("", readFileSync(resolve(ROOT, "test/fixtures/llama-4-scout-merge-stream.txt"), "utf8"), (t: string) => (out += t));
+    ctx.consumeChatSseLine(rest, (t: string) => (out += t));
+    expect(JSON.parse(out)).toMatchObject({ action: "merge", target_id: "1f6226c0-56b9-442b-9070-dac9d9d2e907" });
+  });
+
   it("reads the Llama-shape d.response field", () => {
     const ctx = load();
     expect(ctx.extractChatChunkText({ response: "hi" })).toBe("hi");

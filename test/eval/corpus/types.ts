@@ -1,6 +1,7 @@
 import type { EdgeType } from "../../../src/graph/types";
 import type { Identity } from "../../../src/lib/identity";
 import type { GoldenQuery, QueryCategory, ViewerId } from "../types";
+import { makeIdentity } from "../../helpers/make-identity";
 
 export const EVAL_NOW = Date.UTC(2026, 8, 1);
 export const DAY_MS = 86_400_000;
@@ -9,9 +10,9 @@ export const WORKSPACES = { avery: "ws-avery", company: "ws-acme", blake: "ws-bl
 export const ACTORS = { avery: "u-avery", blake: "u-blake", outsider: "u-outsider" } as const;
 
 export const IDENTITIES: Record<ViewerId, Identity> = {
-  avery: { userId: ACTORS.avery, role: "admin", personalWorkspaceId: WORKSPACES.avery, companyWorkspaceIds: [WORKSPACES.company], defaultShare: "" },
-  blake: { userId: ACTORS.blake, role: "member", personalWorkspaceId: WORKSPACES.blake, companyWorkspaceIds: [WORKSPACES.company], defaultShare: "" },
-  outsider: { userId: ACTORS.outsider, role: "member", personalWorkspaceId: WORKSPACES.outsider, companyWorkspaceIds: [], defaultShare: "" },
+  avery: makeIdentity({ userId: ACTORS.avery, role: "admin", personalWorkspaceId: WORKSPACES.avery, companyWorkspaceIds: [WORKSPACES.company], defaultShare: "" }),
+  blake: makeIdentity({ userId: ACTORS.blake, role: "member", personalWorkspaceId: WORKSPACES.blake, companyWorkspaceIds: [WORKSPACES.company], defaultShare: "" }),
+  outsider: makeIdentity({ userId: ACTORS.outsider, role: "member", personalWorkspaceId: WORKSPACES.outsider, companyWorkspaceIds: [], defaultShare: "" }),
 };
 
 export interface CorpusEntry {

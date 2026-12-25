@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULTS } from "../../src/config";
+import { SPENT_CODES_KEPT_KEY } from "../../src/passkeys/setup";
 import type { Env } from "../../src/env";
 import worker from "../../src/index";
 import { recallEntries } from "../../src/recall/search";
@@ -23,6 +24,8 @@ describe("recall stays within the Cloudflare Free operation envelope", () => {
     await sqlite.db.prepare(`ALTER TABLE entries ADD COLUMN updated_at INTEGER`).run();
     await sqlite.db.prepare(`ALTER TABLE entries ADD COLUMN valid_from INTEGER`).run();
     await sqlite.db.prepare(`ALTER TABLE entries ADD COLUMN valid_until INTEGER`).run();
+    await sqlite.db.prepare(`ALTER TABLE entries ADD COLUMN staleness_checked_at INTEGER`).run();
+    await sqlite.db.prepare(`ALTER TABLE entries ADD COLUMN text_changed_at INTEGER`).run();
     sqlite.seed({ id: "root", content: "atlas ledger changed", createdAt: 1000, tags: ["work"] });
     if (hops) {
       sqlite.seed({ id: "neighbor", content: "reconciliation rationale", createdAt: 1001, tags: ["work"] });
@@ -229,6 +232,7 @@ describe("recall stays within the Cloudflare Free operation envelope", () => {
     await sqlite.db.prepare(`UPDATE entries SET workspace_id = ? WHERE id = 'root'`)
       .bind(roots.ownerPersonalWorkspaceId).run();
     await kv.put(TAG_VOCABULARY_KEY, JSON.stringify({ tags: ["work"], rebuiltAt: Date.now() }));
+    await kv.put(SPENT_CODES_KEPT_KEY, "done"); // once per install, not per request
     sqlite.issued.length = 0; // setup's own DDL/bootstrap/seed statements are not what this pins
 
     const vectorQuery = vi.fn().mockResolvedValue({
@@ -258,6 +262,8 @@ describe("recall stays within the Cloudflare Free operation envelope", () => {
     // resolution, distillation, the keyword and dense arms, candidate
     // hydration, and the deferred recall_count bump. If this number moves,
     // say why in the same commit.
-    expect(sqlite.issued.length).toBe(7);
+    // MOVED 7 -> 8 (daily AI limit): the write after the response that adds the query's embedding to today's AI use.
+    // MOVED 8 -> 9 (access log): whether it is on, read after the response and once a minute for each isolate.
+    expect(sqlite.issued.length).toBe(9);
   });
 });

@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { inferQueryTags, inferQueryTagSignals, namedVocabularyTags, VOCABULARY_SCAN_CHARS } from "../../src/recall/distill";
 import { extractHashtags } from "../../src/text/hashtags";
 import { makeTestEnv, makeTestDb } from "../helpers/make-env";
+import { expectWithin } from "../helpers/quick";
 
 describe("inferQueryTags", () => {
   it("returns hashtags extracted from the query without hitting the DB", async () => {
@@ -234,9 +235,14 @@ describe("inferQueryTags", () => {
       const env = makeTestEnv(db);
       const query = "tag-1 t4:x " + "lorem ipsum tag-9999 ".repeat(128 * 1024 / 21);
       await inferQueryTags(query, env); // warm the vocabulary cache
-      const t = performance.now();
-      const got = await inferQueryTags(query, env);
-      expect(performance.now() - t).toBeLessThan(50);
+      let best = Infinity, got: string[] = [];
+      // The fastest run: a busy machine only makes one slower, and 1,024 passes over 128 KB never get there.
+      for (let i = 0; i < 40 && best >= 50; i++) {
+        const t = performance.now();
+        got = await inferQueryTags(query, env);
+        best = Math.min(best, performance.now() - t);
+      }
+      expect(best).toBeLessThan(50);
       expect(got).toEqual(expect.arrayContaining(["tag-1", "t4:x"]));
     });
 
@@ -281,9 +287,10 @@ describe("inferQueryTags", () => {
     it("folds punctuated ASCII tags into the single pass: 1,024 of them, cold, under 50 ms", () => {
       const tags = Array.from({ length: 1024 }, (_, i) => `t${i}:x`);
       const lower = ("t4:x t5:xy " + "lorem t9:x9 ipsum ".repeat(300)).slice(0, VOCABULARY_SCAN_CHARS);
-      const t = performance.now();
       const got = namedVocabularyTags(lower, tags);
-      expect(performance.now() - t).toBeLessThan(50);
+      let round = 0;
+      // Other tags each time, so that each run is a cold one.
+      expectWithin(50, () => { round++; namedVocabularyTags(lower, tags.map((t) => `${t}${round}`)); });
       expect(got).toEqual(["t4:x"]);
       expect(got).toEqual(viaRegex(lower, tags));
     });

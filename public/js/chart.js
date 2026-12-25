@@ -100,7 +100,7 @@ function renderActivityChart(el, opts) {
   if (!rows.length) { svg.innerHTML = ''; el._chart = null; return }
 
   const totals = rows.map((r) => r.s.reduce((a, b) => a + b, 0))
-  const yMax = niceMax(Math.max(...totals) * 1.06)
+  const yMax = Math.ceil(niceMax(Math.max(...totals, 1) * 1.06))
   const x = (i) => padL + (rows.length > 1 ? (i / (rows.length - 1)) * innerW : innerW / 2)
   const y = (v) => padT + innerH - (v / yMax) * innerH
 
@@ -109,10 +109,12 @@ function renderActivityChart(el, opts) {
   const base = rows.map((_, i) => [x(i), y(0)])
 
   let out = '<g class="grid">'
-  const ticks = [0, yMax / 4, yMax / 2, (yMax * 3) / 4, yMax]
+  // They count notes, so there is no line at half a note.
+  const step = Math.max(1, Math.ceil(yMax / 4))
+  const ticks = Array.from({ length: Math.floor(yMax / step) + 1 }, (_, i) => i * step)
   ticks.forEach((v) => { out += `<line x1="${padL}" x2="${W - padR}" y1="${y(v)}" y2="${y(v)}"/>` })
   out += '</g><g class="axis">'
-  ticks.forEach((v) => { out += `<text x="${padL - 8}" y="${y(v) + 4}" text-anchor="end">${Number.isInteger(v) ? v : Math.round(v * 10) / 10}</text>` })
+  ticks.forEach((v) => { out += `<text x="${padL - 8}" y="${y(v) + 4}" text-anchor="end">${v}</text>` })
   out += '</g>'
   for (let k = series.length - 1; k >= 0; k--) {
     const top = stacks[k], bottom = k === 0 ? base : stacks[k - 1]

@@ -6,6 +6,7 @@
  *   0  the term is not in the note
  *   1  it is, but only inside longer words ("cat" in "concatenate")
  *   2  it is, standing as a word of its own
+ *   3  as 2, and that word is in the note's first LEAD_CHARS characters (its title or opening line)
  *
  * "Standing as a word" is the fusion's boundary rule, `(?<![\w])term(?![\w])`: the characters either side are not [A-Za-z0-9_].
  * The rule is decided on the first two occurrences of the term: a note whose first two are inside longer words and whose third is
@@ -17,12 +18,12 @@
  * just those rows by id and applies the old scan's rule (Unicode toLowerCase, the boundary above) in the Worker. A query with
  * only ASCII terms never reads text.
  */
-import { escapeLikeMeta } from "../constants";
+import { D1_MAX_LIKE_BYTES, escapeLikeMeta, LEAD_CHARS } from "../constants";
 import { CONTENT_LIKE_ESCAPE } from "../text/like";
 import type { Env } from "../env";
 import type { KeywordRow } from "./types";
 
-export type MatchLevel = 0 | 1 | 2;
+export type MatchLevel = 0 | 1 | 2 | 3;
 
 const WORD_CHAR = `'[A-Za-z0-9_]'`;
 
@@ -38,6 +39,9 @@ export const isWideTerm = isWide;
 /** `pos` is a SQL expression holding a 1-based match position (never 0 when this is evaluated). */
 const standsAlone = (pos: string, len: string) =>
   `(substr(lc, ${pos} - 1, 1) NOT GLOB ${WORD_CHAR} AND substr(lc, ${pos} + ${len}, 1) NOT GLOB ${WORD_CHAR})`;
+
+/** The level of a word standing alone at `pos` (1-based). */
+const standing = (pos: string) => `CASE WHEN ${pos} <= ${LEAD_CHARS} THEN 3 ELSE 2 END`;
 
 /**
  * Wraps `inner` (a SELECT that yields `passthrough` columns plus `lc`, the lowercased note text) in the SQL that turns `lc` into
@@ -56,7 +60,7 @@ export function withMatchLevels(inner: string, passthrough: string[], terms: rea
   const carried = terms.map((_, i) => `p${i}`).join(", ");
   const second = terms.map((_, i) => `instr(substr(lc, p${i} + 1), ${at(i)}) AS q${i}`).join(", ");
   const level = terms.map((t, i) =>
-    `CASE WHEN p${i} = 0 THEN 0 WHEN ${standsAlone(`p${i}`, String(chars(lowered[i])))} THEN 2 WHEN q${i} = 0 THEN 1 WHEN ${standsAlone(`(p${i} + q${i})`, String(chars(lowered[i])))} THEN 2 ELSE 1 END AS l${i}`).join(", ");
+    `CASE WHEN p${i} = 0 THEN 0 WHEN ${standsAlone(`p${i}`, String(chars(lowered[i])))} THEN ${standing(`p${i}`)} WHEN q${i} = 0 THEN 1 WHEN ${standsAlone(`(p${i} + q${i})`, String(chars(lowered[i])))} THEN ${standing(`p${i} + q${i}`)} ELSE 1 END AS l${i}`).join(", ");
   const sql = `WITH s AS MATERIALIZED (${inner})
     SELECT ${returned.join(", ")}, ${terms.map((_, i) => `l${i}`).join(", ")}, fl FROM (
       SELECT ${cols}, ${level}, fl FROM (
@@ -74,43 +78,52 @@ export function rowWithLevels(raw: Record<string, unknown>, terms: readonly stri
   if (typeof raw.content === "string" && !("l0" in raw)) return raw as unknown as KeywordRow;
   const hits = new Map<string, MatchLevel>();
   terms.forEach((t, i) => hits.set(t, Number(raw[`l${i}`] ?? 0) as MatchLevel));
-  return { id: raw.id as string, tags: raw.tags as string, source: raw.source as string, created_at: raw.created_at as number, hits, odd: Number(raw.fl) === 1 };
+  return { id: raw.id as string, tags: raw.tags as string, source: raw.source as string, created_at: raw.created_at as number, text_at: raw.text_at as number | undefined, hits, odd: Number(raw.fl) === 1 };
 }
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const boundaryOf = new Map<string, RegExp>();
-/** How lowercased text `lc` holds the lowercased term `needle`: the fusion's original scan (0 absent, 1 inside longer words, 2 as a word). */
+/** How lowercased text `lc` holds the lowercased term `needle`: the fusion's original scan (0 absent, 1 inside longer words, 2 as a word, 3 as a word in the opening). */
 export function levelInLower(lc: string, needle: string): MatchLevel {
   if (!lc.includes(needle)) return 0;
   let re = boundaryOf.get(needle);
   if (!re) boundaryOf.set(needle, re = new RegExp(`(?<![\\w])${escapeRegExp(needle)}(?![\\w])`));
-  return re.test(lc) ? 2 : 1;
+  const at = lc.search(re);
+  if (at < 0) return 1;
+  // SQLite counts characters, not UTF-16 units.
+  return at < LEAD_CHARS || (at < LEAD_CHARS * 2 && chars(lc.slice(0, at)) < LEAD_CHARS) ? 3 : 2;
 }
 
 /**
  * A LIKE pattern every note holding `term` under any Unicode case fold also matches, so the by-id read can skip notes that
  * cannot hold it. LIKE folds ASCII case only, so anything a fold can produce from or to a non-ASCII character is a wildcard:
- * non-ASCII characters, and "k" and "i" (the Kelvin sign and dotted capital I lowercase to them).
+ * non-ASCII characters, and "k" and "i" (the Kelvin sign and dotted capital I lowercase to them). It stops at the length D1
+ * takes: the start of a term lets some more notes through, and their text settles it.
  */
 export function widePrefilter(term: string): string {
   let out = "%";
+  // Whether it ends with the wildcard: a "%" of the term itself, escaped, looks the same.
+  let open = true;
   for (const ch of Array.from(term.toLowerCase())) {
     const wild = /[^\x00-\x7f]/.test(ch) || ch === "k" || ch === "i";
-    if (wild) { if (!out.endsWith("%")) out += "%"; } else out += escapeLikeMeta(ch);
+    if (wild) { if (!open) out += "%"; } else out += escapeLikeMeta(ch);
+    open = wild;
+    // Everything in it is ASCII, so its length is its bytes. An escaped character adds two, and the last "%" needs one.
+    if (out.length > D1_MAX_LIKE_BYTES - 3) break;
   }
-  return out.endsWith("%") ? out : `${out}%`;
+  return open ? out : `${out}%`;
 }
 
 /**
  * Settles the levels the SQL could not decide, from the text of just those rows, read by id:
- *   - a term with non-ASCII characters whose level is below 2 (a second occurrence in another case, a note mixing cases inside a
+ *   - a term with non-ASCII characters whose level is below 3 (an earlier or second occurrence in another case, a note mixing cases inside a
  *     word, a fold that changes length): a note no fold of the term can match (`widePrefilter`) is not read, its level is 0;
  *   - every term of a note holding U+212A or U+0130 (`ODD_TEXT`), which lowercase turns into ASCII the SQL never saw.
  * Either way the level is worked out as the old scan did (Unicode toLowerCase, the boundary above). Other rows keep the SQL's.
  */
 export async function settleLevels(env: Env, rows: KeywordRow[], terms: readonly string[]): Promise<void> {
   const wide = terms.filter(isWide);
-  const open = rows.filter(r => r.hits && (r.odd || wide.some(t => (r.hits!.get(t) ?? 0) < 2)));
+  const open = rows.filter(r => r.hits && (r.odd || wide.some(t => (r.hits!.get(t) ?? 0) < 3)));
   if (!open.length) return;
   const patterns = wide.map(widePrefilter);
   // D1 allows 100 bound values in a statement: the patterns and the ids share them.
@@ -128,7 +141,7 @@ export async function settleLevels(env: Env, rows: KeywordRow[], terms: readonly
       const row = byId.get(id);
       if (!row?.hits) continue;
       const lc = content.toLowerCase();
-      for (const t of row.odd ? terms : wide) if (row.odd || (row.hits.get(t) ?? 0) < 2) (row.hits as Map<string, MatchLevel>).set(t, levelInLower(lc, t.toLowerCase()));
+      for (const t of row.odd ? terms : wide) if (row.odd || (row.hits.get(t) ?? 0) < 3) (row.hits as Map<string, MatchLevel>).set(t, levelInLower(lc, t.toLowerCase()));
     }
   }
 }

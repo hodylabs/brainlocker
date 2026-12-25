@@ -21,7 +21,6 @@ export const en: Messages = {
     notFound: "Not found",
     demoMode: "Demo mode",
     appTitle: "Brain Locker",
-    continueToCloudflare: "Continue to Cloudflare",
     continueToConnectionDetails: "Continue to connection details",
     trySetupAgain: "Try setup again",
     skipUpdateForNow: "Skip update for now",
@@ -35,6 +34,8 @@ export const en: Messages = {
   },
   settingsPanel: {
     title: "Advanced Settings",
+    tokensOff:
+      "This Brain Locker signs you in in your browser, so change these settings in your dashboard. The search model is the exception: it cannot be changed while token sign-in is off.",
     lede: "How your Brain Locker remembers and recalls. Changes apply to your next search.",
     sectionRecall: "Recall",
     sectionRemember: "Remember",
@@ -45,7 +46,7 @@ export const en: Messages = {
     customNote: "These values were set outside the app and don't match a preset. Picking a level below will replace them.",
     // Shown above the History and trash controls for anyone who can see but
     // not change them (4.0, UX-D.2).
-    historyReadOnly: "Only the brain's owner or an admin can change how long the trash keeps memories or how many versions are kept.",
+    historyReadOnly: "Only the locker's owner or an admin can change how long the trash keeps memories or how many versions are kept.",
     // The shared lede above is wrong here (it promises "next search"). Trash
     // length and versions kept run on different schedules, so this says both.
     historyLede: "A new trash length applies at the next cleanup, usually overnight. A new versions-kept number applies to each memory the next time it changes; lowering it removes older versions then, and raising it does not bring back ones already removed.",
@@ -63,7 +64,7 @@ export const en: Messages = {
       levels: {
         timeless: {
           name: "Timeless",
-          notice: "Age barely matters. Good if your brain is mostly reference you want found regardless of when you saved it.",
+          notice: "Age barely matters. Good if your locker is mostly reference you want found regardless of when you saved it.",
         },
         balanced: {
           name: "Balanced",
@@ -112,18 +113,18 @@ export const en: Messages = {
       },
     },
     duplicates: {
-      label: "Blocking near-duplicate saves",
-      desc: "When something very similar is already stored, Brain Locker can block the save or let it through with a flag.",
-      note: "Applies to new saves. Duplicates already in your brain aren't affected.",
+      label: "Flagging near-duplicate saves",
+      desc: "When something very similar is already stored, the new memory is saved with a flag. Only an exact repeat is blocked.",
+      note: "Applies to new saves. Duplicates already in your locker aren't affected.",
       levels: {
-        permissive: { name: "Permissive", notice: "Almost everything saves. Repeats accumulate." },
+        permissive: { name: "Permissive", notice: "Flags only the closest matches." },
         standard: {
           name: "Standard",
-          notice: "The default. Near-identical saves are blocked, similar ones flagged.",
+          notice: "The default. Exact repeats are blocked, similar ones flagged.",
         },
         strict: {
           name: "Strict",
-          notice: "Blocks aggressively. Occasionally rejects a genuine update to something you already stored.",
+          notice: "Flags more, sometimes memories that are only related.",
         },
       },
     },
@@ -134,7 +135,7 @@ export const en: Messages = {
       levels: {
         conservative: {
           name: "Conservative",
-          notice: "Protects more. Your brain grows larger and searches get gradually slower.",
+          notice: "Protects more. Your locker grows larger and searches get gradually slower.",
         },
         standard: {
           name: "Standard",
@@ -142,7 +143,7 @@ export const en: Messages = {
         },
         aggressive: {
           name: "Aggressive",
-          notice: "Compresses sooner. Leaner brain, and detail in old memories is summarized away.",
+          notice: "Compresses sooner. Leaner locker, and detail in old memories is summarized away.",
         },
       },
     },
@@ -167,13 +168,13 @@ export const en: Messages = {
     },
     model: {
       label: "Which AI model to use",
-      desc: "Used for sorting, summarizing, and spotting contradictions in your memories. It is not used for search itself or for the insights Brain Locker draws between memories, which have their own model below. Every model here runs on your own Cloudflare account.",
+      desc: "Used for sorting and summarizing your memories. It is not used for search itself or for the insights Brain Locker draws between memories, which have their own model below. Every model here runs on your own Cloudflare account.",
       sizeNote: "Larger models write better summaries and cost more neurons. Smaller ones are faster and cheaper.",
       neuronsNote: "Neurons are Cloudflare's usage unit for AI. Your plan includes a daily allowance.",
     },
     insightModel: {
       label: "Which AI model draws insights",
-      desc: "Used only when Brain Locker compares two memories and writes an insight about how they connect. The model above handles sorting, summarizing, and spotting contradictions.",
+      desc: "Used only when Brain Locker compares two memories and writes an insight about how they connect. The model above handles sorting and summarizing.",
       sizeNote: "Larger models draw sharper insights and cost more neurons. Smaller ones are faster and cheaper.",
       defaultNote: "Comparing two memories is a harder judgment than summarizing one, so this defaults to a larger model than the one above. Since the comparison itself is short, it costs about the same.",
     },
@@ -182,61 +183,26 @@ export const en: Messages = {
       label: "How your memories are read",
       desc:
         "Each memory is read once when you save it, and searches are matched against that " +
-        "reading. A different reader can match more precisely, but everything you have " +
-        "already saved has to be read again first.",
+        "reading. When a new version of Brain Locker reads differently, everything you have " +
+        "already saved has to be read again.",
       // Counted in memories, the same unit the progress line uses. The piece
       // count appears only where it is about the daily AI allowance, so the two
       // screens never present the same job in two different units.
       entries: "{entries} memories saved, all to be read again.",
       entriesOne: "1 memory saved, to be read again.",
       entriesNone: "No memories saved yet, so there is nothing to read again.",
-      pickLabel: "How to read your memories",
-      inUse: "{name} (in use now)",
       unknownValue: "Not yet known",
       storageWarning:
-        "This is more than a free Cloudflare account can hold for a brain your " +
+        "This is more than a free Cloudflare account can hold for a locker your " +
         "size. While the rebuild runs, both the old and new search data are kept " +
-        "so you can still change your mind. That is when it would run out. " +
-        "Saving new memories would start failing. A coarser option, or a paid " +
-        "Cloudflare plan, avoids it.",
-      pickNote:
-        "Reading in more detail matches more precisely. Each option says what it costs. " +
-        "All of these run on your own Cloudflare account.",
-      /**
-       * The picker shows these names and never the model id. This is the last
-       * label read before a one-way operation, and the position of an opaque
-       * string in a list is not something anyone can reason about well.
-       */
-      levels: {
-        standard: {
-          name: "Standard",
-          notice:
-            "The lightest of the English options on your daily AI allowance, and the " +
-            "quickest to rebuild. Good enough for most searches.",
-        },
-        finer: {
-          name: "Finer detail",
-          notice:
-            "Catches more of what each memory is about, so near-misses sort better. Uses " +
-            "more of your daily AI allowance.",
-        },
-        finest: {
-          name: "Finest detail",
-          notice:
-            "The most precise matching, and the heaviest of the English options on both " +
-            "your daily AI allowance and your storage.",
-        },
-        multilingual: {
-          name: "Multilingual",
-          notice:
-            "Reads memories in over 100 languages, at a detail comparable to Finest. The three " +
-            "options above are tuned for English only. Lighter on your daily AI allowance than " +
-            "Standard; uses the same storage as Finest.",
-        },
-      },
-      sameAsCurrent: "That's the one in use now. Nothing to do.",
+        "so nothing is lost if it stops. That is when it would run out. " +
+        "Saving new memories would start failing. A paid Cloudflare plan avoids it.",
+      upToDate: "Your memories are read the way this version does it. Nothing to do.",
+      offer:
+        "This version of Brain Locker reads memories in a new way. Rebuild your search data " +
+        "so it can find what you have already saved. It runs on your own Cloudflare account.",
       dirtyNote: "Save or cancel your other changes first.",
-      startButton: "Rebuild with this",
+      startButton: "Rebuild search data",
       confirmTitle: "Before you start",
       // One full-weight sentence. The rest of this screen is a grey block, and a
       // grey block before a one-way operation does not get read.
@@ -249,16 +215,13 @@ export const en: Messages = {
       // capped by pieces, and the rounds run one after another.
       point3: "{chunks} pieces to read again: about {rounds} rounds, one after another.",
       point4: "Nothing is deleted until you choose to free the old search data at the end.",
-      targetLine: "Switching to: {name}",
-      // Secondary, and only here: the id earns its place on the screen that
-      // commits, where someone may want to check exactly what they are getting.
       modelLine: "Model: {name}",
       confirmButton: "Yes, rebuild it",
       cancelButton: "Not now",
       startingTitle: "Getting ready",
       startingBody:
         "Setting up the new way of reading your memories, then pointing your Brain Locker " +
-        "at it. This takes a minute or two. Leave this window open.",
+        "at it. This usually takes a few minutes. Leave this window open.",
       runningTitle: "Reading your memories again",
       runningBody:
         "Search is incomplete until this finishes. Leave this window open, or pause and " +
@@ -317,7 +280,6 @@ export const en: Messages = {
       doneTitle: "Your memories have all been read again",
       doneBody:
         "Search is complete again, and your Brain Locker is now matching memories the new way.",
-      changeAgain: "Change this again",
       freeLabel: "Free up the old search data",
       freeDesc:
         "The search data from before the rebuild is still taking up space. Your memories " +
@@ -343,7 +305,7 @@ export const en: Messages = {
   steps: {
     navLabel: "Setup steps",
     start: "Start",
-    protect: "Password",
+    protect: "Passkey",
     signIn: "Sign in",
     find: "Find",
     connect: "Connect",
@@ -355,12 +317,8 @@ export const en: Messages = {
     compact: "Step {n} of {total}",
   },
   value: {
-    editorialHeading: "In their own words",
-    label: "What people say about Brain Locker",
-    sourceProductHunt: "Product Hunt",
-    sourceReddit: "Reddit",
     statSetup: "2 min setup",
-    statCost: "Free and open source",
+    statCost: "Free for you and your family",
     statData: "Your data, your account",
   },
   welcome: {
@@ -377,14 +335,14 @@ export const en: Messages = {
     lede:
       "Choose how you plan to use this new Brain Locker. If you were invited to someone else's team, go back and choose 'Connect a Brain Locker I already have.'",
     justMe: "Just me",
-    aTeam: "Create a team brain",
+    aTeam: "Create a team locker",
     existingTitle: "Will you use this Brain Locker with a team?",
     existingLede:
-      "You can make this a team brain. Each person has private memories and can choose what to share with the team. If you choose a team, you can invite people later from the dashboard.",
+      "You can make this a team locker. Each person has private memories and can choose what to share with the team. If you choose a team, you can invite people later from the dashboard.",
     existingFootnote:
       "This choice becomes permanent once someone joins the team. Your existing personal memories stay private.",
     footnote:
-      "On a team brain, each person has their own sign-in and private memories. People choose which memories to share with the team.",
+      "In a team locker, each person has their own sign-in and private memories. People choose which memories to share with the team.",
   },
   connectExisting: {
     title: "Connect to a Brain Locker",
@@ -394,7 +352,7 @@ export const en: Messages = {
     // rather than their own. It sits directly above a field that accepts either
     // credential and must name both.
     lede:
-      "Paste the Brain Locker web address, then enter either its password or the team sign-in token from your invitation. Connecting only saves access on this computer.",
+      "Paste the Brain Locker web address, then enter either its password or the team sign-in token from your invitation. If you sign in to it with a passkey, leave the second box empty. Connecting only saves access on this computer.",
     addressPlaceholder: "Brain Locker web address (paste the link you were given)",
     passwordPlaceholder: "Password or team sign-in token",
     connect: "Connect this computer",
@@ -420,214 +378,57 @@ export const en: Messages = {
       "We didn't find a Brain Locker in that Cloudflare account. It may be in another account, use a different web address, or belong to a team that invited you. Paste the address you were given below.",
     unlockTitle: "Enter your sign-in details",
     unlockLede:
-      "Use the password for this Brain Locker, or the team sign-in token from your invitation. Connecting only saves access on this computer.",
-    lostPassword: "I don't have my password",
+      "Use the password for this Brain Locker, or the team sign-in token from your invitation. If you sign in to it with a passkey, leave the box empty. Connecting only saves access on this computer.",
+    lostPassword: "Lost access?",
     memberTokenHelp: "I'm a team member. Ask my admin for a new token",
     memberTokenHelpTitle: "Ask your team admin for a new token",
     memberTokenHelpLede: "A token that's been replaced, or an account that's been suspended or removed, can't be repaired on this computer. Ask whoever invited you to issue a new one.",
   },
-  password: {
-    title: "Choose a password",
-    lede: "Use it to connect your computers and AI apps.",
-    placeholder: "Choose a password (at least 12 characters)",
-    confirmPlaceholder: "Enter the same password again",
-    generateTitle: "Generate a strong password",
-    tooShort: "Too short",
-    checking: "Checking…",
-    foundInBreaches: "Found in breaches",
-    strong: "Strong",
-    good: "Good",
-    easyToGuess: "Easy to guess",
-    breachHint:
-      "This password has appeared in data breaches, so it isn't safe " +
-      "to use here. Try another, or let us generate one.",
-    mismatch: "Those don't match yet.",
-    notice:
-      "Save it in a password manager. We cannot show it to you later.",
-    footnote: "Breach checks use a fingerprint fragment, never your password.",
-  },
-  changePassword: {
-    title: "Change your password",
+  lostAccess: {
+    title: "Your memories are safe",
     lede:
-      "You'll pick a new one, save it, and it replaces the old one everywhere. " +
-      "Your memories, your address, and your connected AI tools are all kept.",
+      "If you can't sign in, get a new setup code. It works once, and lets you " +
+      "add a new passkey in your browser.",
+    bodySignedIn:
+      "You're signed in to the Cloudflare account your Brain Locker lives in, " +
+      "and that is what lets you in again.",
+    bodySignIn:
+      "Your Brain Locker lives in your own Cloudflare account, and that is what " +
+      "lets you in again. Sign in there first.",
     notice:
-      "The old password stops working as soon as this finishes. Your other " +
-      "computers will ask for the new one the next time you open them.",
-    signInButton: "Sign in and continue",
-    signInFootnote:
-      "Your Brain Locker lives in your own space at Cloudflare, so we sign in " +
-      "there to change it. We never see your Cloudflare password.",
+      "No memories are deleted, and a new code signs nobody out. The setup page " +
+      "has a box, \"Somebody else may have got in: end everything else of mine\". " +
+      "Tick it only if someone else may have got in. If you only lost your passkeys, " +
+      "leave it off, so script keys keep working. What the box does to AUTH_TOKEN: if you " +
+      "sign in with tokens, the AUTH_TOKEN you have now stops working at once; to use one " +
+      "again, set a value never used here before. If token sign-in is off, AUTH_TOKEN " +
+      "already opens nothing, and the value you have now can never be used again; to turn " +
+      "tokens on later, first set a value never used here before.",
+    makeCodeButton: "Get a setup code",
+    // Word for word the same as connectExisting.signInButton: it is the same
+    // act with the same consequence, and two labels would read as two things.
+    signInButton: "Sign in with Cloudflare",
     waitingLede:
       "Finish signing in to Cloudflare in the browser window that just opened, " +
       "then come back here.",
-    blockedTitle: "The password can't be changed right now",
-    blockedBody:
-      "Your Brain Locker is rebuilding how it reads your memories. Changing your " +
-      "password in the middle of that can stop the rebuild partway and make a " +
-      "password problem look like a failed rebuild, so it waits until the " +
-      "rebuild is done.",
-    // Carrying on and starting over are not equivalent here, and saying they
-    // were sent people to the one that doesn't work: a restarted rebuild writes
-    // a fresh unfinished record straight away, so it re-blocks within a second.
-    blockedEscape:
-      "If nothing is rebuilding, one was left unfinished. Open Advanced Settings " +
-      "and carry it on. This clears when the rebuild finishes. Starting it over " +
-      "gets there too, but it reads every memory again from the first one, so it " +
-      "takes longer.",
-    blockedButton: "Open Advanced Settings",
-    // Only on the blocked screen, and only after an attempt that may have
-    // landed. The rebuild takes away the one thing that would settle it -
-    // trying again - so the sentence that says so has to come with the reason
-    // the password below is still worth keeping.
-    blockedMayBeLive:
-      "An earlier attempt was sent to your Brain Locker and never confirmed, so " +
-      "the password below may already be the one that works. Save it before you " +
-      "close this window. Trying again is what would settle that, and it has to " +
-      "wait until the rebuild is finished.",
-    lostTitle: "Your memories are safe",
-    lostLede:
-      "Nobody, not this app and not Cloudflare, can look your password up for you. " +
-      "It can be replaced, though, and replacing it is how you get " +
-      "back in.",
-    lostBodySignedIn:
-      "You're already signed in to the Cloudflare space your Brain Locker lives " +
-      "in, which is what decides who gets in. So you can set a new password " +
-      "right now. Everything you've stored stays exactly where it is.",
-    lostBodySignIn:
-      "Your Brain Locker lives in your own Cloudflare space, and that's what " +
-      "decides who gets in. Sign in there and you can set a new password. " +
-      "Everything you've stored stays exactly where it is.",
-    lostNotice:
-      "Anything that already has the old password will ask for the new one: " +
-      "your other computers, the browser extension, the Obsidian plugin.",
-    lostContinueButton: "Choose a new password",
-    // Word for word the same as connectExisting.signInButton: it is the same
-    // act with the same consequence, and two labels would read as two things.
-    lostSignInButton: "Sign in with Cloudflare",
-    pickBrainLedeOne: "Set a new password on it, or go back and pick another.",
-    pickBrainLedeMany: "Pick the one you've lost the password for.",
+    pickBrainLedeOne: "Choose it to get a setup code for it.",
+    pickBrainLedeMany: "Choose the one you can't sign in to.",
     addressTitle: "What's your Brain Locker's address?",
-    addressLede:
-      "We couldn't find it in that space. Enter the address and we'll set a new " +
-      "password on it. No current password needed.",
-    addressLedeManual:
-      "Enter the address of the Brain Locker you want a new password for. No " +
-      "current password needed.",
-    pickTitle: "Choose a new password",
-    // Not "the copy you keep is the only copy". This computer keeps one too -
-    // in secure storage, and in the CLI's plaintext config file when that
-    // exists - and someone reasoning about where their secret lives has to be
-    // told the truth about that. What is true is that nobody will show it to
-    // them again.
-    pickLede:
-      "This one replaces the old one. Cloudflare can't show it to you again, and " +
-      "neither can we, so keep your own copy of it.",
-    generatedNote: "We've made a strong one for you. Type over it if you'd rather choose your own.",
-    pickNotice: "The old password stops working the moment this takes effect.",
-    saveTitle: "Save this somewhere",
-    saveLede:
-      "Once it's set, nothing in this app or at Cloudflare will show it to you " +
-      "again. It stays on screen in this window until you close it, and after " +
-      "that you'll need the copy you kept.",
-    passwordLabel: "Your new password",
-    saveAdvice:
-      "A password manager is the right place for it. If you keep it anywhere " +
-      "else, keep it somewhere you'd trust with the key to everything you've " +
-      "written down.",
-    saveConfirm: "I've saved it: change my password",
-    saveBack: "Choose a different one",
-    progressTitle: "Changing your password",
-    progressLede: "This takes up to a minute or two. Leave this window open.",
-    stepSend: "Setting the new password",
-    stepConfirm: "Waiting for your Brain Locker to accept it",
-    stepLocal: "Saving it on this computer",
-    doneTitle: "Your password has been changed",
-    doneTitleLost: "You're back in",
-    doneLede:
-      "This computer is using the new password already. Your memories, your " +
-      "address, and everything you've connected are unchanged.",
-    doneNeedsHead: "What will ask for the new password",
-    doneNeeds1: "Your other computers, the next time you open Brain Locker on them.",
-    // On this computer as well: a password change writes to secure storage, the
-    // brain command's config and the open dashboard window, and nothing else.
-    doneNeeds2:
-      "The browser extension and the Obsidian plugin, on this computer as well " +
-      "as any other. Each keeps its own copy, and this change doesn't reach them.",
-    doneNeeds3: "The brain command in a terminal on any other computer.",
-    doneNeeds4: "Any browser tab where you opened your dashboard directly.",
-    doneKeptHead: "What is still connected",
-    // Not "none of them ever used your password". A tool set up by pasting the
-    // password straight in - which is the documented route for anything that
-    // can't open a browser - did use it, does break, and cannot be reached by
-    // Disconnect either, because it has nothing stored to disconnect.
-    doneKept:
-      "AI tools you connected by signing in through your connection link are " +
-      "still connected and still working. Each one was given its own access at " +
-      "the time, separate from your password, so changing it doesn't reach them. " +
-      "Anything you connected by pasting the password itself is in the list " +
-      "above. It will ask for the new one.",
-    doneLeak:
-      "If you changed your password because someone else may have had it, those " +
-      "connections are the one thing this didn't close. Disconnecting them makes " +
-      "every tool ask to be connected again.",
-    doneDisconnectButton: "Disconnect AI tools…",
-    doneShow: "Show my new password",
-    doneHide: "Hide it",
-    failNotSentTitle: "Nothing was changed",
-    failNotSentBody:
-      "The new password never reached your Brain Locker, so your old one still " +
-      "works and everything is exactly as it was. Trying again is safe.",
-    failNotSentLabel: "The password you chose is not in use",
-    failDetail: "What went wrong: {detail}",
-    failUnsureTitle: "Your new password may already be in use",
-    failUnsureBody:
-      "The change was sent to your Brain Locker, but it didn't confirm in time, " +
-      "so we can't tell you which password is live. Save the one below before " +
-      "you do anything else. It may be the one that works now.",
-    failUnsureRetry:
-      "Try again. Setting the same password a second time changes nothing if it " +
-      "already went through, and finishes the job if it didn't. Either way, you " +
-      "end up knowing.",
-    failUnsureFootnote:
-      "This computer hasn't been updated yet, so it may ask for a password too. " +
-      "If it does, use the one above.",
-    failUnsureLeave: "Leave it for now",
-    recheckButton: "Check again",
-    recheckConfirmed:
-      "Your Brain Locker answers to the new password, so that part is done. This " +
-      "computer hasn't saved it yet. Try again to finish, and nothing on your " +
-      "Brain Locker changes.",
-    recheckUnconfirmed:
-      "Your Brain Locker still doesn't answer to the new password. It may need " +
-      "another moment, or the change may not have landed. Trying again settles " +
-      "it either way.",
-    // The third answer, and not the same as "no". Collapsing a failed probe
-    // into "still doesn't answer" reports a question that was never asked as an
-    // answer of no.
-    recheckUnreachable:
-      "We couldn't reach your Brain Locker to ask, so this settles nothing " +
-      "either way. The change may still have gone through. Check again in a " +
-      "moment, or go straight to trying the change again.",
-    failLocalTitle: "Your password was changed, but not saved on this computer",
-    failLocalTitlePartial:
-      "Your password was changed, but something on this computer still has the old one",
-    failLocalBody:
-      "Your Brain Locker is using the new password. This computer couldn't store " +
-      "it, so it can't open your Brain Locker until you connect again with the " +
-      "new one. Save it now, if you haven't.",
-    failLocalCli:
-      "The brain command in your terminal is still set to the old password. Run " +
-      "brain setup to point it at the new one.",
-    failLocalDashboard:
-      "The Brain Locker window that's already open is still using the old " +
-      "password. Close it and open it again.",
-    failLocalReconnect: "Connect this computer again",
-    leaveWarn:
-      "This is the last screen that shows this password. If you haven't put it " +
-      "somewhere safe, do it now.",
-    leaveConfirm: "I've saved it: leave",
-    leaveKeep: "Stay here",
+    addressLede: "We couldn't find it in that account. Enter its address to get a setup code for it.",
+    addressLedeManual: "Enter the address of the Brain Locker you can't sign in to.",
+    workingTitle: "Getting a setup code",
+    workingStep: "Saving a new code in your Cloudflare account",
+    codeTitle: "Your setup code",
+    codeLede:
+      "Open the setup page, paste this code and create a passkey. Then add a " +
+      "second passkey as a backup, on another device or a security key.",
+    codeLabel: "Setup code, works once",
+    codeNotice:
+      "It can take about a minute to start working. It is shown only here: if " +
+      "you lose it, \"Lost access?\" in this app gives you another one.",
+    openSetup: "Open the setup page",
+    leave: "Leave this screen",
+    passkeyMade: "I made my passkey, continue",
   },
   passwordChangedElsewhere: {
     title: "Your password was changed on another computer",
@@ -643,8 +444,9 @@ export const en: Messages = {
       "Signs in to Cloudflare and looks for it, in case you're connecting to a " +
       "different one now.",
     footnote:
-      "Don't have the new one, or didn't change it yourself? Choosing a new " +
-      "password closes the old one for good.",
+      "Don't have the new one, or didn't change it yourself? \"Lost access?\" gets " +
+      "you a setup code to sign in with a passkey. Then turn off token sign-in in " +
+      "your dashboard's settings, and no password opens it any more.",
   },
   cloudflare: {
     title: "Create or connect your Cloudflare account",
@@ -695,6 +497,14 @@ export const en: Messages = {
     setupCli: "Set up CLI",
     settingUp: "Setting up…",
     cliDone: "Done. It's installed and ready to use.",
+    keyTitle: "Key for scripts",
+    keyNote:
+      "Automatic session saving and the Brain Locker CLI use a key of their own, not your sign-in. Make one in your dashboard under Settings, Backup, Keys for scripts. Tick Read notes, Add and change notes, and Move notes to the trash. Then paste it here.",
+    keySave: "Save key",
+    keySaved: "Key saved on this computer.",
+    keyAlready: "A key is saved on this computer. Paste a new one to replace it.",
+    keyNotAKey: "That isn't a key for scripts. Copy the whole key, starting with sbk_, and paste it again.",
+    cliNeedsKey: "This needs a key for scripts first. Save one above, then click Set up CLI again.",
     cliOtherBrain:
       "The Brain Locker CLI on this computer is set up for a different Brain Locker ({host}). Switch it to this one?",
     cliOtherBrainHooks: "Automatic session saving on this computer will also use this Brain Locker.",
@@ -745,7 +555,9 @@ export const en: Messages = {
     hooksNeedsAttention:
       "Connected. Automatic saving wasn't turned on: one of this tool's settings files has something this app can't safely change, so it was left exactly as it is. Everything else works.",
     hooksOtherBrain:
-      "Connected. Automatic saving wasn't turned on: this computer already saves sessions to a different Brain Locker, and that setting was left as it is. To use this Brain Locker instead, click Set up CLI on the Brain Locker CLI row, choose Switch, then click Connect again here.",
+      "Connected. Automatic saving wasn't turned on: this computer already saves sessions to a different Brain Locker, and that setting was left as it is. To use this Brain Locker instead, save a key for scripts above, choose Switch, then click Connect again here.",
+    hooksNeedsKey:
+      "Connected. Automatic saving wasn't turned on yet: it needs a key for scripts. Save one above, then click Connect again here.",
     connectAgain: "Connect again",
     cliTitle: "Brain Locker CLI",
     chatgpt: "ChatGPT",
@@ -762,47 +574,42 @@ export const en: Messages = {
     addressDesc: "Your private web dashboard, and where you connect new tools. Save it somewhere safe.",
     mcpLabel: "Your connection link (for AI tools)",
     mcpDesc: "Paste this into any AI tool that supports connectors.",
-    passwordLabel: "Your password",
-    // "Nothing can read it back, not even this app" was true of Cloudflare and
-    // false of the app: it is in this computer's secure storage, and this very
-    // feature writes it as plain text to the brain command's config file. A
-    // card whose whole job is to explain where a secret lives has to say so.
-    passwordDesc:
-      "The key to your Brain Locker. It isn't shown here, but this computer " +
-      "keeps a copy: in its secure storage, and in the brain command's settings " +
-      "file if you set that up. Cloudflare can't read it back at all. If you " +
-      "want a different one, you can set one now.",
-    passwordButton: "Change my password",
+    forOwner:
+      "This is for whoever set this Brain Locker up, and needs their Cloudflare account. If that isn't you, ask them.",
+    accessLabel: "Lost access?",
+    accessDesc:
+      "If you can't sign in, get a one-time setup code and create a new passkey " +
+      "in your browser. You need the Cloudflare account this Brain Locker lives in.",
+    accessButton: "Get a setup code",
     disconnectLabel: "Disconnect your AI tools",
-    // Not "this closes all of it at once". Tools set up by pasting the password
-    // have no keys here to delete, so this route cannot reach them at all -
-    // changing the password is what closes those.
+    // Not "this closes all of it at once". Tools set up by pasting a password
+    // or key signed in nowhere, so this route cannot reach them at all.
     disconnectDesc:
       "AI tools that signed in through your connection link were each given " +
-      "their own access, separate from your password. This closes all of those " +
-      "at once. Anything you connected by pasting your password instead isn't " +
-      "affected. Changing your password is what closes those. Your memories " +
-      "and your password stay as they are.",
+      "their own access. This closes all of those at once. Anything you connected " +
+      "by pasting a password, token or key isn't affected: remove script keys, or " +
+      "turn off token sign-in, in your dashboard's settings. Your memories stay as " +
+      "they are.",
     disconnectButton: "Disconnect AI tools…",
     disconnectConfirmDesc:
       "Every AI tool that signed in through your connection link, on this " +
       "computer and any other, will need connecting again, and each one " +
-      "will ask for your password when you do.",
+      "will ask you to sign in when you do.",
     disconnectConfirm: "Yes, disconnect them all",
     disconnectKeep: "Keep them connected",
     disconnectWorking: "Disconnecting…",
     disconnectDone: "Disconnected. Each tool will ask to be connected again the next time you use it.",
     disconnectDoneNone:
       "No tool had signed in through your connection link, so there was nothing " +
-      "to close here. Tools that use your password are unaffected. Changing " +
-      "your password is what closes those.",
+      "to close here. Tools that use a pasted password, token or key are not affected.",
     disconnectFailed:
       "Some AI-app connections could not be closed. Connections already closed stay closed. Try again to close the remaining connections.",
+    disconnectNotLogged: "The activity log could not be written, so this is not in it.",
     connectToolsTitle: "Connect your AI tools",
     connectToolsDesc:
       "Tools on this computer connect with one click. For anything else, " +
       "paste your connection link into the tool's connector settings. " +
-      "it will ask for your password the first time.",
+      "It will ask you to sign in the first time.",
     integrationsTitle: "Integrations",
     integrationsDesc: "Bring in notes and pages from the tools you already use.",
     navConnection: "Connection",
@@ -811,13 +618,13 @@ export const en: Messages = {
     navComputer: "This computer",
     updateLabel: "A newer Brain Locker is available ({version})",
     updateDesc:
-      "Update to get the latest improvements. Your memories, password, and connected tools are kept.",
+      "Update to get the latest improvements. Your memories, sign-in, and connected tools are kept.",
     // Read by anyone who cannot perform the update: the redeploy happens inside
     // the Cloudflare account the brain lives in, and only the person who
     // created it has one. Says who can, rather than going quiet - a member
     // whose brain is behind is missing features and deserves the reason.
     updateDescOther:
-      "Whoever set this brain up needs to update it. The update runs in their " +
+      "Whoever set this locker up needs to update it. The update runs in their " +
       "own Cloudflare account, so it isn't something this computer can do. " +
       "Nothing you've saved is affected in the meantime.",
     // The third case, and the honest version of it: this brain is running a
@@ -826,21 +633,26 @@ export const en: Messages = {
     // because updating is the only thing that fixes the check - but the copy
     // must not pretend the app has confirmed anything.
     updateDescLegacy:
-      "This brain is running an older version that can't yet tell this app who " +
+      "This locker is running an older version that can't yet tell this app who " +
       "you are, so the update is offered to everyone who opens this window. It " +
-      "only runs in the Cloudflare account the brain was created in. If that " +
-      "isn't yours, it will stop and say so. Updating once teaches this brain " +
+      "only runs in the Cloudflare account the locker was created in. If that " +
+      "isn't yours, it will stop and say so. Updating once teaches this locker " +
       "to answer, and this note goes away.",
     updateButton: "Update my Brain Locker",
+    updateAnywayLabel: "Update your Brain Locker",
+    updateAnywayDesc:
+      "This app can't see which version your Brain Locker runs. Your dashboard says when a " +
+      "newer one is out. The update installs the version this app carries, so update this " +
+      "app first. You need the Cloudflare account this Brain Locker lives in.",
     allSetTitle: "Your Brain Locker is ready",
     allSetLede: "Save these two links if you plan to connect more devices or AI apps. You can also find them later in this app under Connections.",
     allSetTeamLede:
-      "Save these two links, then invite your team from the dashboard. Each person gets their own sign-in token.",
+      "Save these two links, then invite your team from the dashboard. Each person gets their own way to sign in.",
     teamCardLabel: "Your team's Brain Locker",
     teamCardBody:
-      "You set up this team. Open the dashboard and choose Team to invite people. Each person receives a separate sign-in token. Their private memories stay private; memories they choose to share are visible to the team.",
+      "You set up this team. Open the dashboard and choose Team to invite people. Each person gets their own way to sign in. Their private memories stay private; memories they choose to share are visible to the team.",
     teamCardBodyAdmin:
-      "You can invite people from the dashboard's Team area. Only the person who originally set up this Brain Locker can change its password, because it is in their Cloudflare account.",
+      "You can invite people from the dashboard's Team area. Only the person who originally set up this Brain Locker can update it or get a setup code for it, because it is in their Cloudflare account.",
     teamCardBodyMember:
       "You are connected as a team member. Your personal memories stay private. Memories you choose to share can be found by everyone on the team. Ask a team administrator for a new sign-in token if this one stops working.",
     openDashboard: "Open my Brain Locker dashboard",
@@ -849,6 +661,8 @@ export const en: Messages = {
   integrations: {
     extensionTitle: "Browser extension",
     extensionSub: "Capture any page or highlight. Paste your address and password into its setup.",
+    extensionSubKey:
+      "For its password, use a script key from your dashboard's settings.",
     getExtension: "Get the extension",
     obsidianTitle: "Obsidian sync",
     obsidianSub: "Keep your vault notes and your Brain Locker in sync.",
@@ -860,6 +674,8 @@ export const en: Messages = {
     syncing: "Syncing…",
     manage: "Manage",
     setUp: "Set up",
+    inDashboard: "Notion, calendars and email are set up and synced in your dashboard.",
+    openInBrowser: "Open dashboard",
     appsTitle: "Apps",
     back: "All integrations",
     categoryKnowledge: "Knowledge",
@@ -872,16 +688,16 @@ export const en: Messages = {
     confirm: "Yes, log out",
     keep: "Keep me signed in",
     desc:
-      "You can reconnect with the address and password, or with the sign-in token provided to you for a team brain.",
+      "You can reconnect with the address and the way you sign in: a passkey, a password, or your team sign-in token.",
   },
   workerUpdate: {
     title: "Update your Brain Locker",
     ledeWithVersion:
       "A newer version of your Brain Locker (version {version}) is ready to install. " +
-      "Your memories, password, and connected tools are all kept. Nothing is reset.",
+      "Your memories, sign-in, and connected tools are all kept. Nothing is reset.",
     ledeGeneric:
-      "A newer version of your Brain Locker is ready to install. " +
-      "Your memories, password, and connected tools are all kept. Nothing is reset.",
+      "This installs the version of Brain Locker that this app carries. " +
+      "Your memories, sign-in, and connected tools are all kept. Nothing is reset.",
     notice: "You'll sign in to Cloudflare once to authorize the update. It takes about a minute.",
     signInUpdate: "Sign in and update",
     waitingLede:
@@ -893,7 +709,7 @@ export const en: Messages = {
     stepFinish: "Finishing up",
     doneTitle: "Your Brain Locker is up to date",
     doneLede:
-      "Everything's on the latest version. Your memories, password, and connected tools are unchanged.",
+      "Everything's on the latest version. Your memories, sign-in, and connected tools are unchanged.",
     // Shown only to the owner, only when the update crosses a major version
     // (UX-D.1). Each line must stay true of what that version actually ships.
     whatsNew: {
@@ -906,6 +722,14 @@ export const en: Messages = {
     // freshly-updated brain's actual retention setting when it can; {days}
     // falls back to the shipped default of 14 if that read fails.
     doneMajorLine: "Forgotten memories now wait in the trash for {days} days, and changes can be undone from now on.",
+    doneRebuild:
+      "One step is left: search by meaning needs a rebuild. Until then, search finds memories by their words only. " +
+      "In Advanced Settings, open Matching and choose Rebuild search data.",
+    doneRebuildTokensOff:
+      "One step is left: search by meaning needs a rebuild. Until then, search finds memories by their words only. " +
+      "This app can only do that with a token: turn token sign-in on in your dashboard, under Settings, Sign-in, Token sign-in, and connect this app again with your token. " +
+      "Then open Matching in Advanced Settings and choose Rebuild search data.",
+    openAdvanced: "Open Advanced Settings",
   },
   email: {
     subject: "Your Brain Locker details",
@@ -916,11 +740,7 @@ export const en: Messages = {
     dismiss: "Dismiss",
     welcome: {
       intro: "Hi, I'm Ridge, extra memory, at your service. Pick a door below to start.",
-      guard: "Already have a brain? That button's yours. A new one here could break its password.",
-    },
-    password: {
-      intro: "Twelve-plus characters, then straight into a password manager.",
-      breached: "That one's already leaked, easy fix. Try another, or let the generator make one.",
+      guard: "Already have a locker? That button's yours. The other one starts a new locker.",
     },
     cloudflare: {
       why: "The one real account you need: Cloudflare, free, and genuinely yours.",
@@ -935,14 +755,14 @@ export const en: Messages = {
     },
     details: {
       allSetSolo: "You're all set. Save these two links, you'll find them again in Connections.",
-      allSetTeam: "Your team brain's ready. Grab the links, invite people from the Team tab whenever.",
+      allSetTeam: "Your team locker's ready. Grab the links, invite people from the Team tab whenever.",
       allSetMember: "You're in. Your memories stay private until you choose to share them.",
     },
     connect: {
       fork: "Is this yours? Sign in with Cloudflare below and we'll find it. Invited? Use your token.",
     },
     discover: {
-      searching: "Poking around your Cloudflare account for anything brain-shaped.",
+      searching: "Poking around your Cloudflare account for anything locker-shaped.",
     },
     brainPicker: {
       one: "Found one, is this it? If not, the manual option's just below.",
@@ -956,22 +776,18 @@ export const en: Messages = {
       insecureHttp: "That's http, not https: easy typo. Add the 's' and you're good to continue.",
     },
     existingTeam: {
-      repeatQuestion: "Seeing this again? You may have answered elsewhere, it hasn't reached this brain yet.",
+      repeatQuestion: "Seeing this again? You may have answered elsewhere, it hasn't reached this locker yet.",
     },
     rotation: {
-      intro: "Nothing's lost, a new password gets you right back in. I'll go quiet from here.",
+      intro: "Nothing's lost, a setup code gets you right back in. I'll go quiet from here.",
     },
     error: {
       provisioningHonest: "Uh-oh, stopped partway: parts may exist. Retry's fine; dashboard if it repeats.",
       wrongCredentialMemberAware:
-        "No match: old token, or a small typo? Token folks, skip the reset and ask your admin.",
+        "No match: old token, or a small typo? Invited to a team? Ask your admin for a new one.",
       cfSignIn: "Cloudflare said no, let's try signing in again. Nothing's been touched yet.",
       discoverFailed: "Auto-search came up empty, the manual box below works just as well.",
-      rotateNotSent: "Nothing changed, your old password still works. Go ahead and retry.",
-      rotateUnsure: "Sent, but your brain didn't confirm in time. Save the password shown, retry's safe.",
-      rotateBlocked: "A rebuild's got the brain busy right now, nudge it along in Advanced Settings.",
-      rotateLocal: "Your brain's already on the new password, this computer just needs to catch up.",
-      staleLocal: "Your brain got a new password elsewhere. Nothing broke, just needs it here too.",
+      staleLocal: "Your locker got a new password elsewhere. Nothing broke, just needs it here too.",
       disconnectPartial: "Some didn't close, but the ones that did stay closed. Retry chases the rest.",
       clipboard: "Copy didn't take, just this once, select the text and grab it by hand.",
     },

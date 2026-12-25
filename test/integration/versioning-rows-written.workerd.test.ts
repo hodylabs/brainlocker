@@ -40,6 +40,8 @@ async function setup() {
     DB: d1.db as unknown as Env["DB"], OAUTH_KV: makeMemoryKV(), VECTORIZE: makeVectorizeMock(), AI: makeAIMock(),
   }) as Env;
   await initializeDatabase(env);
+  // The shared lockers are in use, as makeSqliteD1 has them.
+  await env.DB.prepare(`INSERT OR IGNORE INTO sign_in_state (name, value, updated_by, updated_at) VALUES ('COMPANY_LOCKER', 'on', '', 0), ('TEAM_LOCKERS', 'on', '', 0)`).run();
   const roots = await ensureTenantBootstrap(env);
   const owner = (await resolveIdentityByUserId(env, roots.ownerUserId))! as Identity;
   return { d1, env, roots, owner };

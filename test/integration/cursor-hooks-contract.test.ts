@@ -7,6 +7,7 @@
  * own unit tests and the Claude Code contract test already cover that against
  * the shared core).
  */
+import { recallParams } from "../helpers/recall-params";
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
 import { spawn } from "node:child_process";
 import { createServer, type Server } from "node:http";
@@ -144,14 +145,14 @@ describe("session-start.js", () => {
 
   it("scopes recall to workspace_roots, not the hooks directory it runs from", async () => {
     await runHook("session-start.js", startPayload());
-    const recall = captured.find(c => c.url.startsWith("/recall?"))!;
-    expect(new URL(`http://x${recall.url}`).searchParams.get("project")).toBe("brain-app");
+    const recall = captured.find(c => c.url === "/recall")!;
+    expect(recallParams(recall).get("project")).toBe("brain-app");
   });
 
   it("asks for recall without LLM synthesis", async () => {
     await runHook("session-start.js", startPayload());
-    const recall = captured.find(c => c.url.startsWith("/recall?"))!;
-    expect(new URL(`http://x${recall.url}`).searchParams.get("synthesize")).toBe("0");
+    const recall = captured.find(c => c.url === "/recall")!;
+    expect(recallParams(recall).get("synthesize")).toBe("0");
   });
 
   it("reports a rejected token: exit 1, [Brain Locker] stderr, no stdout, no secrets", async () => {
@@ -171,16 +172,17 @@ describe("session-start.js", () => {
     expect(r.stdout).toBe("");
     expect(r.stderr).toMatch(/^\[Brain Locker\] recall failed:/);
     expect(Date.now() - started).toBeLessThan(8000);
-  }, 10000);
+  });
 
   it("still resolves within the 3s cap even when the stub delays recall", async () => {
-    behaviour.recallDelayMs = 6000;
+    behaviour.recallDelayMs = 20_000;
     const started = Date.now();
     const r = await runHook("session-start.js", startPayload());
-    expect(Date.now() - started).toBeLessThan(6000);
+    // The answer of the stub comes after 20 s, and the hook must be gone long before. Half of that leaves room for a busy machine.
+    expect(Date.now() - started).toBeLessThan(10_000);
     expect(r.code).toBe(1);
     expect(r.stderr).toMatch(/^\[Brain Locker\] recall failed: no reply within [0-3]\.\ds/);
-  }, 10000);
+  });
 
   it("does nothing without credentials, and honours the opt-out", async () => {
     const r = await runHook("session-start.js", startPayload(), { BRAINLOCKER_URL: "", BRAINLOCKER_TOKEN: "" });

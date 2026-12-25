@@ -108,19 +108,17 @@ describe("admin_events — every mutating /team route writes one row", () => {
     await settle();
 
     const rows = await events();
-    expect(rows.length).toBe(1);
-    expect(rows[0].event).toBe("member_created");
+    // The invite that comes with them is the second.
+    expect(rows.map((r) => r.event)).toEqual(["member_created", "sign_in_invited"]);
     expect(rows[0].actor_id).toBe(roots.ownerUserId);
     expect(rows[0].target_user_id).toBe(created.member.userId);
     expect(JSON.parse(rows[0].payload)).toEqual({ role: "admin", hasEmail: true });
   });
 
-  it("POST /team/members records hasEmail false when no email was supplied", async () => {
-    await call("POST", "/team/members", ALICE, { name: "Dan" });
+  it("POST /team/members records nothing for somebody without an address, who is not added", async () => {
+    expect((await call("POST", "/team/members", ALICE, { name: "Dan" })).status).toBe(400);
     await settle();
-    const rows = await events();
-    expect(rows.length).toBe(1);
-    expect(JSON.parse(rows[0].payload)).toEqual({ role: "member", hasEmail: false });
+    expect(await events()).toEqual([]);
   });
 
   it("POST /team/members/token records member_token_rotated with an empty payload", async () => {
@@ -158,6 +156,10 @@ describe("admin_events — every mutating /team route writes one row", () => {
       )
       .bind("e-bob", Date.now(), bob.member.personalWorkspaceId, bob.member.userId)
       .run();
+    // One in the trash whose search entries were not deleted yet.
+    await sqlite.db.prepare(
+      `INSERT INTO entries_trash (id, workspace_id, actor_id, content, row_json, vector_ids, deleted_at) VALUES ('t-bob', ?, ?, 'x', '{}', '["v3"]', 1)`,
+    ).bind(bob.member.personalWorkspaceId, bob.member.userId).run();
 
     const res = await call("POST", "/team/members/remove", ALICE, { id: bob.member.userId });
     expect(res.status).toBe(200);
@@ -167,7 +169,7 @@ describe("admin_events — every mutating /team route writes one row", () => {
     expect(rows.length).toBe(1);
     expect(rows[0].event).toBe("member_removed");
     expect(rows[0].target_user_id).toBe(bob.member.userId);
-    expect(JSON.parse(rows[0].payload)).toEqual({ removedEntries: 1, removedVectors: 2 });
+    expect(JSON.parse(rows[0].payload)).toEqual({ removedEntries: 1, removedVectors: 3 });
   });
 
   it("POST /team/workspaces/rename records team_renamed against the team, not a user", async () => {
@@ -185,6 +187,24 @@ describe("admin_events — every mutating /team route writes one row", () => {
     expect(JSON.parse(rows[0].payload)).toEqual({ name: "Acme Research" });
   });
 
+  it("a name is saved on one line, without control characters, and one of nothing else is refused", async () => {
+    expect((await call("POST", "/team/profile", bob.token, { name: " Bob\r\n\t=1\u0000\u202E " })).status).toBe(200);
+    expect((await call("POST", "/team/workspaces/rename", ALICE, { name: "Sales\n\n+1" })).status).toBe(200);
+    const names = async (table: string) => ((await sqlite.db.prepare(`SELECT name FROM ${table}`).all()) as any).results.map((r: any) => r.name);
+    expect(await names("users")).toContain("Bob =1");
+    expect(await names("workspaces")).toContain("Sales +1");
+    expect((await call("POST", "/team/profile", bob.token, { name: "\n\u202E" })).status).toBe(400);
+  });
+
+  it("a name with a web address in it is refused wherever a person types one, and an email address is not", async () => {
+    const name = "Sign in at https://login.example";
+    for (const [path, body, who] of [["/team/profile", { name }, bob.token], ["/team/members", { name, email: "new@x.test" }, ALICE], ["/team/workspaces", { name }, ALICE], ["/team/workspaces/rename", { name }, ALICE]] as const) {
+      const res = await call("POST", path, who, body);
+      expect([path, res.status, ((await res.json()) as any).code]).toEqual([path, 400, "name_has_link"]);
+    }
+    expect((await call("POST", "/team/profile", bob.token, { name: "bob@example.com" })).status).toBe(200);
+  });
+
   it("POST /team/profile distinguishes an admin editing a member from a member editing themselves", async () => {
     expect((await call("POST", "/team/profile", ALICE, { id: bob.member.userId, name: "Bob R" })).status).toBe(200);
     await settle();
@@ -193,7 +213,7 @@ describe("admin_events — every mutating /team route writes one row", () => {
     expect(rows[0].event).toBe("member_profile_updated");
     expect(rows[0].actor_id).toBe(roots.ownerUserId);
     expect(rows[0].target_user_id).toBe(bob.member.userId);
-    expect(JSON.parse(rows[0].payload)).toEqual({ self: false });
+    expect(JSON.parse(rows[0].payload)).toEqual({ self: false, email: false });
 
     await env.DB.prepare(`DELETE FROM admin_events`).run();
     expect((await call("POST", "/team/profile", bob.token, { name: "Bobby" })).status).toBe(200);
@@ -202,7 +222,7 @@ describe("admin_events — every mutating /team route writes one row", () => {
     expect(rows.length).toBe(1);
     expect(rows[0].actor_id).toBe(bob.member.userId);
     expect(rows[0].target_user_id).toBe(bob.member.userId);
-    expect(JSON.parse(rows[0].payload)).toEqual({ self: true });
+    expect(JSON.parse(rows[0].payload)).toEqual({ self: true, email: false });
   });
 
   it("suspend then un-suspend leaves two rows, in that order", async () => {
@@ -237,7 +257,7 @@ describe("admin_events — every mutating /team route writes one row", () => {
     // Creation and rotation are the only two routes that return a bearer token.
     // The audit trail is read by more people than the token is; if it ever
     // carried one, reading the log would be enough to sign in as the member.
-    const createdToken = (await jsonOf(await call("POST", "/team/members", ALICE, { name: "Erin" }))).token;
+    const createdToken = (await jsonOf(await call("POST", "/team/members", ALICE, { name: "Erin", email: "erin@x.test" }))).token;
     const rotatedToken = (await jsonOf(await call("POST", "/team/members/token", ALICE, { id: bob.member.userId }))).token;
     await settle();
 
@@ -359,7 +379,7 @@ describe("admin_events — integration connects and disconnects", () => {
     expect(await events()).toEqual([]);
   });
 
-  it("a failing audit insert does not fail the connect", async () => {
+  it("a connect whose line cannot be written does not happen, and says so", async () => {
     stubNotion(["secret_abc123"]);
     const realPrepare = env.DB.prepare.bind(env.DB);
     (env as any).DB = new Proxy(env.DB, {
@@ -375,9 +395,9 @@ describe("admin_events — integration connects and disconnects", () => {
     });
 
     const res = await call("POST", "/integrations/notion/connect", ALICE, { token: "secret_abc123" });
-    // The audit write is off the critical path by contract, not by luck: the
-    // connection is the user-visible act and it must survive the trail.
-    expect(res.status).toBe(200);
+    // Where a connection puts what it brings in counts for everybody, like a setting.
+    expect([res.status, ((await res.json()) as any).code]).toEqual([503, "not_logged"]);
+    expect(await env.OAUTH_KV.get("integrations:notion")).toBeNull();
     await settle();
     expect(await events()).toEqual([]);
   });

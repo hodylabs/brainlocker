@@ -52,11 +52,12 @@ async function refreshAll({ list = true } = {}) {
     // A project's own memories are a list too, and a card edited there has just
     // changed under it. Not on `list: false`: that caller animates a row out.
     if (list && typeof refreshProjectDetail === 'function') jobs.push(refreshProjectDetail())
-    // Only when it is open. The sheet reloads itself on open, so this covers the
+    if (typeof loadReviewCount === 'function') jobs.push(loadReviewCount())
+    if (list && typeof refreshSkills === 'function') jobs.push(refreshSkills())
+    // Only while Settings is open. It reloads these itself on open, so this covers the
     // one case that leaves: pressing refresh, or finishing a chore, while
     // looking at the numbers the chore just changed.
-    const menu = document.getElementById('menu-sheet')
-    if (menu && menu.classList.contains('open')) jobs.push(loadMenuStats())
+    if (typeof settingsIsOpen === 'function' && settingsIsOpen()) jobs.push(loadMenuStats())
     // Settled, not all: one endpoint being down should not leave the other
     // three showing stale numbers with no explanation.
     await Promise.allSettled(jobs)

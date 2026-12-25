@@ -361,33 +361,13 @@ pub fn sync_brain_locale(
     }
 }
 
-/// Re-points an already-open dashboard window at a new password, then reloads it.
-///
-/// The origin check is not ceremony, and it is the reason this is a separate
-/// script rather than a re-run of the creation-time one. The `brain` window
-/// navigates to third-party sites during an integration's OAuth handshake
-/// (Notion, Google, Microsoft), and `eval` runs against whatever document is
-/// loaded at the time — so an unguarded write would hand the user's brain
-/// password to someone else's origin. The reload sits inside the same guard for
-/// a milder version of the same reason: reloading a half-finished sign-in throws
-/// it away.
-const REFRESH_TOKEN_JS: &str = r#"(function () {
-  try {
-    if (location.origin !== __ORIGIN__) { return; }
-    localStorage.setItem('sb_url', __ORIGIN__);
-    localStorage.setItem('sb_token', __TOKEN__);
-    location.reload();
-  } catch (_) {}
-})();"#;
-
 /// A stored brain address as a browser origin: scheme, host, and port only.
 ///
 /// `location.origin` never carries a path or a trailing slash, and a stored
 /// address very often does — `connect_existing` accepts one, and
 /// `details_from_anywhere` trims it back off for exactly this reason. Compared
 /// raw, `https://brain.workers.dev/` never equals `https://brain.workers.dev`, so
-/// the injected guard below would decline to write on every rotation for those
-/// users while this function went on reporting success. Parsing rather than
+/// a guard comparing the two would never match for those users. Parsing rather than
 /// trimming means that difference cannot be reintroduced by deleting one call.
 ///
 /// `None` for anything that is not a real `scheme://host` — an opaque origin can
@@ -402,77 +382,11 @@ fn brain_origin(worker_url: &str) -> Option<String> {
 ///
 /// The `brain` window is not always on the brain: an integration's OAuth
 /// handshake navigates it to Notion, Google or Microsoft, and it stays there
-/// until the user finishes. Asked in Rust as well as in the injected script
-/// because the two answer different questions — the script decides whether to
-/// *write*, and this decides what the caller may be *told*, and until now the
-/// caller was told "done" whenever the script had been handed over successfully,
-/// whether or not it had written anything.
+/// until the user finishes.
 fn showing_the_brain(window_url: &str, worker_url: &str) -> bool {
     match (brain_origin(window_url), brain_origin(worker_url)) {
         (Some(showing), Some(brain)) => showing == brain,
         _ => false,
-    }
-}
-
-/// Hands the open dashboard window the new password and reloads it.
-///
-/// The token reaches that window through an `initialization_script`, which runs
-/// once per page load. A window that was already open when the password changed
-/// therefore goes on presenting the old one indefinitely: nothing about it looks
-/// broken, it simply starts 401ing, and the only route back is Disconnect.
-///
-/// Returns whether the dashboard is now on the new password — not whether a
-/// script was handed over. Those came apart in the two cases that matter: a
-/// window sitting on a third-party OAuth page, where the injected guard correctly
-/// declines to write, and a stored address with a trailing slash, where the
-/// comparison could never succeed. `eval` is fire-and-forget and cannot report
-/// either back, so the origin is settled here, from what the window says it is
-/// showing, before the script is sent at all.
-///
-/// The guard inside the script stays regardless. This check and that one race —
-/// the window can navigate in between — and the one that runs in the same tick as
-/// the write is the one that keeps the password off someone else's origin.
-///
-/// `true` when there is no wrapper window at all: the caller is asking whether a
-/// stale copy is left anywhere, and with no window there is none.
-pub fn refresh_wrapper_token(app: &AppHandle, worker_url: &str, auth_token: &str) -> bool {
-    let Some(window) = app.get_webview_window("brain") else {
-        return true;
-    };
-    let Some(origin) = brain_origin(worker_url) else {
-        log::warn!("cannot refresh the dashboard window: {worker_url} has no origin");
-        return false;
-    };
-    match window.url() {
-        Ok(showing) if showing_the_brain(showing.as_str(), &origin) => {}
-        Ok(showing) => {
-            // Not an error and not worth a scary message: the user is part-way
-            // through connecting an integration. The window will pick the new
-            // password up from the creation-time script on its next load, and the
-            // done screen says so rather than claiming it is already there.
-            log::info!(
-                "the dashboard window is on {} rather than the brain, so it keeps the \
-                 old password until it navigates back",
-                showing.origin().ascii_serialization()
-            );
-            return false;
-        }
-        Err(e) => {
-            log::warn!("could not read the dashboard window's address: {e}");
-            return false;
-        }
-    }
-    // serde_json turns both values into safely-escaped JS string literals, the
-    // same way the creation-time injection does.
-    let script = REFRESH_TOKEN_JS
-        .replace("__ORIGIN__", &serde_json::to_string(&origin).expect("string serializes"))
-        .replace("__TOKEN__", &serde_json::to_string(auth_token).expect("string serializes"));
-    match window.eval(&script) {
-        Ok(()) => true,
-        Err(e) => {
-            log::warn!("could not refresh the dashboard window's password: {e}");
-            false
-        }
     }
 }
 
@@ -724,11 +638,8 @@ mod tests {
     ///
     /// The trailing slash is the whole point. `location.origin` never has one, and
     /// stored addresses sometimes do, so `https://brain.workers.dev/` compared raw
-    /// against `location.origin` is never equal: the injected guard declines to
-    /// write on every rotation, the dashboard keeps the old password, and — before
-    /// this — the function reported `true` anyway. Deleting a `trim_end_matches`
-    /// used to be that bug and left every test green; there is now nothing to
-    /// delete, because the comparison is between parsed origins.
+    /// against `location.origin` is never equal, and the injected guard
+    /// declines to write for those users.
     #[test]
     fn a_stored_address_becomes_the_origin_the_page_will_report() {
         for input in [
@@ -805,86 +716,4 @@ mod tests {
         }
     }
 
-    /// A rotation re-injects the password into an already-open dashboard window.
-    /// That window is not always on the user's own origin: an integration's
-    /// OAuth handshake navigates it to Notion or Google, and `eval` targets
-    /// whatever document is loaded. Writing the password there would hand the key
-    /// to the user's whole brain to a third party.
-    ///
-    /// Asserted on the source because the failure needs a live webview sitting on
-    /// a foreign origin, which this suite has no way to produce — but the guard
-    /// that prevents it is a single line, and its absence is checkable.
-    ///
-    /// Reads only the literal's own body, so the strings in this test cannot
-    /// satisfy it.
-    #[test]
-    fn the_token_refresh_writes_nothing_outside_the_brains_own_origin() {
-        let code = code();
-        let start = code.find("const REFRESH_TOKEN_JS").expect("REFRESH_TOKEN_JS");
-        let body = &code[start..];
-        let body = &body[..body.find("\"#;").expect("end of the literal")];
-
-        let guard = body
-            .find("location.origin !== __ORIGIN__")
-            .expect("the refresh script must compare origins before writing");
-        let write = body.find("sb_token").expect("the token write");
-        let reload = body.find("location.reload").expect("the reload");
-
-        assert!(
-            guard < write,
-            "the password is written before the origin is checked, which leaks it \
-             to whatever site the dashboard window happens to be showing"
-        );
-        assert!(
-            guard < reload,
-            "an unguarded reload discards a third-party sign-in that is mid-flight"
-        );
-
-        // The Rust half of the same rule. The script's guard decides whether to
-        // write; this one decides what the user is told, and it has to be settled
-        // before `eval` because `eval` cannot answer. Both stay: they race, and
-        // the one that runs in the same tick as the write is the one that keeps
-        // the password off someone else's origin.
-        let refresh = {
-            let start = code
-                .find("pub fn refresh_wrapper_token(")
-                .expect("the refresh function");
-            let rest = &code[start..];
-            &rest[..rest
-                .find("\n}\n")
-                .expect("refresh_wrapper_token ends at a closing brace in column zero")]
-        };
-        let asked = refresh
-            .find("window.url()")
-            .expect("the window is no longer asked where it is, so a refresh that \
-                     wrote nothing is reported as done");
-        let evaluated = refresh.find("window.eval").expect("the script is still sent");
-        assert!(
-            asked < evaluated,
-            "the origin has to be settled before the script is handed over — after \
-             it there is nothing left to decide, because `eval` returns `Ok` as soon \
-             as the script is posted and never says what it did"
-        );
-
-        // …and the answer has to be acted on. The comparison is unit-tested
-        // above; what only the source can show is that a window on someone else's
-        // page leaves this function as a `false`. Turning that into a `true` is a
-        // one-word edit that restores the original bug exactly: a screen telling
-        // the user their dashboard is on the new password when nothing wrote it.
-        let decision = &refresh[asked..evaluated];
-        assert!(
-            decision.contains("showing_the_brain"),
-            "the window's address is read and then ignored"
-        );
-        assert!(
-            decision.contains("return false"),
-            "a window that is not showing the brain must leave this function as a \
-             `false`: nothing was written, and the done screen repeats this flag to \
-             the user as \"your dashboard is already using the new password\""
-        );
-        assert!(
-            !decision.contains("return true"),
-            "something short-circuits to success before the script has been sent"
-        );
-    }
 }

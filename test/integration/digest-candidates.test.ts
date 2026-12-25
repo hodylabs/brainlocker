@@ -19,7 +19,8 @@ import {
 } from "../../src/compression/eligibility";
 import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
 import { makeMemoryKV, makeTestEnv } from "../helpers/make-env";
-import { tagLikePattern, TAG_LIKE_ESCAPE } from "../../src/memory/tag-sql";
+import { LIKE_ESCAPE as TAG_LIKE_ESCAPE } from "../../src/constants";
+import { tagLikePattern } from "../../src/memory/tag-sql";
 import { CAPSULE_SLOT_TAG_PREFIX, CAPSULE_TAG_PREFIX } from "../../src/tags/system";
 import { compressTag } from "../../src/compression/digest";
 import { initializeDatabase, resetDatabaseInit } from "../../src/db/init";

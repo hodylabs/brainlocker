@@ -25,10 +25,10 @@ async function connected(n: number, opts: { workspaceId?: string; actorId?: stri
   vi.stubGlobal("fetch", fetchSpy);
   t = await makeTrashEnv();
   await worker.fetch(new Request("http://localhost/integrations/notion/connect", { method: "POST", headers, body: JSON.stringify({ token: "t" }) }), t.env, ctx);
-  await t.sqlite.db.exec(`
+  await t.sqlite.db.prepare(`
     WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ${n - 1})
     INSERT INTO entries (id, content, tags, source, created_at, updated_at, vector_ids, workspace_id, actor_id)
-    SELECT 'p' || printf('%05d', i), 'page ' || i, '["notion"]', 'notion', 1000, 1000, '[]', '${opts.workspaceId ?? t.roots.ownerPersonalWorkspaceId}', '${opts.actorId ?? t.roots.ownerUserId}' FROM n`);
+    SELECT 'p' || printf('%05d', i), 'page ' || i, '["notion"]', 'notion', 1000, 1000, '[]', '${opts.workspaceId ?? t.roots.ownerPersonalWorkspaceId}', '${opts.actorId ?? t.roots.ownerUserId}' FROM n`).run();
   const rec = (await loadIntegration(t.env, "notion"))!;
   rec.itemMap = Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${String(i).padStart(5, "0")}`, { entryId: `p${String(i).padStart(5, "0")}`, version: "v1" } as any]));
   await t.env.OAUTH_KV.put("integrations:notion", JSON.stringify(rec));
@@ -106,10 +106,11 @@ describe("disconnect purge through the trash", () => {
     const owner = { userId: t.roots.ownerUserId, role: "admin", personalWorkspaceId: t.roots.ownerPersonalWorkspaceId, companyWorkspaceIds: [t.roots.companyWorkspaceId] } as unknown as Identity;
     const res = await trashMirroredEntries(t.env, owner, ["p00000", "p00001", "p00002"], { provider: "notion", budget: 10_000 });
     expect(res).toEqual({ purged: 3, skipped: 0 });
-    // trash tier 1 + trash tier 2 + version delete (tier 3) + edges + entries = 5 statements, then one audit batch.
+    // trash tier 1 + trash tier 2 + version delete (tier 3) + edges + entries = 5 statements, and nothing after it.
     // MOVED 5 -> 9 (T-0089.2.4): the D-RET restore hook's four statements ride in the same batch (still one execution).
     // MOVED 9 -> 10: tier 3's own life-end marker now rides in the same batch as its DELETE.
-    expect(batches[0]).toBe(10);
+    // MOVED 10 -> 11: so do the log events of the others, and there is no audit batch after it.
+    expect(batches[0]).toBe(11);
     expect((await t.one<any>(`SELECT edges_json FROM entries_trash WHERE id = 'p00000'`))!.edges_json).not.toBe("[]");
     expect((await t.one<any>(`SELECT edges_json FROM entries_trash WHERE id = 'p00001'`))!.edges_json).toBe("[]");
     expect(await t.one(`SELECT id FROM entries_trash WHERE id = 'p00002'`)).toBeNull();
@@ -123,14 +124,15 @@ describe("disconnect purge through the trash", () => {
     expect(ev[2][1]).toEqual({ reason: "disconnect", trash: false, channel: "rest" });
   });
 
-  it("every trashed memory has a deleted audit row written through the chunked writer", async () => {
+  it("every trashed memory has a deleted audit row, written in the batch that trashes it", async () => {
     await connected(120);
     const sizes: number[] = [];
     const real = t.sqlite.db.batch.bind(t.sqlite.db);
     (t.sqlite.db as any).batch = (s: unknown[]) => { sizes.push(s.length); return real(s as any); };
     await disconnect();
     expect(await count(`SELECT COUNT(*) n FROM entry_events WHERE event = 'deleted'`)).toBe(120);
-    expect(sizes.filter((n) => n >= 20)).toEqual([50, 50, 20]);
+    // MOVED: one statement in each of the three trash batches, instead of audit batches of [50, 50, 20] after them.
+    expect(sizes.filter((n) => n >= 20)).toEqual([]);
   });
 
   it("an interrupted purge resumes from next_cursor with nothing trashed twice", async () => {
@@ -212,29 +214,19 @@ describe("T-0089.7.5 latent: a sync running when a disconnect purge starts", () 
     // simulates a disconnect purge's FIRST page landing while the sync is already mid-batch, the
     // exact interleaving that outer check cannot see.
     const { updateIntegration } = await import("../../src/integrations");
-    const realPrepare = t.env.DB.prepare.bind(t.env.DB);
+    const realBatch = t.env.DB.batch.bind(t.env.DB);
     let intercepted = false;
-    (t.env.DB as any).prepare = (sql: string) => {
-      const stmt = realPrepare(sql);
-      if (!intercepted && sql.startsWith(
-        "INSERT INTO entries (id, content, tags, source, created_at, updated_at, vector_ids, importance_score, workspace_id, actor_id)",
-      )) {
+    // The create is a batch: the note, and what the sync writes down about it.
+    (t.env.DB as any).batch = async (list: unknown[]) => {
+      const before = await count(`SELECT COUNT(*) n FROM entries`);
+      const results = await realBatch(list as any);
+      if (!intercepted && await count(`SELECT COUNT(*) n FROM entries`) > before) {
         intercepted = true;
-        const bind = stmt.bind.bind(stmt);
-        (stmt as any).bind = (...args: unknown[]) => {
-          const bound = bind(...args);
-          const run = bound.run.bind(bound);
-          (bound as any).run = async () => {
-            // This first create lands: it began before disconnecting was set, the residual this
-            // fix narrows to rather than closes (documented on the board item).
-            const result = await run();
-            await updateIntegration(t.env, "notion", (r) => { r.disconnecting = { purged: 0, skipped: 0 }; });
-            return result;
-          };
-          return bound;
-        };
+        // This first create lands: it began before disconnecting was set, the residual this
+        // fix narrows to rather than closes (documented on the board item).
+        await updateIntegration(t.env, "notion", (r) => { r.disconnecting = { purged: 0, skipped: 0 }; });
       }
-      return stmt;
+      return results;
     };
 
     const res = await worker.fetch(new Request("http://localhost/integrations/notion/sync", { method: "POST", headers }), t.env, ctx);

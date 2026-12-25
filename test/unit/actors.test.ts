@@ -4,8 +4,9 @@ import { makeTestEnv } from "../helpers/make-env";
 import { D1Mock } from "../helpers/d1-mock";
 import { initializeDatabase, resetDatabaseInit } from "../../src/db/init";
 import { ensureTenantBootstrap } from "../../src/lib/tenancy";
-import { SYSTEM_ACTOR_LABEL, lookupActorLabels, resolveActorFilter, resolveActorLabel } from "../../src/lib/actors";
+import { SYSTEM_ACTOR_LABEL, lookupActorLabels, resolveActorFilter, actorFields, resolveActorLabel } from "../../src/lib/actors";
 import type { Env } from "../../src/env";
+import { makeIdentity } from "../helpers/make-identity";
 
 async function makeEnv() {
   const d1 = makeSqliteD1();
@@ -46,6 +47,21 @@ describe("resolveActorLabel", () => {
     // Ahead of "You": a row the pipeline wrote is not authored by whoever
     // happens to be reading it, even when their id is on it.
     expect(resolveActorLabel("usr-ada", labels, { source: "system", viewerId: "usr-ada" })).toBe("Brain Locker");
+  });
+});
+
+describe("actorFields", () => {
+  const labels = new Map([["usr-ada", "Ada"]]);
+
+  it("marks the labels that are no name, so a page can say them in its own language", () => {
+    expect(actorFields("", labels)).toEqual({ actor_name: "Owner", actor_kind: "owner" });
+    expect(actorFields("usr-gone", labels)).toEqual({ actor_name: "Former member", actor_kind: "former" });
+  });
+
+  it("marks nothing on a person, the reader or the product, whatever they are called", () => {
+    expect(actorFields("usr-x", new Map([["usr-x", "Owner"]]))).toEqual({ actor_name: "Owner" });
+    expect(actorFields("usr-me", labels, { viewerId: "usr-me" })).toEqual({ actor_name: "You", actor_is_you: true });
+    expect(actorFields("", labels, { source: "system" })).toEqual({ actor_name: "Brain Locker" });
   });
 });
 
@@ -105,13 +121,13 @@ describe("resolveActorFilter — blank input", () => {
     return env;
   }
 
-  const caller = {
+  const caller = makeIdentity({
     userId: "usr-caller",
     role: "member" as const,
     personalWorkspaceId: "ws-caller",
     companyWorkspaceIds: [COMPANY],
     defaultShare: "" as const,
-  };
+  });
 
   it("refuses whitespace rather than matching a member with no name", async () => {
     const env = await envWithNamelessMember();

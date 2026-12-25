@@ -184,6 +184,22 @@ describe("saving", () => {
     expect(ctx.__els.get("edit-textarea").value).toBe("Rewritten content");
   });
 
+  it("shows the server's reason when a team refuses an edit or an append, and keeps the text", async () => {
+    const ctx = load();
+    ctx.fetch = async () => ({ ok: false, status: 403, json: async () => ({ ok: false, error: "Ask a team owner." }) });
+    ctx.openEdit("e1", "Content", []);
+    ctx.__els.get("edit-textarea").value = "Rewritten content";
+    await ctx.saveEdit();
+    expect(ctx.__els.get("app-toast").innerHTML).toContain("Ask a team owner.");
+    expect(ctx.__els.get("edit-textarea").value).toBe("Rewritten content");
+    ctx.openAppend("e1", "Preview");
+    ctx.__els.get("append-textarea").value = "Still true.";
+    ctx.__els.get("app-toast").innerHTML = "";
+    await ctx.saveAppend();
+    expect(ctx.__els.get("app-toast").innerHTML).toContain("Ask a team owner.");
+    expect(ctx.__els.get("append-textarea").value).toBe("Still true.");
+  });
+
   it("resets the save button after a successful append so the next one is not stuck saving", async () => {
     const ctx = load();
     ctx.openAppend("e1", "Preview");

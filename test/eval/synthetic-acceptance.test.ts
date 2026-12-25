@@ -42,7 +42,7 @@ describe("synthetic corpora stay out of the core eval", () => {
       expect(corpus.queries.length).toBeGreaterThan(0);
       for (const q of corpus.queries) {
         expect((SYNTHETIC_QUERY_CATEGORIES as readonly string[]).includes(q.category)).toBe(true);
-        expect(q.gold.length > 0 || q.tags?.some(t => ["standing:overlap", "standing:intent", "standing:unrelated"].includes(t))).toBe(true);
+        expect(q.gold.length > 0 || q.tags?.some(t => ["standing:overlap", "standing:intent", "standing:unrelated", "subset:no-answer"].includes(t))).toBe(true);
         expect(q.asOf !== undefined).toBe(id === "temporal" && !!q.tags?.includes("subset:prefiltered"));
       }
     }

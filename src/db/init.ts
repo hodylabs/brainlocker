@@ -1,43 +1,37 @@
 import type { Env } from "../env";
 import { FTS_BACKFILL_CURSOR_KV_KEY, FTS_READY_KV_KEY, VERSIONS_SINCE_KV_KEY } from "../constants";
+import { onceInRequest } from "../runtime/in-request";
+import { ENTRY_TEXT_CHANGED_TRIGGER_DDL } from "../memory/entry-columns";
 
 // The schema work below is idempotent but not free. All four nightly jobs run inside a
 // single scheduled() invocation and therefore share one subrequest budget, and each of
 // them awaits initializeDatabase, so without memoisation the same pass is paid for three
-// or four times per cron. Memoise per isolate: the first caller does the work, everyone
-// else awaits that promise.
+// or four times per cron. An isolate remembers only that it is DONE; a pass still running is
+// shared inside its own request alone (src/runtime/in-request.ts), and first requests that
+// arrive together each run it.
 //
-// Deliberately not routed through ensureDbReady (src/runtime/state.ts) — that fires under
-// ctx.waitUntil *without* awaiting, and the nightly jobs must not begin querying before
-// the schema exists. They await this directly and must keep doing so.
-let initPromise: Promise<void> | null = null;
+// Deliberately not routed through ensureDbReady (src/runtime/state.ts), which lets a request go on after a failed
+// pass: the nightly jobs must not begin querying before the schema exists. They await this directly and must keep doing so.
+let done = false;
 
 export async function initializeDatabase(env: Env): Promise<void> {
-  if (!initPromise) {
-    initPromise = applySchema(env).then(
-      (ftsDeferred) => {
-        // The memo keys on FULLY DONE, not on completion. FTS creation can
-        // defer non-fatally (a populated brain whose ready-flag/cursor
-        // invalidation KV calls failed — see applySchema) — the request
-        // this call is part of must still proceed (auth, saves, and every
-        // other awaited caller), so this resolves either way. But a
-        // deferred pass is not memoized as done, or a populated brain stuck
-        // behind a KV outage would go without FTS forever, even after KV
-        // recovers, because no later call would ever retry the creation.
-        if (ftsDeferred) initPromise = null;
-      },
-      (e) => {
-        // The memo keys on SUCCESS, not on completion. Clearing it here is what makes a
-        // failed or half-applied schema retryable: latching a resolved promise would leave
-        // every later caller in this isolate doing nothing against a database that was
-        // never migrated. Before memoisation each nightly job re-ran the DDL and repaired
-        // the previous one's transient failure; this preserves that.
-        initPromise = null;
-        throw e;
-      },
-    );
+  if (done) return;
+  // Done means FULLY done. A failure throws and is retried by the next call. So is a pass that had to defer
+  // creating FTS (a populated brain whose ready-flag/cursor invalidation KV calls failed, see applySchema): the
+  // request it is part of still proceeds, but remembering it would leave that brain without FTS forever.
+  try {
+    await onceInRequest(env, "schema", async () => { if (!(await applySchema(env))) done = true; });
+  } catch (e) {
+    throw new DatabaseNotReadyError(e);
   }
-  return initPromise;
+}
+
+/** The schema pass failed. The message stays the database's own, which is how a used-up daily limit is told apart. */
+export class DatabaseNotReadyError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = "DatabaseNotReadyError";
+  }
 }
 
 /**
@@ -45,7 +39,7 @@ export async function initializeDatabase(env: Env): Promise<void> {
  * would otherwise be a no-op and assertions about issued statements would go blind.
  */
 export function resetDatabaseInit(): void {
-  initPromise = null;
+  done = false;
 }
 
 // FTS DDL is shared with src/db/fts-repair.ts (a write-path failure recreates
@@ -179,7 +173,7 @@ const SCHEMA_OBJECTS: Record<string, string> = {
   // Token lookup is the hottest new read (every request resolves identity); UNIQUE
   // gives it the index for free.
   idx_users_token_hash: `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_token_hash ON users(token_hash)`,
-  memberships: `CREATE TABLE IF NOT EXISTS memberships (user_id TEXT NOT NULL, workspace_id TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'member', created_at INTEGER NOT NULL, PRIMARY KEY (user_id, workspace_id))`,
+  memberships: `CREATE TABLE IF NOT EXISTS memberships (user_id TEXT NOT NULL, workspace_id TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'member', created_at INTEGER NOT NULL, by_group INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, workspace_id))`,
   // listTeamWorkspaces (GET /team/roster) joins memberships on workspace_id; the
   // composite PK only serves user_id-first lookups.
   idx_memberships_workspace: `CREATE INDEX IF NOT EXISTS idx_memberships_workspace ON memberships(workspace_id)`,
@@ -217,6 +211,21 @@ const SCHEMA_OBJECTS: Record<string, string> = {
   // The event readers' life-end subquery (quadratic in edits per memory without this index). No
   // json_extract in the WHERE -- must never throw on a non-JSON payload; readers check trash=0 on top.
   idx_entry_events_life_end: `CREATE INDEX IF NOT EXISTS idx_entry_events_life_end ON entry_events(entry_id) WHERE event IN ('purged', 'deleted')`,
+  // Dashboard sessions (OIDC or passkey sign-in).
+  sessions: `CREATE TABLE IF NOT EXISTS sessions (id_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, method TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL)`,
+  // Estimated Workers AI use per UTC day and job (src/lib/ai-budget.ts).
+  ai_usage: `CREATE TABLE IF NOT EXISTS ai_usage (day TEXT NOT NULL, job TEXT NOT NULL, units REAL NOT NULL, PRIMARY KEY(day, job))`,
+  // OIDC sign-in: who a provider's issuer and subject is here, one-time invites, and sign-ins under way.
+  user_identities: `CREATE TABLE IF NOT EXISTS user_identities (issuer TEXT NOT NULL, subject TEXT NOT NULL, user_id TEXT NOT NULL, label TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, hd TEXT, PRIMARY KEY(issuer, subject))`,
+  sign_in_invites: `CREATE TABLE IF NOT EXISTS sign_in_invites (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_by TEXT NOT NULL, expires_at INTEGER NOT NULL, used_at INTEGER)`,
+  sign_in_attempts: `CREATE TABLE IF NOT EXISTS sign_in_attempts (state_hash TEXT PRIMARY KEY, payload TEXT NOT NULL, expires_at INTEGER NOT NULL)`,
+  // Passkey sign-in, which needs no identity provider. rp_id: the host it was made on, the only one it works on.
+  passkeys: `CREATE TABLE IF NOT EXISTS passkeys (id TEXT PRIMARY KEY, credential_id TEXT NOT NULL UNIQUE, user_id TEXT NOT NULL, rp_id TEXT NOT NULL, public_key TEXT NOT NULL, counter INTEGER NOT NULL, transports TEXT NOT NULL DEFAULT '[]', name TEXT NOT NULL, created_at INTEGER NOT NULL, last_used_at INTEGER)`,
+  idx_passkeys_user: `CREATE INDEX IF NOT EXISTS idx_passkeys_user ON passkeys(user_id)`,
+  // The nightly cleanup finds expired rows by these.
+  idx_sessions_expires: `CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at)`,
+  idx_sign_in_invites_expires: `CREATE INDEX IF NOT EXISTS idx_sign_in_invites_expires ON sign_in_invites(expires_at)`,
+  idx_sign_in_attempts_expires: `CREATE INDEX IF NOT EXISTS idx_sign_in_attempts_expires ON sign_in_attempts(expires_at)`,
   // Immutable administration audit trail. Same contract as entry_events:
   // application code only ever INSERTs here. Consumed by Phase 4.2.
   admin_events: `CREATE TABLE IF NOT EXISTS admin_events (id TEXT PRIMARY KEY, actor_id TEXT NOT NULL DEFAULT '', target_user_id TEXT NOT NULL DEFAULT '', workspace_id TEXT NOT NULL DEFAULT '', event TEXT NOT NULL, payload TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL)`,
@@ -227,6 +236,25 @@ const SCHEMA_OBJECTS: Record<string, string> = {
   // code ignores this table and rollback is a no-op. Never backfilled.
   projects: `CREATE TABLE IF NOT EXISTS projects (id TEXT NOT NULL, workspace_id TEXT NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', aliases TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'active', created_at INTEGER NOT NULL, updated_at INTEGER, PRIMARY KEY (workspace_id, id))`,
   idx_projects_workspace: `CREATE INDEX IF NOT EXISTS idx_projects_workspace ON projects(workspace_id, status)`,
+  // Skills (src/skills/service.ts, db/schema.sql). Never backfilled, and never read by recall.
+  skills: `CREATE TABLE IF NOT EXISTS skills (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, name TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, archived_at INTEGER, decision TEXT NOT NULL DEFAULT '', UNIQUE (workspace_id, name))`,
+  skill_versions: `CREATE TABLE IF NOT EXISTS skill_versions (skill_id TEXT NOT NULL, number INTEGER NOT NULL, description TEXT NOT NULL, text TEXT NOT NULL, hash TEXT NOT NULL, state TEXT NOT NULL, base_version INTEGER NOT NULL DEFAULT 0, author_id TEXT NOT NULL, created_at INTEGER NOT NULL, decided_by TEXT, decided_at INTEGER, reason TEXT, client TEXT NOT NULL DEFAULT '', PRIMARY KEY (skill_id, number))`,
+  idx_skill_versions_published: `CREATE UNIQUE INDEX IF NOT EXISTS idx_skill_versions_published ON skill_versions(skill_id) WHERE state = 'published'`,
+  idx_skill_versions_waiting: `CREATE UNIQUE INDEX IF NOT EXISTS idx_skill_versions_waiting ON skill_versions(skill_id) WHERE state = 'waiting'`,
+  idx_skill_versions_draft: `CREATE UNIQUE INDEX IF NOT EXISTS idx_skill_versions_draft ON skill_versions(skill_id, author_id) WHERE state = 'draft'`,
+  skills_off: `CREATE TABLE IF NOT EXISTS skills_off (user_id TEXT NOT NULL, skill_id TEXT NOT NULL, PRIMARY KEY (user_id, skill_id))`,
+  // For organizations (src/siem/, src/access-log/, db/schema.sql). Additive, and empty until the owner turns them on.
+  log_streams: `CREATE TABLE IF NOT EXISTS log_streams (id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', host TEXT NOT NULL, target_sealed TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, admin_cursor INTEGER NOT NULL DEFAULT 0, note_cursor INTEGER NOT NULL DEFAULT 0, access_cursor INTEGER NOT NULL DEFAULT 0, lease_until INTEGER, last_ok_at INTEGER, failing_since INTEGER, last_error TEXT, created_by TEXT NOT NULL, created_at INTEGER NOT NULL)`,
+  access_events: `CREATE TABLE IF NOT EXISTS access_events (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER NOT NULL, actor_id TEXT NOT NULL, action TEXT NOT NULL, channel TEXT NOT NULL, client TEXT NOT NULL DEFAULT '', workspace_ids TEXT NOT NULL DEFAULT '[]', entry_ids TEXT NOT NULL DEFAULT '[]', words TEXT NOT NULL DEFAULT '', count INTEGER NOT NULL DEFAULT 0)`,
+  idx_access_events_created: `CREATE INDEX IF NOT EXISTS idx_access_events_created ON access_events(created_at)`,
+  // Legal holds (src/hold/, db/schema.sql).
+  holds: `CREATE TABLE IF NOT EXISTS holds (id TEXT PRIMARY KEY, name TEXT NOT NULL, reason TEXT NOT NULL, scope TEXT NOT NULL, target_id TEXT NOT NULL DEFAULT '', started_at INTEGER NOT NULL, started_by TEXT NOT NULL, ended_at INTEGER, ended_by TEXT)`,
+  // Which AI app each person used and when last, for the owner's list (src/app-rules/). Additive.
+  app_use: `CREATE TABLE IF NOT EXISTS app_use (user_id TEXT NOT NULL, app TEXT NOT NULL, last_used_at INTEGER NOT NULL, PRIMARY KEY (user_id, app))`,
+  backup_storage: `CREATE TABLE IF NOT EXISTS backup_storage (id TEXT PRIMARY KEY, host TEXT NOT NULL, region TEXT NOT NULL, bucket TEXT NOT NULL, folder TEXT NOT NULL DEFAULT '', keys_sealed TEXT NOT NULL, team_ids TEXT NOT NULL DEFAULT '[]', my_locker INTEGER NOT NULL DEFAULT 0, every TEXT NOT NULL DEFAULT 'day', set_by TEXT NOT NULL, saved_at INTEGER NOT NULL, next_at INTEGER NOT NULL, lease_until INTEGER, run_id TEXT NOT NULL DEFAULT '', run_started_at INTEGER, phase TEXT NOT NULL DEFAULT '', place INTEGER NOT NULL DEFAULT 0, parts TEXT NOT NULL DEFAULT '[]', progress_at INTEGER NOT NULL DEFAULT 0, room INTEGER NOT NULL, grow INTEGER NOT NULL DEFAULT 1, deaths INTEGER NOT NULL DEFAULT 0, last_backup TEXT NOT NULL DEFAULT '', problem TEXT NOT NULL DEFAULT '', problem_at INTEGER, missed INTEGER NOT NULL DEFAULT 0, told INTEGER NOT NULL DEFAULT 0)`,
+  family_members: `CREATE TABLE IF NOT EXISTS family_members (user_id TEXT PRIMARY KEY, kind TEXT NOT NULL, marked_by TEXT NOT NULL, marked_at INTEGER NOT NULL, decision TEXT NOT NULL DEFAULT '', by_invite INTEGER NOT NULL DEFAULT 0, confirmed_at INTEGER, open_to_parents INTEGER NOT NULL DEFAULT 0)`,
+  // Counts for warnings about odd activity that no other record has (src/warnings/signs.ts). Kept for a day.
+  warning_signs: `CREATE TABLE IF NOT EXISTS warning_signs (kind TEXT NOT NULL, person_id TEXT NOT NULL, hour INTEGER NOT NULL, at INTEGER NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (kind, person_id, hour))`,
   // Web Push subscriptions. Additive, like projects above: old code never
   // reads this table and rollback is a no-op. One row per subscribed
   // browser/device; endpoint_hash is unique so re-subscribing the same
@@ -251,6 +279,40 @@ const SCHEMA_OBJECTS: Record<string, string> = {
   // Per-trigram document counts over entries_fts, read by distillation to price its df counts (src/recall/distill.ts).
   // Stores nothing and resolves entries_fts by name at query time, so it may exist before, and survive a rebuild of, the index.
   entries_fts_vocab: ENTRIES_FTS_VOCAB_DDL,
+  // Export-only tokens for the git backup. Additive: old code never reads this table.
+  // Whose password each AUTH_TOKEN was (src/lib/tenancy.ts, ownerSecretStatements).
+  owner_secrets: `CREATE TABLE IF NOT EXISTS owner_secrets (hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL)`,
+  // Settings saved from the dashboard, sealed under a key kept in KV (src/settings/secrets.ts).
+  app_secrets: `CREATE TABLE IF NOT EXISTS app_secrets (name TEXT PRIMARY KEY, ciphertext TEXT NOT NULL, iv TEXT NOT NULL, key_id TEXT NOT NULL, updated_by TEXT NOT NULL, updated_at INTEGER NOT NULL)`,
+  // Which settings key is current, by id only: D1 decides who makes it, since KV is eventually consistent.
+  app_settings_key: `CREATE TABLE IF NOT EXISTS app_settings_key (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL)`,
+  // Whether token sign-in is on, and up to when AI tools approved with a token were disconnected (src/lib/token-sign-in.ts).
+  sign_in_state: `CREATE TABLE IF NOT EXISTS sign_in_state (name TEXT PRIMARY KEY, value TEXT NOT NULL, updated_by TEXT NOT NULL, updated_at INTEGER NOT NULL)`,
+  // Every SETUP_CODE that was used, as a SHA-256. Never cleaned up: a spent code must not work again.
+  setup_codes_used: `CREATE TABLE IF NOT EXISTS setup_codes_used (hash TEXT PRIMARY KEY, used_at INTEGER NOT NULL, user_id TEXT NOT NULL)`,
+  // Account sync (src/scim/): the one token a provider uses, and what it says about each person.
+  scim_token: `CREATE TABLE IF NOT EXISTS scim_token (id TEXT PRIMARY KEY, token_hash TEXT NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, last_used_at INTEGER)`,
+  scim_users: `CREATE TABLE IF NOT EXISTS scim_users (user_id TEXT PRIMARY KEY, user_name TEXT NOT NULL, external_id TEXT, profile TEXT NOT NULL DEFAULT '{}', suspended_by_sync INTEGER NOT NULL DEFAULT 0, deleted_at INTEGER, synced_at INTEGER NOT NULL, trust TEXT NOT NULL DEFAULT '')`,
+  idx_scim_users_name: `CREATE UNIQUE INDEX IF NOT EXISTS idx_scim_users_name ON scim_users(lower(user_name))`,
+  scim_groups: `CREATE TABLE IF NOT EXISTS scim_groups (id TEXT PRIMARY KEY, external_id TEXT, name TEXT NOT NULL, workspace_id TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT 'member', synced_at INTEGER NOT NULL)`,
+  idx_scim_groups_name: `CREATE UNIQUE INDEX IF NOT EXISTS idx_scim_groups_name ON scim_groups(lower(name))`,
+  scim_group_members: `CREATE TABLE IF NOT EXISTS scim_group_members (group_id TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY (group_id, user_id))`,
+  idx_scim_group_members_user: `CREATE INDEX IF NOT EXISTS idx_scim_group_members_user ON scim_group_members(user_id)`,
+  // One locker merged into another, and the notes both had (src/moves/).
+  locker_moves: `CREATE TABLE IF NOT EXISTS locker_moves (id TEXT PRIMARY KEY, from_id TEXT NOT NULL, to_id TEXT NOT NULL, from_name TEXT NOT NULL, to_name TEXT NOT NULL, moved_by TEXT NOT NULL, moved_at INTEGER NOT NULL, until INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'moving', detail TEXT NOT NULL DEFAULT '{}', leaver TEXT NOT NULL DEFAULT '')`,
+  locker_move_twins: `CREATE TABLE IF NOT EXISTS locker_move_twins (move_id TEXT NOT NULL, entry_id TEXT NOT NULL, kept_id TEXT NOT NULL, PRIMARY KEY (move_id, entry_id))`,
+  export_tokens: `CREATE TABLE IF NOT EXISTS export_tokens (id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, team_ids TEXT NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, last_used_at INTEGER, revoked_at INTEGER, scopes TEXT NOT NULL DEFAULT '', locker TEXT NOT NULL DEFAULT '', expires_at INTEGER)`,
+  // Notices waiting to be sent, and the record that limits how often a team is alerted.
+  notification_outbox: `CREATE TABLE IF NOT EXISTS notification_outbox (id TEXT PRIMARY KEY, dedupe_key TEXT NOT NULL UNIQUE, channel TEXT NOT NULL, target TEXT NOT NULL, payload TEXT NOT NULL, status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL, lease_until INTEGER, last_error TEXT, created_at INTEGER NOT NULL)`,
+  idx_notification_outbox_due: `CREATE INDEX IF NOT EXISTS idx_notification_outbox_due ON notification_outbox(status, next_at)`,
+  // A team's webhooks. The address and signing key are sealed (src/notify/secret-box.ts).
+  team_webhooks: `CREATE TABLE IF NOT EXISTS team_webhooks (id TEXT PRIMARY KEY, team_id TEXT NOT NULL, format TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', url_sealed TEXT NOT NULL, url_hint TEXT NOT NULL, signing_key_sealed TEXT NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL)`,
+  // Requests waiting for an approver. The text goes the moment one is decided, except what an edit proposed (db/schema.sql): the CHECK holds every writer to that.
+  share_requests: `CREATE TABLE IF NOT EXISTS share_requests (id TEXT PRIMARY KEY, kind TEXT NOT NULL, entry_id TEXT NOT NULL, team_id TEXT NOT NULL, requester_id TEXT NOT NULL, content TEXT NOT NULL, tag_changes TEXT, base_hash TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', decided_by TEXT, decision_id TEXT, reason TEXT, created_at INTEGER NOT NULL, decided_at INTEGER, CHECK (status = 'pending' OR (tag_changes IS NULL AND base_hash = '' AND (content = '' OR (kind = 'edit' AND (status = 'rejected' OR (status = 'withdrawn' AND decided_by IS NULL)))))))`,
+  idx_share_requests_entry: `CREATE UNIQUE INDEX IF NOT EXISTS idx_share_requests_entry ON share_requests(entry_id) WHERE status = 'pending'`,
+  idx_share_requests_team: `CREATE INDEX IF NOT EXISTS idx_share_requests_team ON share_requests(team_id, created_at) WHERE status = 'pending'`,
+  idx_share_requests_requester: `CREATE INDEX IF NOT EXISTS idx_share_requests_requester ON share_requests(requester_id, created_at DESC)`,
+  idx_share_requests_kept: `CREATE INDEX IF NOT EXISTS idx_share_requests_kept ON share_requests(entry_id) WHERE status <> 'pending' AND content <> ''`,
   // entries_fts and its three sync triggers are NOT here (v2.2 ownership
   // rule): they are created together, in one dedicated batch, below in
   // applySchema — never as independent SCHEMA_OBJECTS/POST_COLUMN_OBJECTS
@@ -307,6 +369,8 @@ const ENTRIES_COLUMNS: Record<string, string> = {
   // predicate runs on rows another predicate already selected.
   valid_from: `ALTER TABLE entries ADD COLUMN valid_from INTEGER`,
   valid_until: `ALTER TABLE entries ADD COLUMN valid_until INTEGER`,
+  // When the text last changed. Never backfilled: a trigger keeps it (entries_text_changed), and readers go through textAtSql.
+  text_changed_at: `ALTER TABLE entries ADD COLUMN text_changed_at INTEGER`,
 };
 
 /**
@@ -337,6 +401,32 @@ const USERS_COLUMNS: Record<string, string> = {
   // to every reader, and inventing a timestamp would cost one row written per
   // user to make the roster say something untrue. NULL renders as "Never used".
   last_used_at: `ALTER TABLE users ADD COLUMN last_used_at INTEGER`,
+  // The company team a person's shared memories go to. '' means none chosen.
+  // Not backfilled: nobody has chosen one yet, and Identity ignores a value that
+  // is not one of the person's teams.
+  default_team: `ALTER TABLE users ADD COLUMN default_team TEXT NOT NULL DEFAULT ''`,
+  // 0 when the person has turned email notices off.
+  email_notices: `ALTER TABLE users ADD COLUMN email_notices INTEGER NOT NULL DEFAULT 1`,
+  // The address this person confirmed, in lower case, and when (src/email-codes/address.ts). '' is none.
+  email_confirmed: `ALTER TABLE users ADD COLUMN email_confirmed TEXT NOT NULL DEFAULT ''`,
+  email_confirmed_at: `ALTER TABLE users ADD COLUMN email_confirmed_at INTEGER NOT NULL DEFAULT 0`,
+  // 1 from when createMember makes the account until its first passkey or link (first_sign_in_* below). With last_used_at and
+  // email_confirmed_at, which stay, it says that nobody ever signed in to it (src/people/manager.ts). 0 for an account from before: not known.
+  never_signed_in: `ALTER TABLE users ADD COLUMN never_signed_in INTEGER NOT NULL DEFAULT 0`,
+  // The People manager who added this person. '' for anybody else.
+  added_by: `ALTER TABLE users ADD COLUMN added_by TEXT NOT NULL DEFAULT ''`,
+};
+
+/** Columns added to `workspaces` after the table shipped. */
+const WORKSPACES_COLUMNS: Record<string, string> = {
+  // Who may add to a company team: 'open', 'restricted' or 'approval' (src/lib/team-policy.ts).
+  share_mode: `ALTER TABLE workspaces ADD COLUMN share_mode TEXT NOT NULL DEFAULT 'open'`,
+  // '' or the claim of a deletion under way (src/teams/delete.ts). Every team list skips a claimed one.
+  deleting: `ALTER TABLE workspaces ADD COLUMN deleting TEXT NOT NULL DEFAULT ''`,
+  // Shared lockers: for how many days notes are kept (0 is off), from when, and when that last ran (src/retention/).
+  retention_days: `ALTER TABLE workspaces ADD COLUMN retention_days INTEGER NOT NULL DEFAULT 0`,
+  retention_from: `ALTER TABLE workspaces ADD COLUMN retention_from INTEGER NOT NULL DEFAULT 0`,
+  retention_ran_at: `ALTER TABLE workspaces ADD COLUMN retention_ran_at INTEGER NOT NULL DEFAULT 0`,
 };
 
 /**
@@ -397,6 +487,8 @@ const ENTRIES_TRASH_COLUMNS: Record<string, string> = {
  * in one pass on both fresh and upgraded brains.
  */
 const POST_COLUMN_OBJECTS: Record<string, string> = {
+  // What everybody in a locker sees of the owner going into it (src/lib/owner-visits.ts). Post-column because workspace_id arrives by ALTER.
+  idx_admin_events_owner_visits: `CREATE INDEX IF NOT EXISTS idx_admin_events_owner_visits ON admin_events(workspace_id) WHERE event IN ('owner_joined_locker', 'owner_left_locker', 'team_member_removed')`,
   idx_entries_capsule: `CREATE INDEX IF NOT EXISTS idx_entries_capsule ON entries(workspace_id, id) WHERE instr(lower(tags), '"capsule:') > 0`,
   idx_entries_workspace_created: `CREATE INDEX IF NOT EXISTS idx_entries_workspace_created ON entries(workspace_id, created_at DESC)`,
   // Membership scans (GET /projects?counts=1) stay off ordinary memories. Post-column
@@ -416,6 +508,50 @@ const POST_COLUMN_OBJECTS: Record<string, string> = {
   // ALTER on older brains. Neither writes a row on upgrade — both tags are new.
   idx_entries_ledger: `CREATE INDEX IF NOT EXISTS idx_entries_ledger ON entries(workspace_id, created_at) WHERE instr(lower(tags), '"ledger:decision"') > 0`,
   idx_entries_standing: `CREATE INDEX IF NOT EXISTS idx_entries_standing ON entries(workspace_id, created_at) WHERE instr(lower(tags), '"standing:active"') > 0`,
+  // One of Google's links and one of single sign-on's per person, and the lookup behind every /mcp call from a tool approved through one.
+  // Up to 0.5.0 it was one link in all. The name stays: those versions look for nothing else, so they leave this one as it is.
+  idx_user_identities_user: `CREATE UNIQUE INDEX IF NOT EXISTS idx_user_identities_user ON user_identities(user_id, (issuer = 'google'))`,
+  entries_text_changed: ENTRY_TEXT_CHANGED_TRIGGER_DDL,
+  // What ends the confirmation of an address (src/email-codes/address.ts) also while 0.4.0 or older runs on this database, which knows
+  // of none. They go by what those versions write in the batch of the change itself, never by the activity log, which can fail:
+  //  - A reset changes token_hash. In 0.4.0 so does making somebody an admin, who then confirms again. This version changes the role in
+  //    the same statement (src/people/role.ts), and nothing ends.
+  //  - An unlink deletes the link and the passkeys, and sets the end of every session to 0. Of a passkey alone that is no sign: taking
+  //    away one's own does it too. Here one's own last passkey leaves the account before it is deleted (removePasskey), and nothing ends.
+  address_confirmation_person: `CREATE TRIGGER IF NOT EXISTS address_confirmation_person
+    AFTER UPDATE OF email, suspended, removed_at, token_hash ON users
+    WHEN NEW.email_confirmed <> '' AND (NEW.email IS NOT OLD.email OR NEW.suspended <> OLD.suspended OR COALESCE(NEW.removed_at, 0) <> COALESCE(OLD.removed_at, 0)
+      OR (NEW.token_hash IS NOT OLD.token_hash AND NEW.role = OLD.role))
+    BEGIN
+      UPDATE users SET email_confirmed = '' WHERE id = NEW.id;
+    END`,
+  address_confirmation_link: `CREATE TRIGGER IF NOT EXISTS address_confirmation_link
+    AFTER DELETE ON user_identities
+    BEGIN
+      UPDATE users SET email_confirmed = '' WHERE id = OLD.user_id AND email_confirmed <> '';
+    END`,
+  address_confirmation_passkey: `CREATE TRIGGER IF NOT EXISTS address_confirmation_passkey
+    AFTER DELETE ON passkeys
+    BEGIN
+      UPDATE users SET email_confirmed = '' WHERE id = OLD.user_id AND email_confirmed <> '' AND NOT EXISTS (SELECT 1 FROM passkeys WHERE user_id = OLD.user_id);
+    END`,
+  address_confirmation_session: `CREATE TRIGGER IF NOT EXISTS address_confirmation_session
+    AFTER UPDATE OF expires_at ON sessions
+    WHEN NEW.expires_at = 0 AND NEW.method <> 'passkey'
+    BEGIN
+      UPDATE users SET email_confirmed = '' WHERE id = NEW.user_id AND email_confirmed <> '';
+    END`,
+  // Triggers, so that the mark also goes while an older version runs on this database.
+  first_sign_in_passkey: `CREATE TRIGGER IF NOT EXISTS first_sign_in_passkey
+    AFTER INSERT ON passkeys
+    BEGIN
+      UPDATE users SET never_signed_in = 0 WHERE id = NEW.user_id AND never_signed_in <> 0;
+    END`,
+  first_sign_in_link: `CREATE TRIGGER IF NOT EXISTS first_sign_in_link
+    AFTER INSERT ON user_identities
+    BEGIN
+      UPDATE users SET never_signed_in = 0 WHERE id = NEW.user_id AND never_signed_in <> 0;
+    END`,
   prompt_capsule_entry_insert: `CREATE TRIGGER IF NOT EXISTS prompt_capsule_entry_insert
     AFTER INSERT ON entries
     WHEN instr(lower(NEW.tags), '"capsule:') > 0 OR instr(lower(NEW.tags), '"capsule-slot:') > 0
@@ -446,6 +582,71 @@ const POST_COLUMN_OBJECTS: Record<string, string> = {
     BEGIN
       DELETE FROM prompt_capsule_revisions WHERE workspace_id = OLD.id;
     END`,
+  // A team's webhook addresses go with the team, whatever deletes it.
+  team_webhooks_workspace_delete: `CREATE TRIGGER IF NOT EXISTS team_webhooks_workspace_delete
+    AFTER DELETE ON workspaces
+    BEGIN
+      DELETE FROM team_webhooks WHERE team_id = OLD.id;
+    END`,
+  // A locker's skills go with the locker, whatever deletes it, and a skill's versions and switches with the skill.
+  // hold: not asked: whatever deletes the skill has asked
+  skills_delete: `CREATE TRIGGER IF NOT EXISTS skills_delete
+    AFTER DELETE ON skills
+    BEGIN
+      DELETE FROM skill_versions WHERE skill_id = OLD.id;
+      DELETE FROM skills_off WHERE skill_id = OLD.id;
+    END`,
+  // hold: not asked: whatever deletes the locker has asked
+  skills_workspace_delete: `CREATE TRIGGER IF NOT EXISTS skills_workspace_delete
+    AFTER DELETE ON workspaces
+    BEGIN
+      DELETE FROM skills WHERE workspace_id = OLD.id;
+    END`,
+  // A locker that is being deleted lets go of its directory groups at once, whatever deletes it. Post-column: deleting arrives by ALTER.
+  scim_groups_locker_delete: `CREATE TRIGGER IF NOT EXISTS scim_groups_locker_delete
+    AFTER UPDATE OF deleting ON workspaces
+    WHEN NEW.deleting <> ''
+    BEGIN
+      UPDATE scim_groups SET workspace_id = '' WHERE workspace_id = NEW.id;
+    END`,
+  // What ends a request, whichever write does it (db/schema.sql). Post-column: removed_at and workspace_id arrive by ALTER.
+  share_requests_entry_update: `CREATE TRIGGER IF NOT EXISTS share_requests_entry_update
+    AFTER UPDATE OF content, workspace_id ON entries
+    WHEN OLD.content IS NOT NEW.content OR OLD.workspace_id IS NOT NEW.workspace_id
+    BEGIN
+      UPDATE share_requests SET content = CASE WHEN kind = 'edit' AND OLD.workspace_id IS NEW.workspace_id THEN content ELSE '' END, tag_changes = NULL, base_hash = '', decided_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER),
+             status = CASE WHEN OLD.workspace_id IS NOT NEW.workspace_id THEN 'closed' ELSE 'withdrawn' END
+       WHERE entry_id = NEW.id AND status = 'pending';
+      UPDATE share_requests SET content = '' WHERE entry_id = NEW.id AND status <> 'pending' AND content <> '' AND OLD.workspace_id IS NOT NEW.workspace_id;
+    END`,
+  share_requests_entry_delete: `CREATE TRIGGER IF NOT EXISTS share_requests_entry_delete
+    AFTER DELETE ON entries
+    BEGIN
+      UPDATE share_requests SET content = '', tag_changes = NULL, base_hash = '', decided_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER), status = 'closed'
+       WHERE entry_id = OLD.id AND status = 'pending';
+      UPDATE share_requests SET content = '' WHERE entry_id = OLD.id AND status <> 'pending' AND content <> '';
+    END`,
+  share_requests_team_leave: `CREATE TRIGGER IF NOT EXISTS share_requests_team_leave
+    AFTER DELETE ON memberships
+    BEGIN
+      UPDATE share_requests SET content = '', tag_changes = NULL, base_hash = '', decided_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER), status = 'closed'
+       WHERE requester_id = OLD.user_id AND team_id = OLD.workspace_id AND status = 'pending';
+      UPDATE share_requests SET content = '' WHERE requester_id = OLD.user_id AND team_id = OLD.workspace_id AND status <> 'pending' AND content <> '';
+    END`,
+  share_requests_person: `CREATE TRIGGER IF NOT EXISTS share_requests_person
+    AFTER UPDATE OF suspended, removed_at ON users
+    WHEN NEW.suspended <> 0 OR NEW.removed_at > 0
+    BEGIN
+      UPDATE share_requests SET content = '', tag_changes = NULL, base_hash = '', decided_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER), status = 'closed'
+       WHERE requester_id = NEW.id AND status = 'pending';
+      UPDATE share_requests SET reason = NULL WHERE NEW.removed_at > 0 AND reason IS NOT NULL AND decided_by = NEW.id;
+      DELETE FROM share_requests WHERE NEW.removed_at > 0 AND requester_id = NEW.id;
+    END`,
+  share_requests_workspace_delete: `CREATE TRIGGER IF NOT EXISTS share_requests_workspace_delete
+    AFTER DELETE ON workspaces
+    BEGIN
+      DELETE FROM share_requests WHERE team_id = OLD.id;
+    END`,
   // entries_fts_insert/update/delete are NOT here (v2.2 ownership rule):
   // applySchema never creates or repairs an FTS trigger independently of the
   // table — see the dedicated creation batch below. On an existing table
@@ -455,6 +656,38 @@ const POST_COLUMN_OBJECTS: Record<string, string> = {
 
 // Tables the probe reads column sets for, each with the `kind` label its rows carry.
 // Bound as parameters so the SQL text stays fixed.
+/** Columns added to `team_webhooks` after its first version. */
+const TEAM_WEBHOOKS_COLUMNS: Record<string, string> = {
+  name: `ALTER TABLE team_webhooks ADD COLUMN name TEXT NOT NULL DEFAULT ''`,
+};
+
+/** Columns added to `export_tokens` for script keys (src/lib/script-keys.ts). '' in `scopes`: an export-only token. */
+const EXPORT_TOKENS_COLUMNS: Record<string, string> = {
+  scopes: `ALTER TABLE export_tokens ADD COLUMN scopes TEXT NOT NULL DEFAULT ''`,
+  locker: `ALTER TABLE export_tokens ADD COLUMN locker TEXT NOT NULL DEFAULT ''`,
+  expires_at: `ALTER TABLE export_tokens ADD COLUMN expires_at INTEGER`,
+};
+
+/** Added when AI apps came to save skills: which app wrote a version, '' for a person. */
+const SKILL_VERSIONS_COLUMNS: Record<string, string> = {
+  client: `ALTER TABLE skill_versions ADD COLUMN client TEXT NOT NULL DEFAULT ''`,
+};
+
+/** Columns added to `memberships` for directory groups (src/scim/settle.ts). 0: a person added them. */
+const MEMBERSHIPS_COLUMNS: Record<string, string> = {
+  by_group: `ALTER TABLE memberships ADD COLUMN by_group INTEGER NOT NULL DEFAULT 0`,
+};
+
+/** Added to `scim_users` when groups came to bring in only accounts that are certain (src/scim/settle.ts). '': not known. */
+const SCIM_USERS_COLUMNS: Record<string, string> = {
+  trust: `ALTER TABLE scim_users ADD COLUMN trust TEXT NOT NULL DEFAULT ''`,
+};
+
+/** Added to `user_identities`: the Google Workspace domain of a Google link as Google last signed it, "" for an account of none, null while not known. */
+const USER_IDENTITIES_COLUMNS: Record<string, string> = {
+  hd: `ALTER TABLE user_identities ADD COLUMN hd TEXT`,
+};
+
 const COLUMN_PROBE_TABLES = [
   ["column", "entries"],
   ["edge_column", "edges"],
@@ -462,6 +695,13 @@ const COLUMN_PROBE_TABLES = [
   ["admin_event_column", "admin_events"],
   ["entry_version_column", "entry_versions"],
   ["entries_trash_column", "entries_trash"],
+  ["workspace_column", "workspaces"],
+  ["team_webhook_column", "team_webhooks"],
+  ["export_token_column", "export_tokens"],
+  ["skill_version_column", "skill_versions"],
+  ["membership_column", "memberships"],
+  ["scim_user_column", "scim_users"],
+  ["user_identity_column", "user_identities"],
 ] as const;
 
 /**
@@ -473,7 +713,7 @@ const COLUMN_PROBE_TABLES = [
  * (absent = CREATE).
  *
  * workerd caps a compound SELECT at 5 terms and a statement at 100 bound parameters. This is
- * one CTE plus one UNION ALL (2 terms) with 12 binds. The 4.0.0 seven-arm form was rejected
+ * one CTE plus one UNION ALL (2 terms) with two binds per probed table. The 4.0.0 seven-arm form was rejected
  * with "too many terms in compound SELECT", so the probe threw and every cold start
  * re-applied the full schema. Guarded by test/unit/schema-probe-limits.test.ts.
  */
@@ -491,7 +731,7 @@ type ObjectKind = "table" | "index" | "trigger";
  * the name alone would let a user table called `idx_entries_source` stand in for the index,
  * which resolves init successfully and silently never creates it.
  */
-type ExistingSchema = { definitions: Map<string, string>; objects: Map<string, ObjectKind>; columns: Set<string>; edgeColumns: Set<string>; userColumns: Set<string>; adminEventColumns: Set<string>; entryVersionColumns: Set<string>; entriesTrashColumns: Set<string> };
+type ExistingSchema = { definitions: Map<string, string>; objects: Map<string, ObjectKind>; columns: Set<string>; edgeColumns: Set<string>; userColumns: Set<string>; adminEventColumns: Set<string>; entryVersionColumns: Set<string>; entriesTrashColumns: Set<string>; workspaceColumns: Set<string>; teamWebhookColumns: Set<string>; exportTokenColumns: Set<string>; skillVersionColumns: Set<string>; membershipColumns: Set<string>; scimUserColumns: Set<string>; userIdentityColumns: Set<string> };
 
 /** Which kind of object a CREATE statement makes, so the probe can be asked about it. */
 const kindOf = (ddl: string): ObjectKind => {
@@ -541,6 +781,13 @@ async function probeSchema(env: Env): Promise<ExistingSchema | null> {
   const adminEventColumns = new Set<string>();
   const entryVersionColumns = new Set<string>();
   const entriesTrashColumns = new Set<string>();
+  const workspaceColumns = new Set<string>();
+  const teamWebhookColumns = new Set<string>();
+  const exportTokenColumns = new Set<string>();
+  const skillVersionColumns = new Set<string>();
+  const membershipColumns = new Set<string>();
+  const scimUserColumns = new Set<string>();
+  const userIdentityColumns = new Set<string>();
   for (const row of rows as { kind?: unknown; name?: unknown; definition?: unknown }[]) {
     if (typeof row?.name !== "string") continue;
     if (row.kind === "column") columns.add(row.name);
@@ -549,12 +796,19 @@ async function probeSchema(env: Env): Promise<ExistingSchema | null> {
     else if (row.kind === "admin_event_column") adminEventColumns.add(row.name);
     else if (row.kind === "entry_version_column") entryVersionColumns.add(row.name);
     else if (row.kind === "entries_trash_column") entriesTrashColumns.add(row.name);
+    else if (row.kind === "workspace_column") workspaceColumns.add(row.name);
+    else if (row.kind === "team_webhook_column") teamWebhookColumns.add(row.name);
+    else if (row.kind === "export_token_column") exportTokenColumns.add(row.name);
+    else if (row.kind === "skill_version_column") skillVersionColumns.add(row.name);
+    else if (row.kind === "membership_column") membershipColumns.add(row.name);
+    else if (row.kind === "scim_user_column") scimUserColumns.add(row.name);
+    else if (row.kind === "user_identity_column") userIdentityColumns.add(row.name);
     else if (row.kind === "table" || row.kind === "index" || row.kind === "trigger") {
       objects.set(row.name, row.kind);
       if (typeof row.definition === "string") definitions.set(row.name, row.definition);
     }
   }
-  return { definitions, objects, columns, edgeColumns, userColumns, adminEventColumns, entryVersionColumns, entriesTrashColumns };
+  return { definitions, objects, columns, edgeColumns, userColumns, adminEventColumns, entryVersionColumns, entriesTrashColumns, workspaceColumns, teamWebhookColumns, exportTokenColumns, skillVersionColumns, membershipColumns, scimUserColumns, userIdentityColumns };
 }
 
 /**
@@ -635,6 +889,8 @@ function isEntryCountsTableAlreadyExists(e: unknown): boolean {
  * memoized as fully done.
  */
 async function applySchema(env: Env): Promise<boolean> {
+  // Read before the probe: a pass that finds no entry_versions then has a time from before anybody made it.
+  const startedAt = Date.now();
   const existing = await probeSchema(env);
 
   for (const [name, ddl] of Object.entries(SCHEMA_OBJECTS)) {
@@ -649,7 +905,9 @@ async function applySchema(env: Env): Promise<boolean> {
   // proof the table is new, so it never writes the marker; getVersionsSince recovers instead.
   if (existing !== null && existing.objects.get("entry_versions") !== "table") {
     try {
-      await env.OAUTH_KV.put(VERSIONS_SINCE_KV_KEY, String(Date.now()));
+      // Another first request may have written it moments ago: the first stands. An older one belongs to a table that is gone.
+      const written = Number(await env.OAUTH_KV.get(VERSIONS_SINCE_KV_KEY));
+      if (!(written > startedAt - 600_000)) await env.OAUTH_KV.put(VERSIONS_SINCE_KV_KEY, String(startedAt));
     } catch (e) {
       console.error("versions:since write failed (non-fatal):", e);
     }
@@ -766,6 +1024,14 @@ async function applySchema(env: Env): Promise<boolean> {
       if (!isDuplicateColumn(e)) throw e;
     }
   }
+  for (const [column, ddl] of Object.entries(WORKSPACES_COLUMNS)) {
+    if (existing?.workspaceColumns.has(column)) continue;
+    try {
+      await env.DB.exec(ddl);
+    } catch (e) {
+      if (!isDuplicateColumn(e)) throw e;
+    }
+  }
   for (const [column, ddl] of Object.entries(ADMIN_EVENTS_COLUMNS)) {
     if (existing?.adminEventColumns.has(column)) continue;
     try {
@@ -790,6 +1056,56 @@ async function applySchema(env: Env): Promise<boolean> {
       if (!isDuplicateColumn(e)) throw e;
     }
   }
+  for (const [column, ddl] of Object.entries(TEAM_WEBHOOKS_COLUMNS)) {
+    if (existing?.teamWebhookColumns.has(column)) continue;
+    try {
+      await env.DB.exec(ddl);
+    } catch (e) {
+      if (!isDuplicateColumn(e)) throw e;
+    }
+  }
+  for (const [column, ddl] of Object.entries(EXPORT_TOKENS_COLUMNS)) {
+    if (existing?.exportTokenColumns.has(column)) continue;
+    try {
+      await env.DB.exec(ddl);
+    } catch (e) {
+      if (!isDuplicateColumn(e)) throw e;
+    }
+  }
+  for (const [column, ddl] of Object.entries(SKILL_VERSIONS_COLUMNS)) {
+    // Where this pass made the table, it has them all. The calls of a first request are few on the free plan.
+    if (existing && (existing.skillVersionColumns.has(column) || existing.objects.get("skill_versions") !== "table")) continue;
+    try {
+      await env.DB.exec(ddl);
+    } catch (e) {
+      if (!isDuplicateColumn(e)) throw e;
+    }
+  }
+  for (const [column, ddl] of Object.entries(MEMBERSHIPS_COLUMNS)) {
+    if (existing?.membershipColumns.has(column)) continue;
+    try {
+      await env.DB.exec(ddl);
+    } catch (e) {
+      if (!isDuplicateColumn(e)) throw e;
+    }
+  }
+  for (const [column, ddl] of Object.entries(SCIM_USERS_COLUMNS)) {
+    if (existing?.scimUserColumns.has(column)) continue;
+    try {
+      await env.DB.exec(ddl);
+    } catch (e) {
+      if (!isDuplicateColumn(e)) throw e;
+    }
+  }
+  for (const [column, ddl] of Object.entries(USER_IDENTITIES_COLUMNS)) {
+    // As with skill_versions: a table of this pass has it.
+    if (existing && (existing.userIdentityColumns.has(column) || existing.objects.get("user_identities") !== "table")) continue;
+    try {
+      await env.DB.exec(ddl);
+    } catch (e) {
+      if (!isDuplicateColumn(e)) throw e;
+    }
+  }
   // users.email uniqueness — see the note above EMAIL_UNIQUE_INDEX_DDL for why
   // this is not a plain SCHEMA_OBJECTS entry. Skipped once the index exists,
   // which the probe reports like any other index.
@@ -805,18 +1121,19 @@ async function applySchema(env: Env): Promise<boolean> {
       await env.DB.exec(EMAIL_UNIQUE_INDEX_DDL);
     }
   }
+  // The triggers and the index of the links go in one call: those of a first request are few on the free plan.
+  const last: D1PreparedStatement[] = [];
   for (const [name, ddl] of Object.entries(POST_COLUMN_OBJECTS)) {
-    if (name === "idx_entries_capsule" && (existing === null || existing.objects.has(name))) {
+    if ((name === "idx_entries_capsule" || name === "idx_user_identities_user") && (existing === null || existing.objects.has(name))) {
       // 強制利用する専用indexは、同名でも定義が異なれば修復する。
       const normalize = (sql: string) => sql
-        .replace(/^CREATE INDEX IF NOT EXISTS\s+/i, "CREATE INDEX ")
+        .replace(/^CREATE( UNIQUE)? INDEX IF NOT EXISTS\s+/i, "CREATE$1 INDEX ")
         .match(/'(?:''|[^'])*'|"(?:""|[^"])*"|[a-zA-Z_]\w*|\d+|[^\s]/g)?.join(" ") ?? "";
       if (normalize(existing?.definitions.get(name) ?? "") !== normalize(ddl)) {
-        await env.DB.batch([
-          env.DB.prepare(`DROP INDEX IF EXISTS ${name}`),
-          env.DB.prepare(ddl),
-          env.DB.prepare(`UPDATE prompt_capsule_revisions SET revision = lower(hex(randomblob(16)))`),
-        ]);
+        const repair = [env.DB.prepare(`DROP INDEX IF EXISTS ${name}`), env.DB.prepare(ddl)];
+        // The links' index goes with the triggers, which saves a call.
+        if (name === "idx_user_identities_user") last.push(...repair);
+        else await env.DB.batch([...repair, env.DB.prepare(`UPDATE prompt_capsule_revisions SET revision = lower(hex(randomblob(16)))`)]);
       }
       continue;
     }
@@ -829,16 +1146,12 @@ async function applySchema(env: Env): Promise<boolean> {
         // SQL文字列の空白は意味を持つため、その内部は正規化しない。
         .match(/'(?:''|[^'])*'|"(?:""|[^"])*"|[a-zA-Z_]\w*|\d+|[^\s]/g)?.join(" ") ?? "";
       if (normalize(existing?.definitions.get(name) ?? "") !== normalize(ddl)) {
-        const repair = [
-          env.DB.prepare(`DROP TRIGGER IF EXISTS ${name}`),
-          env.DB.prepare(ddl),
-        ];
+        last.push(env.DB.prepare(`DROP TRIGGER IF EXISTS ${name}`), env.DB.prepare(ddl));
         // A repaired capsule invalidator must not reuse payloads from its old body;
         // FTS and other sync triggers change nothing the capsule cache reads.
         if (name.startsWith("prompt_capsule_")) {
-          repair.push(env.DB.prepare(`UPDATE prompt_capsule_revisions SET revision = lower(hex(randomblob(16)))`));
+          last.push(env.DB.prepare(`UPDATE prompt_capsule_revisions SET revision = lower(hex(randomblob(16)))`));
         }
-        await env.DB.batch(repair);
       }
       continue;
     }
@@ -846,9 +1159,10 @@ async function applySchema(env: Env): Promise<boolean> {
     // D1Database.exec splits on semicolons, including the statements inside a
     // trigger body, and therefore sends an incomplete CREATE TRIGGER. Prepared
     // DDL keeps the trigger as one SQLite statement.
-    if (kindOf(ddl) === "trigger") await env.DB.prepare(ddl).run();
+    if (kindOf(ddl) === "trigger" || name === "idx_user_identities_user") last.push(env.DB.prepare(ddl));
     else await env.DB.exec(ddl);
   }
+  if (last.length) await env.DB.batch(last);
 
   // Brand-new brain: entries did not exist before this pass, so there are no
   // pre-FTS rows and the triggers cover everything from row one. Latch ready

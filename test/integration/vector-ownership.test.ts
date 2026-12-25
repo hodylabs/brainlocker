@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeTrashEnv, type TrashEnv } from "../helpers/trash-env";
 import { importExportPayload } from "../../src/entries/import";
 import { forgetEntry } from "../../src/capture/lifecycle";
@@ -71,7 +71,7 @@ describe("a vector is deleted only by the entry its parentId names", () => {
       if (ids.length > 20) throw new Error("getByIds takes at most 20 ids");
       return ids.filter((i) => store.has(i)).map((i) => ({ id: i, values: [], metadata: store.get(i) }));
     };
-    (t.env.VECTORIZE as any).deleteByIds = async (ids: string[]) => { ids.forEach((i) => store.delete(i)); return {}; };
+    (t.env.VECTORIZE as any).deleteByIds = async (ids: string[]) => { if (ids.length > 100) throw new Error("deleteByIds takes at most 100 ids"); ids.forEach((i) => store.delete(i)); return {}; };
     return store;
   }
 
@@ -93,6 +93,16 @@ describe("a vector is deleted only by the entry its parentId names", () => {
     const store = vectorStore(t, ids.map((id) => ({ id, parentId: "z" })));
     await deleteEntryVectors(t.env, [{ entryId: "z", vectorIds: ids }]);
     expect(store.size).toBe(0);
+  });
+
+  it("a queue of more than 100 ids is drained: Vectorize refuses more in one deleteByIds", async () => {
+    t = await makeTrashEnv();
+    const ids = Array.from({ length: 250 }, (_, i) => `q:${i}`);
+    const store = vectorStore(t, ids.map((id) => ({ id, parentId: "q" })));
+    await persistPendingVectorDeletes(t.env, [{ entryId: "q", vectorIds: ids }]);
+    await drainPendingVectorDeletes(t.env);
+    expect(store.size).toBe(0);
+    expect((await t.env.OAUTH_KV.list({ prefix: "vectorize:pending-deletes" })).keys).toEqual([]);
   });
 
   it("FX3 finding 2: a call with no cap still deletes everything and reports done", async () => {
@@ -135,7 +145,7 @@ describe("a vector is deleted only by the entry its parentId names", () => {
 
     const expectedCalls = Math.ceil(VECTORIZE_DELETE_MAX_IDS_PER_CALL / VECTORIZE_GET_BY_IDS_BATCH);
     expect(getByIdsCalls).toBe(expectedCalls);
-    expect(getByIdsCalls + 1).toBeLessThan(100); // +1 for the single deleteByIds call; nowhere near the 1,000 ceiling
+    expect(getByIdsCalls + VECTORIZE_DELETE_MAX_IDS_PER_CALL / 100).toBeLessThan(100); // with the deleteByIds calls; nowhere near the 1,000 ceiling
     expect(result.done).toBe(false);
     expect(store.size).toBe(20_000 - VECTORIZE_DELETE_MAX_IDS_PER_CALL);
   });
@@ -160,6 +170,116 @@ describe("a vector is deleted only by the entry its parentId names", () => {
     expect(store.size).toBe(0);
   });
 
+  const QUEUE = "vectorize:pending-deletes";
+  const queued = async () => {
+    const { keys } = await t.env.OAUTH_KV.list({ prefix: QUEUE });
+    return Object.fromEntries(await Promise.all(keys.map(async (k) => [k.name, JSON.parse((await t.env.OAUTH_KV.get(k.name))!)])));
+  };
+
+  it("queueing never reads the queue: with KV reads down, both batches are kept, each under its own key", async () => {
+    t = await makeTrashEnv();
+    await persistPendingVectorDeletes(t.env, [{ entryId: "a", vectorIds: ["a:0"] }]);
+    const kv = t.env.OAUTH_KV as any;
+    const get = kv.get;
+    kv.get = async () => { throw new Error("KV is down"); };
+    await persistPendingVectorDeletes(t.env, [{ entryId: "b", vectorIds: ["b:0"] }]);
+    kv.get = get;
+    const q = await queued();
+    expect(Object.keys(q).every((k) => k.startsWith(`${QUEUE}:`))).toBe(true);
+    expect(Object.values(q).flat()).toEqual([{ entryId: "a", vectorIds: ["a:0"] }, { entryId: "b", vectorIds: ["b:0"] }]);
+  });
+
+  it("the drain finishes the old single queue key and the per-batch keys alike, deleting each key once its vectors are", async () => {
+    t = await makeTrashEnv();
+    const store = vectorStore(t, [{ id: "old:0", parentId: "old" }, { id: "a:0", parentId: "a" }, { id: "b:0", parentId: "b" }]);
+    await t.env.OAUTH_KV.put(QUEUE, JSON.stringify([{ entryId: "old", vectorIds: ["old:0"] }]));
+    await persistPendingVectorDeletes(t.env, [{ entryId: "a", vectorIds: ["a:0"] }]);
+    await persistPendingVectorDeletes(t.env, [{ entryId: "b", vectorIds: ["b:0"] }]);
+    await drainPendingVectorDeletes(t.env);
+    expect(store.size).toBe(0);
+    expect(await queued()).toEqual({});
+  });
+
+  it("a vector delete that fails keeps its key, and the next drain finishes it", async () => {
+    t = await makeTrashEnv();
+    const store = vectorStore(t, [{ id: "a:0", parentId: "a" }]);
+    await persistPendingVectorDeletes(t.env, [{ entryId: "a", vectorIds: ["a:0"] }]);
+    const vec = t.env.VECTORIZE as any;
+    const del = vec.deleteByIds;
+    vec.deleteByIds = async () => { throw new Error("Vectorize is down"); };
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await drainPendingVectorDeletes(t.env);
+    expect(Object.values(await queued())).toEqual([[{ entryId: "a", vectorIds: ["a:0"] }]]);
+    vec.deleteByIds = del;
+    await drainPendingVectorDeletes(t.env);
+    expect(store.size).toBe(0);
+    expect(await queued()).toEqual({});
+    vi.restoreAllMocks();
+  });
+
+  it("an ID queued a moment ago waits while its note still lists it, and one a note keeps is let go later", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      t = await makeTrashEnv();
+      const store = vectorStore(t, [{ id: "a:0", parentId: "a" }, { id: "b:0", parentId: "b" }]);
+      t.seed("a", { vector_ids: '["a:0"]' });
+      t.seed("b", { vector_ids: '["b:0"]' });
+      await persistPendingVectorDeletes(t.env, [{ entryId: "a", vectorIds: ["a:0"] }]);
+      await persistPendingVectorDeletes(t.env, [{ entryId: "b", vectorIds: ["b:0"] }]);
+      // A drain between the queueing and the write that empties the row, then the run ends.
+      await drainPendingVectorDeletes(t.env);
+      expect(Object.keys(await queued())).toHaveLength(2);
+      await t.sqlite.db.prepare(`UPDATE entries SET vector_ids = '[]' WHERE id = 'a'`).run();
+      vi.setSystemTime(Date.now() + 24 * 3_600_000);
+      await drainPendingVectorDeletes(t.env);
+      expect([...store.keys()]).toEqual(["b:0"]);
+      expect(await queued()).toEqual({});
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("a drain cut short keeps the time of what it writes back, and what still waits for its note", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      t = await makeTrashEnv();
+      vectorStore(t, ["a:0", "a:1"].map((id) => ({ id, parentId: "a" })));
+      t.seed("a", { vector_ids: '["a:0","a:1"]' });
+      await persistPendingVectorDeletes(t.env, [{ entryId: "a", vectorIds: ["a:0", "a:1"] }]);
+      await drainPendingVectorDeletes(t.env, 1);
+      expect(Object.values(await queued()).flat().flatMap((o: any) => o.vectorIds).sort()).toEqual(["a:0", "a:1"]);
+      vi.setSystemTime(Date.now() + 2 * 3_600_000);
+      await drainPendingVectorDeletes(t.env);
+      expect(await queued()).toEqual({});
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("an unreadable queue key is dropped, not retried forever ahead of the others", async () => {
+    t = await makeTrashEnv();
+    const store = vectorStore(t, [{ id: "a:0", parentId: "a" }]);
+    await t.env.OAUTH_KV.put(QUEUE, "not json");
+    await persistPendingVectorDeletes(t.env, [{ entryId: "a", vectorIds: ["a:0"] }]);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await drainPendingVectorDeletes(t.env);
+    vi.restoreAllMocks();
+    expect(store.size).toBe(0);
+    expect(await queued()).toEqual({});
+  });
+
+  it("a key of the wrong shape is dropped so it cannot block the keys behind it; a look-alike key is left alone", async () => {
+    t = await makeTrashEnv();
+    const store = vectorStore(t, [{ id: "a:0", parentId: "a" }]);
+    await t.env.OAUTH_KV.put(`${QUEUE}:0-bad`, JSON.stringify([{ entryId: 1, vectorIds: "a:0" }]));
+    await t.env.OAUTH_KV.put(`${QUEUE}-other`, JSON.stringify([{ entryId: "a", vectorIds: ["a:0"] }]));
+    await persistPendingVectorDeletes(t.env, [{ entryId: "a", vectorIds: ["a:0"] }]);
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    await drainPendingVectorDeletes(t.env);
+    expect(err).toHaveBeenCalledWith(expect.stringContaining(`${QUEUE}:0-bad`));
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("2 key(s)"));
+    vi.restoreAllMocks();
+    expect(store.size).toBe(0);
+    expect(Object.keys(await queued())).toEqual([`${QUEUE}-other`]);
+  });
+
   it("FX3 finding 2: a drain that is itself capped short writes back only what is still left", async () => {
     t = await makeTrashEnv();
     const ids = Array.from({ length: 10 }, (_, i) => `m:${i}`);
@@ -167,9 +287,17 @@ describe("a vector is deleted only by the entry its parentId names", () => {
     await persistPendingVectorDeletes(t.env, [{ entryId: "m", vectorIds: ids }]);
 
     await drainPendingVectorDeletes(t.env, 4);
-    const raw = await t.env.OAUTH_KV.get("vectorize:pending-deletes");
-    const stored = JSON.parse(raw!) as { entryId: string; vectorIds: string[] }[];
-    expect(stored).toEqual([{ entryId: "m", vectorIds: ids.slice(4) }]);
+    expect(Object.values(await queued())).toEqual([[{ entryId: "m", vectorIds: ids.slice(4) }]]);
+  });
+
+  it("the id cap is shared across keys: a drain stops once it is spent and leaves later keys untouched", async () => {
+    t = await makeTrashEnv();
+    const store = vectorStore(t, ["a:0", "a:1", "b:0", "b:1"].map((id) => ({ id, parentId: id[0] })));
+    await persistPendingVectorDeletes(t.env, [{ entryId: "a", vectorIds: ["a:0", "a:1"] }]);
+    await persistPendingVectorDeletes(t.env, [{ entryId: "b", vectorIds: ["b:0", "b:1"] }]);
+    await drainPendingVectorDeletes(t.env, 2);
+    expect(store.size).toBe(2);
+    expect(Object.values(await queued())).toHaveLength(1);
   });
 
   it("forgetting a legacy row whose listed chunk id is another entry's own vector leaves that vector alone", async () => {

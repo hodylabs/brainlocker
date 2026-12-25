@@ -5,7 +5,7 @@
 import { topicTagsOf } from "./eligibility";
 
 /** Below this two entries are not about the same thing. */
-export const MIN_SIMILARITY = 0.80;
+export const MIN_SIMILARITY = 0.89;
 
 /** Below this the pair is one thought written twice, not a position that moved. */
 export const MIN_GAP_MS = 30 * 86400000;

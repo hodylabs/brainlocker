@@ -23,6 +23,8 @@
  * value trusted for the gap, the eligibility check, and the importance term
  * `scoreCandidate` uses.
  */
+import { jobFailed } from "../sentry/report";
+import { unreadLockerSql, SWITCH_ROWS, type LockerSwitch } from "../lib/lockers";
 import type { Env } from "../env";
 import { initializeDatabase } from "../db/init";
 import { VECTORIZE_GET_BY_IDS_BATCH, D1_MAX_BOUND_PARAMS } from "../constants";
@@ -51,13 +53,15 @@ export const ACCRUAL_CURSOR_KEY = "insight:accrual-cursor";
  * is 50 D1/Vectorize calls for the whole invocation (the platform's real
  * ceiling is 1,000; this codebase keeps it far tighter for cost and CPU
  * reasons). Measured at a full 25-seed batch
- * (steady-state, already-migrated schema): 1 schema probe + 1 seed select +
- * 2 getByIds batches + 25 queries + 1 D1 hydration lookup + 1 batched insert
- * + 1 supersedes select + 1 supersedes batched insert + 1 KV read + 1 KV
- * write is ~34-37 depending on how many distinct neighbours need hydrating
- * (chunked at D1_MAX_BOUND_PARAMS). See task-6-report.md for the measurement.
+ * (steady-state, already-migrated schema): 1 schema probe + 1 batch with the locker switches and the seed select +
+ * 2 getByIds batches + 25 queries + 2 D1 hydration lookups + 2 batched inserts
+ * + 1 supersedes select + 1 supersedes batched insert + 1 KV read + 2 KV
+ * writes is ~37-40 depending on how many distinct neighbours need hydrating
+ * (chunked at D1_MAX_BOUND_PARAMS). See task-6-report.md for the measurement. A closed locker adds 2 D1 reads and at
+ * most 2 KV reads and 2 KV writes.
  */
 export const ACCRUAL_SEED_LIMIT = 25;
+const SEEDS_AT_A_TIME = 13;
 
 /** Neighbours considered per seed. */
 const NEIGHBOUR_TOP_K = 10;
@@ -135,6 +139,50 @@ async function writeCursor(env: Env, row: { created_at: number; id: string }): P
 }
 
 /**
+ * This pass reads every locker with one cursor and leaves closed ones out, so it moves past their rows. Closing notes
+ * where it was, and opening takes it back there. What it then reads twice costs no model call, and a known pair is kept.
+ */
+export async function keepAccrualForClosed(env: Env, which: LockerSwitch, on: boolean, before: string | null): Promise<void> {
+  const key = `${ACCRUAL_CURSOR_KEY}:${which}`;
+  try {
+    const raw = await env.OAUTH_KV.get(key);
+    // One still here was never taken back to, and is the earlier one.
+    if (!on) return raw ? undefined : await env.OAUTH_KV.put(key, before ?? "start");
+    if (!raw) return; // It never held anything while it was closed.
+    const saved = parseCursor(raw);
+    // Read now: a pass may have moved it between `before` and the opening.
+    const now = parseCursor(await env.OAUTH_KV.get(ACCRUAL_CURSOR_KEY));
+    if (!saved) await env.OAUTH_KV.delete(ACCRUAL_CURSOR_KEY);
+    else if (now && (saved.createdAt < now.createdAt || (saved.createdAt === now.createdAt && saved.id < now.id))) await env.OAUTH_KV.put(ACCRUAL_CURSOR_KEY, raw);
+    await env.OAUTH_KV.delete(key);
+  } catch (e) {
+    console.error("Insight accrual position could not be kept (non-fatal):", e);
+  }
+}
+
+interface ClosedRow { name: string; updated_by: string; since: number }
+const CLOSED_SQL = `SELECT name, updated_by, updated_at AS since FROM sign_in_state WHERE value = 'off' AND name IN ('TEAM_LOCKERS', 'COMPANY_LOCKER') ORDER BY name`;
+
+/**
+ * Before a run passes over a locker that a person closed: notes the position if closing could not (keepAccrualForClosed).
+ * Until a run passed it, nothing in it was skipped. One closed since the first start held nothing.
+ */
+async function notePassedOver(env: Env, closed: ClosedRow[], cursor: AccrualCursor | null): Promise<void> {
+  for (const which of Object.keys(SWITCH_ROWS) as LockerSwitch[]) {
+    if (!closed.some((row) => row.name === SWITCH_ROWS[which] && row.updated_by)) continue;
+    const key = `${ACCRUAL_CURSOR_KEY}:${which}`;
+    if (!(await env.OAUTH_KV.get(key))) await env.OAUTH_KV.put(key, cursor ? JSON.stringify(cursor) : "start");
+  }
+}
+
+/** Whether a locker this run left out was opened since. Its rows are behind the run's last one, so the run may not move on. */
+async function lockersMoved(env: Env, closed: ClosedRow[]): Promise<boolean> {
+  if (!closed.length) return false;
+  const { results } = await env.DB.prepare(CLOSED_SQL).all<ClosedRow>();
+  return closed.some((was) => !results.some((row) => row.name === was.name && row.since === was.since));
+}
+
+/**
  * Rows after the cursor, oldest first.
  *
  * Keyed on `(created_at, id)` rather than `created_at` alone: several entries
@@ -147,9 +195,14 @@ async function writeCursor(env: Env, row: { created_at: number; id: string }): P
 function seedSql(hasCursor: boolean): string {
   // Held rows are skipped in SQL, not only by isInsightEligible, so a burst of
   // them cannot fill the ACCRUAL_SEED_LIMIT window (trust spec 5.3).
+  // shortcut: the cursor also passes the notes of a My Locker that waits, and does not go back when that is given back or
+  // shared, as it does not for a held note that is let go. Each can still be the older half of a pair with any note read
+  // later; only pairs among the notes passed over are missed. Going back would read every locker again from there, 25 notes a
+  // night, and hold up everybody's new notes for weeks. Keep a position for each locker if those pairs are ever missed.
+  const open = `NOT ${unreadLockerSql("workspace_id")}`;
   const where = hasCursor
-    ? `WHERE (created_at > ? OR (created_at = ? AND id > ?)) AND ${NOT_HELD_SQL}`
-    : `WHERE ${NOT_HELD_SQL}`;
+    ? `WHERE (created_at > ? OR (created_at = ? AND id > ?)) AND ${NOT_HELD_SQL} AND ${open}`
+    : `WHERE ${NOT_HELD_SQL} AND ${open}`;
   // workspace_id rides along so a candidate pair can be kept inside one workspace:
   // accrual walks every workspace's rows (it is a maintenance pass), but a pair
   // spanning two workspaces would have the weekly pass reason over two people's
@@ -192,12 +245,16 @@ export async function runInsightAccrual(env: Env, ctx: ExecutionContext): Promis
     // When there is no cursor yet, the same query walks forward from the
     // start, which is the backfill: on a quiet night it picks up historical
     // entries instead of doing nothing.
-    const { results } = (
-      cursor
-        ? await env.DB.prepare(seedSql(true)).bind(cursor.createdAt, cursor.createdAt, cursor.id).all()
-        : await env.DB.prepare(seedSql(false)).all()
-    ) as { results: SeedRow[] };
+    // In one batch with the switches, so that `closed` is exactly what these rows leave out.
+    const [switches, selected] = await env.DB.batch([
+      env.DB.prepare(CLOSED_SQL),
+      cursor ? env.DB.prepare(seedSql(true)).bind(cursor.createdAt, cursor.createdAt, cursor.id) : env.DB.prepare(seedSql(false)),
+    ]);
+    const closed = (switches.results ?? []) as unknown as ClosedRow[];
+    const results = (selected.results ?? []) as unknown as SeedRow[];
     seedsExamined = results.length;
+    // A failure here ends the run with the cursor where it was.
+    if (results.length) await notePassedOver(env, closed, cursor);
 
     const seeds = results.filter(r =>
       isInsightEligible({ content: r.content, tags: parseTags(r.tags), source: r.source })
@@ -211,7 +268,7 @@ export async function runInsightAccrual(env: Env, ctx: ExecutionContext): Promis
       // Unlike the vectorById case below, these rows WERE looked at, so
       // holding the cursor buys nothing: it would just re-read the same
       // rejected window every night, wedging accrual permanently.
-      if (results.length) await writeCursor(env, results[results.length - 1]);
+      if (results.length && !(await lockersMoved(env, closed))) await writeCursor(env, results[results.length - 1]);
       return { seedsExamined };
     }
 
@@ -237,133 +294,143 @@ export async function runInsightAccrual(env: Env, ctx: ExecutionContext): Promis
     // is precisely what the cursor exists to prevent. Leave it and retry.
     if (!vectorById.size) return { seedsExamined };
 
-    // Candidate neighbours, gathered across every seed before any of them is
-    // trusted. Only two things are decided from the Vectorize match itself:
-    // the parent id (identity, not subject to the metadata-staleness problem)
-    // and the similarity score (Vectorize's own cosine distance, not derived
-    // from anything written at a different time). Everything else about the
-    // neighbour — is it the seed's own chunk aside, that's covered by parentId
-    // — is decided after hydrating the real row from D1 below.
-    const pending: { seed: SeedRow; parentId: string; similarity: number }[] = [];
-    const neighbourIds = new Set<string>();
+    // In two halves, each with its own cursor write: a run that is ended on
+    // its way would otherwise look at the same window every night.
+    for (let from = 0; from < seeds.length; from += SEEDS_AT_A_TIME) {
+      const half = seeds.slice(from, from + SEEDS_AT_A_TIME);
+      // Candidate neighbours, gathered across every seed of the half before any of them is
+      // trusted. Only two things are decided from the Vectorize match itself:
+      // the parent id (identity, not subject to the metadata-staleness problem)
+      // and the similarity score (Vectorize's own cosine distance, not derived
+      // from anything written at a different time). Everything else about the
+      // neighbour (is it the seed's own chunk aside, that's covered by parentId)
+      // is decided after hydrating the real row from D1 below.
+      const pending: { seed: SeedRow; parentId: string; similarity: number }[] = [];
+      const neighbourIds = new Set<string>();
 
-    for (const seed of seeds) {
-      const head = headIdOf.get(seed.id);
-      const values = head ? vectorById.get(head) : undefined;
-      if (!values) continue;
+      for (const seed of half) {
+        const head = headIdOf.get(seed.id);
+        const values = head ? vectorById.get(head) : undefined;
+        if (!values) continue;
 
-      const { matches } = await env.VECTORIZE.query(values, {
-        topK: NEIGHBOUR_TOP_K,
-        returnMetadata: "all",
-      });
+        const { matches } = await env.VECTORIZE.query(values, {
+          topK: NEIGHBOUR_TOP_K,
+          returnMetadata: "all",
+        });
 
-      for (const match of matches) {
-        const meta = (match.metadata ?? {}) as Record<string, any>;
-        const parentId = (meta.parentId ?? match.id) as string;
-        // Another chunk of the same entry is not a second memory. Decided
-        // before paying for a D1 lookup that would only ever rehydrate the
-        // seed's own row anyway (same id, same created_at — a self-match's
-        // gap is always zero once hydrated, so this also just avoids the cost
-        // of finding that out the slow way).
-        if (parentId === seed.id) continue;
-        if (match.score < MIN_SIMILARITY) continue;
+        for (const match of matches) {
+          const meta = (match.metadata ?? {}) as Record<string, any>;
+          const parentId = (meta.parentId ?? match.id) as string;
+          // Another chunk of the same entry is not a second memory. Decided
+          // before paying for a D1 lookup that would only ever rehydrate the
+          // seed's own row anyway (same id, same created_at, a self-match's
+          // gap is always zero once hydrated, so this also just avoids the cost
+          // of finding that out the slow way).
+          if (parentId === seed.id) continue;
+          if (match.score < MIN_SIMILARITY) continue;
 
-        pending.push({ seed, parentId, similarity: match.score });
-        neighbourIds.add(parentId);
+          pending.push({ seed, parentId, similarity: match.score });
+          neighbourIds.add(parentId);
+        }
       }
-    }
 
-    // One hydration lookup (chunked at D1_MAX_BOUND_PARAMS — 25 seeds x topK 10
-    // can exceed 100 distinct ids, D1's bound-parameter ceiling) instead of one
-    // per candidate. A neighbour missing here — deleted, or a race with a
-    // delete — has nothing authoritative to check it against, so it is
-    // skipped rather than falling back to the metadata this step exists to
-    // not trust.
-    const neighbourById = new Map<string, NeighbourRow>();
-    const neighbourIdList = [...neighbourIds];
-    for (let i = 0; i < neighbourIdList.length; i += D1_MAX_BOUND_PARAMS) {
-      const batch = neighbourIdList.slice(i, i + D1_MAX_BOUND_PARAMS);
-      const placeholders = batch.map(() => "?").join(", ");
-      // validity: current: a replaced neighbour is not insight material (5.5)
-      const { results: hydrated } = await env.DB.prepare(
-        // scope-exempt: by-id: neighbour hydration for ids from the accrual seed window
-        `SELECT id, content, tags, source, created_at, importance_score, workspace_id, valid_until
-           FROM entries
-          WHERE id IN (${placeholders})`,
-      ).bind(...batch).all() as { results: NeighbourRow[] };
-      for (const row of hydrated) neighbourById.set(row.id, row);
-    }
+      // One hydration lookup (chunked at D1_MAX_BOUND_PARAMS, 25 seeds x topK 10
+      // can exceed 100 distinct ids, D1's bound-parameter ceiling) instead of one
+      // per candidate. A neighbour missing here, deleted, or a race with a
+      // delete, has nothing authoritative to check it against, so it is
+      // skipped rather than falling back to the metadata this step exists to
+      // not trust.
+      const neighbourById = new Map<string, NeighbourRow>();
+      const neighbourIdList = [...neighbourIds];
+      for (let i = 0; i < neighbourIdList.length; i += D1_MAX_BOUND_PARAMS) {
+        const batch = neighbourIdList.slice(i, i + D1_MAX_BOUND_PARAMS);
+        const placeholders = batch.map(() => "?").join(", ");
+        // validity: current: a replaced neighbour is not insight material (5.5)
+        const { results: hydrated } = await env.DB.prepare(
+          // scope-exempt: by-id: neighbour hydration for ids from the accrual seed window
+          `SELECT id, content, tags, source, created_at, importance_score, workspace_id, valid_until
+             FROM entries
+            WHERE id IN (${placeholders})`,
+        ).bind(...batch).all() as { results: NeighbourRow[] };
+        for (const row of hydrated) neighbourById.set(row.id, row);
+      }
 
-    const rows: {
-      id: string; a: string; b: string; similarity: number; gap: number; score: number;
-    }[] = [];
+      const rows: {
+        id: string; a: string; b: string; similarity: number; gap: number; score: number;
+      }[] = [];
 
-    for (const { seed, parentId, similarity } of pending) {
-      const neighbour = neighbourById.get(parentId);
-      if (!neighbour) continue;
+      for (const { seed, parentId, similarity } of pending) {
+        const neighbour = neighbourById.get(parentId);
+        if (!neighbour) continue;
 
-      // Tenancy: a pair is only ever one workspace's content. The Vectorize query
-      // cannot know about workspaces yet (namespacing is a later phase), so a
-      // match from someone else's personal workspace arrives here routinely and is
-      // dropped once the hydrated rows disagree — before anything about either row
-      // influences a score, an insight, or an edge.
-      if (neighbour.workspace_id !== seed.workspace_id) continue;
+        // Tenancy: a pair is only ever one workspace's content. The Vectorize query
+        // cannot know about workspaces yet (namespacing is a later phase), so a
+        // match from someone else's personal workspace arrives here routinely and is
+        // dropped once the hydrated rows disagree, before anything about either row
+        // influences a score, an insight, or an edge.
+        if (neighbour.workspace_id !== seed.workspace_id) continue;
 
-      const gap = Math.abs(seed.created_at - neighbour.created_at);
-      if (gap < MIN_GAP_MS) continue;
+        const gap = Math.abs(seed.created_at - neighbour.created_at);
+        if (gap < MIN_GAP_MS) continue;
 
-      if (!isCurrent(neighbour.valid_until, now)) continue;
+        if (!isCurrent(neighbour.valid_until, now)) continue;
 
-      const neighbourTags = parseTags(neighbour.tags);
-      const eligible = isInsightEligible({
-        content: neighbour.content,
-        tags: neighbourTags,
-        source: neighbour.source,
-      });
-      if (!eligible) continue;
+        const neighbourTags = parseTags(neighbour.tags);
+        const eligible = isInsightEligible({
+          content: neighbour.content,
+          tags: neighbourTags,
+          source: neighbour.source,
+        });
+        if (!eligible) continue;
 
-      const seedTags = parseTags(seed.tags);
-      // Both sides individually clear isInsightEligible above; this is the
-      // pair-level check — two assistant-written notes have no original
-      // between them even when each alone is legitimate seed/neighbour
-      // material. See isEligiblePair's own comment for why.
-      if (!isEligiblePair({ tags: seedTags }, { tags: neighbourTags })) continue;
+        const seedTags = parseTags(seed.tags);
+        // Both sides individually clear isInsightEligible above; this is the
+        // pair-level check, two assistant-written notes have no original
+        // between them even when each alone is legitimate seed/neighbour
+        // material. See isEligiblePair's own comment for why.
+        if (!isEligiblePair({ tags: seedTags }, { tags: neighbourTags })) continue;
 
-      const seedScorable: ScorableEntry = {
-        id: seed.id,
-        tags: seedTags,
-        importance: seed.importance_score ?? 0,
-        createdAt: seed.created_at,
-      };
-      // The neighbour's real importance, not zero: `scoreCandidate`'s boost
-      // uses max(a.importance, b.importance), so a high-importance neighbour
-      // that never boosts anything would defeat the whole point of that term.
-      const other: ScorableEntry = {
-        id: neighbour.id,
-        tags: neighbourTags,
-        importance: neighbour.importance_score ?? 0,
-        createdAt: neighbour.created_at,
-      };
-      const [a, b] = normalisePair(seed.id, neighbour.id);
-      rows.push({
-        id: crypto.randomUUID(),
-        a, b,
-        similarity,
-        gap,
-        score: scoreCandidate(seedScorable, other, similarity),
-      });
-    }
+        const seedScorable: ScorableEntry = {
+          id: seed.id,
+          tags: seedTags,
+          importance: seed.importance_score ?? 0,
+          createdAt: seed.created_at,
+        };
+        // The neighbour's real importance, not zero: `scoreCandidate`'s boost
+        // uses max(a.importance, b.importance), so a high-importance neighbour
+        // that never boosts anything would defeat the whole point of that term.
+        const other: ScorableEntry = {
+          id: neighbour.id,
+          tags: neighbourTags,
+          importance: neighbour.importance_score ?? 0,
+          createdAt: neighbour.created_at,
+        };
+        const [a, b] = normalisePair(seed.id, neighbour.id);
+        rows.push({
+          id: crypto.randomUUID(),
+          a, b,
+          similarity,
+          gap,
+          score: scoreCandidate(seedScorable, other, similarity),
+        });
+      }
 
-    if (rows.length) {
-      const now = Date.now();
-      // One batch is one subrequest whatever it carries — the same argument
-      // src/compression/digest.ts makes for its rolled-up marks.
-      await env.DB.batch(rows.map(r => env.DB.prepare(
-        `INSERT INTO insight_candidates
-           (id, a_id, b_id, similarity, gap_ms, score, signal, status, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'vector', 'pending', ?)
-         ON CONFLICT(a_id, b_id) DO NOTHING`,
-      ).bind(r.id, r.a, r.b, r.similarity, r.gap, r.score, now)));
+      if (rows.length) {
+        const now = Date.now();
+        // One batch is one subrequest whatever it carries, the same argument
+        // src/compression/digest.ts makes for its rolled-up marks.
+        await env.DB.batch(rows.map(r => env.DB.prepare(
+          `INSERT INTO insight_candidates
+             (id, a_id, b_id, similarity, gap_ms, score, signal, status, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, 'vector', 'pending', ?)
+           ON CONFLICT(a_id, b_id) DO NOTHING`,
+        ).bind(r.id, r.a, r.b, r.similarity, r.gap, r.score, now)));
+      }
+
+      // Advanced only after the work landed. A failure above leaves the cursor
+      // where it was, so tomorrow re-examines this slice rather than skipping it,
+      // and the UNIQUE constraint makes the repeat a no-op. The last half's comes after the supersessions below.
+      if (from + SEEDS_AT_A_TIME < seeds.length && !(await lockersMoved(env, closed))) await writeCursor(env, half[half.length - 1]);
     }
 
     // Explicitly recorded supersessions. One query, and the pairs it yields are
@@ -389,6 +456,7 @@ export async function runInsightAccrual(env: Env, ctx: ExecutionContext): Promis
            AND (b.valid_until IS NULL OR b.valid_until > ${now})
            AND ${notHeldSqlFor("a")}
            AND ${notHeldSqlFor("b")}
+           AND NOT ${unreadLockerSql("a.workspace_id")}
          ORDER BY e.created_at DESC
          LIMIT 10`,
       ).bind(MIN_GAP_MS).all() as {
@@ -455,16 +523,14 @@ export async function runInsightAccrual(env: Env, ctx: ExecutionContext): Promis
         }));
       }
     } catch (e) {
-      console.error("Supersedes candidate accrual failed (non-fatal):", e);
+      jobFailed(env, ctx, "insight accrual", e, "Supersedes candidate accrual failed (non-fatal):");
     }
 
-    // Advanced only after the work landed. A failure above leaves the cursor
-    // where it was, so tomorrow re-examines this slice rather than skipping it —
-    // and the UNIQUE constraint makes the repeat a no-op.
-    await writeCursor(env, seeds[seeds.length - 1]);
+    // Only now: a run that is ended in the query above comes back to the last half, and so to that query.
+    if (!(await lockersMoved(env, closed))) await writeCursor(env, seeds[seeds.length - 1]);
     return { seedsExamined };
   } catch (e) {
-    console.error("Insight accrual failed (non-fatal):", e);
+    jobFailed(env, ctx, "insight accrual", e, "Insight accrual failed (non-fatal):");
     return { seedsExamined };
   }
 }

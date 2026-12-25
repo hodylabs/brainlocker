@@ -7,15 +7,17 @@
  * main.css's "BOTTOM SHEETS" rule (display/position/backdrop, its .open
  * state, and the desktop centered-modal override) enumerates sheet ids
  * explicitly rather than matching a shared class, and main.css is not this
- * lane's file to edit. #trash-sheet and #settings-sheet replicate that same
- * rule here, values kept identical to main.css's so a new sheet behaves like
- * every other one. */
-#trash-sheet,
-#settings-sheet {
+ * lane's file to edit. #trash-sheet replicates that same rule here, values
+ * kept identical to main.css's so a new sheet behaves like every other one.
+ * #settings-sheet, now the Settings popup, is in main.css's own list.
+ * One layer above the sheets (55, not 50): Trash opens from inside Settings,
+ * Data and retention, which comes later in index.html and would cover it.
+ * Still below the confirm (60) that Delete forever opens. */
+#trash-sheet {
   display: none;
   position: fixed;
   inset: 0;
-  z-index: 50;
+  z-index: 55;
   background: rgba(20, 18, 13, 0.42);
   align-items: flex-end;
   justify-content: center;
@@ -25,15 +27,13 @@
   backdrop-filter: blur(2px);
 }
 
-#trash-sheet.open,
-#settings-sheet.open {
+#trash-sheet.open {
   display: flex;
   opacity: 1;
 }
 
 @media (min-width: 768px) {
-  #trash-sheet,
-  #settings-sheet {
+  #trash-sheet {
     align-items: center;
     justify-content: center;
   }
@@ -367,4 +367,30 @@ body.daily-limit-active #app {
   body.daily-limit-active #app {
     height: calc(100vh - var(--daily-limit-height, 0px));
   }
+}
+
+/* A request that was ended (js/cloudflare-ended.js) has a button. */
+.daily-limit-banner .digest-btn,
+.recall-again {
+  flex-shrink: 0;
+}
+
+.recall-again {
+  margin-left: 10px;
+}
+
+@media (max-width: 767px) {
+  .daily-limit-banner .digest-btn,
+  .recall-again {
+    min-height: 44px;
+  }
+}
+
+/* Another network than the owner allows: also over Settings, which moves down like #app. */
+.daily-limit-banner.network-refused {
+  z-index: 60;
+}
+
+body:has(.network-refused:not([hidden])) #settings-sheet {
+  top: var(--daily-limit-height, 0px);
 }

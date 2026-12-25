@@ -34,7 +34,8 @@ function metered(db: D1Database): D1Database {
     if (p === "prepare") return (sql: string) => wrapStmt(t.prepare(sql));
     if (p === "batch") return async (stmts: any[]) => { const rs = await t.batch(stmts); for (const r of rs) written += r?.meta?.rows_written ?? 0; return rs; };
     return typeof t[p] === "function" ? t[p].bind(t) : t[p];
-  } });
+    // src/siem/soon.ts and src/db/fts-write-guard.ts put their own prepare() and batch() on env.DB, which call these: kept, they would call themselves.
+  }, set: () => true });
 }
 
 describe.runIf(process.env.EVAL_WORKERD === "1")("write amplification on workerd", () => {

@@ -1,3 +1,4 @@
+import "../helpers/auto-rewrite-on";
 import { afterEach, expect, it, vi } from "vitest";
 import { captureEntry } from "../../src/capture/entry";
 import { makeSqliteD1 } from "../helpers/sqlite-d1";
@@ -30,11 +31,11 @@ it("a lost system merge into a row that moved leaves the row's own vectors liste
   let restoreEmbedFails = false;
   const env = makeTestEnv(undefined, {
     DB: sqlite.db as unknown as Env["DB"], OAUTH_KV: makeMemoryKV(),
-    VECTORIZE: makeVectorizeMock({ query: vi.fn(async (): Promise<any> => ({ matches: [{ id: "target", score: 0.9, metadata: { parentId: "target" } }] })) }),
+    VECTORIZE: makeVectorizeMock({ query: vi.fn(async (): Promise<any> => ({ matches: [{ id: "target", score: 0.958, metadata: { parentId: "target" } }] })) }),
     AI: { run: vi.fn(async (model: string, opts: any) => {
-      if (model.startsWith("@cf/baai/bge")) {
+      if (model.startsWith("@cf/google/embeddinggemma")) {
         if (restoreEmbedFails) throw new Error("local embed failure");
-        return { data: [new Array(384).fill(0.1)] };
+        return { data: [new Array(512).fill(0.1)] };
       }
       const prompt = String(opts?.messages?.[0]?.content ?? "");
       if (prompt.includes("Choose exactly one action")) return stream('{"action":"merge","target_id":"target","merged_content":"Combined digest"}');

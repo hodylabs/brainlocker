@@ -47,9 +47,9 @@ function load(pages: any[] = []) {
     console,
     WORKER_URL: "https://example.test",
     AUTH_TOKEN: "t",
-    closeMenu: () => {},
     showToast: (message: string, opts?: any) => { toasts.push({ message, opts }); },
     setTimeout: (fn: () => void) => fn(),
+    orgSamePerson: () => () => true,
     fetch: async (url: string, init?: any) => {
       fetchCalls.push({ url, init });
       const page = pages[Math.min(pageIndex++, pages.length - 1)] ?? { ok: true, entries: [], total: 0 };

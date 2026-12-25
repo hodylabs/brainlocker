@@ -12,7 +12,7 @@ import { makeTrashEnv, seedTrashRows, type TrashEnv } from "../helpers/trash-env
 import { cleanTemp } from "../helpers/tmp";
 import { updateEntryContent, appendToEntry } from "../../src/capture/store";
 import { applyInsightResolution } from "../../src/memory/actions";
-import { markSourcesRolledUp } from "../../src/compression/digest";
+import { compressTag } from "../../src/compression/digest";
 import { revertEntry } from "../../src/memory/undo";
 import { createMember } from "../../src/lib/team-admin";
 import { STALENESS_AGE_MS } from "../../src/staleness/pass";
@@ -22,6 +22,7 @@ import { AUDIT_BATCH_MAX } from "../../src/lib/audit";
 import worker from "../../src/index";
 import type { Identity } from "../../src/lib/identity";
 import type { Env } from "../../src/env";
+import { makeIdentity } from "../helpers/make-identity";
 
 let t: TrashEnv | undefined;
 afterEach(() => { t?.close(); t = undefined; vi.restoreAllMocks(); });
@@ -30,7 +31,7 @@ afterAll(cleanTemp);
 interface Ledger { calls: string[]; kv: string[]; batchSizes: number[]; maxParams: number }
 
 /** Real executions on env.DB and real KV calls. `beforeBatch` runs uncounted before each batch; `failBatch` makes one throw. */
-function counted(env: Env, opts: { beforeBatch?: (n: number) => void | Promise<void>; failBatch?: (n: number) => boolean } = {}) {
+function counted(env: Env, opts: { beforeBatch?: (n: number) => void | Promise<void>; failBatch?: (n: number, sql: string[]) => boolean } = {}) {
   const L: Ledger = { calls: [], kv: [], batchSizes: [], maxParams: 0 };
   const inner = env.DB as any;
   const unwrap = new WeakMap<object, any>();
@@ -60,7 +61,7 @@ function counted(env: Env, opts: { beforeBatch?: (n: number) => void | Promise<v
       L.batchSizes.push(stmts.length);
       for (const s of stmts) noteParams((argsOf.get(s) ?? []).length);
       if (opts.beforeBatch) await opts.beforeBatch(n);
-      if (opts.failBatch?.(n)) throw new Error("D1_ERROR: Network connection lost.");
+      if (opts.failBatch?.(n, stmts.map((s) => s.sourceSql()))) throw new Error("D1_ERROR: Network connection lost.");
       return inner.batch(stmts.map((s) => unwrap.get(s) ?? s));
     },
   };
@@ -77,10 +78,10 @@ function counted(env: Env, opts: { beforeBatch?: (n: number) => void | Promise<v
 
 const tt = () => t!;
 const change = () => ({ actorId: tt().roots.ownerUserId, channel: "rest" as const });
-const identity = (): Identity => ({
+const identity = (): Identity => (makeIdentity({
   userId: tt().roots.ownerUserId, role: "admin", personalWorkspaceId: tt().roots.ownerPersonalWorkspaceId,
   companyWorkspaceIds: [tt().roots.companyWorkspaceId], defaultShare: "",
-});
+}));
 const writeCtx = () => ({ workspaceId: tt().roots.ownerPersonalWorkspaceId, actorId: tt().roots.ownerUserId });
 
 // R4-B1 (re-graded MINOR): the Workers Free plan allows 1,000 subrequests to Cloudflare services
@@ -108,14 +109,14 @@ async function seedWorstCleanup(env: TrashEnv) {
   await seedTrashRows(env, 3000);
   const { member } = await createMember(env.env, { name: "Ada" });
   const P = member.personalWorkspaceId;
-  await env.sqlite.db.exec(`
+  await env.sqlite.db.prepare(`
     WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)
     INSERT INTO entries (id, content, tags, source, created_at, vector_ids, workspace_id, actor_id)
-    SELECT 'm' || i, 'c', '[]', 'api', 1, '[]', '${P}', '${member.userId}' FROM n`);
-  await env.sqlite.db.exec(`
+    SELECT 'm' || i, 'c', '[]', 'api', 1, '[]', '${P}', '${member.userId}' FROM n`).run();
+  await env.sqlite.db.prepare(`
     WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)
     INSERT INTO entry_versions (entry_id, workspace_id, seq, content, prior_length, tags, actor_id, channel, reason, created_at)
-    SELECT 'm1', '${P}', i, 'v', NULL, '[]', '', 'rest', 'update', i FROM n`);
+    SELECT 'm1', '${P}', i, 'v', NULL, '[]', '', 'rest', 'update', i FROM n`).run();
   await env.sqlite.db.prepare(`UPDATE users SET removed_at = 5 WHERE id = ?`).bind(member.userId).run();
 }
 
@@ -148,8 +149,10 @@ describe("R4-B1 (re-graded MINOR): the whole scheduled() invocation's real cost,
     expect((await t.one<{ n: number }>(`SELECT COUNT(*) AS n FROM entries WHERE tags LIKE '%"synthesized"%'`))!.n).toBeGreaterThan(0);
     expect((await t.one<{ n: number }>(`SELECT COUNT(*) AS n FROM entries_trash`))!.n).toBeLessThan(3000);
     const cleanupStart = L.calls.findIndex((c) => c.startsWith("SELECT t.id, t.deleted_at"));
-    // runNightlyCleanup runs LAST: every one of its calls lands after the rest of the night's.
-    expect(cleanupStart).toBeGreaterThan(50);
+    // MOVED from last (> 45) to first: what has to go goes before what makes notes nicer to have, because the free plan can
+    // end the night at any point (src/runtime/night.ts).
+    expect(cleanupStart).toBeGreaterThan(-1);
+    expect(cleanupStart).toBeLessThan(10);
 
     // Real measured cost of the busiest realistic night, on real SQLite: 65-69 D1 executions (a
     // batch counts as one; the exact figure is sensitive to which other tests already ran in this
@@ -157,7 +160,10 @@ describe("R4-B1 (re-graded MINOR): the whole scheduled() invocation's real cost,
     // MOVED 70 -> 72 (T-0089.1.1 close-out): the nightly vectorize-pending pass, a read plus one write batch.
     expect(L.calls.length).toBeGreaterThanOrEqual(60);
     // MOVED 72 -> 73 (T-0089.1.1 round 3): the pass's content read of the rows it chose.
-    expect(L.calls.length).toBeLessThanOrEqual(73);
+    // MOVED 73 -> 82: the pass writes each of its up to ten rows' vector ids right after the upload, instead of all in one batch,
+    // so that a run that is ended on its way leaves at most one upload nobody knows of.
+    // MOVED 82 -> 95: the night's place, read once, written before each of its 11 parts and deleted at the end.
+    expect(L.calls.length).toBeLessThanOrEqual(95);
     // MOVED 22 -> 23: the pass resolves config (one KV read) only on a night with deferred rows.
     // MOVED 23 -> 24 (T-0089.1.1 round 5): plus the failure-count read, only on a night with deferred rows.
     // MOVED 24 -> 25 -> 24 (T-0089.4.2, Lane W follow-up, then withdrawn): the quarantine rescan
@@ -165,7 +171,8 @@ describe("R4-B1 (re-graded MINOR): the whole scheduled() invocation's real cost,
     // MOVED 24 -> 25 (T-0089.2.3): the staleness pass now resolves config every night, for its own
     // volatility thresholds (STALE_AFTER_DAYS_VOLATILE/STATE), not only on a deferred-rows night.
     // MOVED 25 -> 26 (FX3 finding 2): runNightlyCleanup's unconditional PENDING_DELETES_KV_KEY read.
-    expect(L.kv.length).toBe(26);
+    // MOVED 26 -> 27: a locker without its own when-extraction position reads the shared one as well.
+    expect(L.kv.length).toBe(27);
     // The cron makes no external (non-Cloudflare) fetches at all, so it is nowhere near the
     // separate 50-external-fetch cap either.
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -183,31 +190,47 @@ describe("R4-B1 (re-graded MINOR): the whole scheduled() invocation's real cost,
     // MOVED 51 -> 52 (T-0089.1.1 round 3): the pass plans from lengths, then reads only the chosen rows' content.
     // MOVED 52 -> 53 -> 52 (T-0089.4.2, Lane W follow-up, then withdrawn): the quarantine rescan
     // pass's candidate SELECT, added then removed with rescan.ts itself.
-    expect(L.calls.length).toBe(52);
+    // MOVED 52 -> 53: the sign-in cleanup reads the saved settings to learn single sign-on is off (src/settings/secrets.ts).
+    // MOVED 53 -> 56 (daily AI limit): today's AI use, the read for recent unsorted notes, and the batch that saves the AI use.
+    // MOVED 56 -> 52: a digest's sources are marked in the batch that saves it, one call less for each of the four.
+    // MOVED 52 -> 61: the vector ids of ten rows are written one by one, right after each upload.
+    // MOVED 61 -> 74: the night's place, read once, written before each of its 11 parts and deleted at the end.
+    expect(L.calls.length).toBe(74);
     // MOVED 20 -> 21 (T-0089.1.1 round 5): the vectorize-pending failure-count read.
     // MOVED 21 -> 22 -> 21 (T-0089.4.2, Lane W follow-up, then withdrawn): the quarantine rescan
     // pass's own resolveConfig KV read, added then removed with rescan.ts itself.
     // MOVED 21 -> 22 (T-0089.2.3): the staleness pass now resolves config every night.
     // MOVED 22 -> 23 (FX3 finding 2): runNightlyCleanup's unconditional PENDING_DELETES_KV_KEY read.
-    expect(L.kv.length).toBe(23);
+    // MOVED 23 -> 24: the same read.
+    expect(L.kv.length).toBe(24);
   });
 });
 
-describe("R4-B2 (re-graded MINOR): digest rollup's retry path is 1 + N executions, 51 at 50 sources", () => {
-  // versioning-budget.test.ts:252-266 pins the happy path only ("one batch of exactly 3 statements
-  // regardless of source count"). The retry-per-source fallback below is real and costs 51 calls at
-  // 50 sources, but that is still far under the platform's real 1,000-subrequest ceiling, not a
-  // breach — pinned here at the real number rather than the invented "50 per invocation" figure.
-  it("a transient error on the one rollup batch falls back to one batch PER SOURCE (digest.ts:119-128)", async () => {
-    t = await makeTrashEnv();
-    const sources = Array.from({ length: 50 }, (_, i) => ({ id: `s${i}`, content: `content ${i}`, rowVersion: 1000 }));
-    for (const s of sources) t.seed(s.id, { content: s.content, updated_at: null, created_at: 1000 });
+describe("R4-B2: a digest and the marks on its sources are one batch, whatever their number", () => {
+  // MOVED 51 -> 1: there is no batch per source any more after a failed one. The digest is in the same batch, so a failure
+  // leaves neither, and the next night tries again.
+  it("an error on that batch leaves no digest and no mark", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const { env, L } = counted(t.env, { failBatch: (n) => n === 1 });
-    await markSourcesRolledUp(env, sources, "digest-1", t.roots.ownerPersonalWorkspaceId, DEFAULTS);
-    expect((await t.one<{ n: number }>(`SELECT COUNT(*) AS n FROM entries WHERE tags LIKE '%rolled-up%'`))!.n).toBe(50);
-    // The failed batch, then 50 per-source batches of 3.
-    expect(L.calls.length).toBe(51);
+    const w = t = await makeTrashEnv();
+    for (let i = 0; i < 50; i++) t.seed(`s${i}`, { content: `Note number ${i} about the work, long enough`, tags: '["work"]', created_at: 1000 + i });
+    const AI = { run: async (_model: string, input: any) => {
+      if (!input.messages) return { data: [new Array(512).fill(0.1)] };
+      if (!input.stream) return { response: "All of it is going well" };
+      return new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ response: "All of it is going well" })}\n\ndata: [DONE]\n\n`)); c.close(); } });
+    } };
+    /** The digest or a mark in it. */
+    const saves = (sql: string[]) => sql.some((q) => /INSERT INTO entries\b|rolled-up/.test(q));
+    const tried: string[][] = [];
+    const { env } = counted({ ...t.env, AI } as unknown as Env, { failBatch: (_n, sql) => saves(sql) && tried.push(sql) === 1 });
+    const save = () => compressTag("work", env, { waitUntil: () => {} } as unknown as ExecutionContext);
+    const there = async () => [
+      (await w.one<{ n: number }>(`SELECT COUNT(*) AS n FROM entries WHERE tags LIKE '%rolled-up%'`))!.n,
+      (await w.one<{ n: number }>(`SELECT COUNT(*) AS n FROM entries WHERE content LIKE '%going well%' AND id NOT LIKE 's%'`))!.n,
+    ];
+    await expect(save()).rejects.toThrow("Network connection lost");
+    expect([await there(), tried.length]).toEqual([[0, 0], 1]);
+    await save();
+    expect([await there(), tried.length]).toEqual([[50, 1], 2]);
   });
 });
 

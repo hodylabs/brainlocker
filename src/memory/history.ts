@@ -1,18 +1,22 @@
+import { DELETE_CHANNEL, MERGE_CHANNEL, sharedMergeSql, UNDO_CHANNEL } from "../teams/claim";
 import type { Env } from "../env";
-import { lookupActorLabels, resolveActorLabel } from "../lib/actors";
+import { noteRead } from "../access-log/log";
+import { actorFields, lookupActorLabels, type ActorFields } from "../lib/actors";
 import type { Identity } from "../lib/identity";
 import { getReadableEntry } from "../lib/entry-access";
-import { scopeWhereForRead } from "../lib/scope";
+import { readableWorkspaces, scopeWhereForRead } from "../lib/scope";
 import { ensureTenantBootstrap } from "../lib/tenancy";
 import { resolveConfig } from "../config";
 import { loadHistory, workspaceReadable } from "./versions";
-import { visibleTimeline } from "./history-visibility";
+import { hideUnreadableWorkspaces, visibleTimeline } from "./history-visibility";
 import { buildEntryHistoryFromReads } from "./history-view";
 
 export interface TimelineEvent {
   event: string;
   created_at: number;
   actor_name: string;
+  actor_is_you?: true;
+  actor_kind?: ActorFields["actor_kind"];
   payload: Record<string, unknown>;
 }
 
@@ -91,8 +95,10 @@ export async function readEntryTimeline(
     const needsOwner = entryActorId === "" || newestFirst.some(e => e.payload.fromWorkspaceId === "");
     const ownerUserId = needsOwner ? (await ensureTenantBootstrap(env)).ownerUserId : undefined;
     const isOwnerOfLegacyRow = entryActorId === "" && entrySource !== "system" && ownerUserId !== undefined && identity.userId === ownerUserId;
+    const readableNow = (ws: string) => workspaceReadable(identity, ws, ownerUserId);
+    const deleted = await deletedTeamsAmong(env, newestFirst, readableNow);
     const visible = visibleTimeline(newestFirst, {
-      canRead: ws => workspaceReadable(identity, ws, ownerUserId), isAuthor: false,
+      canRead: ws => readableNow(ws) || deleted.has(ws), isAuthor: false,
       treatAbsentFromAsReadable: isOwnerOfLegacyRow,
     });
     rows = [...visible.items].reverse();
@@ -102,13 +108,53 @@ export async function readEntryTimeline(
   const labelMap = inlineLabels
     ? new Map(rows.filter(e => e.actor_id && e.user_name).map(e => [e.actor_id, e.user_name!]))
     : await lookupActorLabels(env, [entryActorId, ...rows.map(e => e.actor_id), ...extraLabelActorIds]);
+  const readable = readableWorkspaces(identity);
   const timeline = rows.map(e => ({
     event: e.event,
     created_at: e.created_at,
-    actor_name: resolveActorLabel(e.actor_id, labelMap, { viewerId: identity.userId }),
-    payload: e.payload,
+    ...actorFields(e.actor_id, labelMap, { viewerId: identity.userId }),
+    payload: hideUnreadableWorkspaces(e.payload, readable),
   }));
   return { timeline, labelMap, cut };
+}
+
+/** SQL: move event payload `p` is of a move whose history came along, for the reasons at deletedTeamsAmong. */
+const cameAlongSql = (p: string) => `(${sharedMergeSql(p)}
+         OR (json_extract(${p}, '$.channel') = '${DELETE_CHANNEL}' AND NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.id = json_extract(${p}, '$.fromWorkspaceId'))
+        AND EXISTS (SELECT 1 FROM admin_events a WHERE a.event = 'team_deleted' AND a.workspace_id = json_extract(${p}, '$.fromWorkspaceId')
+                      AND CASE WHEN json_valid(a.payload) THEN json_extract(a.payload, '$.to') END = 'authors')))`;
+
+/**
+ * SQL: the rowid of the move that brought note `id` to a reader who is not its author, 0 when there is none: the cut that
+ * readEntryTimeline makes, for lists of many notes. `readable` is what stands in IN (...): the workspaces they can read, and
+ * never the "" that admins have for old rows. A move that does not say where it came from counts as such an arrival.
+ */
+export const arrivedSql = (id: string, readable: string) => `COALESCE((SELECT MAX(v.rowid) FROM entry_events v WHERE v.entry_id = ${id} AND v.event IN ('shared', 'unshared')
+        AND NOT CASE WHEN json_valid(v.payload) AND COALESCE(json_extract(v.payload, '$.fromWorkspaceId'), '') <> ''
+          THEN json_extract(v.payload, '$.fromWorkspaceId') IN (${readable}) OR ${cameAlongSql("v.payload")} ELSE 0 END), 0)`;
+
+/**
+ * Teams this memory was moved out of when they were deleted with to: "authors" (src/teams/delete.ts): the source of
+ * a move with channel `system:team-delete` whose workspace row is gone. That drain restamped the memory's history to
+ * where it went, so the era reads like the memory's own. Nothing else widens: not a deletion into another team (no
+ * history follows, like a normal move), not a team still being deleted (the claim is pending and nothing has finished
+ * moving), not a memory that left the team before (its team-era history was deleted instead), and not a removed
+ * member's personal workspace. No read unless such a move names an unreadable one.
+ *
+ * And the shared lockers it came from by merging one into another, or by undoing that (src/moves/): the history came along.
+ * Never the My Locker of somebody who was removed (sharedMergeSql).
+ */
+async function deletedTeamsAmong(
+  env: Env, events: { event: string; payload: Record<string, unknown> }[], readable: (ws: string) => boolean,
+): Promise<Set<string>> {
+  const named = events.filter(e => (e.event === "shared" || e.event === "unshared") && [DELETE_CHANNEL, MERGE_CHANNEL, UNDO_CHANNEL].includes(e.payload.channel as string))
+    .map(({ payload: { channel, fromWorkspaceId, workspaceId } }) => ({ channel, fromWorkspaceId, workspaceId }))
+    .filter(p => typeof p.fromWorkspaceId === "string" && p.fromWorkspaceId !== "" && !readable(p.fromWorkspaceId));
+  if (!named.length) return new Set();
+  const { results } = await env.DB.prepare(
+    `SELECT DISTINCT json_extract(j.value, '$.fromWorkspaceId') AS id FROM json_each(?1) j WHERE ${cameAlongSql("j.value")}`,
+  ).bind(JSON.stringify(named)).all<{ id: string }>();
+  return new Set((results ?? []).map(r => r.id));
 }
 
 /**
@@ -124,6 +170,7 @@ export async function readEntryTimeline(
 export async function readEntryHistory(env: Env, identity: Identity, id: string) {
   const entry = await getReadableEntry(env, identity, id, "id, workspace_id, actor_id, content, created_at, source, valid_until");
   if (!entry) return null;
+  noteRead(identity, [entry]);
   const edgeScope = scopeWhereForRead(identity, undefined, "e.workspace_id");
   const otherScope = scopeWhereForRead(identity, undefined, "o.workspace_id");
   const rawEntry = entry as unknown as Record<string, unknown>;

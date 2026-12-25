@@ -24,16 +24,17 @@ describe.runIf(HAS_PENDING)("the whole nightly invocation, every binding counted
   // size cap), which embedded 1,521 chunks (about 1,061 neurons) in one night at eaf5c8d1.
   it.each([
     ["the default ceiling", Number(process.env.T1N_ROWS ?? 10), Number(process.env.T1N_CHARS ?? 7_500)],
-    ["R11: one legacy 2 MB row", 1, 2_000_000],
+    // D1 takes 2,000,000 bytes in one row, the other columns included.
+    ["R11: one legacy row of almost 2 MB", 1, 1_990_000],
   ])("stays well inside 1,000 Cloudflare-service subrequests with Track 1's passes at their ceilings (%s)", async (_label, rows, chars) => {
     const { makeTrashEnv, seedTrashRows, seedVersionsFor } = await import("../helpers/trash-env");
     const bill: Record<string, number> = { d1: 0, kv: 0, ai: 0, vectorize: 0 };
     const d1Sql: string[] = [];
     // One vector per input text, as Workers AI returns for a batch (embedMany checks the count).
     const ai = { run: async (model: string, input: any) => {
-      if (model.startsWith("@cf/baai/bge")) {
-        const texts = Array.isArray(input?.text) ? input.text : [input?.text];
-        return { data: texts.map(() => Array.from({ length: 384 }, (_, i) => (i % 7) / 10)) };
+      if (model.startsWith("@cf/google/embeddinggemma")) {
+        const texts = input.input as string[];
+        return { data: texts.map(() => Array.from({ length: 512 }, (_, i) => (i % 7) / 10)) };
       }
       return new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('data: {"response":"ok"}\n\ndata: [DONE]\n\n')); c.close(); } });
     } } as unknown as Ai;
@@ -66,7 +67,7 @@ describe.runIf(HAS_PENDING)("the whole nightly invocation, every binding counted
     const env = {
       ...t.env,
       DB: { prepare: (sql: string) => wrap(prepare(sql), sql.replace(/\s+/g, " ").trim().slice(0, 60)), batch: (s: any[]) => { bill.d1++; d1Sql.push("BATCH"); return batch(s.map((x: any) => x.__inner ?? x)); }, exec: (q: string) => { bill.d1++; d1Sql.push("EXEC " + q.slice(0, 40)); return exec(q); } },
-      OAUTH_KV: counted(kv, "kv"), VECTORIZE: counted(vz, "vectorize"), AI: { run: (m: string, input: any) => { bill.ai++; if (String(m).startsWith("@cf/baai/bge")) embedTexts.push(...(Array.isArray(input?.text) ? input.text : [input?.text]).map((x: string) => x.length)); return (ai as any).run(m, input); } },
+      OAUTH_KV: counted(kv, "kv"), VECTORIZE: counted(vz, "vectorize"), AI: { run: (m: string, input: any) => { bill.ai++; if (String(m).startsWith("@cf/google/embeddinggemma")) embedTexts.push(...(input.input as string[]).map((x: string) => x.length)); return (ai as any).run(m, input); } },
     };
 
     const cpu = () => { const u = (process as any).threadCpuUsage ? (process as any).threadCpuUsage() : process.cpuUsage(); return (u.user + u.system) / 1000; };
@@ -77,8 +78,8 @@ describe.runIf(HAS_PENDING)("the whole nightly invocation, every binding counted
 
     const cpuMs = cpu() - t0;
     const total = bill.d1 + bill.kv + bill.ai + bill.vectorize;
-    // bge-small reads at most 512 tokens of each input; about 4 characters a token.
-    const neurons = embedTexts.reduce((a, len) => a + Math.min(len / 4, 512), 0) * 1841 / 1e6;
+    // embeddinggemma-2 at 154 neurons per million input tokens; about 4 characters a token.
+    const neurons = embedTexts.reduce((a, len) => a + len / 4, 0) * 154 / 1e6;
     require("node:fs").writeFileSync(process.env.T1_NIGHTLY_OUT ?? "/tmp/t1-nightly-bill.json", JSON.stringify({ rows, chars, ...bill, total, embeddedChunks: embedTexts.length, neurons: Math.round(neurons), cpuMsInclSqlite: Math.round(cpuMs), d1Sql }));
     expect(total).toBeLessThan(CLOUDFLARE_SUBREQUESTS / 2);
     // The pass's own budget is 250 chunks a night (plus up to 25 graph-pass embeds). "The oldest row always gets the

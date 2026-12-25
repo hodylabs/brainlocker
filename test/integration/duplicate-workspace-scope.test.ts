@@ -16,6 +16,7 @@
  * excludes a row is a property of the SQL, and the double ignores workspace
  * bindings entirely, so a green mock would prove nothing.
  */
+import "../helpers/auto-rewrite-on";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
 import { makeTestEnv, makeMemoryKV, makeVectorizeMock } from "../helpers/make-env";
@@ -60,7 +61,7 @@ function seed(id: string, workspaceId: string, actorId: string, content: string)
 function scriptedAI(verdict: string, prompts: string[]): Ai {
   return {
     run: vi.fn().mockImplementation(async (model: string, opts: any) => {
-      if (model === "@cf/baai/bge-small-en-v1.5") return { data: [new Array(384).fill(0.1)] };
+      if (model === "@cf/google/embeddinggemma-2") return { data: [new Array(512).fill(0.1)] };
       prompts.push(String(opts?.messages?.[0]?.content ?? ""));
       return new ReadableStream({
         start(c) {
@@ -83,7 +84,7 @@ function degradedVectorize(matchId: string) {
   return makeVectorizeMock({
     query: vi.fn().mockImplementation(async (_values: number[], opts: any) => {
       if (opts?.filter) throw new Error("VECTORIZE_QUERY_ERROR (code = 40006): unsupported metadata filter");
-      return { matches: [{ id: matchId, score: 0.9, metadata: { parentId: matchId } }] };
+      return { matches: [{ id: matchId, score: 0.958, metadata: { parentId: matchId } }] };
     }),
   });
 }
@@ -94,7 +95,7 @@ function filteringVectorize(matchId: string, matchWorkspaceId: string) {
     query: vi.fn().mockImplementation(async (_values: number[], opts: any) => {
       const wanted: string[] | undefined = opts?.filter?.workspace_id?.$in;
       if (wanted && !wanted.includes(matchWorkspaceId)) return { matches: [] };
-      return { matches: [{ id: matchId, score: 0.9, metadata: { parentId: matchId } }] };
+      return { matches: [{ id: matchId, score: 0.958, metadata: { parentId: matchId } }] };
     }),
   });
 }
@@ -151,7 +152,7 @@ describe("a degraded vector filter cannot put a colleague's memory in a merge", 
     const prompts: string[] = [];
     env.VECTORIZE = degradedVectorize("b-secret");
     env.AI = scriptedAI(
-      '{"action":"merge","target_id":"b-secret","merged_content":"Merged: the counter-offer is 180 and the walk-away is 165"}',
+      '{"action":"merge","target_id":"b-secret","merged_content":"Merged: the counter-offer is 180 and the walk-away is 165, agreed with the seller on the phone"}',
       prompts,
     );
 
@@ -184,7 +185,7 @@ describe("a degraded vector filter cannot put a colleague's memory in a merge", 
         if (opts?.filter) throw new Error("VECTORIZE_QUERY_ERROR (code = 40006): unsupported metadata filter");
         // Below DUPLICATE_FLAG_THRESHOLD, above CANDIDATE_SCORE_THRESHOLD: the
         // contradiction prompt's band rather than the merge one's.
-        return { matches: [{ id: "b-secret", score: 0.6, metadata: { parentId: "b-secret" } }] };
+        return { matches: [{ id: "b-secret", score: 0.765, metadata: { parentId: "b-secret" } }] };
       }),
     });
     env.AI = scriptedAI('{"contradicts": true, "conflicting_id": "b-secret", "reason": "reversed"}', prompts);
@@ -219,8 +220,8 @@ describe("a degraded vector filter cannot put a colleague's memory in a merge", 
         if (opts?.filter) throw new Error("VECTORIZE_QUERY_ERROR (code = 40006): unsupported metadata filter");
         return {
           matches: [
-            { id: "a-old", score: 0.9, metadata: { parentId: "a-old" } },
-            { id: "b-secret", score: 0.88, metadata: { parentId: "b-secret" } },
+            { id: "a-old", score: 0.958, metadata: { parentId: "a-old" } },
+            { id: "b-secret", score: 0.943, metadata: { parentId: "b-secret" } },
           ],
         };
       }),
@@ -255,7 +256,7 @@ describe("the writer's own duplicates are still found, and still merged", () => 
     const prompts: string[] = [];
     env.VECTORIZE = filteringVectorize("a-old", alice.personalWorkspaceId);
     env.AI = scriptedAI(
-      '{"action":"merge","target_id":"a-old","merged_content":"Alice: the counter-offer is 180 and the walk-away is 165"}',
+      '{"action":"merge","target_id":"a-old","merged_content":"Alice: the counter-offer is 180 and the walk-away is 165, agreed with the seller on the phone"}',
       prompts,
     );
 
@@ -265,7 +266,7 @@ describe("the writer's own duplicates are still found, and still merged", () => 
     });
 
     expect(result).toEqual({ status: "merged", id: "a-old" });
-    expect(await contentOf("a-old")).toBe("Alice: the counter-offer is 180 and the walk-away is 165");
+    expect(await contentOf("a-old")).toBe("Alice: the counter-offer is 180 and the walk-away is 165, agreed with the seller on the phone");
     expect(prompts.join("\n")).toContain("Alice: the counter-offer is 180");
   });
 
@@ -299,7 +300,7 @@ describe("the writer's own duplicates are still found, and still merged", () => 
     const prompts: string[] = [];
     env.VECTORIZE = degradedVectorize("solo-old");
     env.AI = scriptedAI(
-      '{"action":"merge","target_id":"solo-old","merged_content":"Solo: the counter-offer is 180 and the walk-away is 165"}',
+      '{"action":"merge","target_id":"solo-old","merged_content":"Solo: the counter-offer is 180 and the walk-away is 165, agreed with the seller on the phone"}',
       prompts,
     );
 
@@ -310,7 +311,7 @@ describe("the writer's own duplicates are still found, and still merged", () => 
 
     expect(vectorizeFilterState().supported).toBe(false);
     expect(result).toEqual({ status: "merged", id: "solo-old" });
-    expect(await contentOf("solo-old")).toBe("Solo: the counter-offer is 180 and the walk-away is 165");
+    expect(await contentOf("solo-old")).toBe("Solo: the counter-offer is 180 and the walk-away is 165, agreed with the seller on the phone");
     expect(prompts.join("\n")).toContain("Solo: the counter-offer is 180");
   });
 });

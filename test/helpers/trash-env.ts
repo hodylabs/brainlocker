@@ -52,19 +52,19 @@ export type TrashEnv = Awaited<ReturnType<typeof makeTrashEnv>>;
 /** Insert `n` trash rows named `<prefix>0..n-1` directly, expired unless `deletedAt` says otherwise. */
 export async function seedTrashRows(t: TrashEnv, n: number, opts: { prefix?: string; deletedAt?: number; workspaceId?: string; reason?: string; vectorIds?: string } = {}) {
   const { prefix = "t", deletedAt = 1, workspaceId = t.roots.ownerPersonalWorkspaceId, reason = "forget", vectorIds = "[]" } = opts;
-  await t.sqlite.db.exec(`
+  await t.sqlite.db.prepare(`
     WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ${n - 1})
     INSERT INTO entries_trash (id, workspace_id, actor_id, content, row_json, edges_json, vector_ids, deleted_at, deleted_by, channel, reason)
-    SELECT '${prefix}' || i, '${workspaceId}', '', 'c', '{"created_at":1}', '[]', '${vectorIds}', ${deletedAt}, '', 'rest', '${reason}' FROM n`);
+    SELECT '${prefix}' || i, '${workspaceId}', '', 'c', '{"created_at":1}', '[]', '${vectorIds}', ${deletedAt}, '', 'rest', '${reason}' FROM n`).run();
 }
 
 /** Give every trash row with the prefix `k` versions (seq 1..k), inserted in one statement. */
 export async function seedVersionsFor(t: TrashEnv, entryIds: string[], k: number) {
   for (const id of entryIds) {
-    await t.sqlite.db.exec(`
+    await t.sqlite.db.prepare(`
       WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${k})
       INSERT INTO entry_versions (entry_id, workspace_id, seq, content, prior_length, tags, actor_id, channel, reason, created_at)
-      SELECT '${id}', '${t.roots.ownerPersonalWorkspaceId}', i, 'v' || i, NULL, '[]', '', 'rest', 'update', i FROM n`);
+      SELECT '${id}', '${t.roots.ownerPersonalWorkspaceId}', i, 'v' || i, NULL, '[]', '', 'rest', 'update', i FROM n`).run();
   }
 }
 

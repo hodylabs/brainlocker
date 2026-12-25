@@ -11,6 +11,7 @@ import {
   VECTORIZE_WORKSPACE_FILTER_UNSUPPORTED_KV_KEY,
 } from "../constants";
 import { embed, readStreamText } from "../lib/ai";
+import { runLlm } from "../lib/ai-budget";
 import { excludeHeld } from "../quarantine/tags";
 import { nearestParents } from "../vectorize/parents";
 import { queryVectorizeScoped, singleWorkspaceFilter } from "../vectorize/scope";
@@ -42,6 +43,8 @@ export function getDuplicateCheckSample(content: string): string {
   return `${start}\n...\n${middle}\n...\n${end}`;
 }
 
+const evenSpaces = (text: string) => text.replace(/\s+/g, " ").trim();
+
 export async function checkDuplicateAndContradiction(
   content: string,
   env: Env,
@@ -59,6 +62,8 @@ export async function checkDuplicateAndContradiction(
      * planted note can never talk its way into a merge or a contradiction verdict.
      */
     skipModelCall?: boolean;
+    /** The tags a digest was asked for, without hashtags of its text: a digest that lacks one is of another topic, and is left as it is. */
+    digestTags?: readonly string[];
   } = {},
 ): Promise<{
   duplicate: DuplicateResult;
@@ -67,14 +72,16 @@ export async function checkDuplicateAndContradiction(
   neighbors: { id: string; score: number }[];
 }> {
   const sample = getDuplicateCheckSample(content);
-  const values = await embed(sample, env, config);
 
   // Duplicate detection, contradiction detection and neighbour edges are all
   // advisory — a capture without them is still correct, just less enriched. This
   // runs before the D1 insert, so throwing here rejected the write entirely (#270)
   // on deployments the read path already serves keyword-only (recall/search.ts).
+  // The embedding is part of that: when Cloudflare refuses it (the daily AI allowance is used up),
+  // the note is still saved, and its own vector is made later by the pending-vectors pass.
   let matches: VectorizeMatch[] = [];
   try {
+    const values = await embed(sample, "document", env, config);
     let hits: VectorizeMatch[];
     if (workspaceId !== undefined) {
       // Dedupe/contradiction compare against the WRITE TARGET's workspace only:
@@ -102,7 +109,7 @@ export async function checkDuplicateAndContradiction(
     // One long note is several vectors; keep the best hit of each of the five nearest distinct notes.
     matches = nearestParents(hits);
   } catch (e) {
-    console.error("Vectorize query failed (capturing without duplicate/contradiction checks):", e);
+    console.error("Similar-note lookup failed (capturing without duplicate/contradiction checks):", e);
   }
 
   const neighborScores = new Map<string, number>();
@@ -137,7 +144,9 @@ export async function checkDuplicateAndContradiction(
     for (const r of results ?? []) readable.add(r.id);
     for (const r of excludeHeld(results ?? [])) {
       if (r.valid_until !== null && r.valid_until !== undefined && r.valid_until <= now) superseded.add(r.id);
-      else candidateRows.push({ id: r.id, content: r.content });
+      else if (!opts.digestTags || !r.tags.includes('"synthesized"') || opts.digestTags.every(tag => r.tags.includes(JSON.stringify(tag)))) {
+        candidateRows.push({ id: r.id, content: r.content });
+      }
     }
   }
   // An unfiltered fallback query can rank another member's memory first, and the
@@ -154,14 +163,20 @@ export async function checkDuplicateAndContradiction(
   if (matches.length) {
     const top = matches[0];
     const matchId = (top.metadata as any)?.parentId ?? top.id;
-    if (top.score >= config.DUPLICATE_BLOCK_THRESHOLD) duplicate = { status: "blocked", matchId, score: top.score };
+    // Refusing a save loses its text, so a score is not enough: it reads only samples of a long note, and two short notes
+    // that differ in one word came to 0.989. A row whose text was not read (held) is never "the same".
+    const texts = new Map(candidateRows.map(r => [r.id, evenSpaces(r.content)]));
+    const same = matches.find(m => m.score >= config.DUPLICATE_BLOCK_THRESHOLD
+      && texts.get((m.metadata as any)?.parentId ?? m.id) === evenSpaces(content));
+    if (same) duplicate = { status: "blocked", matchId: (same.metadata as any)?.parentId ?? same.id, score: same.score };
     else if (top.score >= config.DUPLICATE_FLAG_THRESHOLD) duplicate = { status: "flagged", matchId, score: top.score };
   }
 
   let contradiction: ContradictionResult = { detected: false };
   let mergeAction: MergeAction | null = null;
 
-  if (duplicate.status !== "blocked" && !opts.skipModelCall) {
+  // Off by default: without an answer both notes stay as they are, and a flagged one is marked duplicate-candidate.
+  if (duplicate.status !== "blocked" && !opts.skipModelCall && config.AUTO_REWRITE_SIMILAR === "on") {
     const candidates = matches.filter(m => m.score >= CANDIDATE_SCORE_THRESHOLD);
     if (candidates.length) {
       const parentIds = new Set(candidates.map(m => (m.metadata as any)?.parentId ?? m.id));
@@ -199,6 +214,9 @@ export async function checkDuplicateAndContradiction(
           .join("\n\n");
 
         if (duplicate.status === "flagged") {
+          // Rewriting a note needs more than being offered (0.67 is a quarter of all pairs): it must itself be a near-duplicate.
+          const rewritable = (target: unknown) =>
+            offeredIds.find(id => id === target && (neighborScores.get(id) ?? 0) >= config.DUPLICATE_FLAG_THRESHOLD);
           const prompt = `You are deciding what to do with a new memory that is very similar to existing memories.
 
 New memory: "${content}"
@@ -215,13 +233,14 @@ Choose exactly one action. Prioritise in this order:
 Respond with JSON only. No text outside the JSON.
 {"action":"keep_both"} OR {"action":"contradiction","conflicting_id":"<id>","reason":"<10 words max>"} OR {"action":"replace","target_id":"<id>"} OR {"action":"merge","target_id":"<id>","merged_content":"<text>"}`;
 
+          // Any failure keeps both notes, and so does the daily AI limit: the new note is saved and
+          // marked as a possible duplicate, and nothing is merged or replaced without an answer.
           try {
-            const stream = await (env.AI as any).run(config.LLM_MODEL as any, {
+            const text = await readStreamText(await runLlm(env, config, "sorting", config.LLM_MODEL, {
               messages: [{ role: "user", content: prompt }],
               max_tokens: SMART_MERGE_MAX_TOKENS,
               stream: true,
-            });
-            const text = await readStreamText(stream as ReadableStream);
+            }));
             const jsonMatch = text.match(/\{[\s\S]*\}/);
             if (jsonMatch) {
               const parsed = JSON.parse(jsonMatch[0]);
@@ -231,10 +250,10 @@ Respond with JSON only. No text outside the JSON.
                 const validId = offeredIds.find(id => id === parsed.conflicting_id);
                 if (validId) contradiction = { detected: true, conflicting_id: validId, reason: parsed.reason };
               } else if (action === "replace" && parsed.target_id) {
-                const validId = offeredIds.find(id => id === parsed.target_id);
+                const validId = rewritable(parsed.target_id);
                 mergeAction = validId ? { action: "replace", target_id: validId } : { action: "keep_both" };
               } else if (action === "merge" && parsed.target_id && parsed.merged_content?.trim()) {
-                const validId = offeredIds.find(id => id === parsed.target_id);
+                const validId = rewritable(parsed.target_id);
                 mergeAction = validId
                   ? { action: "merge", target_id: validId, merged_content: parsed.merged_content.trim() }
                   : { action: "keep_both" };
@@ -261,12 +280,11 @@ Respond with JSON only. No text outside the JSON object.
 {"contradicts": false} OR {"contradicts": true, "conflicting_id": "<exact_id>", "reason": "<10 words max>"}`;
 
           try {
-            const stream = await (env.AI as any).run(config.LLM_MODEL as any, {
+            const text = await readStreamText(await runLlm(env, config, "sorting", config.LLM_MODEL, {
               messages: [{ role: "user", content: prompt }],
               max_tokens: CONTRADICTION_MAX_TOKENS,
               stream: true,
-            });
-            const text = await readStreamText(stream as ReadableStream);
+            }));
             const jsonMatch = text.match(/\{[\s\S]*\}/);
             if (jsonMatch) {
               const parsed = JSON.parse(jsonMatch[0]);
@@ -276,7 +294,7 @@ Respond with JSON only. No text outside the JSON object.
               }
             }
           } catch {
-            // non-fatal
+            // non-fatal: the note is saved without a contradiction verdict
           }
         }
       }

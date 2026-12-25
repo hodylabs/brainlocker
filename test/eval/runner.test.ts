@@ -66,6 +66,17 @@ async function corpus(dryOther?: (model: string, input: unknown) => unknown): Pr
 const run = (c: LoadedCorpus, name = "no-rerank", isolate: "warm" | "cold" = "warm") =>
   runVariant({ corpus: c, variant: getVariant(name), queries, isolate, embeddingModel: MODEL });
 
+it("runs without the daily AI limit, unless a variant asks for it", async () => {
+  const c = await corpus();
+  await run(c);
+  expect(seen.at(-1)!.cfg.AI_DAILY_LIMIT).toBe("off");
+  registerVariant({ name: "limited", description: "x", config: { AI_DAILY_LIMIT: "on" }, internal: getVariant("no-rerank").internal });
+  try {
+    await run(c, "limited");
+    expect(seen.at(-1)!.cfg.AI_DAILY_LIMIT).toBe("on");
+  } finally { unregisterVariant("limited"); }
+});
+
 it("uses a query's as-of clock and excludes later documents without changing the next query's clock", async () => {
   const c = await corpus();
   const at = EVAL_NOW - 3 * 86_400_000;
@@ -102,9 +113,9 @@ it("measures standing cosine from the embedding used by recall", async () => {
   const report = await runVariant({ corpus: c, variant: getVariant("no-rerank"), queries: [q], isolate: "cold", embeddingModel: MODEL });
   expect(report.standing?.memories).toBe(1);
   expect(report.standing?.groups.yes).toBe(1);
-  // Deliberate: Task 2 (T-0089.7.1) moved the reported grid from THRESHOLD_GRID (13) to THRESHOLD_GRID_FINE (21).
-  expect(report.standing?.inputs.distilled.curve).toHaveLength(21);
-  expect(report.standing?.inputs.raw.curve).toHaveLength(21);
+  // Deliberate: Task 2 (T-0089.7.1) moved the reported grid from THRESHOLD_GRID (13) to THRESHOLD_GRID_FINE (36).
+  expect(report.standing?.inputs.distilled.curve).toHaveLength(36);
+  expect(report.standing?.inputs.raw.curve).toHaveLength(36);
   expect(report.results[0].error).toBeUndefined();
 });
 
@@ -202,7 +213,7 @@ describe("runner determinism rules", () => {
     await run(c);
     expect(seen.length).toBeGreaterThan(0);
     for (const call of seen) {
-      expect(call.cfg).toEqual({ ...DEFAULTS, EMBEDDING_MODEL: MODEL, RERANK_MODE: "off" }); // no-rerank pins the mode; KV overrides never reach the run
+      expect(call.cfg).toEqual({ ...DEFAULTS, AI_DAILY_LIMIT: "off", EMBEDDING_MODEL: MODEL, EMBEDDING_DIM: 384, RERANK_MODE: "off" }); // no-rerank pins the mode; KV overrides never reach the run
       expect(Object.isFrozen(call.cfg)).toBe(true);
       expect(call.now).toBe(EVAL_NOW);
     }

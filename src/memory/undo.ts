@@ -4,16 +4,20 @@ import type { ChangeContext } from "../lib/audit";
 import { writeAuditEvents } from "../lib/audit";
 import { assertCanMutateEntry, getReadableEntry } from "../lib/entry-access";
 import { ensureTenantBootstrap } from "../lib/tenancy";
+import { assertTeamWrite, teamRefusal } from "../lib/team-policy";
 import { getStatus, withStatus } from "./status";
 import { withUserEditMarker } from "../tags/system";
 import { isHeld, isRecognizedHoldTag, QUARANTINE_TAG_PREFIX, type HoldReason } from "../quarantine/tags";
 import { heldTagsFor } from "../quarantine/hold";
-import { deleteEntryVectors } from "../vectorize/batch";
-import { discardUpload, upsertEntryVectors, type StoredEntry } from "../capture/store";
+import { deleteEntryVectors, deleteOrQueueEntryVectors } from "../vectorize/batch";
+import { discardUpload, savedForLater, upsertEntryVectors, type StoredEntry } from "../capture/store";
 import { isVectorizeUnavailable } from "../vectorize/health";
 import { OWNER_WRITE_CONTEXT, readScopeWorkspaces, type WriteContext } from "../lib/scope";
 import { groupCandidates, UNDO_GROUP_PAGE, type ChangeFamily, type DecodedGroup } from "../brief/changes";
 import type { Config } from "../config";
+import { SecretRefusedError } from "../secrets/detect";
+import { findSecret, writableLabel } from "../secrets/guard";
+import { findNewSensitive, labelIsSensitive, recordSavedAnyway, refuseSensitive, SensitiveBlockedError, SensitiveWarningError } from "../secrets/sensitive";
 import { VERSION_ROW_BUDGET_BYTES, UNDO_MERGE_REEMBED_INLINE } from "../constants";
 import { getTrashedEntry, restoreEntry } from "./trash";
 import { isManagedMirror, mirrorRestoreWarning } from "../integrations/mirror";
@@ -105,7 +109,10 @@ async function reembedForRevert(
     if (!stored.vectorIds.length) throw new Error("re-embed produced no vectors");
     return stored;
   } catch (e) {
-    if (!(await isVectorizeUnavailable(env))) throw e;
+    // Committed as '[]', so the pending-vectors pass indexes it later (reembedOrDegrade's rule).
+    const later = await savedForLater(e, env, config);
+    if (later) return later;
+    if (!(await isVectorizeUnavailable(env, config))) throw e;
     console.error("Vectorize unavailable — committing content without re-embedding:", e);
     return null;
   }
@@ -124,7 +131,7 @@ async function reembedForRevert(
  * 128 KB content cap, and a single Release re-embeds all of it in one invocation. Without this,
  * releasing one 128 KB note alone costs roughly one AI call per chunk (T-0089.5.9 measured 97 for
  * a single note), which repeated across a night's worth of releases blew the 1,000-subrequest
- * Workers Free ceiling; embedMany batches embedBatchSize() chunks per call instead.
+ * Workers Free ceiling; embedMany batches EMBED_BATCH_SIZE chunks per call instead.
  */
 async function reembedForRelease(
   env: Env, id: string, content: string, tags: string[], source: string, config: Readonly<Config>, writeCtx: WriteContext,
@@ -290,6 +297,7 @@ export async function revertEntry(
     // itself permission to bring a company memory back.
     const denied = assertCanMutateEntry(identity, trashed);
     if (denied) return { status: "forbidden" };
+    assertTeamWrite(identity, trashed.workspace_id, "restore");
     const restored = await restoreEntry(env, trashed, change, config, ctx);
     switch (restored.status) {
       case "restored": {
@@ -315,6 +323,7 @@ export async function revertEntry(
     }
   }
 
+  assertTeamWrite(identity, row.workspace_id, "undo");
   const currentTagsList: string[] = JSON.parse(row.tags);
   const wasHeld = isHeld(currentTagsList);
 
@@ -436,9 +445,12 @@ export async function revertEntry(
 
   // A due version, or an append that carried a when, restores when_* alongside content; so does a
   // full rollback to an older state (toVersion), which returns everything to that point in time.
-  const restoreWhen = toVersion !== undefined || target.reason === "due" || targetMeta.when === true;
+  // An approved edit clears its date's label (src/approvals/requests.ts), so old text brings it back, if the date is still the same one.
+  const labelCleared = restoredContent !== row.content && row.when_label === null && !!targetState.when_label
+    && (targetState.when_at ?? null) === row.when_at && (targetState.when_kind ?? null) === row.when_kind && (targetState.when_source ?? null) === row.when_source;
+  const restoreWhen = toVersion !== undefined || target.reason === "due" || targetMeta.when === true || labelCleared;
   const nextWhen: WhenChange | undefined = restoreWhen
-    ? { when_at: targetState.when_at ?? null, when_kind: targetState.when_kind ?? null, when_source: targetState.when_source ?? null, when_label: targetState.when_label ?? null }
+    ? { when_at: targetState.when_at ?? null, when_kind: targetState.when_kind ?? null, when_source: targetState.when_source ?? null, when_label: await labelIsSensitive(env, row.workspace_id ?? "", targetState.when_label) ? null : writableLabel(config, targetState.when_label) }
     : undefined;
 
   // Validity (T-0089.2.1), by the same rule: a validity version, a revert that restored it (a redo),
@@ -456,6 +468,23 @@ export async function revertEntry(
   const whenChanged = restoreWhen && !whenEqual(nextWhen!, currentWhen);
   const validityChanged = restoreValidity && !validityEqual(nextValidity!, { valid_from: row.valid_from, valid_until: row.valid_until });
   if (!contentChanged && !tagsChanged && !whenChanged && !validityChanged) return { status: "no_change" };
+
+  // An undo that would put a key back into a live memory is refused, the same as a save of it. Only what this
+  // revert CHANGES is checked (a memory that already holds a key can still be undone to clean text), and the
+  // memories a rollback re-creates from merged-in text count too. Before the re-embed and the batch below.
+  // A memory that already holds the same kind of key may be undone to a version that holds it too: nothing new
+  // comes back. A different kind, or a key on a memory that holds none, is refused.
+  const liveKind = findSecret(config, row.content, currentTagsList);
+  const refuseNew = (...texts: unknown[]) => {
+    const kind = findSecret(config, ...texts);
+    if (kind && kind !== liveKind) throw new SecretRefusedError(kind, "restore");
+  };
+  if (contentChanged) refuseNew(restoredContent);
+  if (tagsChanged) refuseNew(restoredTags);
+  for (const create of mergesToCreate) refuseNew(create.meta.incoming, create.meta.incomingTags, create.meta.incomingSource);
+  const confirmed = await refuseSensitive(env, row.workspace_id ?? "", findNewSensitive(
+    [row.content, currentTagsList, row.source], contentChanged && restoredContent, tagsChanged ? restoredTags : [], ...mergesToCreate.flatMap(m => [m.meta.incoming, m.meta.incomingTags, m.meta.incomingSource]),
+  ), change.confirmSensitive, "restore");
 
   const currentStatus = getStatus(JSON.parse(row.tags));
   const targetStatus = getStatus(restoredTagsRaw);
@@ -658,9 +687,10 @@ export async function revertEntry(
     return { status: "stale" };
   }
 
+  await recordSavedAnyway(env, ctx, change.actorId, row.workspace_id ?? "", confirmed);
   if (targetStatus === "deprecated" || willBeHeld || needsReembed) {
     const stale = (targetStatus === "deprecated" || willBeHeld) ? oldVectorIds : oldVectorIds.filter(v => !(newVectorIds ?? []).includes(v));
-    try { if (stale.length) await deleteEntryVectors(env, [{ entryId: id, vectorIds: stale }]); } catch (e) { console.error("Old vector cleanup failed (non-fatal):", e); }
+    await deleteOrQueueEntryVectors(env, [{ entryId: id, vectorIds: stale }]);
   }
 
   const hookOffset = 3 + incomingStatements.length;
@@ -733,7 +763,10 @@ export async function revertEntry(
 //     `remaining: 0` -- accepted: no write is ever duplicated or lost, only a
 //     rare race's status line could repeat.
 export interface UndoGroupResult {
-  results: { id: string; result: string }[];
+  /** `message` says why a team refused that one. */
+  results: { id: string; result: string; message?: string }[];
+  /** Members a team's sharing mode refuses. Listed in `results` once, on the last page. */
+  refused: number;
   done: boolean;
   remaining: number;
   group: string;
@@ -743,9 +776,38 @@ export interface UndoGroupResult {
   family: ChangeFamily;
 }
 
-function resultForStatus(status: UndoResult["status"]): string {
+/**
+ * Takes out the members whose team refuses this person, before paging: they stay undone for good,
+ * so left in they would fill every page and the rest of the group would never be reached.
+ */
+function splitRefused(
+  identity: Identity, ids: readonly string[], workspaceOf: (id: string) => string | undefined, action: "undo" | "restore",
+): { open: string[]; refused: UndoGroupResult["results"] } {
+  const open: string[] = [];
+  const refused: UndoGroupResult["results"] = [];
+  for (const id of ids) {
+    const ws = workspaceOf(id);
+    const message = ws === undefined ? null : teamRefusal(identity, ws, action);
+    if (message === null) open.push(id); else refused.push({ id, result: "team_restricted", message });
+  }
+  return { open, refused };
+}
+
+type RefusedForText = "credential" | "sensitive";
+
+function resultForStatus(status: UndoResult["status"] | RefusedForText): string {
   return status;
 }
+
+/**
+ * A group member whose undo would bring a key back is reported as "credential", one with a card number or the like as
+ * "sensitive" (one yes cannot answer for a whole group, so it is undone by itself), and the rest of the group goes on.
+ */
+const refusedForText = (e: unknown): { status: RefusedForText } => {
+  if (e instanceof SensitiveWarningError || e instanceof SensitiveBlockedError) return { status: "sensitive" };
+  if (e instanceof SecretRefusedError) return { status: "credential" };
+  throw e;
+};
 
 async function resolveHeldGroup(
   env: Env, identity: Identity, ids: string[], change: ChangeContext, config: Readonly<Config>,
@@ -759,21 +821,26 @@ async function resolveHeldGroup(
   ).bind(JSON.stringify(ids), JSON.stringify(scope)).all<{ id: string; tags: string; workspace_id: string }>();
   const byId = new Map(rows.map(r => [r.id, r]));
 
-  const actionable = ids.filter(id => {
+  const { open: actionable, refused } = splitRefused(identity, ids.filter(id => {
     const row = byId.get(id);
     if (!row) return false;
     try { return isHeld(JSON.parse(row.tags) as string[]); } catch { return false; }
-  });
-  const page = actionable.slice(0, UNDO_GROUP_PAGE);
-
+  }), id => byId.get(id)!.workspace_id, "undo");
   const results: { id: string; result: string }[] = [];
-  for (const id of page) {
+  // A member refused for holding a key stays actionable but does not spend the page, or a few of them would
+  // sit at the front of every call and keep the clean members behind them from ever being reached.
+  let acted = 0;
+  let i = 0;
+  for (; i < actionable.length && acted < UNDO_GROUP_PAGE; i++) {
+    const id = actionable[i];
     const row = byId.get(id)!;
-    const outcome = await revertEntry(env, identity, id, change, config, undefined, row.workspace_id, undefined, ctx);
+    const outcome = await revertEntry(env, identity, id, change, config, undefined, row.workspace_id, undefined, ctx).catch(refusedForText);
     results.push({ id, result: resultForStatus(outcome.status) });
+    if (outcome.status !== "credential" && outcome.status !== "sensitive") acted++;
   }
-  const remaining = actionable.length - page.length;
-  return { results, done: remaining === 0, remaining, group: groupKeyStr, capped, total: ids.length, family: "held" };
+  const remaining = actionable.length - i;
+  if (remaining === 0) results.push(...refused);
+  return { results, done: remaining === 0, remaining, group: groupKeyStr, capped, total: ids.length, family: "held", refused: refused.length };
 }
 
 async function resolveTrashGroup(
@@ -787,17 +854,21 @@ async function resolveTrashGroup(
     `SELECT id, workspace_id, nonce FROM entries_trash WHERE id IN (SELECT value FROM json_each(?1)) AND workspace_id IN (SELECT value FROM json_each(?2))`,
   ).bind(JSON.stringify(ids), JSON.stringify(scope)).all<{ id: string; workspace_id: string; nonce: string }>();
   const byId = new Map(rows.map(r => [r.id, r]));
-  const actionable = ids.filter(id => byId.has(id));
-  const page = actionable.slice(0, UNDO_GROUP_PAGE);
-
+  const { open: actionable, refused } = splitRefused(identity, ids.filter(id => byId.has(id)), id => byId.get(id)!.workspace_id, "restore");
   const results: { id: string; result: string }[] = [];
-  for (const id of page) {
+  // Same as the held group above: a member refused for holding a key does not spend the page.
+  let acted = 0;
+  let i = 0;
+  for (; i < actionable.length && acted < UNDO_GROUP_PAGE; i++) {
+    const id = actionable[i];
     const row = byId.get(id)!;
-    const outcome = await revertEntry(env, identity, id, change, config, undefined, row.workspace_id, row.nonce, ctx);
+    const outcome = await revertEntry(env, identity, id, change, config, undefined, row.workspace_id, row.nonce, ctx).catch(refusedForText);
     results.push({ id, result: resultForStatus(outcome.status) });
+    if (outcome.status !== "credential" && outcome.status !== "sensitive") acted++;
   }
-  const remaining = actionable.length - page.length;
-  return { results, done: remaining === 0, remaining, group: groupKeyStr, capped, total: ids.length, family: "trash" };
+  const remaining = actionable.length - i;
+  if (remaining === 0) results.push(...refused);
+  return { results, done: remaining === 0, remaining, group: groupKeyStr, capped, total: ids.length, family: "trash", refused: refused.length };
 }
 
 interface ChainRow {
@@ -913,12 +984,16 @@ async function classifyMembers(
 }
 
 async function resolveVersionGroup(
-  env: Env, identity: Identity, decoded: DecodedGroup, ids: string[], eventIdsByEntry: ReadonlyMap<string, ReadonlySet<string>>,
+  env: Env, identity: Identity, decoded: DecodedGroup, allIds: string[], eventIdsByEntry: ReadonlyMap<string, ReadonlySet<string>>,
   change: ChangeContext, config: Readonly<Config>,
   ctx: ExecutionContext | undefined, groupKeyStr: string, capped: boolean, scope: string[],
 ): Promise<UndoGroupResult> {
   const results: { id: string; result: string }[] = [];
-  const verdicts = await classifyMembers(env, ids, eventIdsByEntry, scope);
+  const verdicts = await classifyMembers(env, allIds, eventIdsByEntry, scope);
+  const { open: ids, refused } = splitRefused(identity, allIds, id => {
+    const v = verdicts.get(id)!;
+    return v.kind === "pending" ? v.workspaceId : undefined;
+  }, "undo");
   // Codex review, T-0102 E2: only an ACTUAL revert (verdict "pending") spends this call's page
   // budget now. The old bound (results.length, which also grew for "not_found"/"changed_since")
   // stopped the scan the moment UNDO_GROUP_PAGE blocked members turned up -- and since `i` is
@@ -934,16 +1009,17 @@ async function resolveVersionGroup(
     const verdict = verdicts.get(ids[i])!;
     if (verdict.kind === "done") continue;
     if (verdict.kind === "not_found" || verdict.kind === "changed_since") { results.push({ id: ids[i], result: verdict.kind }); continue; }
-    const outcome = await revertEntry(env, identity, ids[i], change, config, verdict.toVersion, verdict.workspaceId, undefined, ctx, verdict.tipSeq);
+    const outcome = await revertEntry(env, identity, ids[i], change, config, verdict.toVersion, verdict.workspaceId, undefined, ctx, verdict.tipSeq).catch(refusedForText);
     // Round 4 re-review MAJOR: revertEntry's own "stale" (its fresh tip no longer matches
     // verdict.tipSeq, or the ordinary CAS below it lost) reads as changed_since here -- from the
     // group's own perspective the two mean the same thing, something moved since this was read.
     results.push({ id: ids[i], result: outcome.status === "stale" ? "changed_since" : resultForStatus(outcome.status) });
-    acted++;
+    if (outcome.status !== "credential" && outcome.status !== "sensitive") acted++;
   }
   // Everything from i onward is still unexamined and stays actionable for the next call.
   const remaining = ids.length - i;
-  return { results, done: remaining === 0, remaining, group: groupKeyStr, capped, total: ids.length, family: decoded.family };
+  if (remaining === 0) results.push(...refused);
+  return { results, done: remaining === 0, remaining, group: groupKeyStr, capped, total: allIds.length, family: decoded.family, refused: refused.length };
 }
 
 /**
@@ -954,10 +1030,11 @@ async function resolveVersionGroup(
 export async function undoGroup(
   env: Env, identity: Identity, groupKeyStr: string, change: ChangeContext, config: Readonly<Config>, ctx?: ExecutionContext,
 ): Promise<UndoGroupResult | null> {
+  change = { ...change, confirmSensitive: undefined };
   const candidates = await groupCandidates(env, identity, groupKeyStr, config);
   if (!candidates) return null;
   const { decoded, ids, eventIdsByEntry, capped } = candidates;
-  if (!ids.length) return { results: [], done: true, remaining: 0, group: groupKeyStr, capped, total: 0, family: decoded.family };
+  if (!ids.length) return { results: [], done: true, remaining: 0, group: groupKeyStr, capped, total: 0, family: decoded.family, refused: 0 };
 
   const scope = readScopeWorkspaces(identity);
   if (decoded.family === "held") return resolveHeldGroup(env, identity, ids, change, config, ctx, groupKeyStr, capped, scope);
@@ -969,9 +1046,24 @@ export async function undoGroup(
 export function undoGroupMcpReply(result: UndoGroupResult): string {
   const verb = result.family === "held" ? "Released" : "Undid";
   const noun = result.family === "held" ? "releases" : "changes";
-  const done = result.total - result.remaining;
-  if (result.remaining === 0) return `${verb} all ${result.total} ${noun} in that group.`;
-  return `${verb} ${done} of ${result.total} ${noun} in that group; call undo with the same group again to continue.`;
+  // Members refused for holding a key stay as they were: counted and named, never reported as done.
+  const keyed = result.results.filter(r => r.result === "credential").map(r => r.id);
+  const sensitive = result.results.filter(r => r.result === "sensitive").map(r => r.id);
+  const notes = [
+    keyed.length
+      ? ` ${keyed.length} could not be ${result.family === "held" ? "released" : "undone"} because ${keyed.length === 1 ? "it contains" : "they contain"} a credential and ${keyed.length === 1 ? "was" : "were"} left as ${keyed.length === 1 ? "it was" : "they were"}: ${keyed.join(", ")}.`
+      : "",
+    sensitive.length
+      ? ` Left as they are, because they contain a card number or other sensitive data and other people can read this locker: ${sensitive.join(", ")}. Undo them one at a time by id.`
+      : "",
+    result.remaining === 0 && result.refused
+      ? ` ${result.refused} were left as they are: ${result.results.find(r => r.message)?.message}`
+      : "",
+  ].join("");
+  const done = result.total - result.remaining - keyed.length - sensitive.length - result.refused;
+  if (result.remaining === 0 && !notes) return `${verb} all ${result.total} ${noun} in that group.`;
+  if (result.remaining === 0) return `${verb} ${done} of ${result.total} ${noun} in that group.${notes}`;
+  return `${verb} ${done} of ${result.total} ${noun} in that group; call undo with the same group again to continue.${notes}`;
 }
 
 // ── Reply text (T-0089.6.6) ──────────────────────────────────────────────────

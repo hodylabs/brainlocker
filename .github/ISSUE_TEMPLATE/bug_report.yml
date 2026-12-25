@@ -1,11 +1,11 @@
-name: Bug report
-description: Something does not work the way this repository describes
+name: Something does not work
+description: Tell us what went wrong
 body:
   - type: markdown
     attributes:
       value: |
-        Do not include tokens, credentials, or private memory contents.
-        For a vulnerability, do not open a public issue. Use SECURITY.md.
+        **Everybody can read this.** Leave out your notes, keys, setup codes and tokens, the address of your Brain Locker, and names or email addresses. Look at screenshots for them too.
+        Is it about security? Do not write it here: [report it in private](https://github.com/hodylabs/brainlocker/security/advisories/new).
   - type: textarea
     id: what-happened
     attributes:
@@ -16,13 +16,21 @@ body:
   - type: textarea
     id: reproduce
     attributes:
-      label: Steps to reproduce
+      label: How can we see it too
+      description: The steps, one by one. Use a made-up note, not one of yours.
     validations:
       required: true
   - type: input
     id: version
     attributes:
-      label: Version and how you run it
-      description: Desktop app, Deploy to Cloudflare, or the command line, plus the version or commit.
+      label: Version, and how you installed it
+      description: The version is at the bottom of the side menu. Did you use the Deploy to Cloudflare button or the command line?
     validations:
       required: true
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Before you send it
+      options:
+        - label: There are no notes, keys or addresses of mine in this text or its pictures.
+          required: true

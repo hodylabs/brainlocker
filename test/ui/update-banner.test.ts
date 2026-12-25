@@ -1,6 +1,6 @@
 /**
  * The out-of-date banner (public/js/update-banner.js, 4.0.4): compares the
- * Worker's /health version with SB_VERSION on main and shows a line above the
+ * Worker's /health version with the one on main, ours then upstream's, and shows a line above the
  * board tiles when the brain is behind.
  */
 import { readFileSync } from "node:fs";
@@ -29,17 +29,21 @@ function makeEl(id?: string) {
 }
 const els = new Map<string, any>();
 
-function load(opts: { latest?: string | null; seed?: Record<string, string> } = {}) {
+/** The two lines of src/env.ts the banner reads. */
+const envSource = (upstream: string, ours = "0.1.0") =>
+  `export const SB_VERSION = "${upstream}";\nexport const BRAINLOCKER_VERSION = "${ours}";\nexport const FULL_VERSION = \`\${BRAINLOCKER_VERSION}.\${SB_VERSION}\`;\n`;
+
+function load(opts: { latest?: string | null; ours?: string; seed?: Record<string, string>; me?: object } = {}) {
   els.clear();
   const store = new Map<string, string>(Object.entries(opts.seed ?? {}));
   const tiles = makeEl("board-tiles");
   tiles.parentNode = makeEl();
   els.set("board-tiles", tiles);
-  const fetch = vi.fn(async () => opts.latest === null
+  const fetch = vi.fn(async (url: string) => url.endsWith("/team/me") ? Response.json(opts.me ?? { profile: { owner: true } }) : opts.latest === null
     ? new Response("", { status: 503 })
-    : new Response(`export const SB_VERSION = "${opts.latest ?? "4.0.4"}";\n`));
+    : new Response(envSource(opts.latest ?? "4.0.4", opts.ours)));
   const ctx: any = {
-    console, fetch, Response,
+    console, fetch, Response, AbortSignal, WORKER_URL: "https://example.test", AUTH_TOKEN: "",
     localStorage: {
       getItem: (k: string) => store.get(k) ?? null,
       setItem: (k: string, v: string) => void store.set(k, String(v)),
@@ -56,16 +60,53 @@ function load(opts: { latest?: string | null; seed?: Record<string, string> } = 
 }
 const banner = (ctx: any) => ctx.document.getElementById("update-banner");
 
+const full = (upstream: string, ours = "0.1.0") => ({ version: upstream, product_version: `${ours}.${upstream}` });
+
 describe("update banner", () => {
   it("is hidden when the brain is on the latest version", async () => {
     const ctx = load({ latest: "4.0.4" });
-    await ctx.renderUpdateBanner({ version: "4.0.4" });
+    await ctx.renderUpdateBanner(full("4.0.4"));
     expect(banner(ctx)?.hidden ?? true).toBe(true);
+  });
+
+  it("reads the versions as src/env.ts really writes them", async () => {
+    const src = readFileSync(resolve(ROOT, "src/env.ts"), "utf8");
+    const ctx = load();
+    ctx.fetch.mockImplementation(async () => new Response(src));
+    await ctx.renderUpdateBanner(full("4.0.4", "0.0.1"));
+    const part = (n: string) => src.match(new RegExp(`const ${n} = "([^"]+)"`))![1];
+    expect(banner(ctx).innerHTML).toContain(`${part("BRAINLOCKER_VERSION")}.${part("SB_VERSION")}`);
+  });
+
+  it("notices a release of ours that keeps the same upstream version", async () => {
+    const ctx = load({ latest: "4.2.3", ours: "0.2.0" });
+    await ctx.renderUpdateBanner(full("4.2.3"));
+    expect(banner(ctx).hidden).toBe(false);
+    expect(banner(ctx).innerHTML).toContain("0.1.0.4.2.3");
+    expect(banner(ctx).innerHTML).toContain("0.2.0.4.2.3");
+    expect(banner(ctx).innerHTML).toMatch(/href="\/help\/updating"[^>]*>How to update</);
+    expect(banner(ctx).classList.contains("update-banner-critical")).toBe(false);
+  });
+
+  it.each([
+    ["ours is newer, upstream older", { version: "4.2.0", product_version: "0.3.0.4.2.0" }],
+    ["an older install on a newer upstream", { version: "4.3.0" }],
+    ["an unreadable version", { version: "dev", product_version: "dev" }],
+  ])("never offers a downgrade: %s", async (_what, health) => {
+    const ctx = load({ latest: "4.2.3", ours: "0.2.0" });
+    await ctx.renderUpdateBanner(health);
+    expect(banner(ctx)?.hidden ?? true).toBe(true);
+  });
+
+  it("offers the update to an install from before product_version", async () => {
+    const ctx = load({ latest: "4.2.3" });
+    await ctx.renderUpdateBanner({ version: "4.2.3" });
+    expect(banner(ctx).hidden).toBe(false);
   });
 
   it("is hidden when the brain is ahead of main (a dev deploy)", async () => {
     const ctx = load({ latest: "4.0.4" });
-    await ctx.renderUpdateBanner({ version: "4.1.0" });
+    await ctx.renderUpdateBanner(full("4.1.0"));
     expect(banner(ctx)?.hidden ?? true).toBe(true);
   });
 
@@ -81,22 +122,38 @@ describe("update banner", () => {
 
   it("compares numerically, not as strings", async () => {
     const ctx = load({ latest: "4.0.10" });
-    await ctx.renderUpdateBanner({ version: "4.0.9" });
+    await ctx.renderUpdateBanner(full("4.0.9"));
     expect(banner(ctx).hidden).toBe(false);
   });
 
   it("a later gap is dismissible, and stays dismissed for that version only", async () => {
     const ctx = load({ latest: "4.1.0" });
-    await ctx.renderUpdateBanner({ version: "4.0.4" });
+    await ctx.renderUpdateBanner(full("4.0.4"));
     expect(banner(ctx).classList.contains("update-banner-critical")).toBe(false);
-    expect(banner(ctx).innerHTML).toContain("dismissUpdateBanner('4.1.0')");
-    ctx.dismissUpdateBanner("4.1.0");
-    await ctx.renderUpdateBanner({ version: "4.0.4" });
+    expect(banner(ctx).innerHTML).toContain("dismissUpdateBanner('0.1.0.4.1.0')");
+    ctx.dismissUpdateBanner("0.1.0.4.1.0");
+    await ctx.renderUpdateBanner(full("4.0.4"));
     expect(banner(ctx).hidden).toBe(true);
 
-    const next = load({ latest: "4.2.0", seed: { "sb-update-banner-dismissed": "4.1.0" } });
-    await next.renderUpdateBanner({ version: "4.0.4" });
+    const next = load({ latest: "4.2.0", seed: { "sb-update-banner-dismissed": "0.1.0.4.1.0" } });
+    await next.renderUpdateBanner(full("4.0.4"));
     expect(banner(next).hidden).toBe(false);
+  });
+
+  it("is not for people who cannot update: only the owner is told, or everybody when an older brain does not say who asks", async () => {
+    const member = load({ latest: "4.1.0", me: { profile: { owner: false } } });
+    await member.renderUpdateBanner(full("4.0.4"));
+    expect(banner(member)?.hidden ?? true).toBe(true);
+    const older = load({ latest: "4.1.0", me: { profile: {} } });
+    await older.renderUpdateBanner(full("4.0.4"));
+    expect(banner(older).hidden).toBe(false);
+  });
+
+  it("leads whoever can update to the button in Settings, and does not speak of a redeploy", async () => {
+    const ctx = load({ latest: "4.1.0", me: { profile: { owner: true, settingsOwner: true } } });
+    await ctx.renderUpdateBanner(full("4.0.4"));
+    expect(banner(ctx).innerHTML).toContain('onclick="openUpdateSettings()"');
+    expect(banner(ctx).innerHTML).not.toMatch(/\/help\/updating|[Rr]edeploy/);
   });
 
   it("shows nothing when the latest version can't be fetched", async () => {
@@ -107,8 +164,8 @@ describe("update banner", () => {
 
   it("caches the latest version for 12 hours", async () => {
     const ctx = load({ latest: "4.0.4" });
-    await ctx.renderUpdateBanner({ version: "4.0.4" });
-    await ctx.renderUpdateBanner({ version: "4.0.4" });
+    await ctx.renderUpdateBanner(full("4.0.4"));
+    await ctx.renderUpdateBanner(full("4.0.4"));
     expect(ctx.fetch).toHaveBeenCalledTimes(1);
   });
 });

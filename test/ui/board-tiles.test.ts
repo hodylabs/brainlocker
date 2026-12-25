@@ -106,6 +106,29 @@ describe("board tiles", () => {
   });
 });
 
+describe("the skills tile", () => {
+  const tile = async (skills?: number) => {
+    const { ids, document } = fakeDoc();
+    const went: string[] = [];
+    const ctx: any = { document, window: {}, localStorage: { getItem: () => null, setItem() {} }, fetch: async () => ({ ok: false, status: 404, json: async () => ({}) }), switchTab: (tab: string) => went.push(tab), console, Intl, WORKER_URL: "http://x", AUTH_TOKEN: "t" };
+    vm.createContext(ctx);
+    vm.runInContext(src, ctx);
+    await ctx.renderBoard({ ok: true, total: 4, skills, activity: [], sources: [], topics: [], patterns: [], attention: { unindexed: 0, stale: 0, patterns: 0 } });
+    return { tile: ids["board-tiles"].children.find((x: any) => x.dataset.tile === "skills"), went };
+  };
+  it("stands there with the number and opens Skills, also with none yet", async () => {
+    for (const n of [0, 1, 12]) {
+      const { tile: found, went } = await tile(n);
+      expect(found.innerHTML).toContain(String(n));
+      found.onclick();
+      expect(went).toEqual(["skills"]);
+    }
+  });
+  it("stays away on a Worker that does not count them", async () => {
+    expect((await tile()).tile).toBeUndefined();
+  });
+});
+
 describe("render token", () => {
   // Regression: loadBrief's first-load path used to call renderBoard twice
   // (once directly, once via returnHome), and the two un-awaited runs raced:
@@ -445,6 +468,36 @@ describe("growth panel", () => {
       attention: { unindexed: 0, stale: 0, patterns: 0 },
     });
     expect(attachedWhenDrawn).toBe(true);
+  });
+
+  it("a new install, where the endpoint answers with nothing: no chart, and no word about an update", async () => {
+    const { ids, document } = fakeDoc();
+    const ctx: any = {
+      document,
+      window: {},
+      localStorage: { getItem: () => null, setItem() {} },
+      fetch: async (url: string) =>
+        url.includes("/stats/activity")
+          ? { ok: true, json: async () => ({ ok: true, days: 90, start: 19000, series: [] }) }
+          : { ok: false, status: 404, json: async () => ({}) },
+      console,
+      Intl,
+      WORKER_URL: "http://x",
+      AUTH_TOKEN: "t",
+    };
+    vm.createContext(ctx);
+    vm.runInContext(src, ctx);
+    await ctx.renderBoard({ ok: true, total: 0, activity: Array.from({ length: 14 }, (_, i) => ({ day: i, count: 0 })), sources: [], topics: [], patterns: [], attention: { unindexed: 0, stale: 0, patterns: 0 } });
+    expect(ids.board.children.find((c: any) => c.dataset.panel === "growth")).toBeUndefined();
+    // What is left, alone on the board, takes the whole row; and no "Ask about" with nothing to ask.
+    expect(readFileSync(resolve(ROOT, "public/css/board.css"), "utf8")).toMatch(/\.board > \.panel:only-child:not\(\.growth\) \{\s*grid-column: 1 \/ -1;/);
+    const quick = { style: { display: "" } };
+    const recent = readFileSync(resolve(ROOT, "public/js/recent.js"), "utf8");
+    const hide = vm.runInNewContext(`(${/function showFirstRunIfEmpty[^]*?\n\}/.exec(recent)![0]})`, { document: { querySelector: (q: string) => (q === ".quick" ? quick : null) } });
+    hide(true);
+    expect(quick.style.display).toBe("none");
+    hide(false);
+    expect(quick.style.display).toBe("");
   });
 
   it("upgrades to /stats/activity by source, with a live enabled range control", async () => {

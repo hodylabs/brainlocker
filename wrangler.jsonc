@@ -4,7 +4,10 @@
 	"main": "src/index.ts",
 	"compatibility_date": "2026-06-17",
 	"compatibility_flags": [
-		"nodejs_compat"
+		"nodejs_compat",
+		// Without it a request to a host on this Worker's own domain goes straight to the server behind it,
+		// past Cloudflare Access and the WAF. People choose webhook and calendar addresses.
+		"global_fetch_strictly_public"
 	],
 	"d1_databases": [
 		{
@@ -29,11 +32,29 @@
 	"vars": {
 		"VECTORIZE_GRACE_MS": "300000"
 	},
-	"secrets": {
-		"required": ["AUTH_TOKEN"]
-	},
+	// Optional secrets, set with `wrangler secret put <name>` and not listed as required here:
+	//   NOTIFY_KEY  optional. Webhooks work without it; if you set one it is used to seal webhook addresses.
+	//   RESEND_API_KEY, SMTP2GO_API_KEY  send email notices through that provider.
+	//   SENTRY_DSN                       sends error reports to your own Sentry project.
+	// To send through Cloudflare instead, onboard your domain to Email Sending, then add:
+	//   "send_email": [{ "name": "EMAIL" }],
+	// To also limit new AI apps per address (docs/reference.md, New AI apps), add:
+	//   "ratelimits": [{ "name": "REGISTER_LIMIT", "namespace_id": "1001", "simple": { "limit": 5, "period": 60 } }],
+	// Optional, for OIDC sign-in: OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET. Set all three.
+	// Optional, for signing in with Google: GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET. Set both.
+	//   SETUP_CODE  a one-time code, 32 characters or more, that makes the owner a passkey at /setup.
+	//   AUTH_TOKEN  the owner's token, for an install that signs in with tokens.
+	// There is no "secrets": { "required": [...] } on purpose: a name in it blocks every deploy without it, and
+	// `wrangler dev` then ignores every other name in .dev.vars. An empty value in "vars" would reset yours on each deploy.
 	"assets": {
 		"directory": "./public"
+	},
+	// Cloudflare's own logs of this Worker. Off, as a deploy without this block leaves them too. To look at them, set
+	// "enabled" to true and keep the second line: an address can hold a search, a tag or a project's name, and with it
+	// Cloudflare leaves that part out. It cannot stand alone: wrangler then refuses to deploy.
+	"observability": {
+		"enabled": false,
+		"redact_query_string": true
 	},
 	// Two schedules, because they are two budgets. A Worker invocation gets 50 D1
 	// queries and 10 ms of CPU on the free plan, and the nightly maintenance pass

@@ -9,7 +9,9 @@ import {
   parseHeaders,
   imapDate,
 } from "../../src/integrations";
+import { extractEmail, htmlToText } from "../../src/integrations/email";
 import type { EmailHeaderInfo } from "../../src/integrations";
+import { expectLinear } from "../helpers/quick";
 
 // ─── looksBulk ──────────────────────────────────────────────────────────────
 
@@ -297,7 +299,7 @@ describe("parseEmailToken", () => {
 
   it("throws for a non-JSON token", () => {
     expect(() => parseEmailToken("not-json-at-all")).toThrow(
-      "This email connection is missing its credentials — please reconnect it.",
+      "This email connection is missing its credentials. Please reconnect it.",
     );
   });
 
@@ -361,5 +363,77 @@ describe("imapDate", () => {
 
   it("formats a two-digit day and December correctly", () => {
     expect(imapDate(new Date(Date.UTC(2025, 11, 25)))).toBe("25-Dec-2025");
+  });
+});
+
+// ─── htmlToText ─────────────────────────────────────────────────────────────
+
+describe("htmlToText", () => {
+  it.each([
+    ["an escaped entity is decoded once", "<p>write &amp;lt;b&amp;gt; &amp;amp; &lt;i&gt;</p>", "write &lt;b&gt; &amp; <i>"],
+    ["a script or style end tag may hold spaces and more", "a<SCRIPT>x()</script\n foo>b<style>p{}</style >c", "abc"],
+    ["a script that never ends does not take the rest of the mail", "a<br>b<script>c", "a\nbc"],
+    ["a script tag named in a comment takes nothing with it", "Before<!-- <script> -->After", "BeforeAfter"],
+    ["a script tag named in a comment does not reach a later script", "a<!-- <script> -->b<script>x()</script>c", "abc"],
+    ["a script tag named in an attribute does not take the rest", 'a<img alt="<style>">b', 'a">b'],
+    ["the shortest comment is a whole one", "a<!-->b<!-- x > y -->c", "abc"],
+    ["a comment may end with --!>", "a<!-- x --!>b<!-- c -->d", "abd"],
+    ["<!--!> inside a comment ends it", "a<!-- x <!--!>b<!-- c -->d", "abd"],
+    ["<!--!> only opens a comment", "a<!--!>x-->b<!---!>x-->c", "abc"],
+    ["a comment that never ends keeps the text", "a<!-- b <br>c", "a<!-- b\nc"],
+    ["a < that starts no tag stays", "1 < 2", "1 < 2"],
+    ["tags go, lines stay", '<div class="x">one</div><p>two  </p>three<br/>four&nbsp;&quot;5&quot;', 'one\ntwo\nthree\nfour "5"'],
+    ["keeps the text of a tag whose name only starts like script", "a<script-x>b</script-x>c", "abc"],
+    ["ends a script only at its real end tag", "a<script>x()</script-x>y()</script>b", "ab"],
+    ["ends a script at an end tag with a line break", "a<script src=x>x()</script\n>b", "ab"],
+  ])("%s", (_name, html, text) => expect(htmlToText(html)).toBe(text));
+});
+
+describe("a message of up to 1 MB is read in a moment, whatever is in it", () => {
+  const many = (s: string, size: number) => s.repeat(size / s.length);
+  // Far below the largest size: a pattern that is not linear takes seconds here already.
+  it.each<[string, (size: number) => unknown]>([
+    ["html of <", (size) => htmlToText(many("<", size))],
+    ["html of <style", (size) => htmlToText(many("<style", size))],
+    ["html of <!--", (size) => htmlToText(many("<!--", size))],
+    ["html of whole tags without an end", (size) => htmlToText(many("<script><style><!-- ", size))],
+    ["html of </script with a space", (size) => htmlToText("<script>" + many("</script ", size))],
+    ["html of </script", (size) => htmlToText("<script>" + many("</script", size))],
+    ["html of spaces", (size) => htmlToText(many(" ", size) + "x")],
+    ["text of spaces after Follow", (size) => cleanEmailBody("a\nFollow" + many(" ", size / 10) + "x")],
+    ["text of spaces after Download the", (size) => cleanEmailBody("a\nDownload the" + many(" ", size / 10) + "x")],
+    ["a sender of <", (size) => isNoiseSender(many("<", size))],
+  ])("%s", (_name, run) => {
+    expectLinear((input) => run(input.length), " ".repeat(25_000), " ".repeat(100_000), _name, 500);
+  });
+});
+
+// ─── extractEmail ───────────────────────────────────────────────────────────
+
+// Runs the real postal-mime: what it reads here was written by strangers.
+describe("extractEmail", () => {
+  const parse = (...lines: string[]) => extractEmail(new TextEncoder().encode(lines.join("\r\n")));
+
+  it("reads sender, subject, date and text", async () => {
+    const mail = await parse("From: =?UTF-8?Q?J=C3=BCrg?= <j@example.com>", "Subject: =?UTF-8?B?SGVsbG8=?=", "Date: Mon, 5 Jan 2026 10:00:00 +0000", "", "Body text");
+    expect(mail).toMatchObject({ from: "Jürg <j@example.com>", subject: "Hello", date: "2026-01-05T10:00:00.000Z" });
+    expect(mail.text.trim()).toBe("Body text");
+  });
+
+  it("falls back to the HTML part", async () => {
+    const mail = await parse("From: a@example.com", "Content-Type: text/html; charset=utf-8", "", "<p>Hi <b>there</b></p>");
+    expect(mail.text).toContain("Hi there");
+  });
+
+  it("never picks one address out of a sender that names two", async () => {
+    const mail = await parse("From: boss@example.com <stranger@example.net>", "", "x");
+    expect(mail.from).toBe("boss@example.com <stranger@example.net>");
+  });
+
+  it("writes a sender without a name or an address without empty brackets", async () => {
+    expect((await parse("From: a@example.com", "", "x")).from).toBe("<a@example.com>");
+    expect((await parse("From: Mailer <MAILER-DAEMON>", "", "x")).from).toBe("Mailer MAILER-DAEMON");
+    expect((await parse("From: <>", "", "x")).from).toBe("");
+    expect((await parse("Subject: no sender", "", "x")).from).toBe("");
   });
 });

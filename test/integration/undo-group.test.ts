@@ -19,11 +19,12 @@ import { initializeDatabase, resetDatabaseInit } from "../../src/db/init";
 import { buildMcpServer } from "../../src/mcp/server";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { makeIdentity } from "../helpers/make-identity";
 
 const MIN = 60 * 1000;
 const HOUR = 60 * MIN;
 
-const identity: Identity = { userId: "u1", role: "member", personalWorkspaceId: "ws-p", companyWorkspaceIds: [], defaultShare: "" };
+const identity: Identity = makeIdentity({ userId: "u1", role: "member", personalWorkspaceId: "ws-p", companyWorkspaceIds: [], defaultShare: "" });
 const CFG = { ...DEFAULTS, QUARANTINE_STATUS_BURST: 3, QUARANTINE_WRITE_BURST: 3 };
 
 describe("undoGroup() (S3)", () => {

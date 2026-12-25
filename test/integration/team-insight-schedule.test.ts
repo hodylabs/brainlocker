@@ -24,6 +24,8 @@ import { createMember } from "../../src/lib/team-admin";
 import { CONFIG_KEY } from "../../src/config";
 import { INSIGHT_TEAM_WEEKLY_CRON, INSIGHT_WEEKLY_CRON } from "../../src/insight/schedule";
 import { STALENESS_AGE_MS } from "../../src/staleness/pass";
+import { nextInsightTeam, MAX_INSIGHTS_PER_RUN } from "../../src/insight/weekly";
+import { FIXTURE_NOW } from "../helpers/insight-fixture";
 import type { Env } from "../../src/env";
 
 const BASE = "http://localhost";
@@ -53,7 +55,7 @@ function makeAI() {
   };
   return {
     run: vi.fn().mockImplementation(async (model: string, opts: any) => {
-      if (model === "@cf/baai/bge-small-en-v1.5") return { data: [new Array(384).fill(0.1)] };
+      if (model === "@cf/google/embeddinggemma-2") return { data: [new Array(512).fill(0.1)] };
       const prompt = String(opts?.messages?.[0]?.content ?? "");
       const key = prompt.includes("tier co") ? "co" : "mine";
       const payload = `{"insight": true, "shape": "contradiction", "text": "${texts[key]}"}`;
@@ -200,7 +202,7 @@ describe("the team insight trigger — gating", () => {
   });
 
   it("stops before the pass when TEAM_INSIGHTS is on but no company workspace exists", async () => {
-    // A solo brain that set the flag: companyWorkspaceIds() returns [] and the
+    // A solo brain that set the flag: nextInsightTeam() returns null and the
     // job returns rather than handing the pass an empty slice, which would mean
     // "no restriction" and reason over the whole corpus.
     await setConfig({ TEAM_INSIGHTS: "on" });
@@ -210,8 +212,11 @@ describe("the team insight trigger — gating", () => {
     await runCron(INSIGHT_TEAM_WEEKLY_CRON);
 
     expect(prepared.some(s => s.includes("FROM workspaces"))).toBe(true);
-    expect(prepared.some(s => s.includes("FROM insight_candidates"))).toBe(false);
+    // The team pick reads insight_candidates, so what proves the pass never ran is
+    // that the draw statement (the one projecting entry content) was never issued.
+    expect(prepared.some(s => s.includes("a.content AS a_content"))).toBe(false);
     expect(await insights()).toHaveLength(0);
+    expect(await statusOf("cand-mine")).toBe("pending");
   });
 });
 
@@ -294,5 +299,204 @@ describe("a company-layer insight in a member's review queue", () => {
     const after = await (await call("/patterns")).json() as any;
     expect(after.patterns.map((p: any) => p.id)).not.toContain(id);
     expect(await tagsOf(id)).toContain("status:deprecated");
+  });
+});
+
+// ── Teams take turns ─────────────────────────────────────────────────────────
+const WEEK = 7 * DAY;
+const TIER_TEXTS = [
+  "You priced this tier at nine dollars flat, then moved it entirely to usage-based billing.",
+  "This tier's predictable monthly amount got swapped for pricing tied to actual usage instead.",
+  "That flat monthly price got left behind once usage-based charges took over instead.",
+];
+
+/** Accepts tiers 0-2 and declines the rest, so a team can hold many pairs and yield three insights. */
+function makeTierAI() {
+  const sse = (text: string) => new ReadableStream({
+    start(c) {
+      c.enqueue(new TextEncoder().encode(`data: {"response":${JSON.stringify(text)}}\n\n`));
+      c.enqueue(new TextEncoder().encode("data: [DONE]\n\n"));
+      c.close();
+    },
+  });
+  return {
+    run: vi.fn().mockImplementation(async (model: string, opts: any) => {
+      if (model === "@cf/google/embeddinggemma-2") return { data: [new Array(512).fill(0.1)] };
+      const prompt = String(opts?.messages?.[0]?.content ?? "");
+      if (!prompt.includes("Memory A:")) return sse("3");
+      const tier = Number(prompt.match(/tier (\d+)/)?.[1] ?? "0");
+      if (tier > 2) return sse('{"insight": false}');
+      return sse(`{"insight": true, "shape": "contradiction", "text": "${TIER_TEXTS[tier]}"}`);
+    }),
+  } as unknown as Ai;
+}
+
+function addTeam(id: string) {
+  sqlite.db.prepare(`INSERT INTO workspaces (id, kind, name, created_at) VALUES (?, 'company', ?, 0)`).bind(id, id).run();
+}
+
+/** One pending pair, both sides in `ws` unless `wsB` says otherwise. Higher `score` is drawn first. */
+function addPair(
+  ws: string, key: string, tier: number, score: number,
+  opts: { tagsA?: string[]; wsB?: string; validUntilA?: number } = {},
+) {
+  const a = `ta-${ws}-${key}`, b = `tb-${ws}-${key}`;
+  sqlite.seed({
+    id: a, createdAt: FIXTURE_NOW - 120 * DAY, tags: opts.tagsA ?? ["pricing"], validUntil: opts.validUntilA ?? null,
+    content: `Decision: price tier ${tier} flat at nine dollars a month for predictable billing.`,
+  });
+  sqlite.seed({
+    id: b, createdAt: FIXTURE_NOW, tags: ["pricing"],
+    content: `Decision: move tier ${tier} to usage-based billing instead of flat pricing.`,
+  });
+  sqlite.db.prepare(`UPDATE entries SET workspace_id = ? WHERE id = ?`).bind(ws, a).run();
+  sqlite.db.prepare(`UPDATE entries SET workspace_id = ? WHERE id = ?`).bind(opts.wsB ?? ws, b).run();
+  sqlite.db.prepare(
+    `INSERT INTO insight_candidates (id, a_id, b_id, similarity, gap_ms, score, signal, status, created_at)
+     VALUES (?, ?, ?, 0.87, ?, ?, 'vector', 'pending', ?)`,
+  ).bind(`tc-${ws}-${key}`, a, b, 120 * DAY, score, FIXTURE_NOW).run();
+}
+
+const insightsIn = async (ws: string) =>
+  ((await sqlite.db.prepare(
+    `SELECT COUNT(*) AS n FROM entries WHERE tags LIKE '%"auto-insight"%' AND workspace_id = ?`,
+  ).bind(ws).first()) as { n: number }).n;
+
+const reasonCalls = () => (env.AI.run as any).mock.calls.filter(
+  (c: any[]) => String(c[1]?.messages?.[0]?.content ?? "").includes("Memory A:"),
+).length;
+
+const drawIssued = () => prepared.some(s => s.includes("a.content AS a_content"));
+
+/** Runs the team cron `weeksLater` weeks after the fixture clock. One clock value for the pick and the draw. */
+async function runTeamCron(weeksLater = 0) {
+  vi.spyOn(Date, "now").mockReturnValue(FIXTURE_NOW + weeksLater * WEEK);
+  await runCron(INSIGHT_TEAM_WEEKLY_CRON);
+}
+
+describe("the team insight trigger: teams take turns", () => {
+  beforeEach(async () => {
+    vi.spyOn(Date, "now").mockReturnValue(FIXTURE_NOW);
+    // No bootstrap team: each case adds exactly the teams it names.
+    await sqlite.db.prepare(`DELETE FROM workspaces WHERE kind = 'company'`).run();
+    (env as any).AI = makeTierAI();
+    await setConfig({ TEAM_INSIGHTS: "on" });
+  });
+  afterEach(() => { vi.mocked(Date.now).mockRestore?.(); });
+
+  describe("nextInsightTeam", () => {
+    it("one team: returned with or without work, for one database call and no KV call", async () => {
+      addTeam("ws-a");
+      const kvGet = vi.spyOn(kv, "get");
+      const kvPut = vi.spyOn(kv, "put");
+      const before = sqlite.issued.length;
+      expect(await nextInsightTeam(env, FIXTURE_NOW)).toBe("ws-a");
+      expect(sqlite.issued.length - before).toBe(1);
+      expect(kvGet).not.toHaveBeenCalled();
+      expect(kvPut).not.toHaveBeenCalled();
+    });
+
+    it("no teams, or several with no work anywhere: nothing to run", async () => {
+      expect(await nextInsightTeam(env, FIXTURE_NOW)).toBeNull();
+      addTeam("ws-a"); addTeam("ws-b");
+      expect(await nextInsightTeam(env, FIXTURE_NOW)).toBeNull();
+    });
+
+    it("three teams with work: consecutive weeks serve each once, in id order from the start", async () => {
+      for (const t of ["ws-c", "ws-a", "ws-b"]) { addTeam(t); addPair(t, "1", 0, 5); }
+      const served: (string | null)[] = [];
+      for (let k = 0; k < 3; k++) served.push(await nextInsightTeam(env, FIXTURE_NOW + k * WEEK));
+      expect([...served].sort()).toEqual(["ws-a", "ws-b", "ws-c"]);
+      const ids = ["ws-a", "ws-b", "ws-c"];
+      const first = ids.indexOf(served[0]!);
+      expect(served).toEqual([0, 1, 2].map(i => ids[(first + i) % 3]));
+    });
+
+    it("a team without work is skipped", async () => {
+      for (const t of ["ws-a", "ws-b", "ws-c"]) addTeam(t);
+      addPair("ws-a", "1", 0, 5);
+      addPair("ws-c", "1", 0, 5);
+      for (let k = 0; k < 3; k++) expect(await nextInsightTeam(env, FIXTURE_NOW + k * WEEK)).not.toBe("ws-b");
+    });
+
+    it("counts only what the weekly pass would accept", async () => {
+      const teams = ["ws-a", "ws-b", "ws-c", "ws-d", "ws-e", "ws-f", "ws-g"];
+      for (const t of teams) addTeam(t);
+      addPair("ws-a", "1", 0, 5, { tagsA: ["pricing", "status:deprecated"] });           // deprecated
+      addPair("ws-b", "1", 0, 5, { tagsA: ["claude-response"] });                         // see ws-b below
+      sqlite.db.prepare(`UPDATE entries SET tags = ? WHERE id = 'tb-ws-b-1'`).bind(JSON.stringify(["codex-response"])).run(); // two assistant notes
+      addPair("ws-c", "1", 0, 5, { wsB: "ws-d" });                                        // spans two teams
+      addPair("ws-d", "1", 0, 5, { tagsA: ["claude-response"] });                         // one assistant side: real work
+      addPair("ws-e", "1", 0, 5, { tagsA: ["pricing", "quarantine:instruction"] });       // held
+      addPair("ws-f", "1", 0, 5, { validUntilA: FIXTURE_NOW - DAY });                     // expired
+      // ws-g has no pair at all.
+      for (let k = 0; k < teams.length; k++) {
+        expect(await nextInsightTeam(env, FIXTURE_NOW + k * WEEK)).toBe("ws-d");
+      }
+    });
+  });
+
+  describe("the weekly team run", () => {
+    it("two teams, one with far more pairs: each has three insights after two weeks", async () => {
+      addTeam("ws-a"); addTeam("ws-b");
+      // ws-a holds twenty pairs scoring above every ws-b pair and the model declines
+      // all but three. Sharing one slate, ws-a fills every run and ws-b never gets one.
+      for (let i = 0; i < 20; i++) addPair("ws-a", String(i), i, 100 - i);
+      for (let i = 0; i < 3; i++) addPair("ws-b", String(i), i, 10 - i);
+
+      await runTeamCron(0);
+      expect((await insightsIn("ws-a")) + (await insightsIn("ws-b"))).toBe(MAX_INSIGHTS_PER_RUN);
+      await runTeamCron(1);
+      expect(await insightsIn("ws-a")).toBe(MAX_INSIGHTS_PER_RUN);
+      expect(await insightsIn("ws-b")).toBe(MAX_INSIGHTS_PER_RUN);
+    });
+
+    it("three teams, one never has work: the other two are each served within three weeks", async () => {
+      for (const t of ["ws-a", "ws-b", "ws-c"]) addTeam(t);
+      addPair("ws-a", "0", 0, 5);
+      addPair("ws-c", "0", 0, 5);
+      for (let k = 0; k < 3; k++) await runTeamCron(k);
+      expect(await insightsIn("ws-a")).toBe(1);
+      expect(await insightsIn("ws-c")).toBe(1);
+    });
+
+    it("no team has eligible pairs: no draw runs, nothing is read or written, personal memories untouched", async () => {
+      addTeam("ws-a"); addTeam("ws-b");
+      await seedCandidate("mine", aliceWorkspaceId, 20);
+      await runTeamCron();
+      expect(drawIssued()).toBe(false);
+      expect(reasonCalls()).toBe(0);
+      expect(await insights()).toHaveLength(0);
+      expect(await statusOf("cand-mine")).toBe("pending");
+    });
+
+    it("a run that fails does not stop the next week's team", async () => {
+      addTeam("ws-a"); addTeam("ws-b");
+      addPair("ws-a", "0", 7, 5); addPair("ws-b", "0", 0, 5);
+      const realRun = (env.AI.run as any).getMockImplementation();
+      (env.AI.run as any).mockImplementation(async (model: string, opts: any) => {
+        // ws-a's pair (tier 7) makes the model throw on every call, so it stays pending forever.
+        if (String(opts?.messages?.[0]?.content ?? "").includes("tier 7")) throw new Error("model down");
+        return realRun(model, opts);
+      });
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      await runTeamCron(0);
+      await runTeamCron(1);
+      expect(await insightsIn("ws-a")).toBe(0);
+      expect(await insightsIn("ws-b")).toBe(1);
+    });
+
+    it("never compares memories from two teams, even when the draw runs for a team with its own pair", async () => {
+      addTeam("ws-a"); addTeam("ws-b");
+      // Scores higher than ws-a's own pair, so it would be drawn first if the slice let it through.
+      addPair("ws-a", "x", 1, 50, { wsB: "ws-b" });
+      addPair("ws-a", "own", 0, 5);
+      await runTeamCron(0);
+      expect(drawIssued()).toBe(true);
+      expect(reasonCalls()).toBe(1);   // only ws-a's own pair ever reached the model
+      expect(await insightsIn("ws-a")).toBe(1);
+      expect(await insightsIn("ws-b")).toBe(0);
+      expect(await statusOf("tc-ws-a-x")).toBe("pending");
+    });
   });
 });

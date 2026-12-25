@@ -122,6 +122,34 @@ describe("/import subrequest budget (self-imposed D1 budget: ~50 per invocation)
     expect(sq.issued).toHaveLength(3);
   });
 
+  it("a call with the last entries and a page of skills stays inside the budget, the first time and again", async () => {
+    sq = await migrated();
+    // Only an active person with a locker may restore a skill.
+    for (const sql of [
+      `INSERT INTO users (id, name, email, token_hash, created_at) VALUES ('u', 'U', 'u@example.test', 'h', 1)`,
+      `INSERT INTO workspaces (id, kind, name, created_at) VALUES ('p', 'personal', 'P', 1)`,
+      `INSERT INTO memberships (user_id, workspace_id, role, created_at) VALUES ('u', 'p', 'owner', 1)`,
+    ]) await sq.db.prepare(sql).run();
+    const { skillHash } = await import("../../src/skills/skill-md");
+    const skills = await Promise.all(Array.from({ length: 10 }, async (_, i) => {
+      const parts = { name: `skill-${i}`, description: "d", text: "t" };
+      return { id: `s${i}`, workspace_id: "p", ...parts, versions: [{ ...parts, number: 1, state: "published", hash: await skillHash(parts), created_at: 1 }] };
+    }));
+    const entries = Array.from({ length: IMPORT_DEFAULT_LIMIT }, (_, i) => entry(i));
+    const edges = [{ source_id: "id-0", target_id: "id-1", type: "relates_to", created_at: 1 }];
+    const projects = [{ id: "p1", name: "P", created_at: 1 }];
+    const who = { userId: "u", role: "member", personalWorkspaceId: "p", companyWorkspaceIds: [], closedLockers: [], defaultShare: "", defaultTeamId: "", teams: [], auth: { via: "session" } } as any;
+    for (const landed of [true, false]) {
+      sq.issued.length = 0;
+      const env = envOf(sq);
+      // This file's shim says every write changed a row. What is already there changes none.
+      if (!landed) { const { batch } = env.DB; env.DB.batch = (async (s: any) => (await batch(s)).map((r: any) => ({ ...r, meta: { changes: 0 } }))) as any; }
+      const summary = await importExportPayload(env, { entries, edges, projects, skills } as any, { skillsFor: who, writeCtx: { workspaceId: "p", actorId: "u" } });
+      expect(summary).toMatchObject(landed ? { skills_imported: 10 } : { skills_present: 10 });
+      expect(sq.issued.length).toBeLessThanOrEqual(30);
+    }
+  });
+
   it("a rerun of an already-imported page is two lookups and no writes", async () => {
     sq = await migrated();
     const entries = Array.from({ length: IMPORT_DEFAULT_LIMIT }, (_, i) => entry(i));

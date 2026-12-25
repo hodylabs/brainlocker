@@ -117,9 +117,9 @@ describe("budget auditor R20 (T-0089.4.2, T-0089.5.9): a single Release stays we
     let aiCalls = 0;
     const ai = { run: vi.fn(async (model: string, input: any) => {
       aiCalls++;
-      if (model.startsWith("@cf/baai/bge")) {
-        const list = Array.isArray(input?.text) ? input.text : [input?.text];
-        return { data: list.map(() => new Array(384).fill(0.1)) };
+      if (model.startsWith("@cf/google/embeddinggemma")) {
+        const list = input.input as string[];
+        return { data: list.map(() => new Array(512).fill(0.1)) };
       }
       return { response: "ok" };
     }) } as any;
@@ -129,7 +129,7 @@ describe("budget auditor R20 (T-0089.4.2, T-0089.5.9): a single Release stays we
 
     expect(result.status).toBe("released");
     // Before R20's fix: one AI call per ~1,300-char chunk of a 128 KB note (roughly 97 calls).
-    // batchEmbeds groups embedBatchSize() chunks per call, so this stays in the single digits.
+    // batchEmbeds groups EMBED_BATCH_SIZE chunks per call, so this stays in the single digits.
     expect(aiCalls).toBeLessThan(10);
   });
 });

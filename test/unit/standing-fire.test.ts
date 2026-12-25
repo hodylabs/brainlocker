@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { encodeVector, type StandingCacheV1 } from "../../src/standing/codec";
 import { selectStandingFires } from "../../src/standing/fire";
+import { expectWithin } from "../helpers/quick";
 
 const unit = (angleFromX: number): number[] => [Math.cos(angleFromX), Math.sin(angleFromX)];
 const cacheOf = (items: StandingCacheV1["items"]): StandingCacheV1 => ({ v: 1, model: "m", dim: 2, builtAt: 0, items });
@@ -72,15 +73,13 @@ describe("selectStandingFires", () => {
 
 describe("selectStandingFires CPU budget", () => {
   it("selects over a full cache (50 items, 2 chunks) in well under the free-tier D1 CPU budget", () => {
-    // 50 items x 2 chunks x 384 dims: the full standing cap, benchmark with a 5x margin (design's 2ms target).
+    // 50 items x 2 chunks x 512 dims: the full standing cap, benchmark with a 5x margin (design's 2ms target).
     // Not a lock: a loose, warmed-up bound that would still catch an accidental O(n^2) or unbounded regression.
     const items = Array.from({ length: 50 }, (_, i) =>
-      item(`m${i}`, [Array.from({ length: 384 }, () => Math.random()), Array.from({ length: 384 }, () => Math.random())], { createdAt: i }));
-    const query = Array.from({ length: 384 }, () => Math.random());
+      item(`m${i}`, [Array.from({ length: 512 }, () => Math.random()), Array.from({ length: 512 }, () => Math.random())], { createdAt: i }));
+    const query = Array.from({ length: 512 }, () => Math.random());
     const run = () => selectStandingFires(query, [cacheOf(items)], { threshold: 0.5, maxFires: 2 });
     for (let i = 0; i < 20; i++) run(); // warm the JIT before timing, as a cold interpreted pass dwarfs the real cost
-    const start = performance.now();
-    run();
-    expect(performance.now() - start).toBeLessThan(50);
+    expectWithin(50, run);
   });
 });

@@ -21,13 +21,20 @@ const HEALTH_TTL_MS = 24 * 60 * 60 * 1000;
 function loadCredentials(env = process.env, configPath = CONFIG_PATH) {
   const url = (env.BRAINLOCKER_URL || '').trim();
   const token = (env.BRAINLOCKER_TOKEN || '').trim();
-  if (url && token) return { baseUrl: stripSlash(url), token };
+  if (url && token) return encrypted({ baseUrl: stripSlash(url), token });
   try {
     const cfg = JSON.parse(fs.readFileSync(configPath, 'utf8'));
     if (cfg && typeof cfg.workerUrl === 'string' && typeof cfg.authToken === 'string' && cfg.workerUrl && cfg.authToken) {
-      return { baseUrl: stripSlash(cfg.workerUrl), token: cfg.authToken };
+      return encrypted({ baseUrl: stripSlash(cfg.workerUrl), token: cfg.authToken });
     }
   } catch { /* absent or malformed: the hook has nothing to do */ }
+  return null;
+}
+
+/** The key is never sent in the clear: https, or http to this computer. */
+function encrypted(creds) {
+  if (/^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$))/i.test(creds.baseUrl)) return creds;
+  fail('the address of your Brain Locker must start with https:// (BRAINLOCKER_URL, or workerUrl in ~/.config/brainlocker/config.json). Nothing was sent.');
   return null;
 }
 
@@ -106,8 +113,9 @@ function fail(message) {
   process.exitCode = 1;
 }
 
-function hintFor(status) {
-  if (status === 401 || status === 403) return ' — token rejected; re-run integrations/claude-code-hooks/install.sh';
+function hintFor(status, code) {
+  if (code === 'team_restricted') return ''; // the key is fine: the server's own message says what to do
+  if (status === 401 || status === 403) return ': key refused: it may be wrong, switched off, past its end date, or missing a scope (recall needs read, saving needs write). Check it under Settings, Backup, Keys for scripts, then run integrations/claude-code-hooks/install.sh with a working key';
   if (status === 404) return ' — is BRAINLOCKER_URL / workerUrl the Worker origin?';
   return '';
 }

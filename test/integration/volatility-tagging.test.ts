@@ -1,3 +1,4 @@
+import "../helpers/auto-rewrite-on";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import worker from "../../src/index";
 import { captureEntry } from "../../src/capture/entry";
@@ -22,7 +23,7 @@ function makeCtx() {
 function makeContradictionAI(response: string) {
   return {
     run: vi.fn().mockImplementation(async (model: string) => {
-      if (model === "@cf/baai/bge-small-en-v1.5") return { data: [new Array(384).fill(0.1)] };
+      if (model === "@cf/google/embeddinggemma-2") return { data: [new Array(512).fill(0.1)] };
       return new ReadableStream({
         start(c) {
           c.enqueue(new TextEncoder().encode(`data: {"response":${JSON.stringify(response)}}\n\n`));
@@ -246,7 +247,7 @@ describe("volatility supplied by the calling model", () => {
     const mergingEnv = (db: D1Mock, action: string) => makeTestEnv(db, {
       VECTORIZE: makeVectorizeMock({
         query: vi.fn().mockResolvedValue({
-          matches: [{ id: "target", score: 0.88, metadata: { parentId: "target" } }],
+          matches: [{ id: "target", score: 0.943, metadata: { parentId: "target" } }],
         }),
       }),
       AI: makeContradictionAI(action),

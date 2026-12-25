@@ -295,7 +295,7 @@ describe("main (end to end on a tiny registered corpus)", () => {
   describe("--json cannot overwrite committed data", () => {
     const data = resolve(CORE_DATA_DIR, "..");
     it("refuses paths under test/eval/data, including baselines that do not exist yet", () => {
-      expect(() => assertJsonPathAllowed(resolve(data, "baselines/core-1k.bge-small-en-v1.5.json"))).toThrow(UsageError);
+      expect(() => assertJsonPathAllowed(resolve(data, "baselines/core-1k.embeddinggemma-2.json"))).toThrow(UsageError);
       expect(() => assertJsonPathAllowed(resolve(data, "core/queries.jsonl"))).toThrow(/test\/eval\/data/);
       expect(() => assertJsonPathAllowed(resolve(data, "core/../baselines/x.json"))).toThrow(UsageError);
       expect(() => assertJsonPathAllowed(join(tmpdir(), "ok.json"))).not.toThrow();
@@ -338,7 +338,7 @@ describe("main (end to end on a tiny registered corpus)", () => {
   });
 
   it("lock on a core corpus refuses hash embeddings for that reason and writes no file", async () => {
-    const baselines = resolve(CORE_DATA_DIR, "../baselines/core-1k.bge-small-en-v1.5.json");
+    const baselines = resolve(CORE_DATA_DIR, "../baselines/core-1k.embeddinggemma-2.json");
     const manifest = resolve(CORE_DATA_DIR, "manifest.json");
     const before = readFileSync(manifest, "utf8");
     const existed = existsSync(baselines);

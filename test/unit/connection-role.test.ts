@@ -24,7 +24,7 @@ import { resolve } from "node:path";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import {
   PROBE_TIMEOUT_MS,
-  canRotatePassword,
+  canRecoverAccess,
   canUpdateWorker,
   fetchRoleProbe,
   legacyWorkerFromDetailsProbe,
@@ -193,17 +193,17 @@ describe("the role the Connection details window renders", () => {
     expect(teamCardKeys(roleFromDetailsProbe(true, { role: "member", owner: false })).body).toBe(
       "details.teamCardBodyMember",
     );
-    expect(canRotatePassword(roleFromDetailsProbe(true, { role: "member", owner: false }))).toBe(
+    expect(canRecoverAccess(roleFromDetailsProbe(true, { role: "member", owner: false }))).toBe(
       false,
     );
   });
 
   it("keeps the owner's window exactly as it was", async () => {
     expect(roleFromDetailsProbe(true, { role: "admin", owner: true })).toBe("owner");
-    expect(canRotatePassword(roleFromDetailsProbe(true, { role: "admin", owner: true }))).toBe(true);
+    expect(canRecoverAccess(roleFromDetailsProbe(true, { role: "admin", owner: true }))).toBe(true);
     // And a solo install, which never probes at all.
     expect(roleFromDetailsProbe(false, null)).toBe("owner");
-    expect(canRotatePassword(roleFromDetailsProbe(false, null))).toBe(true);
+    expect(canRecoverAccess(roleFromDetailsProbe(false, null))).toBe(true);
   });
 
   it("resolves an unanswerable probe to member, not to the old constant", async () => {
@@ -232,14 +232,14 @@ describe("which team-card copy each role gets", () => {
   });
 });
 
-describe("who may be offered a password change", () => {
+describe("who may be offered \"Lost access?\"", () => {
   it("is the owner and nobody else", () => {
     // An admin holds a member token with the admin role: they can invite people
-    // from the dashboard, but AUTH_TOKEN lives in Cloudflare and they have no
+    // from the dashboard, but the setup code is written in Cloudflare and they have no
     // account there. Offering them the flow would dead-end at a sign-in.
-    expect(canRotatePassword("owner")).toBe(true);
-    expect(canRotatePassword("admin")).toBe(false);
-    expect(canRotatePassword("member")).toBe(false);
+    expect(canRecoverAccess("owner")).toBe(true);
+    expect(canRecoverAccess("admin")).toBe(false);
+    expect(canRecoverAccess("member")).toBe(false);
   });
 });
 
@@ -275,7 +275,7 @@ describe("the setup flow's own derivation", () => {
     // MAJOR-1 at the call site rather than in the rule. `roleFromProbe` no
     // longer HAS a `hasCloudflareSession` input, so re-adding one would be
     // inert — but a future edit could reach for `signedInToCloudflare()` again,
-    // and it is still in this file for the rotation screens, which is the only
+    // and it is still in this file for the "Lost access?" screens, which is the only
     // place it means anything. What matters is that the role derivation cannot
     // see it.
     const derive = bodyOf("async function deriveConnectionRole(");
@@ -386,11 +386,11 @@ describe("who may update the Worker", () => {
     expect(canUpdateWorker("member")).toBe(false);
   });
 
-  it("is the same answer as the password change, for the same reason", () => {
+  it('is the same answer as "Lost access?", for the same reason', () => {
     // Both need a Cloudflare session for the account the Worker is deployed
     // into. If these two ever disagree, one of them is wrong.
     for (const role of ["owner", "admin", "member"] as ConnectionRole[]) {
-      expect(canUpdateWorker(role)).toBe(canRotatePassword(role));
+      expect(canUpdateWorker(role)).toBe(canRecoverAccess(role));
     }
   });
 });
@@ -512,10 +512,10 @@ describe("a Worker deployed before /team/me carried `owner`", () => {
     );
   });
 
-  it("does not hand back the password card with it", async () => {
+  it("does not hand back the lost access card with it", async () => {
     // THE ASYMMETRY, asserted rather than described. Only the escape hatch gets
-    // the legacy allowance: there is no deadlock on rotation — nobody needs to
-    // change a password to update a Worker — and one successful update restores
+    // the legacy allowance: a Worker that old has no setup page to use a code
+    // on, and one successful update restores
     // the card by making the brain answerable. A member on a legacy Worker is
     // indistinguishable from its owner here, so the card that CAN be withheld
     // safely is withheld.
@@ -523,19 +523,19 @@ describe("a Worker deployed before /team/me carried `owner`", () => {
       const probe = await fetchRoleProbe(okBody({ ok: true, profile }) as never, BRAIN, "t");
       const role = roleFromProbe({ team: true, ...probe });
       expect(probe.legacyWorker).toBe(true);
-      expect(canRotatePassword(role), "the legacy allowance must not reach rotation").toBe(false);
+      expect(canRecoverAccess(role), "the legacy allowance must not reach the setup code").toBe(false);
     }
-    // Said structurally too: `canRotatePassword` takes a role and nothing else,
+    // Said structurally too: `canRecoverAccess` takes a role and nothing else,
     // so there is no second argument for a later reader to thread through it
     // while "simplifying" the two rules into one.
     const rules = readFileSync(
       resolve(import.meta.dirname, "../../installer/src/connection-role.ts"),
       "utf8",
     );
-    const rotate = rules.slice(rules.indexOf("export function canRotatePassword("));
+    const rule = rules.slice(rules.indexOf("export function canRecoverAccess("));
     expect(
-      rotate.slice(0, rotate.indexOf("\n}")),
-      "canRotatePassword must not read the legacy flag",
+      rule.slice(0, rule.indexOf("\n}")),
+      "canRecoverAccess must not read the legacy flag",
     ).not.toMatch(/legacy/i);
   });
 
@@ -606,24 +606,47 @@ describe("a Worker deployed before /team/me carried `owner`", () => {
   });
 });
 
+describe("with token sign-in off, when nobody can be asked who they are", () => {
+  // Read from source for the same reason as above: both files boot a Tauri window.
+  const read = (file: string) => readFileSync(resolve(import.meta.dirname, "../../installer/src", file), "utf8");
+
+  it("says whose the setup code and the update are, before each of them", () => {
+    const details = read("details.ts");
+    expect(details).toMatch(/details\.tokensOff \? \[h\("p", \{ class: "pane-desc" \}, \[t\("details\.forOwner"\)\]\)\] : \[\]/);
+    expect(details).toMatch(/\.\.\.forOwner\(\),\s*\.\.\.\(canRecoverAccess/);
+    expect(details).toMatch(/\.\.\.\(update \? forOwner\(\) : \[\]\)/);
+  });
+
+  it("offers an update without calling it due only when the version is not told", () => {
+    expect(read("details.ts")).toMatch(/\.\.\.\(!update\s*\? \[\]\s*: update\.deployedVersion === null\s*\? \[updateAnywayCard\(\)\]/);
+    expect(read("main.ts")).toMatch(/versionLine = info\?\.deployedVersion\s*\?/);
+  });
+
+  it("says to turn token sign-in on for the rebuild after an update, instead of opening settings that need it", () => {
+    const main = read("main.ts");
+    const done = main.slice(main.indexOf("async function workerUpdateDoneScreen("), main.indexOf("// ── Lost access"));
+    expect(done).toMatch(/here = needsRebuild && !tokensOff/);
+    expect(done).toMatch(/here \? "workerUpdate\.doneRebuild" : "workerUpdate\.doneRebuildTokensOff"/);
+    expect(done).toMatch(/if \(here\) \{\s*const settings/);
+  });
+});
+
 describe("the entry point is absent, not disabled", () => {
-  it("gates the password card on canRotatePassword and renders nothing when it is false", () => {
-    // `canRotatePassword` returning false has to remove the card, not grey it
-    // out: `passwordCard`'s blocked branch already renders a disabled-looking
-    // card with an escape hatch, and reusing that shape here would tell a
-    // member their password change is temporarily unavailable rather than not
-    // theirs to make. Read from source because `details.ts` boots a Tauri
+  it("gates the lost access card on canRecoverAccess and renders nothing when it is false", () => {
+    // `canRecoverAccess` returning false has to remove the card, not grey it
+    // out: that would tell a member it is temporarily unavailable rather than
+    // not theirs to do. Read from source because `details.ts` boots a Tauri
     // window at import time and cannot be loaded here.
     const source = readFileSync(
       resolve(import.meta.dirname, "../../installer/src/details.ts"),
       "utf8",
     );
-    const gate = source.match(/\.\.\.\(canRotatePassword\([^)]*\) \? \[passwordCard\([^)]*\)\] : \[\]\)/);
-    expect(gate, "passwordCard must be conditionally rendered, not conditionally disabled").not.toBe(
+    const gate = source.match(/\.\.\.\(canRecoverAccess\([^)]*\) \? \[lostAccessCard\(\)\] : \[\]\)/);
+    expect(gate, "lostAccessCard must be conditionally rendered, not conditionally disabled").not.toBe(
       null,
     );
     // And there must be no second, ungated call anywhere (the declaration is
     // excluded, so this counts call sites only).
-    expect(source.match(/(?<!function )passwordCard\(/g)?.length).toBe(1);
+    expect(source.match(/(?<!function )lostAccessCard\(/g)?.length).toBe(1);
   });
 });

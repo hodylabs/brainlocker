@@ -1,8 +1,10 @@
 // ── Force-directed graph view (issue #16) ─────────────────────────────────
 
 /** '' | 'personal' | 'company' | null — mirrors #layer-filter-recent so the graph
- * and the memories list share one filter vocabulary. null means "all layers". */
+ * and the memories list share one filter vocabulary. null means every locker. */
 let graphLayerFilter = null
+/** One team's ID when the menu names a team, with graphLayerFilter 'company'. */
+let graphTeamFilter = ''
 
 // Graph nodes only carry an 80-char label; fetch the full memory on tap so the
 // view sheet shows the whole thing. Falls back to the label if the fetch fails
@@ -21,33 +23,37 @@ async function openNodeView(node) {
   }
 }
 
-/** #graph-layer-wrap ships hidden; TEAM_MODE is the single source of truth for
- * revealing it, so a re-probe (team dissolved, etc.) always corrects a stale
- * reveal rather than leaving a control from a state the brain has left. */
+/** #graph-layer-wrap ships hidden and shows while there is a locker besides My Locker,
+ * in both branches, so a locker that closed takes the control with it. */
 function maybeRevealGraphLayer() {
   const wrap = document.getElementById('graph-layer-wrap')
-  if (wrap) wrap.style.display = TEAM_MODE ? '' : 'none'
+  if (wrap) wrap.style.display = hasOpenLockers() ? '' : 'none'
 }
 
 function onGraphLayerChange(value) {
-  graphLayerFilter = value || null
+  const pick = layerChoice(value)
+  graphLayerFilter = pick.layer
+  graphTeamFilter = pick.team
   loadGraph()
 }
 
 /**
- * /graph nodes carry actor_name, never actor_id (src/graph/types.ts), the
- * same resolved display string GET /list and GET /recall already print.
+ * Who a /graph node must be by. Nodes carry actor_name, never actor_id
+ * (src/graph/types.ts), the same string GET /list and GET /recall print.
  * #actor-filter-recent's options hold ids (loadMemoryAuthors/renderAuthorOptions
  * in recent.js), so the selected id has to be mapped through the loaded
- * roster to that same name before it can match a node. The caller's own row
- * resolves to the literal "You" the server also uses (untranslated by
- * design, see src/lib/actors.ts), not the translated option label.
+ * roster to that same name before it can match a node. The caller's own nodes
+ * are the ones the Worker marks (`actor_is_you`), never the ones named "You".
  */
-function actorNameForGraphFilter(actorId) {
+function actorForGraphFilter(actorId) {
   if (typeof memoryAuthors === 'undefined' || !memoryAuthors) return null
-  if (actorId === memoryAuthors.you) return 'You'
+  if (actorId === memoryAuthors.you) return { you: true }
   const member = (memoryAuthors.members || []).find((m) => m.userId === actorId)
-  return member ? member.name : null
+  return member ? { name: member.name } : null
+}
+
+function graphFilterKey() {
+  return layerValue(graphLayerFilter, graphTeamFilter)
 }
 
 async function loadGraph() {
@@ -55,11 +61,18 @@ async function loadGraph() {
   const canvas = document.getElementById('graph-canvas')
   const emptyEl = document.getElementById('graph-empty')
   if (!canvas) return
+  // As in loadRecent: an answer for a filter that has changed is dropped.
+  const filter = graphFilterKey()
   try {
-    const res = await fetch(`${WORKER_URL}/graph${graphLayerFilter ? `?workspace=${encodeURIComponent(graphLayerFilter)}` : ''}`, { headers: { Authorization: `Bearer ${AUTH_TOKEN}` } })
+    const team = graphTeamFilter
+    const query = team ? `?team=${encodeURIComponent(team)}` : graphLayerFilter ? `?workspace=${encodeURIComponent(graphLayerFilter)}` : ''
+    const res = await fetch(`${WORKER_URL}/graph${query}`, { headers: { Authorization: `Bearer ${AUTH_TOKEN}` } })
     const data = await res.json()
+    // Losing the team starts an unfiltered load of its own.
+    if (team && !data.ok && !(await stillOnTeam(team))) return
+    if (graphFilterKey() !== filter) return
     if (typeof memoryActorFilter !== 'undefined' && memoryActorFilter && Array.isArray(data.nodes)) {
-      const filtered = filterGraphByActor(data.nodes, data.edges, actorNameForGraphFilter(memoryActorFilter))
+      const filtered = filterGraphByActor(data.nodes, data.edges, actorForGraphFilter(memoryActorFilter))
       data.nodes = filtered.nodes
       data.edges = filtered.edges
     }
@@ -73,6 +86,7 @@ async function loadGraph() {
     canvas.style.display = 'block'
     initGraphSim(canvas, data.nodes, data.edges)
   } catch (e) {
+    if (graphFilterKey() !== filter) return
     emptyEl.textContent = t('graph.loadFailed')
     emptyEl.style.display = 'block'
   }
@@ -656,7 +670,7 @@ function initGraphSim(canvas, nodes, edges) {
     if (hover) {
       const full = (hover.label || '').replace(/\s+/g, ' ').trim()
       const text = full.length > 48 ? full.slice(0, 48).trimEnd() + '…' : full
-      const withKind = [hover.kind, hover.actor_name ? t('graph.byAuthor', { name: hover.actor_name }) : null, text]
+      const withKind = [hover.kind, hover.actor_name ? t('graph.byAuthor', { name: hover.actor_is_you ? t('history.actorYou') : actorLabel(hover) }) : null, text]
         .filter(Boolean)
         .join(' · ')
       labelPill(withKind, hover.x, hover.y + nodeRadius(hover) + 4, true, 1)

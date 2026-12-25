@@ -29,11 +29,15 @@ function run(opts: {
   maxTouchPoints?: number;
   desktop?: boolean;
   footer?: boolean;
+  noAppDownload?: boolean;
   existing?: boolean;
   fetchImpl?: unknown;
 }) {
   const prepended: Anchor[] = [];
-  const footer = { prepend: (el: Anchor) => prepended.push(el) };
+  const footer = {
+    prepend: (el: Anchor) => prepended.push(el),
+    hasAttribute: (name: string) => name === "data-no-app-download" && opts.noAppDownload === true,
+  };
   const sandbox: Record<string, unknown> = {
     navigator: {
       platform: opts.platform ?? "",
@@ -104,7 +108,7 @@ describe("download button — OS detection", () => {
     const sandbox: Record<string, unknown> = {
       navigator: { userAgentData: { platform: "Android", mobile: true }, platform: "", userAgent: "", maxTouchPoints: 5 },
       document: {
-        querySelector: () => ({ prepend: (el: Anchor) => prepended.push(el) }),
+        querySelector: () => ({ prepend: (el: Anchor) => prepended.push(el), hasAttribute: () => false }),
         getElementById: () => null,
         createElement: () => ({ id: "", className: "", href: "", target: "", rel: "", title: "", innerHTML: "" }),
       },
@@ -137,7 +141,7 @@ describe("download button — OS detection", () => {
       },
       document: {
         documentElement: { lang: "en" },
-        querySelector: () => ({ prepend: (el: Anchor) => prepended.push(el) }),
+        querySelector: () => ({ prepend: (el: Anchor) => prepended.push(el), hasAttribute: () => false }),
         querySelectorAll: () => [],
         getElementById: () => null,
         createElement: () => ({ id: "", className: "", href: "", target: "", rel: "", title: "", innerHTML: "" }),
@@ -229,6 +233,12 @@ describe("download button — placement", () => {
   it("renders nothing inside the desktop app", () => {
     const { prepended } = run({ ...MAC, footer: true, desktop: true });
     expect(prepended).toHaveLength(0);
+  });
+
+  it("renders nothing while we publish no app, which index.html says", () => {
+    const { prepended } = run({ ...MAC, footer: true, noAppDownload: true });
+    expect(prepended).toHaveLength(0);
+    expect(readFileSync(resolve(ROOT, "public/index.html"), "utf8")).toContain('<div class="sb-footer" data-no-app-download>');
   });
 
   it("renders nothing when the footer is absent", () => {

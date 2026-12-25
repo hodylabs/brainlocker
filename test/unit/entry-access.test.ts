@@ -12,6 +12,7 @@ import {
   assertCanMutateEntry,
   getReadableEntry,
 } from "../../src/lib/entry-access";
+import { makeIdentity } from "../helpers/make-identity";
 
 async function seedMember(env: Env, id: string, token: string, companyId: string) {
   await env.DB.batch([
@@ -25,7 +26,7 @@ async function seedMember(env: Env, id: string, token: string, companyId: string
 }
 
 function identity(userId: string, personal: string, company: string, role: "admin" | "member" = "member"): Identity {
-  return { userId, role, personalWorkspaceId: personal, companyWorkspaceIds: [company], defaultShare: "" };
+  return makeIdentity({ userId, role, personalWorkspaceId: personal, companyWorkspaceIds: [company], defaultShare: "" });
 }
 
 async function makeEnv() {
@@ -86,7 +87,7 @@ describe("assertCanMutateEntry / assertCanEditContent", () => {
     expect(assertCanMutateEntry(admin, row)).toBeNull();
     expect(assertCanMutateEntry(stranger, row)).toEqual({
       code: "forbidden",
-      message: "Only the entry's author or an admin can modify a shared company memory",
+      message: "Only the entry's author or an admin can change a memory in a shared locker",
     });
   });
 

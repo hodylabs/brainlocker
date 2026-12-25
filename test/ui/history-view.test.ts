@@ -228,7 +228,7 @@ describe("renderHistory — change and event rows", () => {
     });
     const html = tl.innerHTML as string;
     const editedAt = html.indexOf("Edited");
-    const sharedAt = html.indexOf("Shared with the team");
+    const sharedAt = html.indexOf("Moved to another locker");
     const addedAt = html.indexOf("Text added");
     expect(editedAt).toBeGreaterThanOrEqual(0);
     expect(sharedAt).toBeGreaterThan(editedAt);
@@ -240,7 +240,7 @@ describe("renderHistory — change and event rows", () => {
     const tiedEvent = { ...EVENT_SHARED, at: CHANGE_NEWEST.at };
     const { tl } = await renderAndWire(ctx, { id: "e1", history: { items: [CHANGE_NEWEST, tiedEvent] } });
     const html = tl.innerHTML as string;
-    expect(html.indexOf("Edited")).toBeLessThan(html.indexOf("Shared with the team"));
+    expect(html.indexOf("Edited")).toBeLessThan(html.indexOf("Moved to another locker"));
   });
 
   it("renders change rows newest first with reason, who and before preview", async () => {
@@ -249,23 +249,18 @@ describe("renderHistory — change and event rows", () => {
     const html = tl.innerHTML as string;
     const editedAt = html.indexOf("Edited");
     const addedAt = html.indexOf("Text added");
-    const sharedAt = html.indexOf("Shared with the team");
+    const sharedAt = html.indexOf("Moved to another locker");
     expect(editedAt).toBeGreaterThanOrEqual(0);
     expect(addedAt).toBeGreaterThan(editedAt); // newest first
     expect(sharedAt).toBeGreaterThan(addedAt);
-    expect(html).toContain("by you via Claude"); // solo mode: the viewer's own change
-    // Event rows read "{event} · {date} · by {actor}", same order as change
-    // rows. Solo mode also renders this row's actor as "you" (a solo brain
-    // has nobody else to be), which is the fixture's own unrealistic corner
-    // — "shared with the team" cannot happen without a team — not a case
-    // this test is about; the dedicated describe blocks below cover team
-    // mode's real-name path.
+    expect(html).toContain(`by ${CHANGE_NEWEST.actor_name} via Claude`);
+    // Event rows read "{event} · {date} · by {actor}", the same order as change rows.
     // formatDateUI (i18n.js, loaded by installI18n) renders in the runtime's own timezone, same
     // as history-view.js's own call. A hardcoded "6:40 AM" was really Eastern time and read as
     // "10:40 AM" wherever CI's TZ=UTC put it. Computing the expected string through the same
     // function keeps this timezone-independent instead of hardcoding either reading.
     const sharedDate = ctx.formatDateUI(EVENT_SHARED.at, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-    expect(html).toContain(`Shared with the team · ${sharedDate} · by you`);
+    expect(html).toContain(`Moved to another locker · ${sharedDate} · by ${EVENT_SHARED.actor_name}`);
     expect(html).toContain("Uses Postgres 15");
   });
 
@@ -296,6 +291,16 @@ describe("renderHistory — change and event rows", () => {
     expect(tl.innerHTML).not.toContain("Shared by Bob");
   });
 
+  it("offers no Undo or Restore where the team would refuse it", async () => {
+    const items = [CHANGE_NEWEST, { ...CHANGE_NEWEST, seq: 6, can_undo: false, can_restore: true }];
+    const open = await renderAndWire(load(), { id: "e1", history: { items } });
+    expect(open.tl.innerHTML).toContain('data-action="undo"');
+    expect(open.tl.innerHTML).toContain('data-action="restore-version"');
+    const limited = await renderAndWire(load(), { id: "e1", edit_refusal: "no", history: { items } });
+    expect(limited.tl.innerHTML).not.toContain('data-action="undo"');
+    expect(limited.tl.innerHTML).not.toContain('data-action="restore-version"');
+  });
+
   it("hides history entirely when empty, locked or not", async () => {
     const lockedCtx = load();
     const { tl: lockedTl } = await renderAndWire(lockedCtx, { id: "e1", can_edit: false, actor_name: "Bob", history: { items: [] } });
@@ -314,17 +319,13 @@ describe("renderHistory — change and event rows", () => {
     expect(tl.innerHTML).toContain("&lt;img");
   });
 
-  // DECIDED: a solo brain has exactly one human, the owner, and the
-  // dashboard is always the owner — so with TEAM_MODE off, every
-  // human-authored row is unconditionally the viewer's own. No memoryAuthors
-  // lookup needed, and none is available in solo mode anyway.
   describe("solo mode (TEAM_MODE false, the load() default)", () => {
-    it('renders any human-authored row as "you", AI-assisted or not', async () => {
+    it('says "you" for the owner\'s own changes, and keeps the name of somebody removed since', async () => {
       const ctx = load();
-      const { tl } = await renderAndWire(ctx, { id: "e1", history: { items: [CHANGE_NEWEST, CHANGE_OLDER] } });
-      expect(tl.innerHTML).toContain("by you via Claude"); // CHANGE_NEWEST: channel mcp, client Claude
-      expect(tl.innerHTML).toContain("by you"); // CHANGE_OLDER: channel rest, byDashboard
-      expect(tl.innerHTML).not.toContain("by Rahil");
+      const items = [{ ...CHANGE_NEWEST, actor_name: "You", actor_is_you: true }, CHANGE_OLDER];
+      const { tl } = await renderAndWire(ctx, { id: "e1", history: { items } });
+      expect(tl.innerHTML).toContain("by you via Claude");
+      expect(tl.innerHTML).toContain(`by ${CHANGE_OLDER.actor_name}`);
     });
 
     it("leaves an integration row's own phrasing untouched", async () => {
@@ -336,28 +337,22 @@ describe("renderHistory — change and event rows", () => {
   });
 
   describe("team mode (TEAM_MODE true)", () => {
-    it('renders the viewer\'s own change as "you", via memoryAuthors', async () => {
+    const team = async (item: object, locale?: string) => {
       const ctx = load();
       ctx.TEAM_MODE = true;
-      ctx.memoryAuthors = { you: "u1", members: [{ userId: "u1", name: "Rahil" }] };
-      const { tl } = await renderAndWire(ctx, { id: "e1", history: { items: [CHANGE_NEWEST] } });
-      expect(tl.innerHTML).toContain("by you via Claude");
-      expect(tl.innerHTML).not.toContain("by Rahil via Claude");
+      if (locale) vm.runInContext(`currentLocale = ${JSON.stringify(locale)}`, ctx);
+      return (await renderAndWire(ctx, { id: "e1", history: { items: [item] } })).tl.innerHTML;
+    };
+
+    it("says \"you\" for the change the Worker marks as the viewer's own, in the page's language", async () => {
+      const mine = { ...CHANGE_NEWEST, actor_name: "You", actor_is_you: true };
+      expect(await team(mine)).toContain("by you via Claude");
+      expect(await team(mine, "it")).toContain("da te tramite Claude");
     });
 
-    it("keeps the real name for a change that is not the viewer's own", async () => {
-      const ctx = load();
-      ctx.TEAM_MODE = true;
-      ctx.memoryAuthors = { you: "u2", members: [{ userId: "u1", name: "Rahil" }, { userId: "u2", name: "Ana" }] };
-      const { tl } = await renderAndWire(ctx, { id: "e1", history: { items: [CHANGE_NEWEST] } });
-      expect(tl.innerHTML).toContain("by Rahil via Claude");
-    });
-
-    it("keeps the real name when memoryAuthors has not resolved yet", async () => {
-      const ctx = load();
-      ctx.TEAM_MODE = true;
-      const { tl } = await renderAndWire(ctx, { id: "e1", history: { items: [CHANGE_NEWEST] } });
-      expect(tl.innerHTML).toContain("by Rahil via Claude");
+    it("keeps the name of anybody else, also of a person called You", async () => {
+      expect(await team(CHANGE_NEWEST)).toContain("by Rahil via Claude");
+      expect(await team({ ...CHANGE_NEWEST, actor_name: "You" }, "it")).toContain("da You tramite Claude");
     });
   });
 

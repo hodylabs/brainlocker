@@ -5,20 +5,10 @@
   "description": "One memory for Claude, ChatGPT, Cursor and other MCP tools, running on your own Cloudflare account.",
   "repository": {
     "url": "https://github.com/hodylabs/brainlocker",
-    "source": "github",
-    "id": "1234232707"
+    "source": "github"
   },
-  "websiteUrl": "https://www.thesecondbrain.dev",
-  "version": "4.2.1",
-  "icons": [
-    {
-      "src": "https://www.thesecondbrain.dev/logos/sb-mark-square.svg",
-      "mimeType": "image/svg+xml",
-      "sizes": [
-        "any"
-      ]
-    }
-  ],
+  "websiteUrl": "https://github.com/hodylabs/brainlocker",
+  "version": "0.6.0",
   "remotes": [
     {
       "type": "streamable-http",
@@ -28,15 +18,7 @@
           "description": "Hostname only of the Brain Locker Worker in your own Cloudflare account, with no https:// and no /mcp. Example: brainlocker.<your-subdomain>.workers.dev, or a custom domain at origin.",
           "isRequired": true
         }
-      },
-      "headers": [
-        {
-          "name": "Authorization",
-          "description": "Optional static Bearer token for clients that do not use OAuth: 'Bearer <AUTH_TOKEN or member token>'. OAuth-capable clients sign in through the Worker instead.",
-          "isRequired": false,
-          "isSecret": true
-        }
-      ]
+      }
     }
   ]
 }

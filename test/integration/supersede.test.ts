@@ -2,6 +2,7 @@
  * Track 2 Task A3 (T-0089.2.1): a contradiction supersedes instead of deprecating (spec 14 5.3).
  * The older fact keeps its row, status and vectors and gets a validity window; history is kept.
  */
+import "../helpers/auto-rewrite-on";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { captureEntry, type CaptureResult } from "../../src/capture/entry";
 import { resetDatabaseInit, initializeDatabase } from "../../src/db/init";
@@ -11,6 +12,7 @@ import { revertEntry } from "../../src/memory/undo";
 import { makeTestEnv, makeMemoryKV, makeVectorizeMock } from "../helpers/make-env";
 import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
 import { DEFAULTS } from "../../src/config";
+import { aiPause } from "../../src/lib/ai-budget";
 import type { Env } from "../../src/env";
 
 const pending: Promise<unknown>[] = [];
@@ -24,7 +26,7 @@ function makeAI(decision: string, settleCalls = Infinity) {
     run: vi.fn().mockImplementation(async (model: string) => {
       calls++;
       if (calls > settleCalls) return new Promise(() => {});
-      if (model === "@cf/baai/bge-small-en-v1.5") return { data: [new Array(384).fill(0.1)] };
+      if (model === "@cf/google/embeddinggemma-2") return { data: [new Array(512).fill(0.1)] };
       return new ReadableStream({
         start(c) {
           c.enqueue(new TextEncoder().encode(`data: {"response":${JSON.stringify(decision)}}\n\n`));
@@ -103,7 +105,7 @@ function raceBeforeBatch(sql: string) {
 
 describe("a contradiction supersedes", () => {
   it("closes the older row at the newer start, keeps its status and vectors, adds the edge, and writes one validity version", async () => {
-    await setup([{ id: "old", score: 0.72 }], contradicts("old"));
+    await setup([{ id: "old", score: 0.842 }], contradicts("old"));
     await seed("old", "I live in NYC", { tags: ["status:draft"] });
     const r = await capture("I moved to LA");
     expect(r).toMatchObject({ status: "contradiction", resolvedConflict: "old", supersede: { closedId: "old", direction: "older" } });
@@ -122,7 +124,7 @@ describe("a contradiction supersedes", () => {
   });
 
   it("a newcomer with no stated start that ties the older start (same millisecond, clock skew) still replaces it", async () => {
-    await setup([{ id: "old", score: 0.72 }], contradicts("old"));
+    await setup([{ id: "old", score: 0.842 }], contradicts("old"));
     const t0 = Date.now() + 5_000; // the older row's start is at or after this capture's own clock
     await seed("old", "I live in NYC", { createdAt: t0 });
     const spy = vi.spyOn(Date, "now").mockReturnValue(t0);
@@ -135,7 +137,7 @@ describe("a contradiction supersedes", () => {
   });
 
   it("audits superseded on the closed row, not status_changed", async () => {
-    await setup([{ id: "old", score: 0.72 }], contradicts("old"));
+    await setup([{ id: "old", score: 0.842 }], contradicts("old"));
     await seed("old", "I live in NYC");
     const r = await capture("I moved to LA");
     const trail = (await events()).filter(e => e.entry_id === "old");
@@ -145,7 +147,7 @@ describe("a contradiction supersedes", () => {
   });
 
   it("a late-told older fact closes the newcomer and points the edge the other way", async () => {
-    await setup([{ id: "denver", score: 0.72 }], contradicts("denver"));
+    await setup([{ id: "denver", score: 0.842 }], contradicts("denver"));
     await seed("denver", "I live in Denver", { createdAt: Date.UTC(2024, 0, 1) });
     const r = await capture("I lived in Boston", { validity: { from: Date.UTC(2018, 0, 1) } });
     expect(r).toMatchObject({ status: "contradiction", resolvedConflict: "denver", supersede: { closedId: (r as any).id, at: Date.UTC(2024, 0, 1), direction: "newer" } });
@@ -156,7 +158,7 @@ describe("a contradiction supersedes", () => {
   });
 
   it("disjoint stated windows change nothing and store the newcomer normally", async () => {
-    await setup([{ id: "denver", score: 0.72 }], contradicts("denver"));
+    await setup([{ id: "denver", score: 0.842 }], contradicts("denver"));
     await seed("denver", "I live in Denver", { createdAt: Date.UTC(2024, 0, 1) });
     const r = await capture("I lived in Boston", { validity: { from: Date.UTC(2018, 0, 1), until: Date.UTC(2020, 0, 1) } });
     expect(r.status).toBe("stored");
@@ -168,7 +170,7 @@ describe("a contradiction supersedes", () => {
   });
 
   it("a fact told as already over never ends a current one", async () => {
-    await setup([{ id: "denver", score: 0.72 }], contradicts("denver"));
+    await setup([{ id: "denver", score: 0.842 }], contradicts("denver"));
     await seed("denver", "I live in Denver", { createdAt: Date.UTC(2024, 0, 1) });
     const r = await capture("I lived in Austin for the summer", { validity: { from: Date.UTC(2025, 5, 1), until: Date.UTC(2025, 8, 1) } });
     expect(r.status).toBe("stored");
@@ -176,7 +178,7 @@ describe("a contradiction supersedes", () => {
   });
 
   it("a canonical conflict still stores the newcomer as a draft and closes nothing", async () => {
-    await setup([{ id: "old", score: 0.72 }], contradicts("old"));
+    await setup([{ id: "old", score: 0.842 }], contradicts("old"));
     await seed("old", "I live in NYC", { tags: ["status:canonical"] });
     const r = await capture("I moved to LA");
     expect(r).toMatchObject({ status: "contradiction_protected", canonicalId: "old", entryStatus: "draft" });
@@ -186,7 +188,7 @@ describe("a contradiction supersedes", () => {
   });
 
   it("a canonical conflict with a disjoint or late-told newcomer stores it normally", async () => {
-    await setup([{ id: "old", score: 0.72 }], contradicts("old"));
+    await setup([{ id: "old", score: 0.842 }], contradicts("old"));
     await seed("old", "I live in Denver", { tags: ["status:canonical"], createdAt: Date.UTC(2024, 0, 1) });
     const disjoint = await capture("I lived in Boston", { validity: { from: Date.UTC(2018, 0, 1), until: Date.UTC(2020, 0, 1) } });
     expect(disjoint.status).toBe("stored");
@@ -198,7 +200,7 @@ describe("a contradiction supersedes", () => {
   });
 
   it("a system job's supersede is compare-and-set: a row that changed since the read makes the newcomer a held draft", async () => {
-    await setup([{ id: "old", score: 0.72 }], contradicts("old"));
+    await setup([{ id: "old", score: 0.842 }], contradicts("old"));
     await seed("old", "Digest: NYC", { source: "system", tags: ["synthesized"], actor: "" });
     raceBeforeBatch(`UPDATE entries SET content = 'Digest: NYC, edited' WHERE id = 'old'`);
     const r = await capture("Digest: LA", { systemWrite: "digest", channel: "system:digest" }, [], "system", { workspaceId: ws, actorId: "" });
@@ -209,7 +211,7 @@ describe("a contradiction supersedes", () => {
   });
 
   it("a system job's supersede cannot reach a user row", async () => {
-    await setup([{ id: "old", score: 0.72 }], contradicts("old"));
+    await setup([{ id: "old", score: 0.842 }], contradicts("old"));
     await seed("old", "I live in NYC");
     const r = await capture("Digest: LA", { systemWrite: "digest", channel: "system:digest" }, [], "system", { workspaceId: ws, actorId: "" });
     expect(r.status).toBe("contradiction_protected");
@@ -217,7 +219,7 @@ describe("a contradiction supersedes", () => {
   });
 
   it("a system job may supersede a row a system job wrote", async () => {
-    await setup([{ id: "old", score: 0.72 }], contradicts("old"));
+    await setup([{ id: "old", score: 0.842 }], contradicts("old"));
     await seed("old", "Digest: NYC", { source: "system", tags: ["synthesized"], actor: "" });
     const r = await capture("Digest: LA", { systemWrite: "digest", channel: "system:digest" }, [], "system", { workspaceId: ws, actorId: "" });
     expect(r).toMatchObject({ status: "contradiction", supersede: { closedId: "old" } });
@@ -225,7 +227,7 @@ describe("a contradiction supersedes", () => {
   });
 
   it("a supersede that loses its CAS writes no version and no edge, and stores the newcomer as an ordinary memory", async () => {
-    await setup([{ id: "old", score: 0.72 }], contradicts("old"));
+    await setup([{ id: "old", score: 0.842 }], contradicts("old"));
     await seed("old", "I live in NYC");
     raceBeforeBatch(`UPDATE entries SET tags = '["status:canonical"]' WHERE id = 'old'`);
     const r = await capture("I moved to LA");
@@ -237,7 +239,7 @@ describe("a contradiction supersedes", () => {
   });
 
   it("a row edited since the read is not closed on the old reading", async () => {
-    await setup([{ id: "old", score: 0.72 }], contradicts("old"));
+    await setup([{ id: "old", score: 0.842 }], contradicts("old"));
     await seed("old", "I live in NYC");
     raceBeforeBatch(`UPDATE entries SET content = 'I live in NYC and LA', updated_at = 99999 WHERE id = 'old'`);
     const r = await capture("I moved to LA");
@@ -249,7 +251,7 @@ describe("a contradiction supersedes", () => {
 describe("candidates exclude superseded rows", () => {
   it("'moved back to Denver' supersedes Austin, not merges into or blocks on the old Denver row", async () => {
     // The old Denver row is history (closed); it is the nearest neighbour, above the block threshold.
-    await setup([{ id: "old-denver", score: 0.97 }, { id: "austin", score: 0.8 }], contradicts("austin"));
+    await setup([{ id: "old-denver", score: 0.997 }, { id: "austin", score: 0.891 }], contradicts("austin"));
     await seed("old-denver", "I live in Denver", { createdAt: 1000, validUntil: 2000 });
     await seed("austin", "I live in Austin", { createdAt: 2000 });
     const r = await capture("I live in Denver");
@@ -259,7 +261,7 @@ describe("candidates exclude superseded rows", () => {
   });
 
   it("a superseded row is never a merge target", async () => {
-    await setup([{ id: "old", score: 0.9 }], `{"action":"merge","target_id":"old","merged_content":"x"}`);
+    await setup([{ id: "old", score: 0.958 }], `{"action":"merge","target_id":"old","merged_content":"x"}`);
     await seed("old", "I live in Denver", { validUntil: 2000 });
     const r = await capture("I live in Denver now");
     expect(r.status).toBe("stored");
@@ -269,7 +271,7 @@ describe("candidates exclude superseded rows", () => {
 
 describe("undo and budget", () => {
   it("undo(older) after a supersede makes it current again; the newcomer stays", async () => {
-    await setup([{ id: "old", score: 0.72 }], contradicts("old"));
+    await setup([{ id: "old", score: 0.842 }], contradicts("old"));
     await seed("old", "I live in NYC");
     const r = await capture("I moved to LA");
     const u = await revertEntry(env, owner, "old", { actorId: owner.userId, channel: "rest" }, DEFAULTS, undefined, ws);
@@ -279,8 +281,9 @@ describe("undo and budget", () => {
   });
 
   it("supersede is one batch: the capture costs the duplicate read, the conflict read, the insert, one batch and its audit", async () => {
-    await setup([{ id: "old", score: 0.72 }], contradicts("old"), 2);
+    await setup([{ id: "old", score: 0.842 }], contradicts("old"), 2);
     await seed("old", "I live in NYC");
+    await aiPause(env, DEFAULTS, "sorting"); // today's AI use, read at most once every 30 seconds
     sqlite.issued.length = 0;
     const r: CaptureResult = await capture("I moved to LA");
     expect(r.status).toBe("contradiction");
@@ -318,7 +321,7 @@ async function mcpCall(name: string, args: Record<string, unknown>) {
 
 describe("surfaces", () => {
   it("the remember reply names the replaced entry and its end date, with no em dash", async () => {
-    await setup([{ id: "old", score: 0.72 }], contradicts("old"));
+    await setup([{ id: "old", score: 0.842 }], contradicts("old"));
     await seed("old", "Lives in Denver, in the house on Elm Street near the park and the old library");
     const text = await mcpCall("remember", { content: "Lives in Austin" });
     const id = /ID: ([0-9a-f-]{36})/.exec(text)![1];
@@ -330,7 +333,7 @@ describe("surfaces", () => {
   });
 
   it("a late-told remember says it was stored as history", async () => {
-    await setup([{ id: "denver", score: 0.72 }], contradicts("denver"));
+    await setup([{ id: "denver", score: 0.842 }], contradicts("denver"));
     await seed("denver", "Lives in Denver", { createdAt: Date.UTC(2024, 0, 1) });
     const r = await capture("Lived in Boston", { validity: { from: Date.UTC(2018, 0, 1) } });
     const { supersedeReply } = await import("../../src/memory/validity");
@@ -339,7 +342,7 @@ describe("surfaces", () => {
   });
 
   it("POST /capture returns the supersede fields", async () => {
-    await setup([{ id: "old", score: 0.72 }], contradicts("old"));
+    await setup([{ id: "old", score: 0.842 }], contradicts("old"));
     await seed("old", "Lives in Denver");
     const res = await worker.fetch(req("POST", "/capture", { body: { content: "Lives in Austin" } }), env, ctx);
     const data = await res.json() as any;
@@ -349,14 +352,14 @@ describe("surfaces", () => {
 
 describe("moved from the D1-mock unit tests (capture-entry, auto-link)", () => {
   it("a hand-written (claude) contradiction still supersedes: the transcript rule does not apply", async () => {
-    await setup([{ id: "existing", score: 0.7 }], contradicts("existing"));
+    await setup([{ id: "existing", score: 0.829 }], contradicts("existing"));
     await seed("existing", "We decided to use Vectorize for semantic search.", { source: "claude" });
     const r = await capture("We moved off Vectorize to a KV index.", {}, [], "claude");
     expect(r).toMatchObject({ status: "contradiction", supersede: { closedId: "existing" } });
   });
 
   it("projects a supersedes edge and no redundant relates_to when a new entry wins a contradiction", async () => {
-    await setup([{ id: "existing", score: 0.9 }], `{"action":"contradiction","conflicting_id":"existing","reason":"conflict"}`);
+    await setup([{ id: "existing", score: 0.958 }], `{"action":"contradiction","conflicting_id":"existing","reason":"conflict"}`);
     await seed("existing", "The old fact");
     const r = await capture("The corrected fact");
     await Promise.race([Promise.allSettled(pending), new Promise(res => setTimeout(res, 50))]);

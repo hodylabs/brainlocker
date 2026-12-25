@@ -8,7 +8,10 @@ pub struct Person {
     pub github: Option<&'static str>,
 }
 
-/// Original author of Second Brain.
+/// Who makes Brain Locker. The wording matches the dashboard's About (public/credits.js).
+pub const MAKER: &str = "HodyLabs";
+
+/// Original author of Second Brain, the project Brain Locker was developed from.
 pub const CREATOR: Person = Person {
     name: "Rahil Pirani",
     github: Some("rahilp"),
@@ -76,10 +79,13 @@ fn line(person: &Person) -> String {
 /// macOS About panel — multiline credits field.
 pub fn credits_text(locale: Locale) -> String {
     let mut out = format!(
-        "{} {}\n\n{}\n",
-        i18n::t(locale, Key::CreditsCreatedBy),
-        line(&CREATOR),
-        i18n::t(locale, Key::CreditsMaintainersLabel),
+        "{}\n\n{}\n",
+        i18n::t_fmt(locale, Key::CreditsMadeBy, &[("maker", MAKER)]),
+        i18n::t_fmt(
+            locale,
+            Key::CreditsGrewFrom,
+            &[("project", "Second Brain"), ("creator", &line(&CREATOR))],
+        ),
     );
     for person in MAINTAINERS {
         out.push_str(&format!("• {}\n", line(person)));
@@ -87,9 +93,9 @@ pub fn credits_text(locale: Locale) -> String {
     out.trim_end().to_string()
 }
 
-/// Windows / Linux About — author list (creator first, then maintainers).
+/// Windows / Linux About: author list (maker, creator, then contributors).
 pub fn author_names() -> Vec<String> {
-    let mut names = vec![line(&CREATOR)];
+    let mut names = vec![MAKER.to_string(), line(&CREATOR)];
     names.extend(MAINTAINERS.iter().map(line));
     names
 }
@@ -103,7 +109,9 @@ mod tests {
         let text = credits_text(Locale::En);
         assert!(text.contains("Rahil Pirani"));
         assert!(text.contains("Vincenzo Fabiano"));
-        assert!(text.contains("Created by"));
+        assert!(text.starts_with("Brain Locker is made by HodyLabs."));
+        assert!(text.contains("developed from Second Brain, the open source project by Rahil Pirani"));
+        assert!(!text.contains("brainlocker.dev"), "there is no website yet");
         assert!(!text.contains("dependabot"));
         assert!(!text.contains("bot]"));
     }
@@ -111,14 +119,15 @@ mod tests {
     #[test]
     fn credits_localized_in_italian() {
         let text = credits_text(Locale::It);
-        assert!(text.contains("Creato da"));
-        assert!(text.contains("Manutentori:"));
+        assert!(text.starts_with("Brain Locker è un prodotto di HodyLabs."));
+        assert!(text.contains("È nato da Second Brain, il progetto open source di Rahil Pirani"));
     }
 
     #[test]
-    fn authors_list_starts_with_creator() {
+    fn authors_list_starts_with_the_maker_then_the_creator() {
         let authors = author_names();
-        assert!(authors[0].contains("Rahil"));
-        assert_eq!(authors.len(), 1 + MAINTAINERS.len());
+        assert_eq!(authors[0], "HodyLabs");
+        assert!(authors[1].contains("Rahil"));
+        assert_eq!(authors.len(), 2 + MAINTAINERS.len());
     }
 }

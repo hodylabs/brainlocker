@@ -128,6 +128,7 @@ function normalize(snapshot: Snapshot): Snapshot {
   if (!snapshot.row) return { ...snapshot, versions };
   const row = { ...snapshot.row };
   if (typeof row.updated_at === "number") row.updated_at = "<written>";
+  if (typeof row.text_changed_at === "number") row.text_changed_at = "<written>";
   return { ...snapshot, row, versions };
 }
 

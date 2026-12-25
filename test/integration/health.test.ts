@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import worker from "../../src/index"; import { SB_VERSION } from "../../src/env";
+import worker from "../../src/index"; import { FULL_VERSION, SB_VERSION } from "../../src/env";
 import { makeTestEnv, makeTestDb, makeVectorizeMock, makeMemoryKV } from "../helpers/make-env";
 import { req } from "../helpers/make-request";
 import { D1Mock } from "../helpers/d1-mock";
@@ -19,7 +19,7 @@ describe("GET /health", () => {
 
   it("reports vectorize ok when the index is reachable", async () => {
     const env = makeTestEnv(db, {
-      VECTORIZE: makeVectorizeMock({ describe: vi.fn().mockResolvedValue({ dimensions: 384 }) }),
+      VECTORIZE: makeVectorizeMock({ describe: vi.fn().mockResolvedValue({ dimensions: 512 }) }),
     });
     const res = await worker.fetch(req("GET", "/health"), env, ctx);
     expect(res.status).toBe(200);
@@ -31,11 +31,12 @@ describe("GET /health", () => {
 
   it("echoes the Worker version (used by the desktop app's update check)", async () => {
     const env = makeTestEnv(db, {
-      VECTORIZE: makeVectorizeMock({ describe: vi.fn().mockResolvedValue({ dimensions: 384 }) }),
+      VECTORIZE: makeVectorizeMock({ describe: vi.fn().mockResolvedValue({ dimensions: 512 }) }),
     });
     const res = await worker.fetch(req("GET", "/health"), env, ctx);
     const data = await res.json() as any;
     expect(data.version).toBe(SB_VERSION);
+    expect(data.product_version).toBe(FULL_VERSION);
     expect(SB_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
   });
 
@@ -53,7 +54,7 @@ describe("GET /health", () => {
 
   it("includes history_since when the marker exists and omits it otherwise", async () => {
     const envNoMarker = makeTestEnv(db, {
-      VECTORIZE: makeVectorizeMock({ describe: vi.fn().mockResolvedValue({ dimensions: 384 }) }),
+      VECTORIZE: makeVectorizeMock({ describe: vi.fn().mockResolvedValue({ dimensions: 512 }) }),
     });
     const resNoMarker = await worker.fetch(req("GET", "/health"), envNoMarker, ctx);
     const dataNoMarker = await resNoMarker.json() as any;
@@ -62,7 +63,7 @@ describe("GET /health", () => {
     const kv = makeMemoryKV();
     await kv.put(VERSIONS_SINCE_KV_KEY, "1789500000000");
     const envWithMarker = makeTestEnv(db, {
-      VECTORIZE: makeVectorizeMock({ describe: vi.fn().mockResolvedValue({ dimensions: 384 }) }),
+      VECTORIZE: makeVectorizeMock({ describe: vi.fn().mockResolvedValue({ dimensions: 512 }) }),
       OAUTH_KV: kv,
     });
     const resWithMarker = await worker.fetch(req("GET", "/health"), envWithMarker, ctx);
@@ -77,7 +78,7 @@ describe("GET /health", () => {
     const kv = makeMemoryKV();
     await kv.put(VERSIONS_SINCE_KV_KEY, "1789500000000");
     const env = makeTestEnv(dbWithMarker, {
-      VECTORIZE: makeVectorizeMock({ describe: vi.fn().mockResolvedValue({ dimensions: 384 }) }),
+      VECTORIZE: makeVectorizeMock({ describe: vi.fn().mockResolvedValue({ dimensions: 512 }) }),
       OAUTH_KV: kv,
     });
     await worker.fetch(req("GET", "/health"), env, ctx);
@@ -87,7 +88,7 @@ describe("GET /health", () => {
 
     const dbNoMarker = makeTestDb();
     const envNoMarker = makeTestEnv(dbNoMarker, {
-      VECTORIZE: makeVectorizeMock({ describe: vi.fn().mockResolvedValue({ dimensions: 384 }) }),
+      VECTORIZE: makeVectorizeMock({ describe: vi.fn().mockResolvedValue({ dimensions: 512 }) }),
       OAUTH_KV: makeMemoryKV(),
     });
     await worker.fetch(req("GET", "/health"), envNoMarker, ctx);

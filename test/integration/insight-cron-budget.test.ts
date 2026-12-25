@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { runInsightAccrual, ACCRUAL_SEED_LIMIT } from "../../src/insight/candidates";
 import { runWeeklyInsights, WEEKLY_CANDIDATE_LIMIT, MAX_INSIGHTS_PER_RUN } from "../../src/insight/weekly";
-import { resetDatabaseInit } from "../../src/db/init";
+import { initializeDatabase, resetDatabaseInit } from "../../src/db/init";
 import { makeInsightFixture, FIXTURE_NOW } from "../helpers/insight-fixture";
 import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
 import { makeTestEnv, makeMemoryKV, makeVectorizeMock } from "../helpers/make-env";
@@ -54,7 +54,7 @@ function makeReasoningAI() {
   });
   return {
     run: vi.fn().mockImplementation(async (model: string, opts: any) => {
-      if (model === "@cf/baai/bge-small-en-v1.5") return { data: [new Array(384).fill(0.1)] };
+      if (model === "@cf/google/embeddinggemma-2") return { data: [new Array(512).fill(0.1)] };
       const prompt = String(opts?.messages?.[0]?.content ?? "");
       // Keyed off the candidate's own tier number so every accepted insight's
       // text — and therefore captureEntry's stored content — is distinct per
@@ -113,7 +113,7 @@ function makeDecliningAI(acceptFromTier: number) {
   ];
   return {
     run: vi.fn().mockImplementation(async (model: string, opts: any) => {
-      if (model === "@cf/baai/bge-small-en-v1.5") return { data: [new Array(384).fill(0.1)] };
+      if (model === "@cf/google/embeddinggemma-2") return { data: [new Array(512).fill(0.1)] };
       const prompt = String(opts?.messages?.[0]?.content ?? "");
       if (!prompt.includes("Memory A:")) return sse("3");
       const tier = Number(prompt.match(/tier (\d+)/)?.[1] ?? "0");
@@ -262,7 +262,9 @@ describe("insight crons stay inside one invocation's budget", () => {
     // MOVED +1 (#394 follow-up): this mock's Vectorize matches nothing, so the first scoped query
     // pays one unfiltered probe for a missing workspace_id metadata index. Once per scope per
     // isolate; a real brain with an index gets matches from a non-empty workspace and pays nothing.
-    expect(measured).toBe(46);
+    // MOVED +1 (daily AI limit): one read of today's AI use before the first model call.
+    // MOVED +2 by the text_changed_at ALTER and its trigger, one-time per brain.
+    expect(measured).toBe(49);
 
     // Verified after the budget assertion, not before: this SELECT is a test
     // check, not something runWeeklyInsights() itself issues, and including
@@ -348,14 +350,18 @@ describe("insight crons stay inside one invocation's budget", () => {
     // MOVED +1 (#394 follow-up): this mock's Vectorize matches nothing, so the first scoped query
     // pays one unfiltered probe for a missing workspace_id metadata index. Once per scope per
     // isolate; a real brain with an index gets matches from a non-empty workspace and pays nothing.
-    expect(measured).toBe(46);
+    // MOVED +1 (daily AI limit): one read of today's AI use before the first model call.
+    // MOVED +2 by the text_changed_at ALTER and its trigger, one-time per brain.
+    expect(measured).toBe(49);
 
     // What the scheduled() branch spends AROUND the pass: one KV read for the
-    // config flag and one D1 read for companyWorkspaceIds. Arithmetic, not
+    // config flag and one D1 read for the team pick (nextInsightTeam). Arithmetic, not
     // measurement — the invocation itself is measured end to end in "the whole
     // team invocation at its most expensive slate" below, which is the number
     // to trust.
-    expect(measured + 2).toBeLessThan(SELF_IMPOSED_D1_BUDGET);
+    // As in "the worst case" below, this fresh database's one-time migration DDL is not the pass's own cost.
+    const migrationDdl = sqlite.issued.slice(before).filter(s => /^(ALTER|CREATE)\b/.test(s)).length;
+    expect(measured - migrationDdl + 2).toBeLessThan(SELF_IMPOSED_D1_BUDGET);
 
     expect(await drawnFrom(sqlite)).toHaveLength(MAX_INSIGHTS_PER_RUN * 2);
     sqlite.close();
@@ -441,13 +447,15 @@ describe("the worst case, not the cheapest branch", () => {
     // MOVED 48 -> 49 by when_label, a fourth migration ALTER on the same path.
     // MOVED 49 -> 50 by idx_entries_when.
     // MOVED 50 -> 52 (T-0089.2.1) by the valid_from and valid_until migration ALTERs.
-    expect(measured).toBe(52);
+    // MOVED +1 (daily AI limit): one read of today's AI use before the first model call.
+    // MOVED +2 by the text_changed_at ALTER and its trigger, one-time per brain.
+    expect(measured).toBe(55);
     sqlite.close();
   });
 
   it("the whole team invocation at its most expensive slate", async () => {
     // Measured end to end through scheduled(), not the pass plus arithmetic:
-    // the branch's own config read and companyWorkspaceIds query are part of
+    // the branch's own config read and team-pick query are part of
     // the same 50, and "the pass costs 48, call the invocation 50" is a
     // calculation nothing checks. This is the number a sixth subrequest
     // anywhere in the team branch has to fit under.
@@ -493,41 +501,35 @@ describe("the worst case, not the cheapest branch", () => {
     // to this pass or the branch around it now has to come out of something
     // else first, migration cost aside.
     // MOVED +2 (T-0089.2.1) by the valid_from and valid_until migration ALTERs, one-time per brain.
-    expect(measured).toBe(54);
+    // MOVED +2 (daily AI limit): that read, and the batch that saves the AI use at the end.
+    // MOVED +2 by the text_changed_at ALTER and its trigger, one-time per brain.
+    expect(measured).toBe(58);
     sqlite.close();
   });
 
   /**
-   * THE CHUNKED ARM, measured rather than inferred.
+   * THE TEAM CRON AS THE TEAM COUNT GROWS, measured rather than inferred.
    *
-   * 51 above (see "the whole team invocation at its most expensive slate") is
-   * one company workspace, so the slice fits one statement and the second
-   * chunk never executes. weekly.ts's own comment reasons from it to "two
-   * statements is one more at the very worst" — which is exactly the "pass +
-   * 2 is a calculation nothing checks" this file objects to elsewhere. So it
-   * is driven end to end through scheduled(), at the two workspace counts
-   * that bracket the behaviour:
+   * Each team run draws ONE team, so its slice is a single workspace however many
+   * teams exist and the second slice statement (still in runWeeklyInsights for a
+   * caller that passes a longer list) is never issued from the cron. It is driven
+   * end to end through scheduled(), at counts that used to bracket the old
+   * chunking and so still bracket any regression back to a whole-list slice:
    *
-   *   49 workspaces — 2N + 1 = 99 parameters, still ONE statement, still 51.
-   *   50 workspaces — 101 parameters unchunked, so the second statement is
-   *                   owed and the invocation costs 52.
-   *   98 workspaces — the whole capacity (MAX_SLICE_STATEMENTS chunks). Still
-   *                   52: a third statement is never issued, which is what
-   *                   MAX_SLICE_STATEMENTS is for.
+   *   49 workspaces: 55.
+   *   50 workspaces: 55 (was 56 when the whole list was one slice and needed a
+   *                  second statement).
+   *   98 workspaces: 55, likewise.
    *
-   * 51 and 52 are one and two over this codebase's self-imposed 50, and ONLY
-   * here: this test (like its siblings above) resets initializeDatabase's
-   * memo before every call, so it pays the four time-anchor ALTERs (when_at,
-   * when_kind, when_source, when_label) fresh each time — a cost a real
-   * brain pays exactly once, ever, on its first request after this ships,
-   * not on every chunked team-insights night for the rest of its life.
-   * Nowhere near the platform's real 1,000-subrequest ceiling either way.
-   * Accepted as a one-time, self-imposed-budget-only trade-off rather than
-   * clawed back from the migration or the pass.
+   * These sit over this codebase's self-imposed 50 ONLY through one-time cost in
+   * this test: it resets initializeDatabase's memo before every call, so it pays
+   * the time-anchor and validity migration ALTERs fresh each time (a real brain
+   * pays them once, ever), plus this mock's missing-index probe. Nowhere near the
+   * platform's real 1,000-subrequest ceiling either way.
    *
-   * The slate lives in the LAST workspace of the slice on purpose, so the
-   * measured run is one where the second chunk is the chunk that does the
-   * work, not one where it comes back empty.
+   * The slate lives in the LAST workspace by id, and the pick walks from the week
+   * number to the first team with work, so the measured run is one where the pick
+   * does real work, not one where the first team happens to hold the slate.
    */
   const teamInvocationCost = async (workspaceCount: number): Promise<number> => {
     resetDatabaseInit();
@@ -568,7 +570,7 @@ describe("the worst case, not the cheapest branch", () => {
     return measured;
   };
 
-  it("stays inside the budget when the slice needs a second statement", async () => {
+  it("stays inside the budget as the number of teams grows", async () => {
     // MOVED 47 -> 50 by the three time-anchor migration ALTERs; see the
     // docblock above this test for why this file's own fresh-database-per-call
     // helper pays that cost on every call rather than once.
@@ -577,14 +579,20 @@ describe("the worst case, not the cheapest branch", () => {
     // MOVED +1 (#394 follow-up): this mock's Vectorize matches nothing, so the first scoped query
     // pays one unfiltered probe for a missing workspace_id metadata index. Once per scope per
     // isolate; a real brain with an index gets matches from a non-empty workspace and pays nothing.
-    expect(await teamInvocationCost(49)).toBe(55);
+    // MOVED 55 -> 57 (daily AI limit): one read of today's AI use, and the batch that saves it at the end.
+    // MOVED +2 by the text_changed_at ALTER and its trigger, one-time per brain.
+    expect(await teamInvocationCost(49)).toBe(59);
     const fifty = await teamInvocationCost(50);
+    // LOWERED 56 -> 55 (here and at 98) by team rotation: each run draws one team, so the
+    // slice is one workspace and the second statement is never issued, whatever the team count.
     // Over the self-imposed 50 here by one-time migration DDL plus this mock's
     // missing-index probe, both explained above. Still four orders of magnitude under the
     // platform's real 1,000-subrequest ceiling.
-    expect(fifty).toBe(56);  // +1 probe, as above
+    // MOVED +2 by the text_changed_at ALTER and its trigger, one-time per brain.
+    expect(fifty).toBe(59);  // +1 probe, as above
     // The whole capacity, and no third statement.
-    expect(await teamInvocationCost(98)).toBe(56);  // +1 probe, as above
+    // MOVED +2 by the text_changed_at ALTER and its trigger, one-time per brain.
+    expect(await teamInvocationCost(98)).toBe(59);  // +1 probe, as above
   });
 });
 
@@ -614,6 +622,9 @@ describe("POST /insights/accrue stays inside one invocation's budget", () => {
         vectorIds: [`vec-${fx.all[i % fx.all.length].id}`],
       });
     }
+    // The schema is set up once per brain, before this call: statements that are not part of what the pass costs.
+    await initializeDatabase(fx.env);
+    fx.sqlite.issued.length = 0;
     const kvGet = vi.spyOn(fx.env.OAUTH_KV, "get");
     const kvPut = vi.spyOn(fx.env.OAUTH_KV, "put");
 
@@ -630,8 +641,10 @@ describe("POST /insights/accrue stays inside one invocation's budget", () => {
       (fx.env.VECTORIZE.getByIds as any).mock.calls.length +
       kvGet.mock.calls.length +
       kvPut.mock.calls.length;
-    // Measured: 37 (runInsightAccrual's own ~34-37 plus the endpoint's two
-    // COUNT(*) queries) — comfortably inside the self-imposed ~50-call budget.
+    // Measured: 41, the pass and the endpoint's two COUNT(*) queries. MOVED 38 -> 41: the pass saves its pairs and its place in two
+    // halves (a hydration read, an insert and a cursor write more), so that a run that is ended on its way keeps the first.
+    // MOVED 41 -> 43 by the text_changed_at ALTER and its trigger, once per database.
+    expect(fx.sqlite.issued.length + bindingCalls).toBeLessThanOrEqual(43);
     expect(fx.sqlite.issued.length + bindingCalls).toBeLessThan(SELF_IMPOSED_D1_BUDGET);
     fx.sqlite.close();
   });

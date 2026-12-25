@@ -9,7 +9,7 @@
  * large the transcript on disk is. A 200 KB transcript therefore sends at
  * most ~2 KB (2000 chars) of content, never the raw file.
  *
- * At ~4 chars/token, 2000 chars is ~500 tokens. bge-small-en-v1.5 costs 1,841
+ * At ~4 chars/token, 2000 chars is ~500 tokens. embeddinggemma-2 costs 154
  * neurons per 1,000,000 input tokens, so one capture costs on the order of
  * (500 / 1_000_000) * 1841 ~= 0.92 neurons — trivial against the 10,000
  * neurons/day free cap, and unaffected by transcript size past 2000 chars.

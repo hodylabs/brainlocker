@@ -378,7 +378,7 @@ describe("explorer page script: selected state and project picker", () => {
     expect(h.$("full").disabled).toBe(true);
   });
 
-  it("maps All / Mine / Team to the same workspace argument the layer picker sent, and clears the project", async () => {
+  it("maps All / My Locker / Shared to the same workspace argument the layer picker sent, and clears the project", async () => {
     const h = await loaded();
     const args = () => h.toolCalls().at(-1)!.message.params.arguments;
     const pressed = () => ["layer-all", "layer-mine", "layer-team"].map((id) => h.$(id).attrs["aria-pressed"]);
@@ -663,10 +663,10 @@ describe("explorer page script: row meta, tags and text", () => {
     expect(meta(card)).not.toContain("[");
   });
 
-  it("adds the match score of a recall row and a status bracket to the meta, calls the shared layer Team, and shows no chips without tags", async () => {
+  it("adds the match score of a recall row and a status bracket to the meta, calls a shared locker Shared, and shows no chips without tags", async () => {
     const h = await loaded("1. [Jun 15, 2019 · chatgpt · shared · Sam [ops]] (87% match) [updated]\nID: aaa\nx\n\n2. [Jun 14, 2019 · some-new-app]\nID: bbb\ny");
     const [a, b] = h.$("cards").children;
-    expect(meta(a)).toBe("Jun 15, 2019 · ChatGPT · Team · Sam · 87% match · updated");
+    expect(meta(a)).toBe("Jun 15, 2019 · ChatGPT · Shared · Sam · 87% match · updated");
     expect(chips(a)).toEqual([["chip", "ops"]]);
     // A source the page does not know shows as written.
     expect(meta(b)).toBe("Jun 14, 2019 · some-new-app");

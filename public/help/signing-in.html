@@ -1,0 +1,237 @@
+<!doctype html>
+<!-- Made from docs/help/signing-in.md by npm run help:build. Do not edit it here. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="You sign in with a passkey, with your company account if the owner set up single sign-on, or with your Google account or a code by email if the owner turned that on. The owner can also let your company&#39;s directory add people, and limit the networks people can sign in from." />
+  <title>Signing in · Brain Locker help</title>
+  <link rel="icon" href="/sb-mark-square.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/help/help.css" />
+  <script src="/help/help.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<header>
+  <a class="brand" href="/help/"><img class="light" src="/brand-lockup.png" alt="Brain Locker" width="864" height="86" /><img class="dark" src="/brand-lockup-reverse.png" alt="Brain Locker" width="864" height="86" /> <span>Help</span></a>
+  <a class="open" href="/">Open Brain Locker</a>
+</header>
+<div class="columns">
+<main id="main" tabindex="-1">
+<h1 id="signing-in">Signing in</h1>
+<p>You sign in with a passkey, with your company account if the owner set up single sign-on, or with your <a href="#sign-in-with-google">Google account</a> or a <a href="#codes-by-email">code by email</a> if the owner turned that on. The owner can also let <a href="#account-sync">your company&#39;s directory</a> add people, and limit <a href="/help/security#allowed-networks">the networks</a> people can sign in from.</p>
+<h2 id="passkeys">Passkeys</h2>
+<p>A passkey uses your fingerprint, face or screen lock. There is no password to remember or to leak.</p>
+<ul>
+  <li><strong>Add another:</strong> Settings &gt; Sign-in &gt; Your passkeys &gt; Add a passkey. You can have 10. Two, on two devices, is a good number.</li>
+  <li><strong>One address each:</strong> a passkey works only on the address it was made on. After a move to another address, the owner makes a new one there with a setup code, and invites everyone else again.</li>
+  <li><strong>Removing one</strong> signs you out everywhere you used a passkey, and disconnects the AI apps you approved with it.</li>
+  <li><strong>The owner&#39;s last one,</strong> while <code>AUTH_TOKEN</code> does not let them in, goes only when Google or single sign-on surely lets them in: sign in once with that, then remove the passkey from there.</li>
+</ul>
+<h2 id="codes-by-email">Codes by email</h2>
+<p>A short code sent to your email address can sign you in, for example on a computer without your passkey. It is off until the owner turns it on in <strong>Settings &gt; Sign-in &gt; Codes by email</strong>. Email has to be set up first, in <strong>Settings &gt; Notifications &gt; Email settings</strong>.</p>
+<ol>
+  <li>Sign in with a passkey, Google or single sign-on, open <strong>Settings &gt; Sign-in &gt; Codes by email</strong> and press <strong>Send me a code</strong>. Type the code there. Now your address is confirmed.</li>
+  <li>From then on, choose <strong>Sign in with a code by email</strong> on the sign-in page, or when you connect an AI app.</li>
+</ol>
+<ul>
+  <li><strong>The code</strong> works once, for 10 minutes, and only in the browser that asked for it. The mail says whether it opens the dashboard or connects an AI app, and it works only for that. The mail has no link to press. Never give the code to anybody: no admin ever asks for it.</li>
+  <li><strong>A passkey is safer.</strong> Whoever can read your mail can use a code. That includes an AI app that you let read your mail.</li>
+  <li><strong>Not for everybody:</strong> never the owner, never a child in a family, and admins, Auditors and People managers only if the owner turns on <strong>Admins too</strong>.</li>
+  <li><strong>Not for everything:</strong> signed in with a code you can work with notes, tasks, projects and skills, choose your own display settings and disconnect your AI apps. You cannot add passkeys, make keys, turn on notifications in a browser, change your name or address, connect services, manage lockers and people, change rules, approve, or delete for good. Those buttons are left out or refused, and a line says why. Use a passkey, Google or single sign-on for them.</li>
+  <li><strong>Only your own things:</strong> an admin or a locker&#39;s owner who comes in with a code is an ordinary member until they sign in with more. They cannot change other people&#39;s notes or switch off their keys.</li>
+  <li><strong>AI apps:</strong> you can connect one with a code. It keeps working after you sign out, and the activity log has a line about it. The same limits hold for that app: it never deletes for good, and for an admin it changes only their own notes. Apps connected in another way work as before.</li>
+  <li><strong>After a change of your address</strong>, by you, an admin or account sync, the new one has to be confirmed first.</li>
+  <li><strong>No mail?</strong> Look in the spam folder. The page gives the same answer for every address, so it does not say whether yours is known. After 3 codes in an hour, or 6 from several places, no more are sent for that hour, and after 20 none for the rest of a day. Somebody who knows your address could use them up on purpose. A passkey keeps working, so have one.</li>
+  <li><strong>Before you give up a mailbox</strong>, change your address here. Whoever gets that mailbox after you could sign in as you with a code.</li>
+  <li><strong>If email stops working</strong>, no code arrives, and the sign-in page may not say so: it answers before the mail is sent. Sign in another way, or ask an admin for a new invite. The owner sees a note in Settings.</li>
+</ul>
+<p>Turning codes off signs out everybody who used one, and stops the AI apps that were approved with one. Those apps work again if codes are turned on again, so disconnect the ones you do not want.</p>
+<h2 id="inviting-someone">Inviting someone</h2>
+<p>An admin adds the person on the <strong>People</strong> screen, opens them there and makes a sign-in invite. They copy the link and send it, or let Brain Locker email it if email is set up. The link works once, for 7 days. Whoever opens it first gets that account, so send it only to that person.</p>
+<p><strong>An accepted invite ends every way in from before:</strong> passkeys, Google and single sign-on links, also with a former provider, with their sessions, AI apps and devices for notifications. <strong>A token the person got earlier stays,</strong> with its AI apps and script keys, and so do codes by email. To end the token too, choose <strong>Reset token</strong> first and make the invite after that, because a reset ends open invites and sign-ins as well. An invite that was not used, or came too late, ends nothing. Somebody who has a way in that works gets no invite: choose <strong>Take the account back and invite again</strong> first.</p>
+<p><strong>You are an admin and have only a token?</strong> You cannot invite yourself. Ask the owner for an invite, also to move to single sign-on. If you already have a passkey or Google, the owner removes that sign-in first. An invite that you made for yourself before an update does not open any more.</p>
+<h2 id="your-email-address">Your email address</h2>
+<p>Every account has an email address. Whoever adds somebody enters one, and a directory usually sends one. If your account has none, a line at the top asks you for it. You can go on working without it. The People screen shows admins who has none. A <a href="/help/lockers#family-controls">child account</a> may be without one, and the screen says so.</p>
+<ul>
+  <li><strong>An address proves nothing.</strong> It opens no account, and nothing is linked because two addresses are the same. What you typed shows as <strong>Not confirmed</strong> until you typed the code that was sent there, as <a href="#codes-by-email">codes by email</a> ask for.</li>
+  <li><strong>When a way to sign in is added to your account,</strong> a passkey, Google or single sign-on, a line in the dashboard says so for 7 days. If your address is confirmed and email is set up, you also get a mail about it. It has no link. Was it not you? Remove it, a passkey in <strong>Settings &gt; Sign-in &gt; Your passkeys</strong> and Google on the <strong>People</strong> screen, and tell an admin.</li>
+</ul>
+<h2 id="turn-a-way-to-sign-in-off-or-on">Turn a way to sign in off or on</h2>
+<p>The owner can turn each way off, and on again later. Every way has its line in <strong>Settings &gt; Sign-in</strong>, and the switch is on the page behind it: passkeys, Google, single sign-on, <a href="#codes-by-email">codes by email</a> and <a href="#signing-in-with-a-token">tokens</a>. Google and single sign-on have one once they are set up.</p>
+<p>What happens when you turn passkeys, Google or single sign-on off:</p>
+<ul>
+  <li><strong>Nobody can sign in that way,</strong> or connect a new AI app with it. Invites offer only what is on.</li>
+  <li><strong>Whoever signed in that way is signed out,</strong> you too. After you turn it on again they have to sign in once more.</li>
+  <li><strong>Whoever has only that way</strong> cannot get in, and cannot be invited either: an admin first has to choose <strong>Take the account back and invite again</strong> on their page under <strong>People</strong>, which deletes their passkeys and their link. If you only need it off for a while, turn it on again instead: then they get in as before.</li>
+  <li><strong>AI apps that were connected that way</strong> are refused and disconnected the next time they ask for something. They have to be connected again. An app that asked for nothing meanwhile goes on when the way is on again.</li>
+  <li><strong>Nothing is deleted:</strong> the client ID and secret, everybody&#39;s passkeys and their links stay.</li>
+  <li><strong>While single sign-on is off,</strong> nobody who signs in with a passkey or Google can approve what waits for a locker. Approving stays with single sign-on as long as it is set up.</li>
+</ul>
+<p>Before you turn one off, the page says for how many people it is the only way in. You are not in that number, and tokens do not count as another way.</p>
+<p><strong>Nobody can turn off the last way that is sure to work for the owner.</strong> It counts only if it works on the address you have open. Google or single sign-on counts only if you signed in with it this time, because its secret may have expired. If the page asks for that, sign in once with it, then turn the other one off from there. If you lost it anyway, use <a href="#if-you-lost-every-passkey">a setup code</a>: it turns passkeys on again.</p>
+<p>While single sign-on is required, it cannot be turned off. Stop requiring it first, and wait two minutes.</p>
+<p><strong>Admins may change sign-in methods</strong> is a switch for the owner alone, below the list. It is off at first: admins see how each way stands and change none. When it is on, admins who are signed in with a passkey, Google or single sign-on can use the switches too. The keys and secrets, this switch, and whether admins may use codes stay with the owner. So does turning tokens on again after <code>AUTH_TOKEN</code> was changed. The sign-in rules, such as <strong>Require single sign-on</strong>, are open to every admin, as before. Only while <code>AUTH_TOKEN</code> does not let the owner in, nobody but the owner can require single sign-on, signed in with it: that refuses passkeys, and an admin cannot know whether single sign-on lets the owner in. If it is required already, it stays so.</p>
+<p>An admin can turn nothing off that would lock you out. For them only two of your ways in count: <code>AUTH_TOKEN</code>, or a passkey you used in the last 30 days at the address they have open. So while tokens are off and you have only Google or single sign-on, they can turn nothing off. If you moved to a new address less than 30 days ago, remove the passkeys of the old one, or leave this switch off until then.</p>
+<p><strong>New keys for your only way in.</strong> If Google or single sign-on is all that lets you in, its page in Settings says so. You can save new values there, but if they are wrong you can only get in again with <a href="#if-you-lost-every-passkey">a setup code</a>. So try signing in in a private window before you close the one you have open.</p>
+<h2 id="if-you-lost-every-passkey">If you lost every passkey</h2>
+<p><strong>You are not the owner:</strong> ask an admin for a new invite, or the owner if you are an admin yourself. They choose <strong>Take the account back and invite again</strong> on your page under <strong>People</strong>. Your AI apps and script keys then have to be set up again.</p>
+<p><strong>You are the owner:</strong> you need a computer that is signed in to the Cloudflare account Brain Locker runs in. No note is lost.</p>
+<ol>
+  <li>Make a new code that was never used here: <code>openssl rand -base64 32</code></li>
+  <li>Save it in Cloudflare, and paste the code when asked: <code>npx wrangler secret put SETUP_CODE --name YOUR-WORKER-NAME</code>. The name is in the Cloudflare dashboard under <strong>Workers &amp; Pages</strong>. If you are asked to create a new Worker, the name is wrong: answer no.</li>
+  <li>Open your address with <code>/setup</code> at the end, enter the code and create a passkey. If the code is refused, wait up to two minutes and try the same one again.</li>
+  <li>If the page says passkeys cannot sign in yet, open <strong>Settings &gt; Sign-in</strong> before you sign out and choose <strong>Reset saved keys</strong>. Then enter the values you had saved in Settings again. A connected app may ask you to connect it again: do that on its card, without disconnecting first. What is already synced stays.</li>
+  <li>Add a second passkey.</li>
+</ol>
+<p>The code works once. You do not have to delete it, unless the page after creating your passkey asks you to.</p>
+<p>The setup page has a box, &quot;Somebody else may have got in: end everything else of mine&quot;. Leave it off if you only lost your passkeys. Tick it if another person may have had access: it also ends your other passkeys, sign-ins, connected AI apps, backup tokens and script keys.</p>
+<p>Never change or delete the secret <code>AUTH_TOKEN</code> to get back in. It can lock you out.</p>
+<p>If somebody else may know the value of <code>AUTH_TOKEN</code>, deleting the secret in Cloudflare is not enough: while tokens are on, the old value still signs in. Setting a value never used here before ends the old one, and also your passkeys, sign-in link, sessions, script keys and backup tokens.</p>
+<h2 id="sign-in-with-google">Sign in with Google</h2>
+<p>The owner can let people sign in with a Google account, in the dashboard and when they connect an AI app. It works beside passkeys and beside single sign-on. It is off until the owner sets it up.</p>
+<p>You make a client at Google for your own Brain Locker. It takes about five minutes.</p>
+<ol>
+  <li>In Brain Locker, open <strong>Settings &gt; Sign-in &gt; Sign in with Google</strong>. The page shows the address that Google needs: <code>https://YOUR-ADDRESS/sign-in/google/callback</code>. Copy it from there.</li>
+  <li>Open <a href="https://console.developers.google.com/auth/clients" rel="noopener noreferrer">Google&#39;s page for clients</a>. If Google asks for a project, make a new one.</li>
+  <li>The first time, Google asks you to register the app: a name (people see it when they sign in), an email address for questions, and who may use it. Choose <strong>External</strong>. If your organization has Google Workspace and only its own people should sign in, choose <strong>Internal</strong>.</li>
+  <li>Press <strong>Create client</strong> and choose <strong>Web application</strong>.</li>
+  <li>Under <strong>Authorized redirect URIs</strong>, add the address from step 1, exactly as it is. If the page shows two addresses, or people open Brain Locker at more than one, add each of them. Then press <strong>Create</strong>.</li>
+  <li>Copy the client ID and the client secret into Brain Locker and press <strong>Save</strong>. Google shows the secret only once.</li>
+  <li>Press <strong>Link your Google account</strong> and sign in at Google.</li>
+</ol>
+<p><strong>Everybody else</strong> links their Google account in one of two ways:</p>
+<ul>
+  <li>They are signed in already: on the <strong>People</strong> screen they press <strong>Link your Google account</strong>.</li>
+  <li>They are new, or have no way in: send them an invite from the <strong>People</strong> screen. The page it opens lets them choose Google. Nobody can invite themselves, so an admin gets theirs from the owner.</li>
+</ul>
+<p>Good to know:</p>
+<ul>
+  <li>Signing in with Google never makes an account. Somebody without a link or an invite does not get in, even with the same email address as a person here.</li>
+  <li>If Google is turned off, or single sign-on is required, the People screen says <strong>not in use</strong> beside a linked Google account.</li>
+  <li>One person can link one Google account and one of single sign-on, and use either. Whoever is signed in with one adds the other on the <strong>People</strong> screen, never with a token or a code. If you remove one, the other stays, and only what you opened with the removed one ends: its sessions and AI apps. People remove their own Google in the same place, but not if it is their last way in: make a passkey or link single sign-on first. Their single sign-on is for an admin to remove, and that takes both, and the passkeys. After that they need an invite. The owner can remove either. If the other one is then their last way in, they have to be signed in with that other one.</li>
+  <li>Google can say <code>redirect_uri_mismatch</code>. Then the address at Google is not the same as the one on the settings page. A change at Google can take from five minutes to a few hours to work.</li>
+  <li>Brain Locker asks Google only for the name and the email address. For that, you do not need to list test users at Google.</li>
+  <li>Children can use it too, if they have a Google account. In a family, passkeys are often easier for them.</li>
+</ul>
+<h3 id="only-accounts-of-your-organization">Only accounts of your organization</h3>
+<p>In <strong>Settings &gt; Sign-in &gt; Sign in with Google</strong> the owner can enter <strong>Google Workspace domains</strong>, such as <code>example.com</code>, and so can admins if the owner lets them <a href="#turn-a-way-to-sign-in-off-or-on">change sign-in methods</a>. The field is there once Google is set up. It does not need single sign-on. Empty means any Google account.</p>
+<ul>
+  <li><strong>For everybody but the owner:</strong> Google then works only for accounts of these organizations, to sign in, to link, to use an invite and to connect an AI app. An invite that was tried with another account can still be used.</li>
+  <li><strong>What counts:</strong> Google says which organization an account belongs to. The text of an address does not count. A private Google account belongs to none, and <code>team.example.com</code> is not <code>example.com</code>.</li>
+  <li><strong>Before you save,</strong> the page says how many people have an account from elsewhere, and names those who have no other way in. Give them another way first, such as a passkey. When you save, everybody with an account from elsewhere is signed out, and AI apps they connected with it stop working. If you allow their organization later, they sign in again and connect their AI apps again.</li>
+  <li><strong>Google as your single sign-on</strong> is held to these domains too.</li>
+  <li><strong>People who linked Google before an update to 0.6.0</strong> sign in with it once more, because their domain is not known yet. Their AI apps wait until then.</li>
+  <li>Take the domains out and any Google account works again. Nobody has to link again.</li>
+</ul>
+<p><strong>Require single sign-on</strong> turns this off, as it does passkeys. If Google should be your single sign-on, enter it there instead: the issuer address is <code>https://accounts.google.com</code>, and the address to add at Google is the one on the single sign-on page. Then this button goes away.</p>
+<p><strong>Moving Google from one place to the other needs new links.</strong> A link counts only for the place it was made in, so a private Google account that somebody linked with the button never becomes single sign-on. The old links are kept but do not sign anybody in. An admin removes a person&#39;s sign-in on the <strong>People</strong> screen and sends a new invite. The owner removes their own and links again. If you move Google back, the links that are still there work again. The page of a person shows such a link as <strong>Former provider</strong>, and an admin can remove it there. AI apps that were connected before stay connected until the sign-in is removed. While single sign-on is required, only those connected through the provider that is set up now work.</p>
+<h2 id="single-sign-on">Single sign-on</h2>
+<p>The owner can let people sign in with a company account, through any provider that supports OpenID Connect. This is for companies: once 5 or more people can sign in, they need a <a href="/help/license">license</a> to set it up. <a href="/help/license#what-a-family-cannot-turn-on">A family cannot turn it on</a>. Once it is set up it goes on working, and new values can always be saved.</p>
+<ol>
+  <li>In your provider, create an app and add this sign-in address: <code>https://YOUR-ADDRESS/sign-in/callback</code></li>
+  <li>In <strong>Settings &gt; Sign-in &gt; Single sign-on</strong>, enter the issuer address, client ID and client secret, and save them together.</li>
+  <li>Press <strong>Test sign-in</strong>, then link your own account and sign in once to be sure.</li>
+  <li>Invite people from the People screen. Signing in never creates an account by itself.</li>
+</ol>
+<p>The issuer address has to be exactly what your provider calls itself, with or without a slash at the end, and with the same capitals. Leave it as it is once people are linked. If it is changed by only that much, nobody can sign in, and while single sign-on is required connected AI apps wait. Put the old address back and both work again.</p>
+<p><strong>Require single sign-on</strong>, in <strong>Settings &gt; Sign-in &gt; Sign-in rules</strong>, turns passkeys and <a href="#sign-in-with-google">Google</a> off for everyone. If your provider is down then, nobody can sign in, and the owner gets in with a new setup code.</p>
+<h3 id="what-people-with-single-sign-on-may-also-use">What people with single sign-on may also use</h3>
+<p>In <strong>Settings &gt; Sign-in &gt; Sign-in rules</strong> the owner decides this, and admins if the owner lets them <a href="#turn-a-way-to-sign-in-off-or-on">change sign-in methods</a>. The rules show once single sign-on is set up. Until you change one, everything is allowed.</p>
+<p>Passkeys, Google and codes by email are each yes or no, for people who have single sign-on linked. Off ends their sessions of that way at once, and their AI apps that were connected with it are refused. If you allow it again, they sign in again and connect those AI apps again. Their passkeys and links stay. People without single sign-on keep what they have. Tokens are not in this: they have <a href="#signing-in-with-a-token">a switch of their own</a>.</p>
+<p>Which Google accounts are accepted at all is on <a href="#only-accounts-of-your-organization">the page of Google</a>.</p>
+<p>None of this applies to the owner, so that a wrong rule cannot shut you out. <strong>Require single sign-on</strong> is stricter: then nobody uses anything else, whatever stands here.</p>
+<p>Only a link with the provider that is set up now counts. If you change the provider, or delete it, the rules stop for whoever has only a link with the former one, and they sign in again. If you only turn single sign-on off, the rules still hold. The page says so when they could leave somebody without a way in.</p>
+<h2 id="account-sync">Account sync</h2>
+<p>If your company keeps its people in a directory such as Microsoft Entra ID or Okta, that directory can add people here and switch them off when they leave. The standard for this is called SCIM. It is off until the owner sets it up. This is for companies: once 5 or more people can sign in, they need a <a href="/help/license">license</a>. <a href="/help/license#what-a-family-cannot-turn-on">A family cannot turn it on</a>.</p>
+<ol>
+  <li>In <strong>Settings &gt; Sign-in &gt; Account sync (SCIM)</strong>, press <strong>Make token</strong>. Copy the address and the token. The token is shown once.</li>
+  <li>Enter both in your directory: see <a href="#microsoft-entra-id">Microsoft Entra ID</a>, <a href="#okta">Okta</a> or <a href="#google-workspace">Google Workspace</a>.</li>
+  <li>Send an invite to each new person from the People screen. Account sync makes the account, but not the way to sign in.</li>
+</ol>
+<p>What it does:</p>
+<ul>
+  <li><strong>Added in the directory:</strong> the person gets a plain account here. If the directory sends no email address, the dashboard asks the person for one. Somebody who is here already is linked, and not made twice, if their email address here is their user name in the directory (<code>userName</code>). If only the email address in the directory is the same, a directory that looks people up by user name gets an error for that person, and nothing changes here. Then change their email address here to that user name, or let the directory send their email address as <code>userName</code>, and let it try again. Before a <a href="#directory-groups">directory group</a> brings such an account into a locker, the owner confirms it.</li>
+  <li><strong>Switched off or deleted there:</strong> they lose access here at once, on every device and in every AI app. Their notes stay until an admin removes the person.</li>
+  <li><strong>Switched on again:</strong> they come back, with a new invite if they used a passkey. Someone an admin suspended by hand stays suspended.</li>
+  <li><strong>Another email address there:</strong> changed here too. Open invites for that person end with the old address, and Activity says so. Make a new one. If the directory sends no address, the one here stays.</li>
+</ul>
+<p><strong>Without a license:</strong> after <a href="/help/license#without-a-license">the 30 days</a>, account sync goes on. Whoever leaves is still switched off at once, and whoever was in before can come back. New people get an account here that is switched off, and wait. Once a license is entered, an admin presses <strong>Let them in</strong> on the <strong>People</strong> screen.</p>
+<p>It never makes an admin, never changes the owner, and never suspends the last admin. <strong>Turn off</strong> ends the sync, and nobody loses access by that.</p>
+<h3 id="directory-groups">Directory groups</h3>
+<p>A group in your directory can decide who is in a shared locker. For example, everybody in &quot;Marketing&quot; gets the Marketing locker.</p>
+<ol>
+  <li>Make the locker first, if it is not there. You must be in it yourself. Account sync never makes or deletes a locker.</li>
+  <li>Send the group from your directory. By itself it changes nothing here.</li>
+  <li>In <strong>Settings &gt; Sign-in &gt; Directory groups</strong>, choose the locker for that group. The line is there once account sync has a token. You first see by name who comes in, and who has to wait for you. <strong>They will see every note in that locker, old ones too.</strong> Then press <strong>Link</strong>.</li>
+</ol>
+<p>From then on:</p>
+<ul>
+  <li>Who joins the group comes into the locker, as a member, if account sync made their account. Anybody else <a href="#confirm-an-account-that-was-here-first">waits for you</a>. Who leaves the group goes out. What they wrote there stays.</li>
+  <li>Only people whom a group brought in can go out this way. Whoever you added by hand stays.</li>
+  <li>Someone in two groups for the same locker goes out only when they are in neither.</li>
+  <li><strong>Admins are not brought in</strong>, because an admin can manage every locker they are in. The page names them, and you add them by hand.</li>
+  <li>To take someone out for good, take them out of the group in your directory. If you only do it here, the next change there can bring them back.</li>
+  <li>If you end the link, or turn account sync off, everybody stays in the locker. The page says how many, and you take them out by hand.</li>
+</ul>
+<h3 id="confirm-an-account-that-was-here-first">Confirm an account that was here first</h3>
+<p>People choose their own name and email address here. So an account that was here before your directory could carry somebody else&#39;s address. A group does not bring it in until you confirm that it belongs to that person.</p>
+<p>Whoever waits is listed below the groups, with their address, whether the account was here first, and who set the address last if that is known. A name proves nothing. If somebody set the address themselves and you are not sure, ask that person first, not by a message to that address alone. Then press <strong>Confirm</strong>.</p>
+<ul>
+  <li>If the address changes later, or your directory changes the person&#39;s user name or ID, the confirmation ends, and it stays ended when the old one is put back. They go out of the lockers the group gave them, and you are asked again.</li>
+  <li>Accounts that your directory made with version 0.3.3 or older wait too, because older versions did not note who made them.</li>
+  <li>Is it the wrong person? Do not confirm: the account stays out of the lockers. Your directory still takes it for that person, so the right one gets no account. That ends when you remove the wrong account on the People screen.</li>
+</ul>
+<h3 id="microsoft-entra-id">Microsoft Entra ID</h3>
+<p>The steps follow <a href="https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups" rel="noopener noreferrer">Microsoft&#39;s own page</a>, read on 2026-12-23.</p>
+<ol>
+  <li>In the Microsoft Entra admin center, open <strong>Entra ID &gt; Enterprise apps &gt; New application &gt; Create your own application</strong>. Choose the option for an app that is not in the gallery.</li>
+  <li>In the app, open <strong>Provisioning &gt; New configuration</strong>. Enter the address as <strong>Tenant URL</strong> and the token as <strong>Secret Token</strong>. Press <strong>Test Connection</strong>, then <strong>Create</strong>.</li>
+  <li>In <strong>Users and groups</strong>, assign the people and groups you want to send. Nobody else is sent. Assigning groups needs Entra ID P1 or P2.</li>
+  <li>In <strong>Attribute mapping</strong>, for people, set <code>externalId</code> to <code>objectId</code>. An ID that is never given to somebody else keeps an old account from going to a new person.</li>
+  <li>Try one person with <strong>Provision on-demand</strong>, then press <strong>Start provisioning</strong>.</li>
+</ol>
+<p>Entra sends changes about every 40 minutes, so someone who leaves can keep access that long. In a hurry, suspend them on the People screen too. <a href="https://learn.microsoft.com/en-us/entra/identity/app-provisioning/how-provisioning-works" rel="noopener noreferrer">A group inside a group is not sent</a>: assign each group itself.</p>
+<h3 id="okta">Okta</h3>
+<p>The steps follow Okta&#39;s own pages on <a href="https://help.okta.com/en-us/content/topics/apps/apps_app_integration_wizard_scim.htm" rel="noopener noreferrer">provisioning</a> and <a href="https://help.okta.com/en-us/content/topics/users-groups-profiles/usgp-enable-group-push.htm" rel="noopener noreferrer">Group Push</a>, read on 2026-12-23.</p>
+<ol>
+  <li>You need an app integration in Okta that can have SCIM. Okta&#39;s page says which kinds can. An OpenID Connect app for single sign-on often cannot, and then you make a second one (SAML or SWA) only for this. In its <strong>General</strong> tab, edit <strong>App Settings</strong>, choose <strong>SCIM</strong> for <strong>Provisioning</strong> and save.</li>
+  <li>In <strong>Provisioning &gt; Integration</strong>, enter the address as <strong>SCIM connector base URL</strong>, and <code>userName</code> as the unique identifier. Choose <strong>Push New Users</strong>, <strong>Push Profile Updates</strong> and <strong>Push Groups</strong>.</li>
+  <li>For <strong>Authentication Mode</strong>, choose <strong>HTTP Header</strong> and paste the token.</li>
+  <li>In <strong>Provisioning &gt; <a href="https://developer.okta.com/docs/guides/scim-provisioning-integration-connect/main/#to-app" rel="noopener noreferrer">To App</a></strong>, allow creating, updating and deactivating people. Then assign the people.</li>
+  <li>For groups, open <strong>Push Groups</strong> and pick them by name. Okta says not to use one group for both assigning the app and Group Push, so make a separate group for that.</li>
+</ol>
+<h3 id="google-workspace">Google Workspace</h3>
+<p>Google&#39;s sync <strong>sends people, not groups</strong>. You can choose which groups of people are sent, but the group itself does not arrive here. So add people to lockers by hand.</p>
+<p>For an app that is not in Google&#39;s own list, such as this one, Google calls it a beta, and only some organizations have it. It also needs a SAML app in the Google Admin console, and Brain Locker does not sign people in with SAML, so that app would be there only for the sync. If you have both, follow <a href="https://knowledge.workspace.google.com/admin/users/advanced/automated-user-provisioning-with-custom-scim-profiles" rel="noopener noreferrer">Google&#39;s own page</a> (read on 2026-12-23), with the address as <strong>Endpoint URL</strong> and the token as <strong>Access token</strong>.</p>
+<p><strong>Not tried for real yet:</strong> account sync was built and tested against what Microsoft and Okta describe, but not with a real company directory. Try it with one person and one small group first.</p>
+<h2 id="signing-in-with-a-token">Signing in with a token</h2>
+<p>A Brain Locker that was set up with the secret <code>AUTH_TOKEN</code> and no setup code also lets people sign in with a token. Once everyone has a passkey, Google or single sign-on, the owner can turn this off in <strong>Settings &gt; Sign-in &gt; Token sign-in</strong>. The page first shows who would be left without a way in.</p>
+</main>
+<nav aria-labelledby="all-help">
+<h2 id="all-help">All help pages</h2>
+<ul>
+  <li><a href="/help/getting-started">Getting started</a></li>
+  <li><a href="/help/signing-in" aria-current="page">Signing in</a></li>
+  <li><a href="/help/connect-ai-apps">Connecting your AI apps</a></li>
+  <li><a href="/help/saving-and-finding">Saving and finding</a></li>
+  <li><a href="/help/lockers">Lockers: who can see what</a></li>
+  <li><a href="/help/teams-and-approvals">People and approvals</a></li>
+  <li><a href="/help/skills">Skills</a></li>
+  <li><a href="/help/connected-apps">Connected apps</a></li>
+  <li><a href="/help/backup-and-restore">Backup and restore</a></li>
+  <li><a href="/help/git-backup">A daily copy in git</a></li>
+  <li><a href="/help/ai-limit-and-costs">AI limit and costs</a></li>
+  <li><a href="/help/updating">Updating</a></li>
+  <li><a href="/help/privacy">Privacy</a></li>
+  <li><a href="/help/license">License for companies</a></li>
+  <li><a href="/help/logs">Logs</a></li>
+  <li><a href="/help/security">Security</a></li>
+  <li><a href="/help/script-keys">Script keys</a></li>
+  <li><a href="/help/troubleshooting">Troubleshooting</a></li>
+</ul>
+</nav>
+</div>
+</body>
+</html>

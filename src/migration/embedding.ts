@@ -37,10 +37,16 @@
  * resuming costs nothing already paid for.
  */
 import type { Env } from "../env";
-import { DEFAULTS, type Config } from "../config";
-import { storeEntry } from "../capture/store";
+import { DEFAULTS, dropForeignDuplicateLimits, type Config } from "../config";
+import { IndexWriteRefusedError, storeEntry } from "../capture/store";
+import { embed } from "../lib/ai";
+import { WAITING_LOCKERS_SQL } from "../lib/lockers";
+import { isAiAllowanceError } from "../lib/ai-budget";
 import { INDEXABLE_SQL } from "../capture/lifecycle";
+import { buildStandingCache, type KnownVector } from "../standing/cache";
 import { chunkText } from "../text/chunk";
+import { deleteOrQueueEntryVectors, type OwnedVectors } from "../vectorize/batch";
+import { checkVectorizeHealth } from "../vectorize/health";
 import {
   MIGRATION_CHUNK_BUDGET,
   MIGRATION_MAX_ENTRIES_PER_BATCH,
@@ -74,12 +80,14 @@ export interface MigrationState {
    *  is always recomputed, because the table changes under us. */
   totalAtStart: number;
   finishedAt?: number;
+  /** Workspaces whose standing cache still has to be rebuilt. The run is not done while any is left. */
+  standingOwed?: string[];
 }
 
 export interface BatchResult {
   processed: number;
   failed: number;
-  /** Recomputed every batch — callers loop until it reaches 0, the convention
+  /** Recomputed every batch. Loop until `done`, not until this is 0: a standing cache may still be owed. The convention
    *  `/vectorize-pending` and the integration syncs already use. */
   remaining: number;
   total: number;
@@ -92,6 +100,8 @@ export interface BatchResult {
   stalled: boolean;
   /** Set when `stalled`, for the message the user sees. Never a raw error. */
   stalledReason?: string;
+  /** The memory the batch stopped at: later batches start at it again, so the owner must be able to find it. */
+  failedId?: string;
 }
 
 /**
@@ -104,7 +114,7 @@ export interface BatchResult {
  * "not searchable" counts did not, so a dismissed pattern was reported as
  * broken and repaired back into the index.
  */
-const NOT_DEPRECATED = INDEXABLE_SQL;
+const NOT_DEPRECATED = `${INDEXABLE_SQL} AND workspace_id NOT IN ${WAITING_LOCKERS_SQL}`;
 
 export async function readMigration(env: Env): Promise<MigrationState | null> {
   try {
@@ -121,12 +131,69 @@ export async function readMigration(env: Env): Promise<MigrationState | null> {
   }
 }
 
+/** How long Vectorize may take to show what was just written to it. */
+const SETTLE_MS = 10 * 60_000;
+/** The last batch waits this long, this many times, for a standing memory's vector. In one request, because the desktop app
+ *  gives up after three answers that show no progress, and under its 120 s timeout. */
+const STANDING_WAIT_MS = 30_000;
+const STANDING_WAITS = 3;
+
+/**
+ * What the dashboard offers: "continue" an unfinished rebuild, "rebuild" when the bound index holds none of the oldest
+ * memories, as after a model change, or null. Null too while the index cannot be used, or was rebuilt only just now.
+ */
+export async function rebuildNeeded(env: Env, config: Readonly<Config>): Promise<"continue" | "rebuild" | null> {
+  if (!(await checkVectorizeHealth(env, config)).ok) return null;
+  const state = await readMigration(env);
+  if (state?.model === config.EMBEDDING_MODEL) {
+    if (!state.finishedAt) return "continue";
+    if (Date.now() - state.finishedAt < SETTLE_MS) return null;
+  }
+  // scope-exempt: owner-only and deployment-wide; reads vector ids, and only yes or no reaches the response
+  const { results } = await env.DB.prepare(`SELECT vector_ids FROM entries WHERE ${NOT_DEPRECATED} AND vector_ids <> '[]' ORDER BY created_at ASC, id ASC LIMIT 5`)
+    .all<{ vector_ids: string }>();
+  const ids = results.map((r) => (JSON.parse(r.vector_ids) as string[])[0]);
+  return ids.length && !(await env.VECTORIZE.getByIds(ids)).length ? "rebuild" : null;
+}
+
+/**
+ * True for one of two starts at the same moment. The ledger cannot tell them apart: it is written after the first batch,
+ * and KV may show it elsewhere later still. A start that died without a ledger is free again after SETTLE_MS.
+ */
+export async function claimRebuild(env: Env): Promise<boolean> {
+  const now = Date.now();
+  const { results } = await env.DB.prepare(
+    `INSERT INTO sign_in_state (name, value, updated_by, updated_at) VALUES ('REBUILD_STARTED', '', '', ?1)
+     ON CONFLICT(name) DO UPDATE SET updated_at = excluded.updated_at WHERE sign_in_state.updated_at <= ?2 RETURNING name`,
+  ).bind(now, now - SETTLE_MS).all();
+  return (results ?? []).length > 0;
+}
+
+export async function releaseRebuild(env: Env): Promise<void> {
+  await env.DB.prepare(`DELETE FROM sign_in_state WHERE name = 'REBUILD_STARTED'`).run();
+}
+
+/**
+ * The settings a rebuild from the dashboard goes to. A stored search model whose size the bound index does not have, while
+ * the shipped model's size fits, was left behind when the index was replaced: then it is the shipped model.
+ * `ask`: also when only the model is stored, because its size was the shipped one then. Only the model itself can tell.
+ */
+export async function rebuildConfig(env: Env, config: Readonly<Config>, ask = false): Promise<Readonly<Config>> {
+  if (config.EMBEDDING_MODEL === DEFAULTS.EMBEDDING_MODEL && config.EMBEDDING_DIM === DEFAULTS.EMBEDDING_DIM) return config;
+  if ((await checkVectorizeHealth(env, config)).dimensions !== DEFAULTS.EMBEDDING_DIM) return config;
+  const leftBehind = config.EMBEDDING_DIM !== DEFAULTS.EMBEDDING_DIM
+    // Any other failure, such as used up AI units, says nothing about the size.
+    || (ask && await embed("size", "document", env, config).then(() => false, (e) => / returned \d+ dimensions /.test(String(e))));
+  return leftBehind ? { ...config, EMBEDDING_MODEL: DEFAULTS.EMBEDDING_MODEL, EMBEDDING_DIM: DEFAULTS.EMBEDDING_DIM } : config;
+}
+
 async function writeMigration(env: Env, state: MigrationState): Promise<void> {
   await env.OAUTH_KV.put(MIGRATION_KEY, JSON.stringify(state));
 }
 
 export async function clearMigration(env: Env): Promise<void> {
   await env.OAUTH_KV.delete(MIGRATION_KEY);
+  await releaseRebuild(env);
 }
 
 /** Entries that would be re-embedded, and the vectors they would produce. */
@@ -208,7 +275,7 @@ async function countRemaining(
 export function looksLikeBudgetError(e: unknown): boolean {
   const text = String((e as Error)?.message ?? e).toLowerCase();
   return (
-    text.includes("4006") ||
+    isAiAllowanceError(e) ||
     text.includes("quota") ||
     text.includes("capacity") ||
     text.includes("rate limit") ||
@@ -230,15 +297,26 @@ export function looksLikeBudgetError(e: unknown): boolean {
  * vector's `created_at` metadata to migration time — and recall's keyword fusion
  * reads that metadata.
  *
- * `deleteStaleVectors` is deliberately not called. The old vectors live in the
- * index being abandoned, so deleting them one by one would cost thousands of
- * calls to empty something that is about to be dropped whole.
+ * The vectors a row listed before are deleted from the bound index. After a model
+ * change they are in the index being abandoned, and one lookup per batch finds
+ * nothing. On a repeat over the same index they would otherwise stay for good,
+ * with their text, because no row lists them any more.
+ *
+ * `restart` ignores the ledger and begins at the first entry.
  */
 export async function runBatch(
   env: Env,
   config: Readonly<Config> = DEFAULTS,
+  restart = false,
+  actorId = "",
 ): Promise<BatchResult> {
-  const existing = await readMigration(env);
+  const ledger = await readMigration(env);
+  if (ledger?.model !== config.EMBEDDING_MODEL) {
+    // Before the first memory is back in the index. Thrown, so a failed write starts no rebuild and the caller tries again.
+    const dropped = await dropForeignDuplicateLimits(env, config.EMBEDDING_MODEL, actorId);
+    if (!dropped.ok) throw new Error(dropped.error);
+  }
+  const existing = restart ? null : ledger;
 
   // A target change mid-run invalidates the cursor: entries before it hold
   // vectors from the previous target. Start again rather than finish a rebuild
@@ -263,7 +341,7 @@ export async function runBatch(
         .all();
 
   const rows = (page.results ?? []) as Record<string, unknown>[];
-  if (rows.length === 0) {
+  if (rows.length === 0 && !state.standingOwed?.length) {
     const finished: MigrationState = { ...state, finishedAt: Date.now() };
     await writeMigration(env, finished);
     return {
@@ -281,6 +359,10 @@ export async function runBatch(
   let chunkBudget = MIGRATION_CHUNK_BUDGET;
   let lastReached: { created_at: number; id: string } | null = null;
   let stalledReason: string | undefined;
+  const replaced: OwnedVectors[] = [];
+  let failedId: string | undefined;
+  // Seeded with what an earlier batch could not rebuild.
+  const standing = new Map<string, KnownVector[]>((state.standingOwed ?? []).map(id => [id, []]));
 
   for (const row of rows) {
     const content = row.content as string;
@@ -307,15 +389,21 @@ export async function runBatch(
       );
       // Lost the compare-and-set (content edited, or the row shared or moved during the embed): the
       // upload is settled, and the cursor stays in front of this row so the next batch retries it.
-      if (stored.committed === false) { failed++; break; }
+      if (stored.committed === false) { failed++; failedId = row.id as string; break; }
+      replaced.push({ entryId: row.id as string, vectorIds: JSON.parse((row.vector_ids as string) ?? "[]") });
+      if (stored.values && (row.tags as string).toLowerCase().includes('"standing:active"')) {
+        const workspaceId = row.workspace_id as string;
+        standing.set(workspaceId, [...(standing.get(workspaceId) ?? []), { id: row.id as string, vector: stored.values, vectorId: stored.vectorIds[0] }]);
+      }
       processed++;
       // Only advance past entries that actually succeeded. A failed entry stays
       // in front of the cursor so a later run retries it.
       lastReached = { created_at: row.created_at as number, id: row.id as string };
     } catch (e) {
       failed++;
+      failedId = row.id as string;
       console.error("Migration re-embed failed for entry", row.id, e);
-      if (looksLikeBudgetError(e)) {
+      if (looksLikeBudgetError(e instanceof IndexWriteRefusedError ? e.cause : e)) {
         stalledReason = "budget";
         break;
       }
@@ -328,12 +416,38 @@ export async function runBatch(
     if (chunkBudget <= 0) break;
   }
 
+  await deleteOrQueueEntryVectors(env, replaced);
+
+  // A standing cache built with the previous model reads as absent, and a read never rebuilds an absent one, so standing
+  // memories would stay silent until the next edit of one. A failure is kept for the next batch, never counted as finished.
+  // `retryAt`: a memory was left out because no vector of it can be read yet. That is owed too, but with nothing left to
+  // embed it is waited for here and then let go: one that never becomes readable must not keep the rebuild open.
+  const standingOwed: string[] = [];
+  let toBuild = [...standing];
+  for (let waits = rows.length ? 0 : STANDING_WAITS; ; waits--) {
+    const unreadable: typeof toBuild = [];
+    for (const [workspaceId, known] of toBuild) {
+      try {
+        const cache = await buildStandingCache(env, config, workspaceId, known, { throwOnWriteFailure: true });
+        if (cache.retryAt) unreadable.push([workspaceId, known]);
+      } catch (e) {
+        standingOwed.push(workspaceId);
+        console.error("Standing cache rebuild failed, kept for the next batch:", e);
+      }
+    }
+    toBuild = unreadable;
+    if (!toBuild.length || !waits) break;
+    await new Promise(resolve => setTimeout(resolve, STANDING_WAIT_MS));
+  }
+  if (rows.length) standingOwed.push(...toBuild.map(([workspaceId]) => workspaceId));
+
   const next: MigrationState = {
     ...state,
     cursorCreatedAt: lastReached?.created_at ?? state.cursorCreatedAt,
     cursorId: lastReached?.id ?? state.cursorId,
     processed: state.processed + processed,
     failed: state.failed + failed,
+    standingOwed,
   };
 
   const remaining = await countRemaining(
@@ -344,8 +458,8 @@ export async function runBatch(
 
   // Nothing moved. Keep the cursor, stop the run, and let the caller say so —
   // continuing would repeat one failure for every entry left.
-  const stalled = processed === 0 && failed > 0;
-  const done = remaining === 0 && !stalled;
+  const stalled = processed === 0 && (failed > 0 || standingOwed.length > 0);
+  const done = remaining === 0 && !stalled && !standingOwed.length;
 
   await writeMigration(
     env,
@@ -360,5 +474,6 @@ export async function runBatch(
     done,
     stalled,
     ...(stalled ? { stalledReason: stalledReason ?? "failing" } : {}),
+    ...(failedId ? { failedId } : {}),
   };
 }

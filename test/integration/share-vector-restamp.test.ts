@@ -178,7 +178,7 @@ describe("share/unshare re-stamps Vectorize workspace_id", () => {
     const res = await worker.fetch(req("POST", "/share", { body: { id } }), env, shareCall.ctx);
     expect(res.status).toBe(200);
     const data = await res.json() as any;
-    expect(data).toEqual({ ok: true, id, status: "shared", workspaceId: roots.companyWorkspaceId });
+    expect(data).toEqual({ ok: true, id, status: "shared", workspaceId: roots.companyWorkspaceId, fromWorkspaceId: roots.ownerPersonalWorkspaceId });
 
     // The waitUntil'd restamp rejects internally (non-fatal by contract) —
     // draining it must not throw or leave an unhandled rejection.

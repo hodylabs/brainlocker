@@ -1,0 +1,97 @@
+<!doctype html>
+<!-- Made from docs/help/script-keys.md by npm run help:build. Do not edit it here. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="A script or a shortcut uses a key instead of your sign-in. The key does only what you tick, and it always ends. AI apps such as Claude and ChatGPT do not use keys: they connect by signing in. The hooks you can install next to Claude Code or Codex are scripts, so they do." />
+  <title>Script keys · Brain Locker help</title>
+  <link rel="icon" href="/sb-mark-square.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/help/help.css" />
+  <script src="/help/help.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<header>
+  <a class="brand" href="/help/"><img class="light" src="/brand-lockup.png" alt="Brain Locker" width="864" height="86" /><img class="dark" src="/brand-lockup-reverse.png" alt="Brain Locker" width="864" height="86" /> <span>Help</span></a>
+  <a class="open" href="/">Open Brain Locker</a>
+</header>
+<div class="columns">
+<main id="main" tabindex="-1">
+<h1 id="script-keys">Script keys</h1>
+<p>A script or a shortcut uses a key instead of your sign-in. The key does only what you tick, and it always ends. AI apps such as Claude and ChatGPT do not use keys: they <a href="/help/connect-ai-apps">connect by signing in</a>. The hooks you can install next to Claude Code or Codex are scripts, so they do.</p>
+<h2 id="make-a-key">Make a key</h2>
+<ol>
+  <li>Sign in with a passkey, Google or single sign-on.</li>
+  <li>Open <strong>Settings &gt; Backup &gt; Keys for scripts</strong> and press <strong>Make a key</strong>.</li>
+  <li>Give it a name, tick what it may do, choose which notes it reaches and when it ends: 30, 90 or 180 days, or 1 year.</li>
+  <li>Copy it. It is shown once.</li>
+</ol>
+<p>Tick as little as you can. A key that only saves cannot leak what you know. You can have 10 working keys. <strong>Switch off</strong> ends one at once.</p>
+<p>A key can never sign in here, approve notes, delete for good, or manage people and settings.</p>
+<h2 id="save-a-note">Save a note</h2>
+<pre tabindex="0"><code>curl -X POST https://YOUR-ADDRESS/capture \
+  -H &quot;Authorization: Bearer YOUR-KEY&quot; \
+  -H &quot;Content-Type: application/json&quot; \
+  -d &#39;{&quot;content&quot;:&quot;The spare key is with Sam&quot;,&quot;source&quot;:&quot;script&quot;}&#39;</code></pre>
+<p><code>&quot;ok&quot;: true</code> in the answer means that it was saved. If the same text is already there, the answer is <code>&quot;ok&quot;: false</code> with <code>&quot;duplicate&quot;: true</code>, also with status 200. The key needs <strong>Add and change notes</strong>.</p>
+<p>A key that may save but not read or download gets the same answer either way, because the other one would tell it what you already have. So with such a key the same text sent twice is kept twice, and the second is marked as a possible duplicate.</p>
+<h2 id="search">Search</h2>
+<pre tabindex="0"><code>curl -X POST https://YOUR-ADDRESS/recall \
+  -H &quot;Authorization: Bearer YOUR-KEY&quot; \
+  -H &quot;Content-Type: application/json&quot; \
+  -d &#39;{&quot;query&quot;:&quot;where is the spare key&quot;}&#39;</code></pre>
+<p>This needs version 0.6.0 or newer. <code>GET /recall?query=...</code> still works, but then the words are in the web address, and a log or a proxy on the way can keep that.</p>
+<p>The key needs <strong>Read notes</strong>.</p>
+<h2 id="what-each-tick-allows">What each tick allows</h2>
+<ul>
+  <li><strong>Read notes:</strong> <code>POST /recall</code>, and <code>GET /recall</code>, <code>/list</code>, <code>/count</code> and <code>/brief</code></li>
+  <li><strong>Add and change notes:</strong> <code>POST /capture</code>, <code>/append</code>, <code>/update</code>, <code>/import</code> and <code>/vectorize-pending</code></li>
+  <li><strong>Move notes to the trash:</strong> <code>POST /forget</code></li>
+  <li><strong>Export:</strong> <code>GET /export</code></li>
+</ul>
+<p>Every working key may also ask <code>GET /health</code>. Anything else is refused, as if the key did not exist.</p>
+<h2 id="when-a-key-is-refused">When a key is refused</h2>
+<ul>
+  <li><strong>401:</strong> the key ended, was switched off or was copied wrongly, or a tick is missing. If <code>GET /health</code> answers 200 with it, the key works and a tick is missing.</li>
+  <li><strong>403</strong> with the code <code>key_locker</code>: the key is not for that locker.</li>
+  <li><strong>409</strong> with the code <code>locker_closed</code>: that locker is off. An admin can turn it on in <strong>Settings &gt; Lockers</strong>. With the code <code>changed</code>, something else changed the note at the same moment: try again.</li>
+</ul>
+<h2 id="from-an-iphone-or-ipad">From an iPhone or iPad</h2>
+<p>In Apple&#39;s Shortcuts app, make a shortcut with these steps:</p>
+<ol>
+  <li><strong>Ask for Input</strong>, or <strong>Dictate Text</strong> to speak it.</li>
+  <li><strong>Get Contents of URL</strong> with <code>https://YOUR-ADDRESS/capture</code>. Set the method to POST, add a header <code>Authorization</code> with the value <code>Bearer YOUR-KEY</code>, and a JSON body with two text fields: <code>content</code> (the text from step 1) and <code>source</code> (<code>ios</code>).</li>
+  <li><strong>Show Result</strong>, so you see that it worked.</li>
+</ol>
+<p>Do not share the shortcut: your key is in it.</p>
+<h2 id="coding-tools">Coding tools</h2>
+<p>Claude Code, Codex, Grok Build (was Cursor) and others can look up a project when a session starts, and some can save the conversation when it ends. The scripts are in the <code>integrations</code> folder of the Brain Locker code, each with its own steps and a note on how far it was tested. They use a script key too, and read your address and key from <code>~/.config/brainlocker/config.json</code>.</p>
+</main>
+<nav aria-labelledby="all-help">
+<h2 id="all-help">All help pages</h2>
+<ul>
+  <li><a href="/help/getting-started">Getting started</a></li>
+  <li><a href="/help/signing-in">Signing in</a></li>
+  <li><a href="/help/connect-ai-apps">Connecting your AI apps</a></li>
+  <li><a href="/help/saving-and-finding">Saving and finding</a></li>
+  <li><a href="/help/lockers">Lockers: who can see what</a></li>
+  <li><a href="/help/teams-and-approvals">People and approvals</a></li>
+  <li><a href="/help/skills">Skills</a></li>
+  <li><a href="/help/connected-apps">Connected apps</a></li>
+  <li><a href="/help/backup-and-restore">Backup and restore</a></li>
+  <li><a href="/help/git-backup">A daily copy in git</a></li>
+  <li><a href="/help/ai-limit-and-costs">AI limit and costs</a></li>
+  <li><a href="/help/updating">Updating</a></li>
+  <li><a href="/help/privacy">Privacy</a></li>
+  <li><a href="/help/license">License for companies</a></li>
+  <li><a href="/help/logs">Logs</a></li>
+  <li><a href="/help/security">Security</a></li>
+  <li><a href="/help/script-keys" aria-current="page">Script keys</a></li>
+  <li><a href="/help/troubleshooting">Troubleshooting</a></li>
+</ul>
+</nav>
+</div>
+</body>
+</html>

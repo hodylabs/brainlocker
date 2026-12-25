@@ -6,7 +6,9 @@
 /* ── Tiles ─────────────────────────────────────────────────────────────── */
 .tiles {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  /* As many as there are: an older Worker sends no skills. */
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 16px;
   margin-top: 26px;
 }
@@ -16,6 +18,13 @@
 }
 
 .tile {
+  /* A tile is a <button>: drop the browser's own border and centring. */
+  border: 0;
+  font: inherit;
+  text-align: left;
+  /* The numbers on one line, however long the words below them. */
+  display: flex;
+  flex-direction: column;
   background: var(--surface-muted);
   border-radius: var(--r-card);
   padding: 18px 22px 16px;
@@ -102,6 +111,17 @@
 .span3 {
   grid-column: span 3;
 }
+/* A new install has one panel (Sources): the full row, not a quarter of an empty one.
+   Not the chart: it is alone while the others load, and is drawn once, for the width it has then. */
+.board > .panel:only-child:not(.growth) {
+  grid-column: 1 / -1;
+}
+/* The map (7) does not fit after "Needs a decision" (4) and one small panel (3): that one takes the rest of the row. */
+@media (min-width: 1241px) {
+  .decide + .span3:has(+ .span7) {
+    grid-column: span 8;
+  }
+}
 
 .panel-head {
   display: flex;
@@ -168,6 +188,7 @@
 }
 
 .seg button {
+  white-space: nowrap;
   height: 30px;
   padding: 0 11px;
   border: 0;
@@ -237,12 +258,13 @@
   background: var(--surface-muted);
 }
 
-.btn:disabled {
+.btn:is(:disabled, [aria-disabled='true']) {
   opacity: 0.55;
   cursor: wait;
 }
 
 .btn-sm {
+  white-space: nowrap;
   min-height: 32px;
   padding: 0 10px;
   font-size: 13px;
@@ -266,7 +288,20 @@
     grid-column: span 6;
   }
   .tiles {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-flow: row;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  /* Three and two for five, two and two for four. */
+  .tiles > .tile {
+    grid-column: span 2;
+  }
+  .tiles > .tile:nth-child(4),
+  .tiles > .tile:nth-child(5),
+  .tiles > .tile:first-child:nth-last-child(4),
+  .tiles > .tile:first-child:nth-last-child(4) ~ .tile,
+  .tiles > .tile:first-child:nth-last-child(2),
+  .tiles > .tile:first-child:nth-last-child(2) ~ .tile {
+    grid-column: span 3;
   }
 }
 
@@ -284,15 +319,44 @@
 }
 
 @media (max-width: 700px) {
+  /* A line for each number, so that the board below starts on the first screen. */
   .tiles {
-    gap: 12px;
-    margin-top: 20px;
+    display: block;
+    flex-shrink: 0;
+    margin-top: 16px;
+    border-radius: var(--r-card);
+    background: var(--surface-muted);
+    overflow: hidden;
   }
   .tile {
-    padding: 14px 16px 12px;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 8px;
+    width: 100%;
+    min-height: 44px;
+    padding: 9px 14px;
+    border-radius: 0;
+  }
+  /* The list cuts off what stands outside it. */
+  .tile:focus-visible {
+    outline-offset: -3px;
+  }
+  .tile + .tile {
+    border-top: 1px solid var(--line);
   }
   .tile-n {
-    font-size: 28px;
+    font-size: 20px;
+  }
+  .tile-l,
+  .tile-d {
+    margin-top: 0;
+  }
+  .tile-l {
+    flex: 1;
+    min-width: 0;
+  }
+  .tile-d.quiet {
+    display: none;
   }
   .board {
     gap: 14px;
@@ -1332,8 +1396,34 @@
   line-height: 1.35;
 }
 
-@media (max-width: 370px) {
-  .tiles {
-    grid-template-columns: 1fr;
+/* A finger gets 44px on Home, as in main.css: buttons are drawn as before and what takes the tap grows, lists have higher lines. */
+@media (max-width: 767px) {
+  .seg button,
+  .panel-act,
+  .panel-head .btn-sm {
+    position: relative;
+  }
+  .seg button::after,
+  .panel-act::after,
+  .panel-head .btn-sm::after {
+    content: '';
+    position: absolute;
+    inset: 50% 0 auto 50%;
+    width: max(100%, 44px);
+    height: 44px;
+    transform: translate(-50%, -50%);
+  }
+  .bar,
+  button.legend-item,
+  .graph-chip {
+    min-height: 44px;
+    padding-block: 0;
+  }
+  .legend:has(button),
+  .graph-cluster-legend {
+    row-gap: 0;
+  }
+  .legend:has(button) {
+    padding-top: 4px;
   }
 }

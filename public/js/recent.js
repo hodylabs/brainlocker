@@ -5,6 +5,8 @@
 
 /** Layer filter for the memories screen: null = all layers. */
 let memoryLayerFilter = null
+/** One team's ID when the menu names a team, with memoryLayerFilter 'company'. '' = any. */
+let memoryTeamFilter = ''
 /** Author filter, meaningful only on the shared layer: null = everyone. */
 let memoryActorFilter = null
 /**
@@ -45,9 +47,9 @@ let memoryAuthorsPending = null
 function maybeRevealMemoryLayerFilter(health) {
   // The outer span is what carries display:none — the select's immediate
   // parent is the inner chevron wrapper. Both branches, so the filter's
-  // visibility always tracks TEAM_MODE rather than just being revealed once.
+  // visibility always tracks the open lockers rather than just being revealed once.
   const wrap = document.getElementById('layer-filter-wrap')
-  if (wrap) wrap.style.display = TEAM_MODE ? '' : 'none'
+  if (wrap) wrap.style.display = hasOpenLockers() ? '' : 'none'
   // Last, so a brain that stops being a team drops both controls together
   // rather than leaving an author filter behind over a layer filter that has
   // just gone away.
@@ -157,10 +159,10 @@ function renderBulkBar() {
   const bar = document.getElementById('mem-bulk-bar')
   // '' and not 'flex': the stylesheet owns the layout (.mem-bulk-bar), and an
   // inline display here would be one more place to change it.
-  if (bar) bar.style.display = TEAM_MODE && selectMode && listing ? '' : 'none'
+  if (bar) bar.style.display = hasOpenLockers() && selectMode && listing ? '' : 'none'
   const toggle = document.getElementById('mem-select-btn')
   if (toggle) {
-    toggle.style.display = TEAM_MODE && listing ? '' : 'none'
+    toggle.style.display = hasOpenLockers() && listing ? '' : 'none'
     // A template whose one ${} is a ternary over quoted literals, which is the
     // form the catalog→call-site scraper resolves. A bare ternary between two
     // whole keys, passed as the argument instead, is an unresolvable call site
@@ -176,10 +178,8 @@ function renderBulkBar() {
   // do anything yet, and the count beside it says why. A batch still in flight
   // holds them down for the other reason: its rows are already spoken for.
   const none = visible.length === 0 || bulkMoveInFlight
-  const share = document.getElementById('mem-bulk-share')
-  if (share) share.disabled = none
-  const makePrivate = document.getElementById('mem-bulk-private')
-  if (makePrivate) makePrivate.disabled = none
+  const move = document.getElementById('mem-bulk-share')
+  if (move) move.disabled = none
 }
 
 /**
@@ -194,10 +194,10 @@ function renderBulkBar() {
  * one of them changed the two would disagree about a permission. Every row
  * here goes through apiShare — the same call the single-card control makes —
  * so the lock is enforced once, on the server, and this function never decides
- * who may move what. It is also the cheaper shape: fifty rows server-side is
- * fifty SELECTs and fifty batches in ONE Worker invocation, over 100
- * subrequests against a 50-subrequest ceiling, where fifty individual requests
- * are fifty invocations with fifty budgets.
+ * who may move what. Which locker is asked in this same sheet. It is also the cheaper
+ * shape: fifty rows server-side is fifty SELECTs and fifty batches in ONE
+ * Worker invocation, over 100 subrequests against a 50-subrequest ceiling,
+ * where fifty individual requests are fifty invocations with fifty budgets.
  *
  * SEQUENTIAL, not Promise.all: fifty parallel POSTs against one D1 database is
  * a self-inflicted thundering herd, and the progress copy on the accept button
@@ -212,7 +212,9 @@ function renderBulkBar() {
  * is a visibility decision over N memories whose reversal is N taps, and the
  * sheet is where this codebase asks about decisions it cannot cheaply undo.
  */
-function confirmBulkLayerMove(target) {
+function confirmBulkMove(waited) {
+  // Still synchronous when the lockers are known, which is the usual case.
+  if (!waited && (teamsRead || teamsUnread || lockersUnread)) return teamsReady(true).then(() => confirmBulkMove(true))
   // Through renderedEntries rather than over the set, so the order the rows
   // are posted in is the order they are on screen — and so a row the current
   // filter has hidden cannot be posted at all.
@@ -222,12 +224,18 @@ function confirmBulkLayerMove(target) {
   // backdrop — takes the question down without stopping the loop, and the
   // sheet's own double-submit guard is per QUESTION, so re-asking opened a
   // second question it could not see and ran a second loop over the same rows:
-  // six POSTs for three, and, when the second target was the opposite of the
-  // first, two /share calls racing over one id with each row's final layer
+  // six POSTs for three, and, when the second went somewhere else than the
+  // first, two /share calls racing over one id with each row's final locker
   // decided by whichever response landed last. The flag outlives the sheet
   // because the request does.
   if (bulkMoveInFlight) return
-  const sharing = target === 'company'
+  const rows = renderedEntries.filter((e) => e && ids.includes(e.id))
+  const places = new Set(rows.map(entryLocker))
+  const targets = moveTargets(places.size === 1 ? [...places][0] : '')
+  if (!targets.length) {
+    showToast(nowhereToMove())
+    return
+  }
   // Dismissing the question withdraws the request: rows the loop has not
   // reached yet were asked for by a question that is no longer on screen.
   // onClose is fired by Escape, Cancel, the backdrop AND by another sheet
@@ -235,49 +243,93 @@ function confirmBulkLayerMove(target) {
   // the user is looking at.
   let cancelled = false
   openDangerConfirm({
-    title: tPlural(`bulk.${sharing ? 'confirmShareTitle' : 'confirmPrivateTitle'}`, ids.length, { n: ids.length }),
-    body: t(`bulk.${sharing ? 'confirmShareBody' : 'confirmPrivateBody'}`),
-    confirmLabel: t(`bulk.${sharing ? 'shareAction' : 'privateAction'}`),
-    tone: 'primary',
-    onConfirm: async (_checked, done, progress) => {
+    title: tPlural('teams.shareManyTitle', ids.length),
+    body: `${t('teams.shareManyBody')} ${rows.some((e) => e.workspace === 'company' && (e.edit_refusal || e.edit_review)) ? t('lockers.someForGood') : t('teams.moveUndo')}${reviewSentence(targets)}`,
+    ...lockerChoices(targets),
+    onConfirm: async (_checked, done, progress, to) => {
+      const team = to === 'personal' ? undefined : to
+      const named = lockerName(to)
+      const moves = []
+      const same = orgSamePerson()
+      let teamChecked = false
+      let teamGone = false
       bulkMoveInFlight = true
       // So the two actions behind the sheet are visibly held down for as long
       // as this batch owns their rows, rather than being dead if it is
       // dismissed and pressed again.
       renderBulkBar()
       let moved = 0
+      let waiting = 0
       const refused = []
+      // The server's reason for each refusal ('' when it gave none), so a
+      // batch refused for one shared reason can say it.
+      const reasons = []
+      const warned = []
+      const move = async (id, sensitive) => {
+        try {
+          const r = await apiShare(id, team ? 'company' : 'personal', team, sensitive)
+          if (!same()) return
+          // r.ok is the whole classification, deliberately. A row already in
+          // the target layer answers { ok: true, status: "no_change" } and
+          // counts as moved: the user asked for a state and the row is in it.
+          // A colleague's shared memory answers 403 and a row deleted since
+          // the list was fetched answers 404; both are "this did not move",
+          // which is the same sentence and is true of each.
+          if (r && r.ok && r.pending) {
+            waiting++
+            selectedMemoryIds.delete(id)
+          } else if (r && r.ok) {
+            moved++
+            selectedMemoryIds.delete(id)
+            if (r.fromWorkspaceId) moves.push({ id, from: r.fromWorkspaceId, wasShared: rows.find((e) => e.id === id).workspace === 'company' })
+          } else if (sensitive === 'tell' && isSensitiveWarning(r)) {
+            warned.push({ id, locker: r.team.id, kind: r.kind, place: named })
+          } else {
+            if (team && !teamChecked) {
+              teamChecked = true
+              teamGone = !(await stillOnTeam(team))
+            }
+            refused.push(id)
+            reasons.push(teamGone ? t('teams.gone', { team: named }) : (r && ((r.code === 'locker_closed' && r.error) || r.message || r.error)) || '')
+          }
+        } catch {
+          // A network failure is a refusal for this row and nothing more:
+          // aborting here would leave the user with a half-moved selection
+          // and no way to tell which half.
+          refused.push(id)
+          reasons.push('')
+        }
+      }
       try {
         for (let i = 0; i < ids.length; i++) {
           // Checked at the top of each turn, which is the only place the loop
           // can be stopped: the request already in flight has been sent and
           // will land whatever happens, and the rows after it have not.
-          if (cancelled) break
+          if (cancelled || !same()) break
           // Written through the handle this action was given, never onto
           // #confirm-accept-btn directly, and for the same reason as done():
           // that is ONE element, and a batch outliving its own question used
           // to label the question that replaced it — "Forget this memory?"
           // under a button reading "Moving 3 of 3…".
           progress(t('bulk.working', { done: i + 1, total: ids.length }))
-          try {
-            const r = await apiShare(ids[i], target)
-            // r.ok is the whole classification, deliberately. A row already in
-            // the target layer answers { ok: true, status: "no_change" } and
-            // counts as moved — the user asked for a state and the row is in it.
-            // A colleague's shared memory answers 403 and a row deleted since
-            // the list was fetched answers 404; both are "this did not move",
-            // which is the same sentence and is true of each.
-            if (r && r.ok) {
-              moved++
-              selectedMemoryIds.delete(ids[i])
-            } else {
-              refused.push(ids[i])
-            }
-          } catch {
-            // A network failure is a refusal for this row and nothing more:
-            // aborting here would leave the user with a half-moved selection
-            // and no way to tell which half.
+          if (teamGone) {
             refused.push(ids[i])
+            reasons.push(t('teams.gone', { team: named }))
+            continue
+          }
+          await move(ids[i], 'tell')
+        }
+        if (warned.length) {
+          // One question for all of them, after the rest has moved. It takes the place of this batch's own, which
+          // sets `cancelled`, so that is read before.
+          const yes = !cancelled && (await askSensitive(warned))
+          for (const { id, locker } of warned) {
+            if (!same()) break // The rest would go with the rights of whoever is here now.
+            if (yes) await move(id, locker)
+            else {
+              refused.push(id)
+              reasons.push(t('sensitive.declined'))
+            }
           }
         }
       } finally {
@@ -291,19 +343,70 @@ function confirmBulkLayerMove(target) {
       // closeConfirm(): a batch can resolve long after its own question was
       // replaced, and by then "what is on screen" is someone else's.
       done()
-      showToast(
-        moved === 0
-          ? t('bulk.resultNone')
-          : refused.length === 0
-            ? tPlural('bulk.resultMoved', moved, { n: moved })
-            : `${tPlural('bulk.resultMoved', moved, { n: moved })} · ${tPlural('bulk.resultRefused', refused.length, { n: refused.length })}`,
-      )
+      if (!same()) return
+      const why = refused.map((id, i) => ({ title: titleLine(rows.find((e) => e.id === id).content, 40), reason: reasons[i] }))
+      bulkTeamToast({ moved, waiting, to, moves, refused: why })
       loadRecent()
     },
     onClose: () => {
       cancelled = true
     },
   })
+}
+
+/**
+ * What a bulk move did: how many went where, who can see them now, which
+ * were refused and why, and one Undo for all that moved. The refused
+ * rows also stay ticked, so a long list is cut short here.
+ */
+function bulkTeamToast({ moved, waiting = 0, to, moves, refused }) {
+  const said = [
+    ...(waiting ? [tPlural('approvals.sentMany', waiting)] : []),
+    ...(waiting && !moved ? [] : [moved === 0 ? t('bulk.resultNone') : whoSees(to) ? tPlural('teams.sharedMany', moved, { team: lockerName(to), who: whoSees(to) }) : tPlural('teams.movedMany', moved, { team: lockerName(to) })]),
+  ]
+  for (const reason of new Set(refused.map((x) => x.reason))) {
+    const titles = refused.filter((x) => x.reason === reason).map((x) => `“${x.title}”`)
+    const more = titles.length > 3 ? [t('teams.more', { n: titles.length - 3 })] : []
+    said.push(`${[...titles.slice(0, 3), ...more].join(', ')}: ${reason || t('team.actionFailed')}`)
+  }
+  showToast(said.join(' · '), {
+    ...(refused.length ? { duration: 15000 } : {}),
+    ...(moves.length ? { action: t('team.undo'), onAction: () => undoBulkMove(moves) } : {}),
+  })
+}
+
+async function undoBulkMove(moves) {
+  if (bulkMoveInFlight) return
+  bulkMoveInFlight = true
+  renderBulkBar()
+  let failed = 0
+  let toPersonal = 0
+  let waiting = 0
+  const warned = []
+  const same = orgSamePerson()
+  const back = async (move, sensitive) => {
+    if (!same()) return
+    const r = await apiShareBack(move.id, move.from, sensitive).catch(() => null)
+    if (sensitive === 'tell' && isSensitiveWarning(r)) warned.push({ move, locker: r.team.id, kind: r.kind, place: lockerName(move.from) })
+    else if (!r || !r.ok) failed++
+    else if (r.pending) waiting++
+    else if (cannotGoBack(move.wasShared, move.from)) toPersonal++
+  }
+  for (const move of moves) await back(move, 'tell')
+  if (warned.length) {
+    if (await askSensitive(warned)) for (const { move, locker } of warned) await back(move, locker)
+    else failed += warned.length
+  }
+  bulkMoveInFlight = false
+  renderBulkBar()
+  if (!same()) return
+  const said = [
+    ...(failed ? [tPlural('teams.undoFailed', failed)] : []),
+    ...(toPersonal ? [tPlural('teams.undoneToPersonal', toPersonal)] : []),
+    ...(waiting ? [tPlural('approvals.sentMany', waiting)] : []),
+  ]
+  showToast(said.join(' · ') || t('undo.undone'))
+  loadRecent()
 }
 
 /**
@@ -404,6 +507,9 @@ function standingStateLabel(item, max) {
 function standingFilterRow(item, max) {
   const row = document.createElement('div')
   row.className = 'standing-filter-row'
+  row.setAttribute('role', 'button')
+  row.setAttribute('tabindex', '0')
+  row.onkeydown = pressOnKey
   row.dataset.id = item.id
   row.innerHTML = `
     <div class="standing-filter-content">${escHtml(titleLine(item.content, 120))}</div>
@@ -437,6 +543,10 @@ async function loadStandingFilter() {
   }
 }
 
+function memoryFilterKey() {
+  return JSON.stringify([memoryLayerFilter, memoryTeamFilter, memoryActorFilter])
+}
+
 async function loadRecent() {
   // A different source entirely (GET /standing, not GET /list) with its own
   // rendering (firing state, not date groups) — never apiList/applyRecentFilters.
@@ -456,23 +566,36 @@ async function loadRecent() {
   // author filter is a refinement of a list nobody can act on until it exists,
   // so it is allowed to populate a moment late.
   maybeRevealActorFilter()
+  if (typeof syncLoggedNote === 'function') void syncLoggedNote()
+  // A changed filter has started its own load, so this answer would only put
+  // one team's memories under another's name.
+  const filter = memoryFilterKey()
   try {
-    let listed = await apiList(50, memoryLayerFilter, memoryActorFilter, selectedTag, selectedProject)
+    const team = memoryTeamFilter
+    let listed = await apiList(50, memoryLayerFilter, memoryActorFilter, selectedTag, selectedProject, team)
+    if (memoryFilterKey() !== filter) return
+    // Losing the team starts an unfiltered load of its own.
+    if (team && !Array.isArray(listed) && !(await stillOnTeam(team))) return
     // A project deleted since it was picked answers 404 with an error object.
     // Showing everything is better than an error over a filter nobody can see.
     if (selectedProject && !Array.isArray(listed)) {
       selectedProject = ''
       if (typeof loadComposerProjects === 'function') loadComposerProjects()
-      listed = await apiList(50, memoryLayerFilter, memoryActorFilter, selectedTag)
+      listed = await apiList(50, memoryLayerFilter, memoryActorFilter, selectedTag, '', team)
     }
+    if (memoryFilterKey() !== filter) return
+    // A refusal is an object. Kept as the list, it would break everything else that reads the rows, the lockers included.
+    if (!Array.isArray(listed)) throw new Error(t('memories.loadFailed'))
     allEntries = listed
     // Through the filters, not straight to render: reloading used to reset the
     // list to everything while the filter controls still read "work" and
     // "past 7 days", which now happens after every capture rather than only
     // when someone pressed refresh.
     applyRecentFilters()
-    showFirstRunIfEmpty(allEntries.length === 0)
+    // A filter can empty the list too, and that is not a new install.
+    showFirstRunIfEmpty(!allEntries.length && ![memoryLayerFilter, team, memoryActorFilter, selectedTag, selectedProject].some(Boolean))
   } catch {
+    if (memoryFilterKey() !== filter) return
     if (!allEntries.length) {
       list.innerHTML = `<div class="empty-state"><i class="ti ti-wifi-off"></i><span>${escHtml(t('memories.loadFailed'))}</span></div>`
     }
@@ -506,7 +629,9 @@ function renderMemoriesCoach() {
 }
 
 function onLayerFilterChange(value) {
-  memoryLayerFilter = value || null
+  const pick = layerChoice(value)
+  memoryLayerFilter = pick.layer
+  memoryTeamFilter = pick.team
   // An author filter that survives a move off the shared layer keeps
   // narrowing a list from a control the user can no longer see.
   if (memoryLayerFilter !== 'company') memoryActorFilter = null
@@ -519,13 +644,19 @@ function onActorFilterChange(value) {
   loadRecent()
 }
 
-// toggleEntryLayer lives in api.js (confirm + undo toast)
-
 // A brand-new brain has nothing to recall, so the usual suggestions would all
 // come back empty - hide them rather than offer seven dead ends.
 function showFirstRunIfEmpty(isEmpty) {
-  const suggestions = document.querySelector('.suggestions-row')
-  if (suggestions) suggestions.style.display = isEmpty ? 'none' : ''
+  // The whole row, or its "Ask about" stays behind with nothing after it.
+  const quick = document.querySelector('.quick')
+  if (quick) quick.style.display = isEmpty ? 'none' : ''
+}
+
+/** What an empty list says. What is in a locker that is off is left out of the list, so there it may not be the first memory. */
+function emptyMemoriesText() {
+  // shortcut: a company locker with only its owner in it does not count, because it is off on every new install; ask the Worker if that owner should be told too
+  const hidden = ((typeof lockers !== 'undefined' && lockers?.lockers) || []).some((l) => !l.open && (l.kind === 'team' || l.people > 1))
+  return hidden ? t('memories.emptyLockerOff') : t('memories.empty')
 }
 
 function renderRecent(entries) {
@@ -534,7 +665,7 @@ function renderRecent(entries) {
   renderedEntries = entries
   const list = document.getElementById('recent-list')
   if (!entries.length) {
-    list.innerHTML = `<div class="empty-state"><i class="ti ti-brain"></i><span>${escHtml(t('memories.empty'))}</span></div>`
+    list.innerHTML = `<div class="empty-state"><i class="ti ti-brain"></i><span id="recent-empty">${escHtml(emptyMemoriesText())}</span></div>`
     // In this branch too: a filter that empties the list must still leave the
     // bar and the Select button correct rather than showing the last count.
     renderBulkBar()
@@ -623,7 +754,7 @@ function makeRecentCard(entry, { selectable = true } = {}) {
   // quiet default and system rows (digests, insights) carry no badge. Built by
   // layerChipHtml in utils.js, which the review queue also calls, so the two
   // surfaces cannot come to describe the same row differently.
-  const layerChip = layerChipHtml(entry, TEAM_MODE)
+  const layerChip = layerChipHtml(entry, TEAM_MODE, typeof cardTeam === 'function' ? cardTeam(entry) : '')
   // T-0101.6.1: validity chip. GET /list's own six-field contract
   // (validity_state, retracted_source) names one of three cases; "wrong" and
   // plain "current" get no chip, the same as an unheld, indexed row today.
@@ -638,7 +769,7 @@ function makeRecentCard(entry, { selectable = true } = {}) {
   // expressions are the empty string and the card's markup is byte-identical
   // to what it was before multi-select existed — which is what keeps a solo
   // brain, and every card test written against it, untouched.
-  const selecting = selectable && TEAM_MODE && selectMode
+  const selecting = selectable && hasOpenLockers() && selectMode
   const picked = selecting && selectedMemoryIds.has(entry.id)
   const selectBox = selecting
     ? `<label class="card-select"><input type="checkbox" aria-label="${escAttr(t('memories.selectMemory', { title }))}" ${picked ? 'checked' : ''} onchange="toggleMemorySelection('${escAttr(entry.id)}', this.checked)" /></label>`
@@ -649,7 +780,7 @@ function makeRecentCard(entry, { selectable = true } = {}) {
   card.innerHTML =
     selectBox +
     `
-<div class="card-content" style="cursor: pointer;">
+<div class="card-content" role="button" tabindex="0" onkeydown="pressOnKey(event)" style="cursor: pointer;">
   <div class="card-title">${escHtml(title)}</div>
   ${preview ? `<div class="card-preview">${escHtml(preview)}</div>` : ''}
 </div>
@@ -658,14 +789,14 @@ function makeRecentCard(entry, { selectable = true } = {}) {
     <span class="card-source"><i class="ti ${badge.icon}"></i>${escHtml(badge.label)}</span>
     ${created ? `<span class="card-time" title="${escAttr(new Date(created).toLocaleString(localeTag()))}">${escHtml(relativeTime(created))}</span>` : ''}
   </div>
-  <div class="card-tags">${heldChipHtml(tags)}${standingBadgeHtml(tags)}${projectChipsHtml(tags)}${shown.map((t) => `<span class="tag-chip">${escHtml(t)}</span>`).join('')}${layerChip}${vecChip}${validityChip}</div>
+  <div class="card-tags">${heldChipHtml(tags)}${standingBadgeHtml(tags)}${projectChipsHtml(tags)}${shown.map((t) => `<span class="tag-chip">${escHtml(t)}</span>`).join('')}${layerChip}${typeof waitingChipHtml === 'function' ? waitingChipHtml(entry) : ''}${vecChip}${validityChip}</div>
   <div class="card-actions">
     <button class="card-action-btn append-btn" onclick="openAppend('${escAttr(entry.id)}', '${escAttr(entry.content.slice(0, 80))}')"><i class="ti ti-writing"></i> ${escHtml(t('memories.append'))}</button>
     <button class="card-action-btn edit-btn"><i class="ti ti-pencil"></i> ${escHtml(t('memories.edit'))}</button>
     <div class="card-overflow">
       <button class="card-action-btn overflow-btn" aria-label="${escAttr(t('memories.moreActions'))}" aria-haspopup="true" aria-expanded="false"><i class="ti ti-dots"></i></button>
       <div class="card-overflow-menu" hidden>
-        ${TEAM_MODE ? `<button class="card-overflow-item share-btn"><i class="ti ti-users-group"></i> ${escHtml(entry.workspace === 'company' ? t('memories.makePrivate') : t('memories.shareWithTeam'))}</button>` : ''}
+        ${entry.waiting ? `<button class="card-overflow-item withdraw-btn"><i class="ti ti-arrow-back-up"></i> ${escHtml(t('approvals.withdraw'))}</button>` : ''}${canMoveEntry(entry) ? `<button class="card-overflow-item share-btn"><i class="ti ti-arrow-right"></i> ${escHtml(t('teams.move'))}</button>` : ''}
         <button class="card-overflow-item danger forget-btn"><i class="ti ti-trash"></i> ${escHtml(t('memories.forgetThis'))}</button>
       </div>
     </div>
@@ -688,17 +819,24 @@ function makeRecentCard(entry, { selectable = true } = {}) {
   }
   card.querySelector('.forget-btn').onclick = (ev) => {
     ev.stopPropagation()
+    // Before the item that has it is hidden, so the sheet can give focus back.
+    overflowBtn.focus()
     overflowMenu.hidden = true
     card.classList.remove('card--menu-open')
     openConfirm(entry.id, overflowBtn)
   }
-  const shareBtn = card.querySelector('.share-btn')
-  if (shareBtn) {
-    shareBtn.onclick = (ev) => {
+  for (const [item, act] of [
+    ['.share-btn', () => openMove(entry.id, entryLocker(entry), entry.edit_refusal || entry.edit_review)],
+    ['.withdraw-btn', () => withdrawFromCard(entry.waiting.id)],
+  ]) {
+    const btn = card.querySelector(item)
+    if (!btn) continue
+    btn.onclick = (ev) => {
       ev.stopPropagation()
+      overflowBtn.focus()
       overflowMenu.hidden = true
       card.classList.remove('card--menu-open')
-      toggleEntryLayer(entry.id, entry.workspace)
+      act()
     }
   }
   overflow.addEventListener('click', (ev) => ev.stopPropagation())

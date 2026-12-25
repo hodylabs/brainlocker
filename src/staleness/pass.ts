@@ -1,3 +1,5 @@
+import { jobFailed } from "../sentry/report";
+import { unreadLockerSql } from "../lib/lockers";
 import type { Env } from "../env";
 import { initializeDatabase } from "../db/init";
 import { resolveConfig } from "../config";
@@ -191,8 +193,9 @@ async function rereadSnapshots(env: Env, ids: string[]): Promise<Snapshot[] | nu
  */
 export async function runStalenessPass(
   env: Env,
-  _ctx: ExecutionContext,
+  ctx: ExecutionContext,
   workspaceId?: string | null,
+  limit = STALENESS_PASS_LIMIT,
 ): Promise<{ flagged: number }> {
   await initializeDatabase(env);
 
@@ -219,16 +222,17 @@ export async function runStalenessPass(
               (tags LIKE '%"volatility:volatile"%' AND (COALESCE(updated_at, created_at) < ? OR (when_at IS NOT NULL AND when_at < ?)))
            OR (tags NOT LIKE '%"volatility:volatile"%' AND COALESCE(updated_at, created_at) < ?)
          )
-         AND ${currentValidityAt("", "?")}${sliceSql}
+         AND ${currentValidityAt("", "?")}
+         AND NOT ${unreadLockerSql("workspace_id")}${sliceSql}
        ORDER BY COALESCE(staleness_checked_at, 0) ASC
-       LIMIT ${STALENESS_PASS_LIMIT}`,
+       LIMIT ${limit}`,
     ).bind(...(workspaceId != null
       ? [volatileCutoff, now, stateCutoff, now, workspaceId]
       : [volatileCutoff, now, stateCutoff, now]))
       .all() as { results: { id: string; content: string; tags: string }[] };
     candidates = results.map(r => ({ id: r.id, tags: r.tags ?? "[]", content: r.content }));
   } catch (e) {
-    console.error("Staleness pass query failed (non-fatal):", e);
+    jobFailed(env, ctx, "staleness pass", e, "Staleness pass query failed (non-fatal):");
     return { flagged: 0 };
   }
 

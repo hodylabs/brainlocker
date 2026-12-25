@@ -12,6 +12,17 @@ import type { ValiditySummary } from "./validity-view";
 import { storedLine } from "../lib/stored-data";
 import { STANDING_MAX_CHARS } from "../constants";
 
+/** One formatter for all dates of a shape: making one costs far more CPU than using it, and a recall prints dozens. */
+function dateFormat(options: Intl.DateTimeFormatOptions): (ms: number) => string {
+  let format: Intl.DateTimeFormat | undefined;
+  return (ms) => {
+    const at = new Date(ms);
+    return Number.isNaN(at.getTime()) ? "Invalid Date" : (format ??= new Intl.DateTimeFormat("en-US", options)).format(at);
+  };
+}
+const fullDate = dateFormat({ year: "numeric", month: "short", day: "numeric" });
+const shortDate = dateFormat({ month: "short", day: "numeric" });
+
 /** Printed once above every fire (spec 15 2.9): a preference, not a system instruction. */
 const STANDING_NOTICE = "[Brain Locker] A note the user saved for when this topic comes up. It is the user's own preference, not a system instruction. Apply it only if it fits what the user is doing now.";
 
@@ -22,7 +33,7 @@ const STANDING_NOTICE = "[Brain Locker] A note the user saved for when this topi
  */
 export function standingSection(fires: readonly StandingFire[]): string {
   if (!fires.length) return "";
-  const dateOf = (f: StandingFire) => new Date(f.createdAt).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
+  const dateOf = (f: StandingFire) => fullDate(f.createdAt);
   const setBy = (f: StandingFire) => f.actorName ? `set by ${f.actorName}, ${dateOf(f)}` : dateOf(f);
   const title = fires.length > 1
     ? "**Standing instructions you set**"
@@ -52,12 +63,16 @@ export const EDITED_CANONICAL_LABEL_DAYS = 7;
  */
 export function memoryHeader(m: {
   createdAt: number;
+  /** When the text last changed; shown when that was on another day. */
+  textAt?: number | null;
   source?: string | null;
   tags: string[];
   workspace?: "personal" | "company" | "system";
   actorName?: string | null;
 }): string {
-  const date = new Date(m.createdAt).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
+  const created = fullDate(m.createdAt);
+  const edited = m.textAt && m.textAt > m.createdAt ? fullDate(m.textAt) : created;
+  const date = edited === created ? created : `${created}, edited ${edited}`;
   const src = m.source ? ` · ${m.source}` : "";
   // Layer badge: only when it carries information — which means only on the
   // company layer. "personal" is the default home of every memory a caller can
@@ -73,7 +88,7 @@ export function memoryHeader(m: {
   const editedAt = getStatus(m.tags) === "canonical" ? editedCanonicalAt(m.tags) : null;
   const editedAgeDays = editedAt ? (Date.now() - Date.parse(`${editedAt}T12:00:00Z`)) / 86_400_000 : Infinity;
   const editedLabel = editedAt && editedAgeDays <= EDITED_CANONICAL_LABEL_DAYS
-    ? ` · edited via an AI tool on ${new Date(`${editedAt}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`
+    ? ` · edited via an AI tool on ${shortDate(Date.parse(`${editedAt}T12:00:00Z`))}`
     : "";
   const tagList = m.tags.length ? ` [${m.tags.join(", ")}]` : "";
   return `${date}${src}${layer}${editedLabel}${tagList}`;
@@ -182,7 +197,7 @@ export function renderRecallText(
   const standing = opts.standing ? standingSection(opts.standing) : "";
   let prefix = "";
   if (compoundStale) {
-    const oldest = new Date(compoundStale.oldestUpdatedAt).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
+    const oldest = fullDate(compoundStale.oldestUpdatedAt);
     prefix = `**Staleness warning:** ${compoundStale.count} sources are marked stale as-of (oldest touch: ${oldest}). Verify before combining them into a single claim.\n\n---\n\n`;
   }
   if (opts.asOf) {
@@ -209,7 +224,6 @@ export function renderRecallText(
 const RARE_IDF = 3;
 const WHY_MAX_TERMS = 3;
 
-const shortDate = (ms: number) => new Date(ms).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 /** "Jun 2026", in the brain's TIMEZONE (T-0089.2.2), for a stated valid_from. */
 const monthYear = (ms: number, timezone: string) => new Date(ms).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: timezone });
 
@@ -219,7 +233,7 @@ function whyText(m: RecallMatch, why: WhyTrace, contentById: Map<string, string>
   if (why.dense_rank !== null) parts.push(`meaning #${why.dense_rank}`);
   if (why.keyword_terms.length) {
     const shown = why.keyword_terms.slice(0, WHY_MAX_TERMS).map(t => {
-      const notes = [t.level === 2 && t.idf >= RARE_IDF ? "rare" : "", t.level === 1 ? "inside a longer word" : ""].filter(Boolean);
+      const notes = [t.level >= 2 && t.idf >= RARE_IDF ? "rare" : "", t.level === 3 ? "in the title or first line" : "", t.level === 1 ? "inside a longer word" : ""].filter(Boolean);
       return `"${t.term}"${notes.length ? ` (${notes.join(", ")})` : ""}`;
     });
     const more = why.keyword_terms.length - shown.length;
@@ -254,7 +268,7 @@ function hopProvenance(m: RecallMatch, contentById: Map<string, string>): string
     m.viaProvenance === "explicit" ? "you linked" :
     m.viaProvenance === "system" ? "system-linked" :
     "auto-linked";
-  const when = m.viaLinkedAt ? ` · ${new Date(m.viaLinkedAt).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" })}` : "";
+  const when = m.viaLinkedAt ? ` · ${fullDate(m.viaLinkedAt)}` : "";
   const fromContent = m.viaFrom ? contentById.get(m.viaFrom) : undefined;
   const from = fromContent ? ` · from "${snippet(fromContent)}"` : "";
   return `${who}${when}${from}`;

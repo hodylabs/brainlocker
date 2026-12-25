@@ -12,6 +12,7 @@
  * because the assertion is about what actually lands in Vectorize metadata and
  * D1, not about which function was called.
  */
+import "../helpers/auto-rewrite-on";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
 import { makeKVMock, makeMemoryKV, makeTestEnv, makeVectorizeMock } from "../helpers/make-env";
@@ -54,16 +55,16 @@ describe("Merge re-embed carries the writer's workspace (src/capture/entry.ts)",
       DB: d1.db as unknown as Env["DB"],
       VECTORIZE: makeVectorizeMock({
         query: vi.fn().mockResolvedValue({
-          matches: [{ id: "existing-id", score: 0.88, metadata: { parentId: "existing-id" } }],
+          matches: [{ id: "existing-id", score: 0.943, metadata: { parentId: "existing-id" } }],
         }),
         upsert,
       }),
       AI: {
         run: vi.fn().mockImplementation(async (model: string, opts: any) => {
-          if (model === "@cf/baai/bge-small-en-v1.5") return { data: [new Array(384).fill(0.1)] };
+          if (model === "@cf/google/embeddinggemma-2") return { data: [new Array(512).fill(0.1)] };
           const prompt: string = (opts?.messages ?? []).map((m: any) => m.content).join("\n");
           if (prompt.includes("Choose exactly one action")) {
-            return makeSseStream('{"action":"merge","target_id":"existing-id","merged_content":"Combined memory"}');
+            return makeSseStream('{"action":"merge","target_id":"existing-id","merged_content":"I prefer dark mode, mostly at night"}');
           }
           return makeSseStream('{"importance":2,"canonical":false,"kind":"episodic"}');
         }),
@@ -115,7 +116,7 @@ describe("Migration re-embed carries the row's workspace (src/migration/embeddin
       DB: d1.db as unknown as Env["DB"],
       VECTORIZE: makeVectorizeMock({ upsert }),
       AI: {
-        run: vi.fn().mockResolvedValue({ data: [new Array(384).fill(0.1)] }),
+        run: vi.fn().mockResolvedValue({ data: [new Array(512).fill(0.1)] }),
       } as unknown as Ai,
       OAUTH_KV: makeMemoryKV(),
       AUTH_TOKEN: "test-token",
@@ -152,7 +153,7 @@ describe("update/append re-embed carries the row workspace, not the caller defau
     const env = {
       DB: d1.db as unknown as Env["DB"],
       VECTORIZE: makeVectorizeMock({ upsert }),
-      AI: { run: vi.fn().mockResolvedValue({ data: [new Array(384).fill(0.1)] }) } as unknown as Ai,
+      AI: { run: vi.fn().mockResolvedValue({ data: [new Array(512).fill(0.1)] }) } as unknown as Ai,
       OAUTH_KV: makeMemoryKV(),
       AUTH_TOKEN: "test-token",
     } as Env;
@@ -189,8 +190,8 @@ describe("update/append re-embed carries the row workspace, not the caller defau
       // R20's batchEmbeds sends every chunk in one call: this must answer with one vector per
       // requested text, not a fixed single vector, or embedMany's own count check throws.
       AI: { run: vi.fn().mockImplementation(async (_model: string, opts: any) => {
-        const texts = Array.isArray(opts?.text) ? opts.text : [opts?.text];
-        return { data: texts.map(() => new Array(384).fill(0.1)) };
+        const texts = opts.input as string[];
+        return { data: texts.map(() => new Array(512).fill(0.1)) };
       }) } as unknown as Ai,
       OAUTH_KV: makeMemoryKV(),
       AUTH_TOKEN: "test-token",
@@ -242,7 +243,7 @@ describe("/vectorize-pending carries the target row's workspace, not the admin's
       OAUTH_KV: makeMemoryKV(),
       VECTORIZE: makeVectorizeMock({ upsert }),
       AI: {
-        run: vi.fn().mockResolvedValue({ data: [new Array(384).fill(0.1)] }),
+        run: vi.fn().mockResolvedValue({ data: [new Array(512).fill(0.1)] }),
       } as unknown as Ai,
     });
     await initializeDatabase(env);

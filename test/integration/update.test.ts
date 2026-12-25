@@ -262,7 +262,7 @@ describe("POST /update", () => {
     const { store, mock } = makeStatefulVectorize([
       {
         id: "entry-abc",
-        values: new Array(384).fill(0.1),
+        values: new Array(512).fill(0.1),
         metadata: { content: "Original content", parentId: "entry-abc", chunkIndex: 0, totalChunks: 1 },
       },
     ]);
@@ -339,10 +339,8 @@ describe("POST /update", () => {
     // caller gets a 500 and D1 content + vectors are unchanged.
     const deleteByIdsMock = vi.fn().mockResolvedValue({ mutationId: "m" });
     env = makeTestEnv(db, {
-      VECTORIZE: makeVectorizeMock({
-        upsert: vi.fn().mockRejectedValue(new Error("Vectorize down")),
-        deleteByIds: deleteByIdsMock,
-      }),
+      AI: { run: vi.fn().mockRejectedValue(new Error("AI down")) } as any,
+      VECTORIZE: makeVectorizeMock({ deleteByIds: deleteByIdsMock }),
     });
     seedEntry(db); // content: "Original content", vector_ids: ["entry-abc"]
     const res = await worker.fetch(

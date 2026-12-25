@@ -60,7 +60,7 @@ describe("nightly vectorize-pending: rows of any size", () => {
     for (let i = 0; i < 12; i++) t.seed(`s${i}`, { content: `small fact ${i}`, created_at: OLD + i });
     const embedded: string[] = [];
     const run = t.env.AI.run.bind(t.env.AI);
-    (t.env.AI as any).run = async (m: string, input: any) => { embedded.push(...(Array.isArray(input?.text) ? input.text : [input?.text])); return run(m, input); };
+    (t.env.AI as any).run = async (m: string, input: any) => { embedded.push(...(input.input as string[])); return run(m, input); };
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     await runNightlyVectorizePending(t.env, DEFAULTS);
     // Ten small rows get the ten slots: the legacy row took none of them and embedded nothing.

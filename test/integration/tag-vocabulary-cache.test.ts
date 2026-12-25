@@ -59,7 +59,8 @@ import type { Env } from "../../src/env";
 const TAG_SCAN = /SELECT DISTINCT (?:workspace_id, )?value FROM entries, json_each/;
 
 let sqlite: SqliteD1 | null = null;
-afterEach(() => { sqlite?.close(); sqlite = null; });
+let columns: Promise<unknown> | undefined;
+afterEach(async () => { await columns; sqlite?.close(); sqlite = null; });
 
 /** Collects deferred work so a test can await what the Worker would run after responding. */
 function makeCtx(): ExecutionContext & { settle: () => Promise<void> } {
@@ -92,14 +93,10 @@ function harness(
   sqlite = makeSqliteD1();
   // `updated_at` and the time-anchor columns are added by ALTER in src/db/init.ts
   // rather than in schema.sql, and that path goes through `exec`, which this
-  // facade does not run. Capture writes all seven.
-  sqlite.db.prepare(`ALTER TABLE entries ADD COLUMN updated_at INTEGER`).run();
-  sqlite.db.prepare(`ALTER TABLE entries ADD COLUMN when_at INTEGER`).run();
-  sqlite.db.prepare(`ALTER TABLE entries ADD COLUMN when_kind TEXT`).run();
-  sqlite.db.prepare(`ALTER TABLE entries ADD COLUMN when_source TEXT`).run();
-  sqlite.db.prepare(`ALTER TABLE entries ADD COLUMN when_label TEXT`).run();
-  sqlite.db.prepare(`ALTER TABLE entries ADD COLUMN valid_from INTEGER`).run();
-  sqlite.db.prepare(`ALTER TABLE entries ADD COLUMN valid_until INTEGER`).run();
+  // facade does not run. Capture and recall name all nine.
+  // Queued ahead of everything the test asks; afterEach waits for it before it closes the database.
+  columns = sqlite.db.batch(["updated_at INTEGER", "when_at INTEGER", "when_kind TEXT", "when_source TEXT", "when_label TEXT", "valid_from INTEGER", "valid_until INTEGER", "staleness_checked_at INTEGER", "text_changed_at INTEGER"]
+    .map(column => sqlite!.db.prepare(`ALTER TABLE entries ADD COLUMN ${column}`)));
   entries.forEach((e, i) => sqlite!.seed({ ...e, createdAt: 1_700_000_000_000 + i }));
 
   const issued: string[] = [];

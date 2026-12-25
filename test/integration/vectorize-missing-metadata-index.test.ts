@@ -14,7 +14,7 @@ import { DEFAULTS } from "../../src/config";
 import { VECTORIZE_WORKSPACE_FILTER_UNSUPPORTED_KV_KEY } from "../../src/constants";
 import type { Env } from "../../src/env";
 
-const DIMS = 256;
+const DIMS = 512;
 
 function bow(text: string): number[] {
   const v = new Array<number>(DIMS).fill(0);
@@ -34,7 +34,7 @@ function makeEnv(indexedProperties: string[]) {
   const kv = makeMemoryKV();
   const env = {
     DB: d1.db, OAUTH_KV: kv, VECTORIZE: new ExactVectorize({ dimensions: DIMS, indexedProperties }) as unknown as VectorizeIndex,
-    AI: { run: vi.fn(async (_m: string, input: { text: string[] }) => ({ data: input.text.map(bow) })) },
+    AI: { run: vi.fn(async (_m: string, input: { input: string[] }) => ({ data: input.input.map(bow) })) },
     VECTORIZE_GRACE_MS: "0",
   } as unknown as Env;
   return { env, kv, d1 };

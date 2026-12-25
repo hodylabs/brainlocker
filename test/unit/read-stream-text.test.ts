@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, it, expect, vi } from "vitest";
 import { readStreamText } from "../../src/lib/ai";
 import { synthesizeInsight } from "../../src/recall/insight";
@@ -26,6 +27,15 @@ function concatBytes(...parts: Uint8Array[]): Uint8Array {
 }
 
 describe("readStreamText()", () => {
+  it("reads a recorded Llama 4 answer as valid JSON, though its response field lacks quote marks", async () => {
+    const recorded = readFileSync("test/fixtures/llama-4-scout-merge-stream.txt", "utf8");
+    expect(JSON.parse(await readStreamText(new Response(recorded).body!))).toEqual({
+      action: "merge",
+      target_id: "1f6226c0-56b9-442b-9070-dac9d9d2e907",
+      merged_content: "Office coffee order: two kilos of the dark roast every month from Pennine Roasters, delivered on the first Monday.",
+    });
+  });
+
   it("keeps literal [DONE] text inside a JSON payload (response shape)", async () => {
     const input = 'data: {"response":"Keep [DONE] in this sentence."}\n\n';
     expect(await readStreamText(new Response(input).body!)).toBe("Keep [DONE] in this sentence.");

@@ -22,6 +22,17 @@
  *     clients that show title before name stop showing raw snake_case names:
  *     34,087 bytes, moved deliberately below. No description or schema was
  *     changed or trimmed to make room.
+ *   - list_skills and get_skill: 36,049 bytes, moved deliberately below. Their
+ *     descriptions say when to look, because some apps show a model nothing else.
+ *   - save_skill: 37,542 bytes, moved deliberately below. Its description carries
+ *     the rule that only the person's own request is a reason to save.
+ *   - confirm_sensitive on the seven tools that can put text into a shared
+ *     locker, each with the rule that the person has to say yes first:
+ *     38,312 bytes, moved deliberately below.
+ *   - remember, append and link say that they destroy nothing (0.3.3):
+ *     38,671 bytes, moved deliberately below.
+ *   - link says that supersedes retires nothing, and which tools do (0.5.0):
+ *     38,899 bytes, moved deliberately below.
  *
  * PINNED_MAX_BYTES is an absolute ceiling with headroom for further growth,
  * not a per-task delta budget (Task 7's own delta budget is satisfied and
@@ -53,7 +64,7 @@ async function toolsListBytes(): Promise<number> {
   }
 }
 
-const PINNED_MAX_BYTES = 34500;
+const PINNED_MAX_BYTES = 39000;
 
 describe("tools/list size", () => {
   it("stays within the pinned byte ceiling", async () => {

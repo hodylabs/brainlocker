@@ -1,31 +1,33 @@
 {
   "name": "brainlocker",
-  "version": "1.0.0",
+  "version": "0.6.0",
+  "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "wrangler dev --infer-origin-from-routes=false",
     "dev:local": "node scripts/dev-local.mjs",
     "ux:seed": "node scripts/ux-run-ts.mjs scripts/ux-harness/seed-370-brain.ts",
+    "ux:demo": "node scripts/ux-run-ts.mjs scripts/ux-harness/seed-demo.ts",
+    "help:build": "node scripts/build-help.mjs",
+    "licenses:build": "node scripts/build-licenses.mjs",
     "ux:shot": "node scripts/ux-shot.mjs",
     "ux:walkthroughs": "node scripts/ux-walkthroughs.mjs",
     "ux:chat": "node scripts/ux-chat.mjs",
     "predeploy": "node scripts/predeploy-guard.mjs",
     "check:scope": "node scripts/check-scope.mjs",
     "smoke": "node scripts/smoke/worker-smoke.mjs",
-    "deploy": "wrangler deploy",
-    "deploy:worker": "node scripts/release.mjs worker",
-    "deploy:app": "node scripts/release.mjs app",
-    "deploy:all": "node scripts/release.mjs all",
-    "deploy:tag": "node scripts/release.mjs tag",
+    "deploy": "node scripts/ensure-search-index.mjs && wrangler deploy",
     "db:create": "wrangler d1 create brainlocker-db",
     "db:migrate": "wrangler d1 execute brainlocker-db --file=db/schema.sql",
     "db:migrate:remote": "wrangler d1 execute brainlocker-db --remote --file=db/schema.sql",
-    "vectors:create": "wrangler vectorize create brainlocker-vectors --dimensions=384 --metric=cosine && npm run vectors:metadata-index",
+    "vectors:create": "wrangler vectorize create brainlocker-vectors --dimensions=512 --metric=cosine && npm run vectors:metadata-index",
     "vectors:metadata-index": "wrangler vectorize create-metadata-index brainlocker-vectors --propertyName=workspace_id --type=string",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "COVERAGE=1 vitest run --coverage",
-    "test:eval:local-models": "EVAL_LOCAL_MODELS=1 vitest run test/eval/local-ai.smoke.test.ts test/eval/legacy-rerank.test.ts",
+    "test:eval:local-models": "EVAL_LOCAL_MODELS=1 vitest run test/eval/local-ai.smoke.test.ts",
+    "test:workerd": "EVAL_WORKERD=1 vitest run --maxWorkers=8 $(grep -rlE 'makeApprovalTeam|makeNotifyWorld|openTestD1|EVAL_WORKERD' test/integration test/budget) test/integration/own-sign-in scripts/ux-harness/local-env.workerd.test.ts",
+    "test:upgrade": "bash test/upgrade/run.sh",
     "test:eval:full": "EVAL_FULL=1 EVAL_WORKERD=1 vitest run test/eval",
     "test:eval:workerd": "EVAL_WORKERD=1 vitest run test/eval/d1.workerd.test.ts test/eval/baseline-lock.workerd.test.ts test/eval/runner.test.ts",
     "test:eval:scale-guards": "EVAL_SCALE_GUARDS=1 vitest run test/eval/router-guards.scale.test.ts",
@@ -35,36 +37,39 @@
     "typecheck": "wrangler types && tsc --noEmit"
   },
   "dependencies": {
-    "@cloudflare/workers-oauth-provider": "^0.8.2",
-    "@modelcontextprotocol/client": "^2.4.0",
-    "@modelcontextprotocol/sdk": "^1.32.2",
-    "@modelcontextprotocol/server": "^2.4.0",
-    "agents": "^0.36.0",
+    "@cloudflare/workers-oauth-provider": "^1.5.0",
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@modelcontextprotocol/server": "^2.6.0",
+    "@simplewebauthn/server": "^14.2.1",
+    "agents": "^0.38.1",
     "ical.js": "^2.2.1",
-    "postal-mime": "^2.7.5",
+    "jose": "6.3.1",
+    "postal-mime": "^4.3.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@huggingface/transformers": "^4.3.0",
-    "@types/node": "^26.1.2",
-    "@vitest/coverage-v8": "^4.1.12",
-    "esbuild": "^0.28.1",
-    "miniflare": "4.20260722.0",
-    "puppeteer-core": "^25.19.0",
-    "typescript": "^7.0.2",
-    "vitest": "^4.1.12",
-    "wrangler": "^4.114.0"
+    "@huggingface/transformers": "^4.3.2",
+    "@types/node": "^26.6.12",
+    "@vitest/coverage-v8": "^5.1.2",
+    "esbuild": "^0.28.2",
+    "miniflare": "4.20260730.0",
+    "puppeteer-core": "^26.3.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.177.0"
   },
   "overrides": {
     "undici": "7.30.5",
-    "ws": "8.23.2",
+    "ws": "8.23.4",
     "sharp": "0.35.6",
     "cross-spawn": "7.1.2"
   },
   "cloudflare": {
     "bindings": {
-      "AUTH_TOKEN": {
-        "description": "Your authentication token. Use a memorable phrase (like 'coffee-lover-2026') or generate a secure token with: openssl rand -base64 32. Save it - you'll need this for AI client connections!"
+      "SETUP_CODE": {
+        "description": "Your one-time code for the first sign-in. Let your password manager make a random password of **40 characters** (at least 32), save it there, and paste it here. After the deploy, open your new address and enter it."
       }
     }
   }

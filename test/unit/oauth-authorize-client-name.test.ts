@@ -30,7 +30,7 @@ function postAuthorize(password: string) {
 describe("handleOAuthAuthorize — client name capture", () => {
   it("props gain clientId and the client's registered name for the owner static-token sign-in", async () => {
     const env = envWithProvider();
-    const res = await handleOAuthAuthorize(postAuthorize(env.AUTH_TOKEN), env);
+    const res = await handleOAuthAuthorize(postAuthorize(env.AUTH_TOKEN!), env);
     expect(res.status).toBe(302);
     const helpers = (env as any).OAUTH_PROVIDER;
     expect(helpers.lookupClient).toHaveBeenCalledWith("client-1");
@@ -41,7 +41,7 @@ describe("handleOAuthAuthorize — client name capture", () => {
 
   it("props omit clientName when the client registered without one", async () => {
     const env = envWithProvider({ lookupClient: vi.fn().mockResolvedValue({ clientName: undefined }) });
-    await handleOAuthAuthorize(postAuthorize(env.AUTH_TOKEN), env);
+    await handleOAuthAuthorize(postAuthorize(env.AUTH_TOKEN!), env);
     const helpers = (env as any).OAUTH_PROVIDER;
     const props = helpers.completeAuthorization.mock.calls[0][0].props;
     expect(props.clientId).toBe("client-1");

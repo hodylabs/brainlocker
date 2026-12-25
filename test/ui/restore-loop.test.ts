@@ -61,6 +61,12 @@ function fakeWorker(entryCount: number, edgeCount: number, limit: number, projec
 }
 
 describe("runImportLoop", () => {
+  it("adds up card, account and ID numbers over memories, projects and skills, page by page", async () => {
+    const pages = [{ remaining_entries: 1, next_offset: 1, skipped_sensitive: 1, saved_sensitive: 2 }, { next_offset: 2, projects_skipped_sensitive: 1, skills_saved_sensitive: 1 }];
+    const totals = await loadRunImportLoop()({ entries: new Array(2) }, async () => pages.shift());
+    expect(totals).toMatchObject({ skipped_sensitive: 2, saved_sensitive: 3, entries_skipped_sensitive: 1 });
+  });
+
   it("walks entries then edges to completion and accumulates totals", async () => {
     const runImportLoop = loadRunImportLoop();
     const { post, calls } = fakeWorker(100, 50, 40);
@@ -92,6 +98,23 @@ describe("runImportLoop", () => {
       "offset=0&edge_offset=0&project_offset=0",
       "offset=10&edge_offset=0&project_offset=40",
       "offset=10&edge_offset=0&project_offset=80",
+    ]);
+    expect(seen.at(-1)).toBe(1);
+  });
+
+  it("keeps walking until the skills are done too, on their own cursor", async () => {
+    const runImportLoop = loadRunImportLoop();
+    const { post, calls } = fakeWorker(10, 0, 40);
+    const seen: number[] = [];
+    const totals = await runImportLoop({ entries: new Array(10), edges: [], skills: new Array(15) }, async (q: string) => {
+      const at = Number(new URLSearchParams(q).get("skill_offset"));
+      const page = Math.min(10, 15 - at);
+      return { ...(await post(q)), skills_imported: page, skills_unpublished: 1, next_skill_offset: at + page, remaining_skills: 15 - at - page };
+    }, ({ done, total }: any) => seen.push(done / total));
+    expect(totals).toMatchObject({ imported: 10, skills_imported: 15, skills_unpublished: 2 });
+    expect(calls).toEqual([
+      "offset=0&edge_offset=0&project_offset=0&skill_offset=0",
+      "offset=10&edge_offset=0&project_offset=0&skill_offset=10",
     ]);
     expect(seen.at(-1)).toBe(1);
   });
@@ -205,6 +228,25 @@ describe("renderRestoreDone", () => {
     expect(ctx.__els.get("restore-section").innerHTML).toContain(
       "3 memories were too long to import and were skipped.",
     );
+  });
+
+  it("says what became of the skills", () => {
+    const ctx = loadSettings();
+    const html = (totals: object, locale = "en") => {
+      ctx.initI18n(locale);
+      ctx.renderRestoreDone({ imported: 0, skipped: 0, failed: 0, edges_failed: 0, projects_failed: 0, skipped_credential: 0, projects_skipped_credential: 0, ...totals });
+      return ctx.__els.get("restore-section").innerHTML;
+    };
+    const all = html({ skills_imported: 3, skills_unpublished: 1, skills_name_taken: 2, skills_failed: 1, skills_skipped_credential: 1 });
+    expect(all).toContain("0 restored · 3 skills.");
+    expect(all).toContain("1 skill came back but is not in use yet");
+    expect(all).toContain("2 skills were left out because other skills");
+    expect(all).toContain("1 item couldn");
+    expect(html({ skills_drafts_full: 2 })).toContain("2 skill drafts were left out because you already have 20 drafts");
+    expect(all).toContain("1 memory, project or skill was skipped");
+    expect(html({ skills_need_sign_in: 4 })).toContain("4 skills were left out. Sign in with a passkey");
+    expect(html({ skills_need_sign_in: 1 }, "it")).toContain("1 skill è stata saltata. Accedi con una passkey");
+    expect(html({})).not.toContain("skill");
   });
 
   it("says nothing about it when nothing was too large", () => {

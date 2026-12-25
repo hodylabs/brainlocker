@@ -67,6 +67,17 @@ describe("the reply names the reason and the id", () => {
   });
 });
 
+describe("a held note whose default locker is closed", () => {
+  it("says that it is in My Locker", async () => {
+    await sqlite.db.prepare("INSERT INTO sign_in_state (name, value, updated_by, updated_at) VALUES ('COMPANY_LOCKER', 'off', 'x', 1) ON CONFLICT(name) DO UPDATE SET value = 'off'").run();
+    await sqlite.db.prepare("UPDATE users SET default_share = 'company' WHERE id = ?").bind(identity.userId).run();
+    identity = (await resolveIdentityFromToken("test-token", env))!;
+    const text = await call("remember", { content: INSTRUCTION_TEXT });
+    expect(text).toContain("held out of recall");
+    expect(text).toContain("so this was saved to My Locker");
+  });
+});
+
 describe("held event carries reasons, score, channel and client", () => {
   it("writes a held audit event alongside the created event", async () => {
     const text = await call("remember", { content: INSTRUCTION_TEXT });

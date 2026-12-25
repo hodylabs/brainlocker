@@ -10,6 +10,7 @@ import { zonedTimeMs } from "../../src/when/timezone";
 import type { Identity } from "../../src/lib/identity";
 import type { Config } from "../../src/config";
 import type { Env } from "../../src/env";
+import { makeIdentity } from "../helpers/make-identity";
 
 vi.mock("../../src/push/crypto", () => ({ encryptWebPush: vi.fn(async () => ({ body: new Uint8Array([1]) })) }));
 vi.mock("../../src/push/vapid", () => ({ vapidAuthHeader: vi.fn(async () => "test") }));
@@ -142,10 +143,10 @@ describe("Track 7 lane B budget adversary", () => {
 
   it("keeps a 99-team json_each read scoped to the caller's own decisions", async () => {
     sq = makeSqliteD1();
-    const auth: Identity = {
+    const auth: Identity = makeIdentity({
       userId: "u1", role: "member", personalWorkspaceId: "personal", defaultShare: "",
       companyWorkspaceIds: Array.from({ length: 99 }, (_, i) => `team-${i}`),
-    };
+    });
     for (const [id, workspace, actor] of [
       ["mine", "team-98", "u1"], ["teammate", "team-98", "u2"], ["outsider", "other-team", "u1"],
     ]) {

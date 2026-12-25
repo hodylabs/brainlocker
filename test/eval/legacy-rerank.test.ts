@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ROOT_QUALITY_CASES, type RootQualityCase } from "../fixtures/recall-root-quality";
 import { evaluateLegacy, heuristicOrderModel, scramblingModel, summarizeLegacy } from "./legacy/harness";
 import { ROOT_QUALITY_GATES, checkGate, type Gate } from "./legacy/gates";
-import { makeLocalAi } from "./local-ai";
+import { makeWorkersAi } from "./workers-ai";
 
 /*
  * The frozen root-quality benchmarks pin the reranker off, because their mock AI cannot rank passages. The reranker
@@ -11,7 +11,9 @@ import { makeLocalAi } from "./local-ai";
  * Only the AI-call gate changes, by exactly the one reranker call per applied recall.
  *   1. a model that agrees with the heuristic order: the blend plumbing (direct and root rescale, the scored-block
  *      lift) must not disturb root selection, so every frozen gate holds;
- *   2. opt-in (EVAL_LOCAL_MODELS=1): the real pinned bge-reranker-base, which is the quality evidence.
+ *   2. opt-in (EVAL_AI_URL set, see docs/FORK.md): the real hosted model, which is the quality evidence.
+ *      It answers differently from run to run: of six runs on 2026-12-22, three gave 14 authoritative answers and three 13,
+ *      so the unchanged floor of 14 fails about half the time.
  */
 const rootId = (c: RootQualityCase) => `${c.domain}/${c.failureShape}`;
 const withoutAiCalls = (list: readonly Gate[]) => list.filter(g => g.name !== "extraAiCalls == 0");
@@ -55,13 +57,13 @@ describe("root quality with the reranker on (fts mode, real SQL)", () => {
     for (const o of moved.observations) for (const k of positions(o)) expect([4, 9], `${o.id} linked at rank ${k + 1}`).toContain(k);
   }, 240_000);
 
-  it.skipIf(!process.env.EVAL_LOCAL_MODELS)("the real local bge-reranker-base keeps root quality: no fewer authoritative answers, at most one authority-rank regression", async () => {
-    const r = await measure(makeLocalAi());
+  it.skipIf(!process.env.EVAL_AI_URL)("the real hosted reranker keeps root quality: no fewer authoritative answers, at most one authority-rank regression", async () => {
+    const r = await measure(makeWorkersAi());
     expect(r.all.authoritativeAnswers).toBeGreaterThanOrEqual(14); // the frozen absolute floor
     expect(r.all.authoritativeAnswers).toBeGreaterThanOrEqual(r.all.baselineAuthoritativeAnswers); // never fewer than the un-reranked pipeline
     expect(r.all.candidateAvailability).toBe(16);
     expect(r.all.seedHits).toBeGreaterThanOrEqual(13);
     // The frozen gate is zero. The real model demotes the authoritative answer of one case; that is the measured cost, pinned so it cannot grow.
     expect(r.all.authorityRankRegressions).toBeLessThanOrEqual(1);
-  }, 900_000);
+  }, 120_000);
 });

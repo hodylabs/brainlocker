@@ -1,5 +1,6 @@
 import type { Env } from "../env";
 import { DEFAULTS, resolveConfig, type Config } from "../config";
+import { notWaitingSql } from "../approvals/waiting";
 import { inferEdgesOnWrite } from "../graph/edges";
 import { getStatus, withStatus, type MemoryStatus } from "../memory/status";
 import { extractHashtags } from "../text/hashtags";
@@ -7,15 +8,17 @@ import { classifyThenInfer, scheduleClassifyAndTag } from "./classify";
 import { checkDuplicateAndContradiction } from "./duplicate";
 import { auditEvent, type AuditChannel, type ChangeContext } from "../lib/audit";
 import { deleteStaleVectors, embedContextForRow, reembedOrThrow, discardUpload, storeEntry } from "./store";
+import { textAtSql } from "../memory/entry-columns";
 import { tagsAfterWrite } from "../memory/stale";
 import { getVolatility, withVolatility } from "../memory/volatility";
-import { TAG_LIKE_ESCAPE, tagLikePattern } from "../memory/tag-sql";
+import { tagLikePattern, tagLikeSql } from "../memory/tag-sql";
 import { projectFilterSql } from "../projects/filter";
 import type { ProjectRow } from "../projects/registry";
 import { rememberTags } from "../tags/vocabulary";
 import { CONFLICT_HELD_TAG, isCapsuleTag, stripNewReservedTags, SYSTEM_JOB_TAGS, USER_EDITED_TAG, withUserEditMarker } from "../tags/system";
-import { OWNER_WRITE_CONTEXT, type WriteContext } from "../lib/scope";
-import { STANDING_MAX_CHARS, SYSTEM_SOURCE, TRANSCRIPT_SOURCES, VERSION_ROW_BUDGET_BYTES } from "../constants";
+import { FOREIGN_TEAM_MESSAGE, OWNER_WRITE_CONTEXT, ScopeWriteError, type WriteContext } from "../lib/scope";
+import { teamUnavailable } from "../lib/team-policy";
+import { MIRRORED_SOURCES, STANDING_MAX_CHARS, SYSTEM_SOURCE, TRANSCRIPT_SOURCES, VERSION_ROW_BUDGET_BYTES } from "../constants";
 import { buildCasGuard, changesOf, Params, pruneStatement, snapshotStatement } from "../memory/versions";
 import { currentValidityAt, planSupersede, statedWindow, supersededBySql, supersedeStatements, windowClosedSql, type SupersedePlan, type Window } from "../memory/validity";
 import type { WhenKind, WhenSource } from "../when/input";
@@ -27,6 +30,8 @@ import { buildCommitmentTags, validateT7Capture, type T7CaptureInput, type T7Rep
 import { scoreWrite, type QuarantineChannel, type ScoreResult } from "../quarantine/score";
 import { heldTagsFor, holdDecision, holdStatements, type HeldInfo } from "../quarantine/hold";
 import { countMcpWritesInWindow } from "../quarantine/burst";
+import { refuseSecrets } from "../secrets/guard";
+import { findNewSensitive, findSensitive, recordSavedAnyway, refuseSensitive, sensitiveMode, type Confirmation, type SensitiveKind } from "../secrets/sensitive";
 
 export function buildEntryFilterQuery(params: {
   n: number;
@@ -43,6 +48,8 @@ export function buildEntryFilterQuery(params: {
   actor?: string;
   /** Registry rows for one project: entries carrying its tag or any alias. ANDed with `tag`. */
   project?: readonly ProjectRow[];
+  /** Adds this person's own request waiting for an approver, if the memory has one, as `waiting_json`. */
+  waitingFor?: string;
 }): { sql: string; bindings: (string | number)[] } {
   const conds: string[] = [];
   const bindings: (string | number)[] = [];
@@ -50,7 +57,7 @@ export function buildEntryFilterQuery(params: {
   // wildcards, so `#q3_planning` would also list `q3-planning` entries and `?tag=%` would
   // list everything. A read, so over-broad rather than destructive — but a filter that
   // silently stops filtering is worse than one that returns nothing.
-  if (params.tag) { conds.push(`tags LIKE ? ${TAG_LIKE_ESCAPE}`); bindings.push(tagLikePattern(params.tag)); }
+  if (params.tag) { conds.push(tagLikeSql(params.tag)); bindings.push(tagLikePattern(params.tag)); }
   if (params.project) {
     const project = projectFilterSql(params.project);
     conds.push(project.clause);
@@ -70,9 +77,12 @@ export function buildEntryFilterQuery(params: {
   // superseded_by lookup let both derive the six validity fields with no added query (T-0089.2.1)
   // scope-checked: the superseded_by subquery pins its closer `s` to entries.workspace_id — the outer row's own, scoped by the caller's own clause spliced in below
   // scope-exempt: builder only: callers splice the caller's scope in before ORDER BY — routes/recall.ts always, but mcp/server.ts only `if (identity)`, so an identity-less MCP caller gets this SQL unscoped
-  let sql = `SELECT id, content, tags, source, created_at, vector_ids, workspace_id, actor_id, valid_from, valid_until,
-    ${supersededBySql("entries")} AS superseded_by_json
+  let sql = `SELECT id, content, tags, source, created_at, ${textAtSql()} AS text_at, vector_ids, workspace_id, actor_id, valid_from, valid_until,
+    ${supersededBySql("entries")} AS superseded_by_json${params.waitingFor === undefined ? "" : `,
+    (SELECT json_object('id', sr.id, 'kind', sr.kind, 'team', json_object('id', sr.team_id, 'name', sw.name)) FROM share_requests sr LEFT JOIN workspaces sw ON sw.id = sr.team_id
+      WHERE sr.entry_id = entries.id AND sr.status = 'pending' AND sr.requester_id = ?) AS waiting_json`}
     FROM entries`;
+  if (params.waitingFor !== undefined) bindings.unshift(params.waitingFor);
   if (conds.length) sql += ` WHERE ` + conds.join(` AND `);
   sql += ` ORDER BY created_at DESC LIMIT ?`;
   bindings.push(params.n);
@@ -113,6 +123,15 @@ export function normalizeCaptureInput(rawContent: string, tags: string[]): { con
   };
 }
 
+/**
+ * The first card number or the like in a capture (secrets/sensitive.ts). As it came in, and as it will be stored: saving
+ * takes hashtags and line breaks out of the text, which can put the parts of a number together.
+ */
+export function sensitiveInCapture(rawContent: string, tags: string[], source: string, t7?: T7CaptureInput): SensitiveKind | null {
+  const stored = normalizeCaptureInput(rawContent, tags);
+  return findSensitive(rawContent, tags, source, t7?.owed_by, t7?.owed_to, stored.content, stored.tags);
+}
+
 export interface CaptureOptions {
   /**
    * A system job is writing, and which: the nightly "digest" or the weekly "insight".
@@ -134,11 +153,29 @@ export interface CaptureOptions {
    * interval with it.
    */
   validity?: { from?: number | null; until?: number | null };
+  /**
+   * The memory is about to be shown to someone for approval (src/approvals/requests.ts), so it has to be its own
+   * row and say nothing of the author's others: not merged into one, not linked to one, not marked as like one.
+   */
+  standalone?: boolean;
+  /**
+   * Whoever saves may not read, so the outcome must not tell what is already here: always a new row, an exact repeat
+   * included (marked duplicate-candidate for the reader), and never merged into another or ruling on one.
+   */
+  alwaysNew?: boolean;
+  /**
+   * What a system job writes with its note, in the batch that saves it, so that a run that ends has both or neither. `id` and
+   * `content` are of the note as saved. `onlyIf`: its place is taken from another in this batch, and only if that worked it counts.
+   * A held draft gets none.
+   */
+  alongside?: (id: string, content: string, onlyIf?: (p: Params) => string) => D1PreparedStatement[];
   /** Test seam: the byte budget a merge's version row may use before it drops the incoming text. */
   versionRowBudgetBytes?: number;
   /** Track 7 (T-0089.7.1/.2/.3): standing, decision or commitment parameters. Absent for an
    * ordinary capture. Never set alongside systemWrite — system jobs never carry these. */
   t7?: T7CaptureInput;
+  /** The person said yes to the sensitive data warning for this text. */
+  confirmSensitive?: Confirmation;
 }
 
 export type SystemJob = keyof typeof SYSTEM_JOB_TAGS;
@@ -181,6 +218,17 @@ export async function captureEntry(
   // Who and which surface made the change, recorded on every version this capture writes.
   const change: ChangeContext = { actorId: writeCtx.actorId, channel: opts.channel ?? "unspecified" };
   const { content: c, tags: t } = normalizeCaptureInput(rawContent, tags);
+
+  // Before any read, model call, embedding or write below, so a refused value reaches none of them. Free text a
+  // person supplies is content, tags (hashtags included), source and the commitment names. A system job's text
+  // (digest, insight) is not checked: it is built from memories already stored, so it holds no key that was not
+  // already there.
+  // The raw input is checked, not the normalized copy: tags are lowercased and hashtags lifted out of the text,
+  // which would hide an upper-case key (AKIA...) as a tag or a #hashtag.
+  if (opts.systemWrite === undefined) refuseSecrets(cfg, rawContent, tags, source, opts.t7?.owed_by, opts.t7?.owed_to);
+  const confirmed = opts.systemWrite === undefined
+    ? await refuseSensitive(env, writeCtx.workspaceId, sensitiveInCapture(rawContent, tags, source, opts.t7), opts.confirmSensitive) : null;
+  const recordConfirmed = () => recordSavedAnyway(env, ctx, writeCtx.actorId, writeCtx.workspaceId, confirmed);
 
   // Track 7 (Design 2.1 point 1, 4.1, 5.1): cross-validate before any duplicate check or
   // write, and fold in whichever mode's own tags into this capture's tag list. At most one
@@ -262,9 +310,13 @@ export async function captureEntry(
   // This costs an oversized-but-benign write its own automatic merge/contradiction verdict; it
   // lands as a standalone row instead (finding #1 already refuses to commit a merge for one
   // anyway), which is the smaller loss next to sending unscanned text into an AI call.
-  const { duplicate: dup, contradiction, mergeAction, neighbors } = await checkDuplicateAndContradiction(
-    c, env, cfg, writeCtx.workspaceId, ctx, { skipModelCall: decision.hold },
+  const checked = await checkDuplicateAndContradiction(
+    c, env, cfg, writeCtx.workspaceId, ctx, { skipModelCall: decision.hold || opts.standalone || opts.alwaysNew, digestTags: opts.systemWrite === "digest" ? tags.map(tag => tag.trim().toLowerCase()) : undefined },
   );
+  const { contradiction, mergeAction } = checked;
+  const found = opts.alwaysNew && checked.duplicate.status === "blocked" ? { ...checked.duplicate, status: "flagged" as const } : checked.duplicate;
+  const dup = opts.standalone && found.status === "flagged" ? { status: "unique" as const } : found;
+  const neighbors = opts.standalone ? [] : checked.neighbors;
 
   const definesCapsule = t.some(isCapsuleTag);
   if (definesCapsule && getStatus(t) === null) t.push("status:draft");
@@ -305,11 +357,18 @@ export async function captureEntry(
       // that did not exist (#327 review). The third clause is the transcript
       // rule from TRANSCRIPT_SOURCES.
       const protectedTarget =
-        (targetRow.importance_score as number) >= 4
+        // An automatic rewrite never shortens: the model's answer is capped, and a short note may name only part of a long
+        // one. A system job may shorten: it reaches only its own earlier text (last clause), which is made again each run.
+        (opts.systemWrite === undefined && newContent.length < Math.max(existingContent.length, c.length))
+        // Kept up to date by the app it came from, whose next sync would not notice the change.
+        || MIRRORED_SOURCES.has(existingSource)
+        || (targetRow.importance_score as number) >= 4
         || targetStatus === "canonical"
         || (TRANSCRIPT_SOURCES.has(source) && existingSource !== source)
         // A system job merges only into what a system job wrote.
-        || (opts.systemWrite !== undefined && !isSystemRow({ tags: existingTags, actor_id: targetRow.actor_id, source: existingSource }, opts.systemWrite));
+        || (opts.systemWrite !== undefined && !isSystemRow({ tags: existingTags, actor_id: targetRow.actor_id, source: existingSource }, opts.systemWrite))
+        // The model put a card number or the like together out of parts that were none.
+        || await sensitiveMode(env, writeCtx.workspaceId, findNewSensitive([existingContent, c], newContent)) !== "off";
 
       if (!protectedTarget) {
         let newVectorIds: string[] | null = null;
@@ -353,7 +412,7 @@ export async function captureEntry(
             const results = await env.DB.batch([
               snapshotStatement(env, {
                 entryId: targetId, reason, change, content: { kind: "next", content: newContent }, nextTags: refreshedTags, meta: versionMeta, now,
-                guard: p => `${buildCasGuard(p, systemCasColumns)} AND COALESCE(e.actor_id, '') = '' AND e.source = ${p.add(existingSource)}`,
+                guard: p => `${buildCasGuard(p, systemCasColumns)} AND COALESCE(e.actor_id, '') = '' AND e.source = ${p.add(existingSource)} AND ${notWaitingSql("e")}`,
               }),
               (() => {
                 const p = new Params();
@@ -367,10 +426,11 @@ export async function captureEntry(
                 // scope-exempt: by-id: the merge target read above under this write's workspace, compare-and-set on the workspace, system-row identity, tags and content read
                 // updated_at clamped strictly past its own previous value (digest mark guard, see commitPerson below).
                 // versioning: snapshot
-                return env.DB.prepare(`UPDATE entries AS e SET content = ${contentIdx}, tags = ${tagsIdx}, updated_at = MAX(${nowIdx}, COALESCE(e.updated_at, e.created_at) + 1), vector_ids = ${vectorIdsIdx} WHERE e.id = ${idIdx} AND ${buildCasGuard(p, systemCasColumns)} AND COALESCE(e.actor_id, '') = '' AND e.source = ${p.add(existingSource)}`)
+                return env.DB.prepare(`UPDATE entries AS e SET content = ${contentIdx}, tags = ${tagsIdx}, updated_at = MAX(${nowIdx}, COALESCE(e.updated_at, e.created_at) + 1), vector_ids = ${vectorIdsIdx} WHERE e.id = ${idIdx} AND ${buildCasGuard(p, systemCasColumns)} AND COALESCE(e.actor_id, '') = '' AND e.source = ${p.add(existingSource)} AND ${notWaitingSql("e")}`)
                   .bind(...p.values());
               })(),
               pruneStatement(env, targetId, cfg.VERSION_KEEP),
+              ...(opts.alongside?.(targetId, newContent) ?? []),
             ]);
             return changesOf(results[1]) > 0;
           };
@@ -392,10 +452,14 @@ export async function captureEntry(
             const refreshedTags = t.includes(STANDING_TAG) && !userEditedTags.includes(STANDING_TAG)
               ? [...userEditedTags, STANDING_TAG] : userEditedTags;
             const personCasColumns = { tags: targetRow.tags ?? "[]", content: existingContent, workspace_id: writeCtx.workspaceId, vector_ids: targetRow.vector_ids ?? null };
+            const stillAllowed = (p: Params) => {
+              const values = [...(writeCtx.onlyIf?.bindings ?? [])];
+              return writeCtx.onlyIf ? ` AND ${writeCtx.onlyIf.sql.replace(/\?/g, () => p.add(values.shift()))}` : "";
+            };
             const results = await env.DB.batch([
               snapshotStatement(env, {
                 entryId: targetId, reason, change, content: { kind: "next", content: newContent }, nextTags: refreshedTags, meta: versionMeta, now,
-                guard: p => buildCasGuard(p, personCasColumns),
+                guard: p => `${buildCasGuard(p, personCasColumns)}${stillAllowed(p)}`,
               }),
               (() => {
                 const p = new Params();
@@ -411,7 +475,7 @@ export async function captureEntry(
                 // length as its change signal; a same-millisecond, same-length merge with no
                 // clamp would leave it unmoved and invisible to it).
                 // versioning: snapshot
-                return env.DB.prepare(`UPDATE entries AS e SET content = ${contentIdx}, tags = ${tagsIdx}, updated_at = MAX(${nowIdx}, COALESCE(e.updated_at, e.created_at) + 1), vector_ids = ${vectorIdsIdx} WHERE e.id = ${idIdx} AND ${buildCasGuard(p, personCasColumns)}`)
+                return env.DB.prepare(`UPDATE entries AS e SET content = ${contentIdx}, tags = ${tagsIdx}, updated_at = MAX(${nowIdx}, COALESCE(e.updated_at, e.created_at) + 1), vector_ids = ${vectorIdsIdx} WHERE e.id = ${idIdx} AND ${buildCasGuard(p, personCasColumns)}${stillAllowed(p)}`)
                   .bind(...p.values());
               })(),
               pruneStatement(env, targetId, cfg.VERSION_KEEP),
@@ -452,6 +516,7 @@ export async function captureEntry(
             // Only standing's tag is propagated by a merge (see refreshedTags above); a decision's or
             // commitment's own tags are silently discarded like the rest of the incoming list, matching
             // existing merge behavior, so their reply info is not attached to a merged/replaced outcome.
+            await recordConfirmed();
             const mergeT7 = t7Reply?.kind === "standing" ? t7Reply : undefined;
             return mergeAction.action === "merge"
               ? { status: "merged", id: targetId, ...(mergeT7 ? { t7: mergeT7 } : {}) }
@@ -535,7 +600,7 @@ export async function captureEntry(
 
   // versioning: exempt: creation — a new row has no prior state to keep
   const insertStatement = env.DB.prepare(
-    `INSERT INTO entries (id, content, tags, source, created_at, updated_at, vector_ids, workspace_id, actor_id, when_at, when_kind, when_source, when_label, valid_from, valid_until) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO entries (id, content, tags, source, created_at, updated_at, vector_ids, workspace_id, actor_id, when_at, when_kind, when_source, when_label, valid_from, valid_until) ${writeCtx.onlyIf ? `SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${writeCtx.onlyIf.sql}` : "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"}`
   ).bind(
     id, c, JSON.stringify(finalTags), source, now, now, "[]", writeCtx.workspaceId, writeCtx.actorId,
     resolvedWhen?.at ?? null, resolvedWhen?.kind ?? null, resolvedWhen?.source ?? null,
@@ -543,8 +608,18 @@ export async function captureEntry(
     // bare — no English prefix, see decisions/capture.ts's reviewLabel comment); the regex/caller-`when`
     // paths never generate one, matching every other when_label writer in this codebase.
     (resolvedWhen && "label" in resolvedWhen) ? resolvedWhen.label : null,
-    window.valid_from, window.valid_until,
+    window.valid_from, window.valid_until, ...(writeCtx.onlyIf?.bindings ?? []),
   );
+  // Nothing was saved, so nothing after this may run.
+  const assertSaved = async (inserted: D1Result) => {
+    if (writeCtx.onlyIf && changesOf(inserted) === 0) {
+      // A team deleted (or claimed for deletion) since this request read its identity answers as one it is not on, and a
+      // closed one as closed.
+      const unavailable = await teamUnavailable(env.DB, writeCtx.workspaceId);
+      if (unavailable) throw unavailable;
+      throw new ScopeWriteError(409, "Who can add to this locker changed while saving. Nothing was saved. Try again.", "changed");
+    }
+  };
 
   if (decision.hold) {
     // 5.4: the INSERT (with the tags the write asked for) and the hold's own version, guarded
@@ -552,12 +627,14 @@ export async function captureEntry(
     // unheld row. No scheduleIndex: a held create is never vectorized (5.3 point 1). Class D
     // (T-0089.4.2): this also covers a `partial` score, held reason too_long.
     const heldTags = heldTagsFor(finalTags, decision.reasons);
-    await env.DB.batch([
+    const [inserted] = await env.DB.batch([
       insertStatement,
       ...holdStatements(env, { snapshotStatement, pruneStatement, versionKeep: cfg.VERSION_KEEP }, {
         entryId: id, reasons: decision.reasons, score: decision.score, signals: decision.signals, change, heldTags, now,
       }),
     ]);
+    await assertSaved(inserted);
+    await recordConfirmed();
     ctx.waitUntil(rememberTags(env, finalTags, writeCtx.workspaceId));
     const held: HeldInfo = { reasons: decision.reasons, score: decision.score };
     return withT7(
@@ -567,7 +644,9 @@ export async function captureEntry(
     );
   }
 
-  await insertStatement.run();
+  const alongside = supersedes ? [] : opts.alongside?.(id, c) ?? [];
+  await assertSaved(alongside.length ? (await env.DB.batch([insertStatement, ...alongside]))[0] : await insertStatement.run());
+  await recordConfirmed();
 
   // Indexed once the outcome is known, with the tags the row will actually keep: a system capture can
   // still be turned into a held draft by a lost compare-and-set below.
@@ -652,6 +731,7 @@ export async function captureEntry(
       ...supersedeStatements(env, plan!, older!, newer!, change, cfg, guard),
       counter("contradiction_wins", closerId),
       counter("contradiction_losses", closedId),
+      ...(opts.alongside?.(id, c, p => windowClosedSql(p, closedId, at)) ?? []),
     ]);
 
     if (changesOf(results[1]) === 0) {

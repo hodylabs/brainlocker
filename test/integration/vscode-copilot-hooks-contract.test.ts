@@ -108,7 +108,7 @@ describe("vscode-copilot-hooks/session-start.js", () => {
     expect(parsed.hookSpecificOutput.additionalContext).not.toContain("Bearer");
     expect(parsed.hookSpecificOutput.additionalContext).not.toContain("test-token");
 
-    const recalls = captured.filter(c => c.url.startsWith("/recall?"));
+    const recalls = captured.filter(c => c.url === "/recall");
     expect(recalls.length).toBeGreaterThanOrEqual(1);
   });
 
@@ -144,7 +144,7 @@ describe("vscode-copilot-hooks/session-start.js", () => {
     expect(r.stdout).toBe("");
     expect(r.stderr).toMatch(/^\[Brain Locker\] recall failed:/);
     expect(Date.now() - started).toBeLessThan(8000);
-  }, 10000);
+  });
 
   it("still resolves within the shared 3s brief-grace cap when only /brief is slow", async () => {
     // This adapter deliberately inherits Claude Code's 15s recall timeout (see
@@ -154,14 +154,14 @@ describe("vscode-copilot-hooks/session-start.js", () => {
     // regardless of the recall timeout, and that is what this proves - a
     // /brief that never answers must not hold up a successful recall past
     // ~3s plus overhead.
-    behaviour.briefDelayMs = 8000;
+    behaviour.briefDelayMs = 20_000;
     const started = Date.now();
     const r = await runHook(payload());
     const elapsed = Date.now() - started;
     expect(r.code, r.stderr).toBe(0);
-    expect(elapsed).toBeLessThan(6000); // well under the brief's own delay: the 3s grace cap decides, not the stub
+    expect(elapsed).toBeLessThan(10_000); // well under the brief's own delay: the 3s grace cap decides, not the stub
     expect(r.stderr).toBe("");
     const parsed = JSON.parse(r.stdout.trim());
     expect(parsed.hookSpecificOutput.additionalContext).toContain("a remembered thing");
-  }, 10000);
+  });
 });

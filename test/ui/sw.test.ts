@@ -22,9 +22,11 @@ function load() {
     console,
     module: { exports: {} },
     indexedDB: makeFakeIndexedDB(),
+    URL,
     self: {
       addEventListener: (type: string, fn: (ev: any) => void) => listeners.set(type, fn),
       registration: { showNotification },
+      location: { origin: "https://brain.example" },
       clients: {
         matchAll: vi.fn().mockImplementation(async () => matchAllResult),
         openWindow,
@@ -111,6 +113,18 @@ describe("sw.js — notificationclick", () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
+  it("leaves an open help page alone: it cannot show the memory", async () => {
+    const { ctx, matchAllResult, openWindow } = load();
+    const help = { url: "https://brain.example/help/lockers", focus: vi.fn(), postMessage: vi.fn() };
+    matchAllResult.push(help);
+    const event = { notification: { close: () => {}, data: { entry_id: "e1" } }, waitUntil: (p: Promise<unknown>) => p };
+
+    await ctx.module.exports.handleNotificationClick(event);
+
+    expect(help.focus).not.toHaveBeenCalled();
+    expect(openWindow).toHaveBeenCalled();
+  });
+
   it("stashes to IndexedDB in the client-exists branch too, before postMessage or focus — iOS can resume a suspended client without ever delivering either", async () => {
     const { ctx, matchAllResult } = load();
     const callOrder: string[] = [];
@@ -159,5 +173,35 @@ describe("sw.js — notificationclick", () => {
 
     expect(openWindow).toHaveBeenCalledWith("/");
     expect(await ctx.readPendingDueRecord()).toBeNull();
+  });
+});
+
+describe("sw.js: a notice that opens a dashboard screen", () => {
+  const click = (path: unknown) => ({ notification: { close: () => {}, data: { entry_id: null, path } }, waitUntil: (p: Promise<unknown>) => p });
+
+  it("carries the path from the push to the click", async () => {
+    const { ctx, showNotification } = load();
+    await ctx.module.exports.handlePush({ data: { json: () => ({ title: "Brain Locker", body: "b", path: "/#review" }) }, waitUntil: (p: Promise<unknown>) => p });
+    expect(showNotification).toHaveBeenCalledWith("Brain Locker", { body: "b", data: { entry_id: null, path: "/#review" } });
+  });
+
+  it("opens it in a new window, or focuses and moves an open one", async () => {
+    const closed = load();
+    await closed.ctx.module.exports.handleNotificationClick(click("/#review"));
+    expect(closed.openWindow).toHaveBeenCalledWith("/#review");
+
+    const open = load();
+    const focus = vi.fn().mockResolvedValue(undefined);
+    const navigate = vi.fn().mockRejectedValue(new TypeError("not controlled"));
+    open.matchAllResult.push({ focus, navigate });
+    await open.ctx.module.exports.handleNotificationClick(click("/#review"));
+    expect(focus).toHaveBeenCalled();
+    expect(navigate).toHaveBeenCalledWith("/#review");
+  });
+
+  it.each(["https://evil.example/", "//evil.example", "/\\evil.example", "/\t/evil.example", "javascript:alert(1)", 7])("never leaves this site (%s)", async (path) => {
+    const { ctx, openWindow } = load();
+    await ctx.module.exports.handleNotificationClick(click(path));
+    expect(openWindow).toHaveBeenCalledWith("/");
   });
 });

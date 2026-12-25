@@ -74,9 +74,10 @@ function renderAnswerMarkdown(src) {
 function appendUserBubble(container, text) {
   const q = document.createElement('div')
   q.className = 'ex-q'
-  q.innerHTML = `<span class="q-label">${escHtml(t('recall.youAsked'))}</span><span class="q-dash">\u2014</span><span class="q-text"></span>`
+  q.innerHTML = `<span class="q-label">${escHtml(t('recall.youAsked'))}: </span><span class="q-text"></span>`
   q.querySelector('.q-text').textContent = text
   container.appendChild(q)
+  return q
 }
 function appendLoading(container) {
   const row = document.createElement('div')

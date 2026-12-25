@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { createMcpHandler } from "agents/mcp";
+import { createLegacyMcpHandler } from "agents/mcp";
 import * as serverModule from "../../src/mcp/server";
 import { createApiHandler } from "../../src/mcp/handler";
 import { makeTestEnv } from "../helpers/make-env";
@@ -27,7 +27,7 @@ describe("MCP HTTP handler (/mcp)", () => {
   beforeEach(() => {
     env = makeTestEnv();
     handler = createApiHandler();
-    vi.mocked(createMcpHandler).mockReturnValue((() =>
+    vi.mocked(createLegacyMcpHandler).mockReturnValue((() =>
       Promise.resolve(new Response(JSON.stringify({
         jsonrpc: "2.0",
         id: 1,
@@ -61,7 +61,7 @@ describe("MCP HTTP handler (/mcp)", () => {
     const downstream = new Response(JSON.stringify({ jsonrpc: "2.0", id: 2, result: { ok: true } }), {
       headers: { "content-type": "application/json" },
     });
-    vi.mocked(createMcpHandler).mockReturnValue((() => Promise.resolve(downstream)) as never);
+    vi.mocked(createLegacyMcpHandler).mockReturnValue((() => Promise.resolve(downstream)) as never);
 
     const res = await handler.fetch(
       mcpPost({ jsonrpc: "2.0", id: 2, method: "tools/call", params: {} }),
@@ -75,6 +75,7 @@ describe("MCP HTTP handler (/mcp)", () => {
     const ctxWithProps = {
       waitUntil: (_: Promise<unknown>) => {},
       props: { userId: "owner", clientId: "client-1", clientName: "Cursor" },
+      auth: { token: "owner:grant-1:secret" },
     } as unknown as ExecutionContext;
 
     await handler.fetch(mcpPost({ jsonrpc: "2.0", id: 3, method: "tools/list", params: {} }), env, ctxWithProps);
@@ -83,7 +84,15 @@ describe("MCP HTTP handler (/mcp)", () => {
       env, ctxWithProps, expect.anything(),
       expect.objectContaining({ clientName: "Cursor" }),
       "test-token",
+      false,
     );
+  });
+
+  it("refuses a connection when it cannot tell which one it is", async () => {
+    const props = { userId: "owner", clientId: "client-1", signedInAt: Date.now() };
+    const res = await handler.fetch(mcpPost({ jsonrpc: "2.0", id: 3, method: "tools/list", params: {} }), env, { ...ctx, props, auth: { token: "unreadable" } } as unknown as ExecutionContext);
+    expect(res.status).toBe(401);
+    expect(res.headers.get("WWW-Authenticate")).toContain('error="invalid_token"');
   });
 
   it("BE-5: a static-token caller's props carry via: token through to buildMcpServer", async () => {
@@ -98,6 +107,7 @@ describe("MCP HTTP handler (/mcp)", () => {
       env, ctxWithProps, expect.anything(),
       expect.objectContaining({ via: "token" }),
       "test-token",
+      false,
     );
   });
 
@@ -112,7 +122,7 @@ describe("MCP HTTP handler (/mcp)", () => {
     }
 
     it("rewrites the SDK's raw D1 read-cap message to the MCP read sentence", async () => {
-      vi.mocked(createMcpHandler).mockReturnValue((() => Promise.resolve(toolErrorResponse(READ_CAP))) as never);
+      vi.mocked(createLegacyMcpHandler).mockReturnValue((() => Promise.resolve(toolErrorResponse(READ_CAP))) as never);
       const res = await handler.fetch(
         mcpPost({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "recall", arguments: {} } }),
         env, ctx,
@@ -125,7 +135,7 @@ describe("MCP HTTP handler (/mcp)", () => {
     });
 
     it("rewrites the SDK's raw D1 write-cap message to the MCP write sentence", async () => {
-      vi.mocked(createMcpHandler).mockReturnValue((() => Promise.resolve(toolErrorResponse(WRITE_CAP))) as never);
+      vi.mocked(createLegacyMcpHandler).mockReturnValue((() => Promise.resolve(toolErrorResponse(WRITE_CAP))) as never);
       const res = await handler.fetch(
         mcpPost({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "remember", arguments: {} } }),
         env, ctx,
@@ -135,7 +145,7 @@ describe("MCP HTTP handler (/mcp)", () => {
     });
 
     it("leaves an unrelated tool error untouched", async () => {
-      vi.mocked(createMcpHandler).mockReturnValue((() => Promise.resolve(toolErrorResponse("No memory found with ID: e1"))) as never);
+      vi.mocked(createLegacyMcpHandler).mockReturnValue((() => Promise.resolve(toolErrorResponse("No memory found with ID: e1"))) as never);
       const res = await handler.fetch(
         mcpPost({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "get", arguments: { id: "e1" } } }),
         env, ctx,

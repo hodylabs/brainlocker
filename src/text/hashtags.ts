@@ -36,6 +36,7 @@ import { isWorkerOwnedTag, MAX_INPUT_TAGS, MAX_INPUT_TAG_CHARS } from "../tags/s
  *
  * - Issue references. A hashtag with no letter or underscore in it — `#298`,
  *   and likewise `#2026-12`, which reads as a date or a ref — is not a tag.
+ * - A six or eight digit hex colour (`#fd8d27`) stays in the text: lifting it out would lose it.
  * - The Worker's own markers (isWorkerOwnedTag: `rolled-up`, `owed-to-me`,
  *   `conflict-held`, ...). They drive recall penalties, brief visibility and
  *   commitment direction, so a hashtag must never mint one.
@@ -68,7 +69,9 @@ export interface HashtagOptions {
   existingTags?: readonly string[];
 }
 
-const isTag = (body: string) => body.length <= MAX_INPUT_TAG_CHARS && /[A-Za-z_]/.test(body) && !isWorkerOwnedTag(body);
+/** `#fd8d27` is a colour. A digit is required, so words that happen to be hex letters (`#decade`) stay tags. */
+const HEX_COLOUR = /^(?=.*\d)(?:[\da-f]{6}|[\da-f]{8})$/i;
+const isTag = (body: string) => body.length <= MAX_INPUT_TAG_CHARS && /[A-Za-z_]/.test(body) && !HEX_COLOUR.test(body) && !isWorkerOwnedTag(body);
 
 const isAsciiWord = (c: number) =>
   (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95;

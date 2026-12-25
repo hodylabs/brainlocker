@@ -193,7 +193,7 @@ export function decisionReplyText(id: string, outcome: Extract<T7ReplyInfo, { ki
   const base = `Logged the decision. I'll bring it up for review around ${date}. ID: ${id}`;
   if (!outcome.confidence) return base;
   const { value, source, reason } = outcome.confidence;
-  const qualifier = reason ? ` — ${CLAMP_REASON_LABEL[reason]}` : "";
+  const qualifier = reason ? `: ${CLAMP_REASON_LABEL[reason]}` : "";
   return `${base} (confidence ${value}${qualifier}, ${source})`;
 }
 

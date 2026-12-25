@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -12,6 +12,7 @@ const FILES = [
   ".github/ISSUE_TEMPLATE/feature_request.yml",
   ".github/ISSUE_TEMPLATE/config.yml",
   ".github/pull_request_template.md",
+  ".github/SUPPORT.md",
 ];
 
 describe("community health files", () => {
@@ -38,9 +39,24 @@ describe("community health files", () => {
     expect(text).not.toMatch(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
   });
 
-  it("does not add an issue-template contact link", () => {
-    const text = readFileSync(resolve(ROOT, ".github/ISSUE_TEMPLATE/config.yml"), "utf8");
-    expect(text).toContain("blank_issues_enabled: true");
-    expect(text).not.toMatch(/contact_links/i);
+  it("sends security problems to a private report, and everything else through a form that warns", () => {
+    const config = readFileSync(resolve(ROOT, ".github/ISSUE_TEMPLATE/config.yml"), "utf8");
+    expect(config).toContain("blank_issues_enabled: false");
+    expect(config.match(/url: .*/g)).toEqual(["url: https://github.com/hodylabs/brainlocker/security/advisories/new"]);
+    for (const form of ["bug_report", "feature_request"]) {
+      expect(readFileSync(resolve(ROOT, `.github/ISSUE_TEMPLATE/${form}.yml`), "utf8")).toMatch(/\*\*Everybody can read this\.\*\* Leave out your notes, keys/);
+    }
+  });
+
+  it("asks for the contributor terms in every pull request", () => {
+    const text = readFileSync(resolve(ROOT, ".github/pull_request_template.md"), "utf8");
+    expect(text).toContain("CONTRIBUTING.md#rights-in-what-you-contribute");
+    expect(readFileSync(resolve(ROOT, "CONTRIBUTING.md"), "utf8")).toContain("\n## Rights in what you contribute\n");
+  });
+
+  // A sync with upstream could bring them back. FUNDING.yml collects money for somebody else. The Deploy to Cloudflare
+  // button copies dependabot.yml, and then every person gets update pull requests in their own copy.
+  it.each([".github/FUNDING.yml", ".github/dependabot.yml", ".github/dependabot.yaml"])("%s stays out", (file) => {
+    expect(existsSync(resolve(ROOT, file))).toBe(false);
   });
 });

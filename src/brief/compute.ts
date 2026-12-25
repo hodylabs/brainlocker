@@ -1,8 +1,9 @@
 import type { Env } from "../env";
+import { noteRead } from "../access-log/log";
 import type { Identity } from "../lib/identity";
 import type { ProjectRow } from "../projects/registry";
 import { projectFilterSql } from "../projects/filter";
-import { scopeWhereForRead, readScopeWorkspaces, type ScopeClause } from "../lib/scope";
+import { scopeWhereForRead, readScopeWorkspaces, readableWorkspaces, type ScopeClause } from "../lib/scope";
 import { INDEXABLE_SQL } from "../capture/lifecycle";
 import { isTopicTagSql } from "../compression/eligibility";
 import { PENDING_INSIGHT_SQL } from "../memory/patterns";
@@ -14,7 +15,7 @@ import { resolveConfig } from "../config";
 import { calibrationQuery, decisionsActionable, parseDecisionOutcomeRow } from "../decisions/queries";
 import { calibrate, type CalibrationResult } from "../decisions/calibration";
 import { readStandingCaches } from "../standing/cache";
-import { TAG_LIKE_ESCAPE, tagLikePattern } from "../memory/tag-sql";
+import { tagLikePattern, tagLikeSql } from "../memory/tag-sql";
 import { D1_MAX_BOUND_PARAMS } from "../constants";
 import { DUE_WITHIN_MS, dueSql } from "../when/input";
 import { parseTags } from "../insight/candidates";
@@ -198,9 +199,11 @@ export async function computeBrief(env: Env, auth: Identity, preview = false, pr
                    AND tags NOT LIKE '%"status:deprecated"%'
               THEN 1 ELSE 0 END) AS decisions_resolved,
          SUM(CASE WHEN ${dueSql(now)} AND when_at <= ? THEN 1 ELSE 0 END) AS due,
+         (SELECT COUNT(*) FROM skills s JOIN skill_versions v ON v.skill_id = s.id AND v.state = 'published'
+           WHERE s.archived_at IS NULL AND s.workspace_id IN (SELECT value FROM json_each(?))) AS skills,
          COUNT(*) AS total
        FROM entries WHERE ${scope.clause}`,
-    ).bind(now + DUE_WITHIN_MS, ...scope.bindings).first() as Promise<Record<string, any> | null>,
+    ).bind(now + DUE_WITHIN_MS, JSON.stringify(readableWorkspaces(auth)), ...scope.bindings).first() as Promise<Record<string, any> | null>,
 
     // The loop queue's own preview: up to three most recent open commitments PER DIRECTION
     // (Design 5.3 L2), same row shape GET /loops returns, so the panel and the sheet behind it
@@ -310,6 +313,10 @@ export async function computeBrief(env: Env, auth: Identity, preview = false, pr
     calibration = { ready: result.ready, line: result.line, n: result.n };
   }
 
+  const changes = changesToRestJson(changesResult, revealHeld);
+  const previews = (changes.items as { preview?: unknown }[]).filter(item => item.preview).length;
+  noteRead(auth, patterns.length + loopItems.length + (resurfaceRow ? 1 : 0) + previews, { covered: readScopeWorkspaces(auth) });
+
   return {
     ok: true,
     window_hours: RECENT_WINDOW_MS / 3600000,
@@ -331,6 +338,8 @@ export async function computeBrief(env: Env, auth: Identity, preview = false, pr
     activity,
     topics,
     total: (attentionRow?.total as number) ?? 0,
+    // Published ones in this person's lockers, as the Skills page lists them. In every scope: a skill has no project.
+    skills: (attentionRow?.skills as number) ?? 0,
     attention: {
       unindexed: (attentionRow?.unindexed as number) ?? 0,
       stale: (attentionRow?.stale as number) ?? 0,
@@ -342,7 +351,7 @@ export async function computeBrief(env: Env, auth: Identity, preview = false, pr
       items: loopItems,
     },
     owed_to_me: (attentionRow?.owed_to_me as number) ?? 0,
-    changes: changesToRestJson(changesResult, revealHeld),
+    changes,
     ...(calibration ? { calibration } : {}),
   };
 }
@@ -580,6 +589,8 @@ export async function computeAgentBrief(
     // S2, T-0089.4.3: +1 statement, deliberately (spec Budget note).
     getChanges(env, auth, BRIEF_CHANGES_WINDOW_HOURS, cfg, layer, teamId),
   ]);
+  const shown = Object.values(data as Record<string, BriefSection>).reduce((sum, section) => sum + section.items.length, standingItems.length);
+  noteRead(auth, shown, { covered: readScopeWorkspaces(auth, { layer, teamId }) });
   const extraSections: string[] = [];
   if (standingItems.length) {
     extraSections.push(`Standing instructions for this project\n${standingItems.map(i => `- ${storedLine(i.id, 64)}: ${storedLine(i.content, 120)}`).join("\n")}`);
@@ -609,12 +620,14 @@ export async function computeLeanBrief(
     // S2, T-0089.4.3, Q-H approved: +1 statement, counts and groups only, never items (6.2).
     getChanges(env, auth, BRIEF_CHANGES_WINDOW_HOURS, undefined, layer, teamId),
   ]);
+  const loopItems = (loops?.items ?? []).slice(0, 3), owedItems = (owed_to_you?.items ?? []).slice(0, 2);
+  noteRead(auth, loopItems.length + owedItems.length + standingItems.length, { covered: readScopeWorkspaces(auth, { layer, teamId }) });
   return {
     ok: true,
     lean: true,
     attention: { due: due?.total ?? 0 },
-    loops: { open: loops?.total ?? 0, items: (loops?.items ?? []).slice(0, 3).map(({ id, content }) => ({ id, content })) },
-    owed_to_you: { open: owed_to_you?.total ?? 0, items: (owed_to_you?.items ?? []).slice(0, 2).map(({ id, content }) => ({ id, content })) },
+    loops: { open: loops?.total ?? 0, items: loopItems.map(({ id, content }) => ({ id, content })) },
+    owed_to_you: { open: owed_to_you?.total ?? 0, items: owedItems.map(({ id, content }) => ({ id, content })) },
     standing: { items: standingItems.map(({ id, content }) => ({ id, content })) },
     changes: changesToLeanJson(changes),
   };
@@ -699,7 +712,7 @@ async function pickResurface(
   let extraFilterBindings: string[] = [];
 
   if (topicTags.length) {
-    const topicClause = `(${topicTags.map(() => `tags LIKE ? ${TAG_LIKE_ESCAPE}`).join(" OR ")})`;
+    const topicClause = `(${topicTags.map(tag => tagLikeSql(tag)).join(" OR ")})`;
     const topicPatterns = topicTags.map(tagLikePattern);
     // validity: current: resurfaceFilter carries the predicate (5.5)
     const preferredCount = await env.DB.prepare(

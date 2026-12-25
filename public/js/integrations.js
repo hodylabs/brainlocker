@@ -23,6 +23,58 @@ let integrationsAdmin = true
  * memories live in the owner's own workspace. */
 let integrationsOwner = true
 
+/** Teams this admin may point a connection at, and where one that names no team saves; see GET /integrations. */
+let integrationsTeams = null
+let integrationsUnnamedTeam = null
+
+/** Whether a connection's menu can name lockers: the Worker said which teams this admin may choose, and one is open. */
+function integrationTeamsShown() {
+  return !!integrationsTeams && hasOpenLockers()
+}
+
+/** The team a connection saves to: { id, name }, with '' for what this person may not know. Null when it is the owner's My Locker. */
+function integrationTeam(info) {
+  if (info.mirrorWorkspace !== 'company') return null
+  const id = info.mirrorTeam ? info.mirrorTeam.id || '' : integrationsUnnamedTeam || ''
+  return { id, name: teamLabel(id) || (info.mirrorTeam && info.mirrorTeam.name) || '' }
+}
+
+/** The owner's own locker, which is where a connection saves unless it was pointed at another. */
+function ownerLockerName() {
+  return t(`lockers.${integrationsOwner ? 'mine' : 'owners'}`)
+}
+
+/** The locker a connection saves to, by name. */
+function integrationPlaceName(info) {
+  const team = integrationTeam(info)
+  return team ? team.name || t('memories.sharedChip') : ownerLockerName()
+}
+
+/** Whether a connection saves to a closed locker, and so waits. */
+function integrationPaused(info) {
+  const team = integrationTeam(info)
+  return !!team && (lockerById(team.id) || {}).open === false
+}
+
+function integrationTeamOptions(info) {
+  const now = info.connected ? integrationTeam(info) : null
+  const teams = integrationTeamsShown() ? openTeams().map((team) => team.id).filter((id) => integrationsTeams.includes(id)) : []
+  const option = (value, label, more = '') => `<option value="${escAttr(value)}"${more}>${escHtml(label)}</option>`
+  // Where it saves now may be a locker that can no longer be chosen. Say so instead of showing another one.
+  const gone = now && !teams.includes(now.id)
+  return [
+    gone ? option('', now.name || t('integrations.mirrorTeamOther'), ' selected disabled') : '',
+    option('personal', ownerLockerName(), info.connected && !now ? ' selected' : ''),
+    ...teams.map((id) => option(layerValue('company', id), teamLabel(id), now && now.id === id ? ' selected' : '')),
+  ].join('')
+}
+
+/** The menu's value as the Worker wants it. */
+function integrationTarget(value) {
+  const { team } = layerChoice(value)
+  return team ? { workspace: 'company', team } : { workspace: value }
+}
+
 function integrationCategoryName(id) {
   const keys = {
     knowledge: 'integrations.categoryKnowledge',
@@ -65,6 +117,8 @@ async function loadIntegrations() {
     // Worker that predates the `owner` field — a solo brain has no other
     // owner it could be.
     integrationsOwner = data.owner !== false
+    integrationsTeams = Array.isArray(data.ownerTeams) ? data.ownerTeams : null
+    integrationsUnnamedTeam = data.unnamedTeam || null
     renderIntegrations()
   } catch {
     el.innerHTML = `<p class="digest-note">${escHtml(t('integrations.loadFailed'))}</p>`
@@ -89,11 +143,13 @@ function presentCategories() {
   return ordered
 }
 
-// Header back-button / title / intro reflect the current level.
+// Header back-button / title / intro reflect the current level. The top level
+// is the Settings popup's Integrations section, whose list is the way back.
 function renderIntegrationsChrome() {
   const back = document.getElementById('integrations-back')
   const title = document.getElementById('integrations-title')
   const intro = document.getElementById('integrations-intro')
+  back.hidden = !currentCategory
   if (currentCategory) {
     title.textContent = integrationCategoryName(currentCategory)
     back.setAttribute('title', t('integrations.backList'))
@@ -101,8 +157,6 @@ function renderIntegrationsChrome() {
     intro.style.display = 'none'
   } else {
     title.textContent = t('menu.integrations')
-    back.setAttribute('title', t('integrations.backSettings'))
-    back.onclick = backToMenu
     intro.style.display = ''
   }
 }
@@ -147,6 +201,35 @@ function backToCategoryList() {
   renderIntegrations()
 }
 
+/** The fields a connection's secret is typed into; connectIntegration reads them. */
+function integrationInputs(info) {
+  const p = info.provider
+  const label = escHtml(
+    integrationConnectI18n(p, 'label', info.connectLabel, 'integrations.pasteSecret'),
+  )
+  const isEmail = p.startsWith('email')
+  let inputs
+  if (isEmail) {
+    // Email needs two fields; connectIntegration packs them into the token.
+    inputs =
+      `<input type="email" id="email-${p}" placeholder="${escAttr(t('integrations.emailPlaceholder'))}" aria-label="${escAttr(t('integrations.emailAria'))}" autocomplete="off" />` +
+      `<input type="password" id="tok-${p}" placeholder="${escHtml(
+        integrationConnectI18n(p, 'placeholder', info.connectPlaceholder, 'integrations.appPassword'),
+      )}" aria-label="${escAttr(t('integrations.appPasswordAria'))}" autocomplete="off" />`
+  } else {
+    const placeholder = escHtml(
+      integrationConnectI18n(
+        p,
+        'placeholder',
+        info.connectPlaceholder,
+        p === 'notion' ? 'integrations.notionPlaceholder' : 'integrations.urlPlaceholder',
+      ),
+    )
+    inputs = `<input type="password" id="tok-${p}" placeholder="${placeholder}" aria-label="${label}" autocomplete="off" />`
+  }
+  return { isEmail, inputs }
+}
+
 function renderIntegrationCard(info) {
   const p = info.provider
   const icon = INTEGRATION_ICONS[p] || 'ti-plug'
@@ -155,33 +238,10 @@ function renderIntegrationCard(info) {
       p === 'notion'
         ? t('integrations.notionHint')
         : integrationConnectI18n(p, 'hint', info.connectHint, '')
-    const label = escHtml(
-      integrationConnectI18n(p, 'label', info.connectLabel, 'integrations.pasteSecret'),
-    )
-    const isEmail = p.startsWith('email')
-    let inputs
-    if (isEmail) {
-      // Email needs two fields; connectIntegration packs them into the token.
-      inputs =
-        `<input type="email" id="email-${p}" placeholder="${escAttr(t('integrations.emailPlaceholder'))}" aria-label="${escAttr(t('integrations.emailAria'))}" autocomplete="off" />` +
-        `<input type="password" id="tok-${p}" placeholder="${escHtml(
-          integrationConnectI18n(p, 'placeholder', info.connectPlaceholder, 'integrations.appPassword'),
-        )}" aria-label="${escAttr(t('integrations.appPasswordAria'))}" autocomplete="off" />`
-    } else {
-      const placeholder = escHtml(
-        integrationConnectI18n(
-          p,
-          'placeholder',
-          info.connectPlaceholder,
-          p === 'notion' ? 'integrations.notionPlaceholder' : 'integrations.urlPlaceholder',
-        ),
-      )
-      inputs = `<input type="password" id="tok-${p}" placeholder="${placeholder}" aria-label="${label}" autocomplete="off" />`
-    }
+    const { isEmail, inputs } = integrationInputs(info)
     const mirrorLayer = TEAM_MODE
       ? `<span class="team-select-wrap"><select class="team-select" id="ws-${p}" title="${escAttr(t('integrations.mirrorLayerTitle'))}">
-          <option value="personal">${escHtml(t('team.sharePersonal'))}</option>
-          <option value="company">${escHtml(t('team.shareCompany'))}</option>
+          ${integrationTeamOptions(info)}
         </select><i class="ti ti-chevron-down"></i></span>`
       : ''
     const connectRow = integrationsAdmin
@@ -200,13 +260,16 @@ function renderIntegrationCard(info) {
       </div>`
   }
   const last = info.lastSyncedAt
-    ? new Date(info.lastSyncedAt).toLocaleString(localeTag())
+    ? formatDateUI(info.lastSyncedAt, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
     : t('integrations.never')
   const count = tPlural('integrations.countSynced', info.itemCount, {
     noun: integrationNoun(p, info.itemCount),
   })
-  const err = info.lastSyncError
-    ? `<div class="integration-error">${escHtml(t('integrations.lastSyncFailed', { error: info.lastSyncError }))}</div>`
+  const skippedLine = info.skippedCount
+    ? `<div class="digest-note">${escHtml(info.category === 'email' ? tPlural('integrations.skippedNoteEmail', info.skippedCount, { n: info.skippedCount }) : tPlural('integrations.skippedNote', info.skippedCount, { n: info.skippedCount }))}</div>`
+    : ''
+  const sensitiveLine = info.savedSensitiveCount
+    ? `<div class="digest-note">${escHtml(tPlural('sensitive.saved', info.savedSensitiveCount, { n: info.savedSensitiveCount }))}</div>`
     : ''
   // Who to ask, where a synced page lands, and when it was connected — a member
   // can read what the connection IS even though only an admin can act on it
@@ -225,41 +288,50 @@ function renderIntegrationCard(info) {
     ? ''
     : [
         info.connectedBy ? t('integrations.connectedByLabel', { name: info.connectedBy }) : null,
-        // The backticks below are load-bearing, not decorative: the i18n
-        // suite's call-site checker only resolves a ternary of quoted literals
-        // when it is the sole `${}` inside a template literal (the form
-        // public/js/auth.js uses) — the SAME ternary passed as a bare argument,
-        // with no surrounding template literal, is invisible to it and registers
-        // as an unpinned dynamic call site instead.
-        t(`${info.mirrorWorkspace === 'company' ? 'integrations.mirrorShared' : 'integrations.mirrorPersonal'}`),
+        // A locker they are not on has no name for them, only that there is one.
+        info.mirrorTeam && !info.mirrorTeam.onTeam ? t('integrations.mirrorTeamOther') : t('integrations.mirrorTeamNamed', { name: integrationPlaceName(info) }),
         info.connectedAt ? t('integrations.connectedOn', { when: new Date(info.connectedAt).toLocaleDateString(localeTag()) }) : null,
       ].filter(Boolean).join(' · ')
-  // Admin-only control that lets an already-connected integration move layers
-  // without a disconnect/reconnect. Same two-option markup as the not-connected
-  // row's select, preselected from the record's current mirrorWorkspace. Gated
-  // on TEAM_MODE && integrationsAdmin so a member or a solo brain sees neither
+  // Admin-only control that lets an already-connected integration save to another
+  // locker without a disconnect/reconnect. Same menu as the not-connected row's,
+  // preselected from the record. Gated so a member or a solo brain sees neither
   // this select nor its error slot — see integration-provenance.test.ts's
   // pinned solo-brain fixtures, which this must leave untouched.
-  const layerControl = TEAM_MODE && integrationsAdmin
+  const teamNow = integrationTeam(info)
+  const valueNow = !teamNow ? 'personal' : integrationTeamsShown() && integrationsTeams.includes(teamNow.id) && !integrationPaused(info) ? layerValue('company', teamNow.id) : ''
+  // Also with every shared locker closed, if this one waits on one of them: that is the way to point it elsewhere.
+  const layerControl = (TEAM_MODE || integrationPaused(info)) && integrationsAdmin
     ? `<p class="digest-note">
-        <span class="team-select-wrap"><select class="team-select" id="ws-${p}" title="${escAttr(t('integrations.mirrorLayerTitle'))}" onchange="changeIntegrationLayer('${p}', this, '${info.mirrorWorkspace === 'company' ? 'company' : 'personal'}')">
-          <option value="personal"${info.mirrorWorkspace === 'company' ? '' : ' selected'}>${escHtml(t('team.sharePersonal'))}</option>
-          <option value="company"${info.mirrorWorkspace === 'company' ? ' selected' : ''}>${escHtml(t('team.shareCompany'))}</option>
+        <span class="team-select-wrap"><select class="team-select" id="ws-${p}" title="${escAttr(t('integrations.mirrorLayerTitle'))}" aria-label="${escAttr(t('integrations.mirrorLayerTitle'))}" onchange="changeIntegrationLayer('${p}', this, '${escAttr(valueNow)}')">
+          ${integrationTeamOptions(info)}
         </select><i class="ti ti-chevron-down"></i></span>
         ${escHtml(t('integrations.mirrorLayerNewSyncsOnly'))}
       </p>
-      <div class="integration-error" id="err-${p}"></div>`
+      <div class="integration-error" id="err-${p}" role="alert"></div>`
     : ''
+  // Connecting over it keeps what is synced. Disconnecting first would sync it all a second time.
+  const again = info.connectAgain && integrationsAdmin ? integrationInputs(info) : null
+  const againRow = again
+    ? `<div class="integration-connect-row${again.isEmail ? ' integration-connect-col' : ''}">
+        ${again.inputs}
+        <button class="digest-btn" onclick="connectIntegration('${p}', this)">${escHtml(t('auth.connect'))}</button>
+      </div>${layerControl ? '' : `<div class="integration-error" id="err-${p}" role="alert"></div>`}`
+    : ''
+  const err = info.connectAgain
+    ? `<div class="integration-error">${escHtml(t('integrations.connectAgain'))}</div>${againRow}`
+    : info.lastSyncError
+      ? `<div class="integration-error">${escHtml(t('integrations.lastSyncFailed', { error: info.lastSyncError }))}</div>`
+      : ''
   // Moving already-synced memories into the layer above (#347). Strictly
   // narrower than layerControl's own gate: only the tenant owner may run this,
   // because mirrored memories live in the owner's workspace and moveEntry run
   // as anyone else would silently match nothing. `move-note-${p}` is its own
   // element, deliberately NOT `note-${p}` — that one is sync's own progress
   // surface, and the two drains must not fight over one text node.
-  const moveControl = TEAM_MODE && integrationsAdmin && integrationsOwner
+  const moveControl = TEAM_MODE && integrationsAdmin && integrationsOwner && !integrationPaused(info)
     ? `<p class="digest-note">${escHtml(tPlural('integrations.moveHint', info.itemCount, {
         noun: integrationNoun(p, info.itemCount),
-        layer: info.mirrorWorkspace === 'company' ? t('team.shareCompany') : t('team.sharePersonal'),
+        layer: integrationPlaceName(info),
       }))}</p>
       <button class="digest-btn" id="move-${p}" onclick="confirmMoveIntegrationMemories('${p}', this)"><i class="ti ti-arrow-right"></i> ${escHtml(t('integrations.moveNow'))}</button>
       <p class="digest-note" id="move-note-${p}" aria-live="polite"></p>`
@@ -268,10 +340,13 @@ function renderIntegrationCard(info) {
     <div class="integration-row">
       <div class="integration-head"><i class="ti ${icon}"></i><span>${escHtml(info.name)}</span><span class="integration-state connected">${escHtml(info.workspaceName || t('integrations.connected'))}</span></div>
       <p class="digest-note" id="note-${p}">${escHtml(count)} &middot; ${escHtml(t('integrations.lastSync', { when: last }))}</p>
-      ${provenance ? `<p class="digest-note">${escHtml(provenance)}</p>` : ''}
+      ${provenance ? `<p class="digest-note">${escHtml(provenance)}</p>` : ''}${integrationPaused(info) ? `
+      <p class="digest-note"><i class="ti ti-player-pause"></i> ${escHtml(t('integrations.paused', { locker: integrationPlaceName(info) }))}</p>` : ''}
       ${layerControl}
       ${moveControl}
       ${err}
+      ${skippedLine}
+      ${sensitiveLine}
       ${integrationsAdmin
         ? `<div class="integration-actions">
         <button class="digest-btn" onclick="syncIntegration('${p}', this)"><i class="ti ti-refresh"></i> ${escHtml(t('integrations.syncNow'))}</button>
@@ -294,7 +369,9 @@ async function connectIntegration(provider, btn) {
     if (!token) { errEl.textContent = t('integrations.needSecret'); return }
   }
   const wsEl = document.getElementById(`ws-${provider}`)
-  const workspace = wsEl && TEAM_MODE ? wsEl.value : 'personal'
+  // One that is connected keeps its place, so none is named.
+  const connected = integrationsInfo.some((i) => i.provider === provider && i.connected)
+  const target = connected ? {} : integrationTarget(wsEl && TEAM_MODE ? wsEl.value : 'personal')
   btn.disabled = true
   btn.textContent = t('auth.connectingEllipsis')
   errEl.textContent = ''
@@ -302,7 +379,7 @@ async function connectIntegration(provider, btn) {
     const res = await fetch(`${WORKER_URL}/integrations/${provider}/connect`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH_TOKEN}` },
-      body: JSON.stringify({ token, workspace }),
+      body: JSON.stringify({ token, ...target }),
     })
     const data = await res.json()
     if (!res.ok || !data.ok) throw new Error(data.error || t('integrations.couldNotConnectShort'))
@@ -333,25 +410,51 @@ async function connectIntegration(provider, btn) {
  * GET and swallows its own errors) and surfaces the error alongside it. The
  * select is disabled for the duration of the request so a second rapid
  * change cannot fire an overlapping last-write-wins request.
+ *
+ * A 409 means someone else changed the connection first: also re-read, then
+ * shown with the server's words. Re-reading redraws the card, so the message
+ * is written to the card that is on screen by then.
  */
-async function changeIntegrationLayer(provider, selectEl, previousValue) {
+async function changeIntegrationLayer(provider, selectEl, previousValue, confirmed) {
   if (selectEl.disabled) return
-  const errEl = document.getElementById(`err-${provider}`)
-  if (errEl) errEl.textContent = ''
-  selectEl.disabled = true
   const requested = selectEl.value
+  const info = integrationsInfo.find((i) => i.provider === provider) || {}
+  if (requested === 'personal' && info.mirrorTeam && !confirmed) {
+    let sent = false
+    openDangerConfirm({
+      title: t('integrations.toPersonalTitle'),
+      body: t('integrations.toPersonalBody', { name: info.name || provider }),
+      confirmLabel: t('integrations.toPersonal'),
+      tone: 'primary',
+      onConfirm: (_checked, done) => {
+        sent = true
+        done()
+        return changeIntegrationLayer(provider, selectEl, previousValue, true)
+      },
+      onClose: () => {
+        if (!sent) selectEl.value = previousValue
+      },
+    })
+    return
+  }
+  const say = (message) => {
+    const el = document.getElementById(`err-${provider}`)
+    if (el) el.textContent = message
+  }
+  say('')
+  selectEl.disabled = true
   try {
     let res
     try {
       res = await fetch(`${WORKER_URL}/integrations/${provider}/layer`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH_TOKEN}` },
-        body: JSON.stringify({ workspace: requested }),
+        body: JSON.stringify(integrationTarget(requested)),
       })
     } catch (e) {
       // The request may have already been served — do not guess.
       await loadIntegrations()
-      if (errEl) errEl.textContent = e.message || t('integrations.layerChangeFailedShort')
+      say(e.message || t('integrations.layerChangeFailedShort'))
       return
     }
     let data
@@ -361,19 +464,23 @@ async function changeIntegrationLayer(provider, selectEl, previousValue) {
       // Non-JSON body (plain-text 404, or a gateway HTML page) — same "may
       // have already committed" uncertainty as above.
       await loadIntegrations()
-      if (errEl) errEl.textContent = t('integrations.layerChangeFailedShort')
+      say(t('integrations.layerChangeFailedShort'))
       return
     }
     if (!res.ok || !data.ok) {
       // An explicit, parsed rejection — the server did not commit, so
       // restoring the pre-change value is accurate, not a guess.
       selectEl.value = previousValue
-      if (errEl) errEl.textContent = data.error || t('integrations.layerChangeFailedShort')
+      if (res.status === 409) await loadIntegrations()
+      say(data.error || t('integrations.layerChangeFailedShort'))
       return
     }
     await loadIntegrations()
   } finally {
     selectEl.disabled = false
+    // The card was redrawn under the keyboard: give the new menu the focus the old one had.
+    const again = document.getElementById(`ws-${provider}`)
+    if (again && again !== selectEl && (!document.activeElement || document.activeElement === document.body)) again.focus()
   }
 }
 
@@ -382,10 +489,11 @@ async function syncIntegration(provider, btn) {
   btn.classList.add('digest-btn--loading')
   btn.innerHTML = `<i class="ti ti-loader-2"></i> ${escHtml(t('integrations.syncing'))}`
   const note = document.getElementById(`note-${provider}`)
+  const same = orgSamePerson()
   try {
     // Each call processes a bounded batch and reports what's left — loop
     // until the backlog drains (same pattern as runVectorize).
-    let remaining = 1, processed = 0, guard = 0
+    let remaining = 1, processed = 0, skipped = 0, guard = 0
     while (remaining > 0 && guard < 40) {
       guard++
       const res = await fetch(`${WORKER_URL}/integrations/${provider}/sync`, {
@@ -393,8 +501,10 @@ async function syncIntegration(provider, btn) {
         headers: { Authorization: `Bearer ${AUTH_TOKEN}` },
       })
       const data = await res.json()
+      if (!same()) return
       if (!res.ok || !data.ok) throw new Error(data.error || t('integrations.syncFailed'))
       processed += (data.created ?? 0) + (data.updated ?? 0)
+      skipped += data.skipped ?? 0
       remaining = data.remaining ?? 0
       if (note) {
         note.textContent = t('integrations.syncingProgress', {
@@ -402,15 +512,18 @@ async function syncIntegration(provider, btn) {
           noun: integrationNoun(provider, processed),
         })
       }
-      // A batch with zero progress means everything in it failed — stop.
-      if ((data.created ?? 0) + (data.updated ?? 0) + (data.deleted ?? 0) === 0 && remaining > 0) break
+      // A batch with zero progress means everything in it failed: stop. A batch that was all skipped (items
+      // holding a password or key) is progress: the next batch is a different set.
+      if ((data.created ?? 0) + (data.updated ?? 0) + (data.deleted ?? 0) + (data.skipped ?? 0) === 0 && remaining > 0) break
     }
     btn.classList.remove('digest-btn--loading')
     btn.innerHTML = `<i class="ti ti-check"></i> ${escHtml(tPlural('integrations.synced', processed))}`
     btn.style.color = 'var(--good)'
+    if (note && skipped) note.textContent = tPlural('integrations.skippedNote', skipped, { n: skipped })
     setTimeout(loadIntegrations, 900)
     refreshAll()
   } catch (e) {
+    if (!same()) return
     btn.classList.remove('digest-btn--loading')
     btn.innerHTML = `<i class="ti ti-alert-triangle"></i> ${escHtml(t('integrations.syncFailed'))}`
     btn.style.color = 'var(--danger)'
@@ -422,7 +535,7 @@ async function syncIntegration(provider, btn) {
  * The confirmation gate (locked decision 11): openDangerConfirm is the
  * question, moveIntegrationMemories is the operation, and they are two
  * functions so the drain can keep running after the sheet closes, the same
- * way confirmBulkLayerMove's own drain outlives its sheet (public/js/recent.js).
+ * way confirmBulkMove's own drain outlives its sheet (public/js/recent.js).
  * Reads itemCount and mirrorWorkspace off integrationsInfo — the same source
  * disconnectIntegration reads its own confirmation facts from.
  */
@@ -435,12 +548,11 @@ function confirmMoveIntegrationMemories(provider, btn) {
   // the connection's live layer mid-drain, so a layer flip after the user
   // confirmed cannot silently move memories somewhere they never agreed to.
   const expectedTarget = sharing ? 'company' : 'personal'
+  // The move route compares the team too, so a team change mid-drain stops it like a layer change does.
+  const expectedTeam = sharing && info.mirrorTeam && info.mirrorTeam.id ? info.mirrorTeam.id : undefined
   openDangerConfirm({
     title: t('danger.confirmMoveTitle'),
-    body: tPlural(`${sharing ? 'integrations.confirmMoveBodyShared' : 'integrations.confirmMoveBodyPersonal'}`, info.itemCount, {
-      n: info.itemCount,
-      noun,
-    }),
+    body: tPlural('integrations.confirmMoveBodyTeam', info.itemCount, { noun, team: integrationPlaceName(info) }),
     confirmLabel: t('integrations.moveNow'),
     // done() closes the sheet immediately and unconditionally — the drain
     // outlives the sheet (locked decision 11) — but the handler still awaits
@@ -448,7 +560,7 @@ function confirmMoveIntegrationMemories(provider, btn) {
     // (or runConfirmAction itself) can await the full drain if it chooses to.
     onConfirm: async (_checked, done) => {
       done()
-      await moveIntegrationMemories(provider, btn, expectedTarget)
+      await moveIntegrationMemories(provider, btn, expectedTarget, expectedTeam)
     },
   })
 }
@@ -514,9 +626,11 @@ async function runMoveLoop(provider, post, onProgress) {
     }
     totals.moved += res.moved ?? 0
     totals.alreadyThere += res.alreadyThere ?? 0
+    if (res.savedSensitive) totals.savedSensitive = (totals.savedSensitive ?? 0) + res.savedSensitive
     if (pass === 0) {
       totals.missing += res.missing ?? 0
       totals.refused += res.refused ?? 0
+      if (res.kept) totals.kept = (totals.kept ?? 0) + res.kept
       totals.errored += res.errored ?? 0
     }
     // The server reports vectorFailures once per call, so a multi-page pass
@@ -540,7 +654,7 @@ async function runMoveLoop(provider, post, onProgress) {
     }
     if (onProgress) onProgress({ done, total })
     if (remaining > 0 && res.cursor === sentCursor) {
-      const err = new Error('Move did not advance — the cursor is stalled')
+      const err = new Error('Move did not advance: the cursor is stalled')
       err.partial = { ...totals }
       throw err
     }
@@ -587,17 +701,19 @@ async function runMoveLoop(provider, post, onProgress) {
  * move stopped partway and that resuming is safe — the upkeep.restore*
  * convention, not syncIntegration's bare "failed" with no count.
  */
-async function moveIntegrationMemories(provider, btn, expectedTarget) {
+async function moveIntegrationMemories(provider, btn, expectedTarget, expectedTeam) {
   if (btn.disabled) return
   const note = document.getElementById(`move-note-${provider}`)
   btn.disabled = true
   btn.classList.add('digest-btn--loading')
   btn.innerHTML = `<i class="ti ti-loader-2"></i> ${escHtml(t('integrations.moving'))}`
+  const same = orgSamePerson()
   const post = async (cursor) => {
+    if (!same()) throw new Error() // Ends the loop; nothing is said below.
     const res = await fetch(`${WORKER_URL}/integrations/${provider}/move`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH_TOKEN}` },
-      body: JSON.stringify({ ...(cursor ? { cursor } : {}), ...(expectedTarget ? { expectedTarget } : {}) }),
+      body: JSON.stringify({ ...(cursor ? { cursor } : {}), ...(expectedTarget ? { expectedTarget } : {}), ...(expectedTeam ? { expectedTeam } : {}) }),
     })
     let data
     try {
@@ -610,25 +726,30 @@ async function moveIntegrationMemories(provider, btn, expectedTarget) {
     if (!res.ok || !data.ok) {
       const err = new Error(data.error || t('integrations.moveFailedShort'))
       err.status = res.status
+      err.code = data.code
       throw err
     }
     return data
   }
   try {
     const totals = await runMoveLoop(provider, post, ({ done }) => {
-      if (note) {
+      if (note && same()) {
         note.textContent = t('integrations.movingProgress', {
           n: done,
           noun: integrationNoun(provider, done),
         })
       }
     })
+    if (!same()) return
     // The success condition is "did anything productive happen", never a
     // single named field — a D1 problem that makes every item throw reports
     // moved:0 errored:10 forever advancing, and a future counter meaning
     // failure must trip this the same way `errored` and `missing` already do.
     const nothingProductive = totals.moved + totals.alreadyThere === 0
     const failedCount = (totals.refused ?? 0) + (totals.errored ?? 0)
+    // Of the refused ones: what a legal hold keeps where it is. Trying again changes nothing.
+    const kept = totals.kept ?? 0
+    const keptText = kept ? tPlural('legalHold.keptByMove', kept, { n: kept }) : ''
     // Only stale item-map pointers, nothing else went wrong: the existing
     // "nothing left to move" empty state.
     const onlyMissing = nothingProductive && totals.missing > 0 && failedCount === 0
@@ -661,13 +782,17 @@ async function moveIntegrationMemories(provider, btn, expectedTarget) {
       if (hasFailures) {
         // States the count, that those memories could NOT be moved, and what
         // to do — the consequence, not the field name (`refused`/`errored`).
-        note.textContent = tPlural('integrations.moveResultFailed', failedCount, { n: failedCount })
+        const failed = failedCount - kept
+        note.textContent = [failed > 0 && tPlural('integrations.moveResultFailed', failed, { n: failed }), keptText].filter(Boolean).join(' ')
       } else {
         const parts = []
         if (totals.moved > 0) parts.push(tPlural('integrations.moveResultMoved', totals.moved, { n: totals.moved }))
-        if (totals.refused > 0) parts.push(tPlural('integrations.moveResultRefused', totals.refused, { n: totals.refused }))
+        const refused = (totals.refused ?? 0) - kept
+        if (refused > 0) parts.push(tPlural('integrations.moveResultRefused', refused, { n: refused }))
+        if (kept) parts.push(keptText)
         if (totals.missing > 0) parts.push(tPlural('integrations.moveResultMissing', totals.missing, { n: totals.missing }))
         note.textContent = parts.length ? parts.join(' · ') : t('integrations.moveResultNone')
+        if (totals.savedSensitive) note.textContent += ' · ' + tPlural('sensitive.saved', totals.savedSensitive, { n: totals.savedSensitive })
         if (hasVectorFailures) {
           note.textContent += ' ' + tPlural('integrations.moveVectorFailures', totals.vectorFailures, { n: totals.vectorFailures })
         }
@@ -676,13 +801,17 @@ async function moveIntegrationMemories(provider, btn, expectedTarget) {
     setTimeout(loadIntegrations, 900)
     refreshAll()
   } catch (e) {
+    if (!same()) return
     btn.classList.remove('digest-btn--loading')
     btn.innerHTML = `<i class="ti ti-alert-triangle"></i> ${escHtml(t('integrations.moveFailedShort'))}`
     btn.style.color = 'var(--danger)'
     btn.disabled = false
     const movedSoFar = e.partial ? e.partial.moved : 0
     if (note) {
-      if (e.status === 403) {
+      if (e.code === 'owner_left') {
+        // The server says exactly why; retrying or reconfirming cannot help until the owner is back on the team.
+        note.textContent = e.message
+      } else if (e.status === 403) {
         // A permission refusal, never a transient failure — retrying (or
         // "resuming") can never fix it, so this copy is deliberately never
         // the retry-safe / resume-safe family, no matter how much already
@@ -731,6 +860,7 @@ async function disconnectIntegration(provider, btn) {
     onConfirm: async (purge, done) => {
       btn.disabled = true
       btn.textContent = t('integrations.disconnecting')
+      const same = orgSamePerson()
       try {
         // A purge runs in pages: 202 with done:false hands back next_cursor to continue from.
         let cursor
@@ -741,13 +871,16 @@ async function disconnectIntegration(provider, btn) {
             body: JSON.stringify(cursor === undefined ? { purge } : { purge, cursor }),
           })
           const data = await res.json()
+          if (!same()) return
           if (!res.ok || !data.ok) throw new Error(data.error || t('integrations.disconnectFailed'))
+          if (data.logged === false) showToast(t('activity.doneNotLogged'))
           if (data.done !== false) break
           cursor = data.next_cursor
         }
         await loadIntegrations()
         if (purge) refreshAll()
       } catch (e) {
+        if (!same()) return
         btn.disabled = false
         btn.textContent = t('menu.disconnect')
         showToast(e.message || t('integrations.disconnectFailed'))

@@ -80,6 +80,14 @@ describe("snippetOf", () => {
     });
   });
 
+  it("knows the date of a paragraph that began in the head", () => {
+    const text = "2026-05-02: The harbor work goes on. " + "Filler words stand here. ".repeat(14) + "Newer: harbor version 0.9.0 is live. " + "Filler words stand here. ".repeat(14) +
+      "\n\n2026-01-03: Harbor version 0.1.0 is live. " + "Filler words stand here. ".repeat(20);
+    const s = snippetOf(text, 400, { queryTokens: ["harbor", "version"] });
+    expect(s.text).toContain("0.9.0");
+    expect(s.text).not.toContain("0.1.0");
+  });
+
   describe("condensing layout noise", () => {
     it("strips zero-width padding and collapses tracking URLs so real content fits", () => {
       const email =

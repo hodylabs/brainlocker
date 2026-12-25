@@ -214,10 +214,24 @@ describe("connect-ai-clients scripts", () => {
       expect(text).toContain(".bak");
     });
 
-    it(`${label}: reminds about Team Edition instruction sync`, () => {
-      expect(text).toMatch(/Team Edition/i);
-      expect(text).toContain("CHANGELOG.md");
+    it(`${label}: connects by signing in, and never asks for a token or a key`, () => {
+      expect(text).toContain("claude mcp login brainlocker");
+      expect(text).toContain("codex mcp login brainlocker");
+      expect(text).toMatch(/passkey or your company sign-in/);
+      expect(text).not.toMatch(/AUTH_TOKEN|sbk_|Bearer/);
+    });
+
+    it(`${label}: connects Claude Code for every project, not only the current folder`, () => {
+      const adds = text.match(/claude mcp add --.*/g)!;
+      expect(adds.length).toBeGreaterThan(1);
+      for (const add of adds) expect(add).toContain("--scope user");
+    });
+
+    it(`${label}: says to run it again after an update, and names no old edition`, () => {
+      expect(text).toMatch(/Run this script again after you update/);
       expect(text).toContain("AI_Instructions");
+      expect(text).toContain("AI_Instructions/GEMINI_INSTRUCTIONS.md");
+      expect(text).not.toMatch(/Team Edition|v3\.0\.0/i);
     });
   }
 

@@ -315,6 +315,12 @@ describe("dashboard i18n", () => {
     expect(ctx.t("auth.serverError", { status: "503" })).toBe("Server error: 503");
   });
 
+  it("says one memory saved this week in the singular in Italian", () => {
+    const { ctx } = loadI18n("it");
+    expect(ctx.tPlural("board.tileWeek", 1)).toBe("1 salvato questa settimana");
+    expect(ctx.tPlural("board.tileWeek", 9)).toBe("9 salvati questa settimana");
+  });
+
   it("formats a clock time alone, not toLocaleDateString's forced date-plus-time", () => {
     // toLocaleDateString defaults year/month/day onto the output even when
     // `options` asks only for hour/minute, so a naive pass-through would read
@@ -448,13 +454,38 @@ describe("dashboard i18n", () => {
   // reaching for it because a translation has not been written yet, the answer is
   // to write the translation.
   const IDENTICAL_BY_DESIGN = [
+    // The same word in Italian.
+    "family.no",
+    "team.emailPlaceholder",
+    // A role of the whole organization. "Revisore" is the approver of a locker.
+    "team.roleAuditor",
+    // PRODUCT WORD: "single sign-on" is what the sign-in providers call it on their Italian screens too.
+    "person.makeSso",
+    "settingsPage.ssoTitle",
+    "signIn.linkedAsOnly",
+    // PRODUCT WORD: a skill is a "skill" in Italian too.
+    "family.skill",
+    "leavers.staysSkills.one",
+    "board.tileSkills.one",
+    // PROPER NOUN, and the word Splunk's own Italian screens use.
+    "organization.downloadJsonl",
+    "organization.siemToken",
+    // PRODUCT WORDS: what every S3 storage calls these on its Italian screens too.
+    "ownStorage.endpoint",
+    "ownStorage.bucket",
+    // PRODUCT WORD: a locker is a "Locker" in Italian too, and this label is only that word.
+    "lockers.filter",
     // PROPER NOUN
     "auth.brand",
     // ACCEPTED ITALIAN LOANWORD — used unchanged in everyday Italian, not a
     // proper noun.
-    "nav.team",
-    "team.title",
+    "passkeys.count.one",
+    "upkeep.restoreSkills.one",
     "integrations.categoryEmail",
+    "teamNotices.push",
+    "teamNotices.email",
+    "teamNotices.webhook",
+    "settingsPage.backup",
     // MACHINE TOKEN — `source` values, printed as the capture recorded them.
     "common.sourceCli",
     "common.sourceEmail",
@@ -561,6 +592,18 @@ describe("dashboard i18n", () => {
    */
   const DYNAMICALLY_REFERENCED: Array<{ prefix?: string; keys?: string[]; by: string }> = [
     {
+      keys: ["memories.authorOwner"],
+      by: "actorLabel() in public/js/i18n.js itself, which this scan leaves out",
+    },
+    {
+      keys: ["upkeep.digestLeftOut"],
+      by: "digestLeftOut() in public/js/i18n.js itself, for js/settings.js and js/projects.js",
+    },
+    {
+      prefix: "family.err",
+      by: "familyError() in public/js/family.js, keyed by the code of the Worker's answer",
+    },
+    {
       prefix: "activity.ev",
       by: "activityEventLabel() in public/js/activity.js, keyed by the audit event name",
     },
@@ -591,14 +634,6 @@ describe("dashboard i18n", () => {
     {
       prefix: "common.source",
       by: "public/utils.js t(key), through the SOURCE_LABELS map keyed by the capture's `source` value",
-    },
-    {
-      prefix: "home.auto",
-      by: "captureDefaultKey() in public/utils.js, read by home.js t(key) and team.js t(defaultKey) — asserted verbatim in ui/composer-policy-hint.test.ts and ui/team-panel.test.ts",
-    },
-    {
-      prefix: "home.pinned",
-      by: "public/js/home.js renderCaptureHint(), which picks the key into `key` and calls t(key)",
     },
     {
       // NOT a prefix: showDailyLimitBanner() in public/js/daily-limit-banner.js
@@ -796,15 +831,9 @@ describe("dashboard i18n", () => {
       "public/js/activity.js t(keys[event])",
       "public/js/board.js t(`patterns.shapes.${shape}`)",
       "public/js/daily-limit-banner.js t(key)",
+      // familyError(), keyed by the code of the Worker's answer.
+      "public/js/family.js t(known)",
       "public/js/brief.js t(`patterns.shapes.${shape}`)",
-      // Both of these resolve through captureDefaultKey() in public/utils.js, which
-      // returns one of exactly four literals — home.auto{Shared,Personal}{Yours,Org}.
-      // The composer and the Team screen's member readout share the helper precisely
-      // so one profile cannot be described two ways, which is also why neither site
-      // can spell the keys out. Asserted verbatim in ui/composer-policy-hint.test.ts
-      // and ui/team-panel.test.ts.
-      "public/js/home.js t(key)",
-      "public/js/team.js t(defaultKey)",
       "public/js/integrations.js t(keys[id] || 'integrations.categoryOther')",
       "public/js/integrations.js tPlural(integrationNounKey(provider))",
       "public/js/integrations.js t(key)",
@@ -887,5 +916,20 @@ describe("dashboard i18n", () => {
       }
     }
     expect(unexpected, "new em dash outside ALLOWED_EM_DASH_KEYS").toEqual([]);
+  });
+});
+
+describe("controls in index.html have a name", () => {
+  it("every select, and every switch without words in its own label, says what it is for", () => {
+    const html = readFileSync(resolve(ROOT, "public/index.html"), "utf8");
+    // Words inside the <label> around it are a name; the label of a bare switch holds none.
+    const named = (tag: string, before: string) =>
+      /(aria-label|title)="[^"]*\S[^"]*"/.test(tag)
+      || (/aria-labelledby="([^"]+)"/.exec(tag)?.[1].split(/\s+/) ?? []).some((id) => new RegExp(`id="${id}"[^>]*>\\s*[^<\\s]`).test(html))
+      || new RegExp(`<label[^>]*for="${/id="([^"]+)"/.exec(tag)?.[1]}"[^>]*>(?:\\s|<(?!/label)[^>]*>)*[^<\\s]`).test(html) || /<label\b(?:(?!<\/label>)[^])*>[^<\s][^<]*<(?:(?!<\/label>)[^])*$/.test(before);
+    const nameless = [...html.matchAll(/<select\b[^>]*>|<input\b[^>]*sb-switch-input[^>]*>/g)]
+      .filter((m) => !named(m[0], html.slice(Math.max(0, m.index - 400), m.index)))
+      .map(([tag]) => tag);
+    expect(nameless).toEqual([]);
   });
 });

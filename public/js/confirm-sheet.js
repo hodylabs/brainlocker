@@ -37,6 +37,9 @@ let pendingConfirmClose = null
  */
 let confirmGeneration = 0
 
+/** The open question's pick, { value, radios }, or null when it offers none. */
+let confirmChoice = null
+
 /** Generations with an action in flight — one sheet cannot submit twice. */
 const runningConfirmActions = new Set()
 
@@ -73,9 +76,22 @@ function dismissConfirmSheet() {
  */
 function confirmFocusables() {
   const out = []
+  // A radio group is one Tab stop: what is picked, or the first while nothing
+  // is. The arrow keys move inside it, natively.
+  if (confirmChoice && !document.getElementById('confirm-choices').disabled) {
+    const stop = confirmChoice.radios.find((r) => r.checked) || confirmChoice.radios.find((r) => !r.disabled)
+    if (stop) out.push(stop)
+  }
   const row = document.getElementById('confirm-check-row')
   const box = document.getElementById('confirm-checkbox')
   if (box && row && row.style.display !== 'none') out.push(box)
+  const more = document.getElementById('confirm-more')
+  if (more && more.style.display === '') out.push(more)
+  // Fields an opener shows between the pick and the buttons (.confirm-extra), in the page's own order.
+  const extra = document.querySelector('#confirm-dialog .confirm-extra')
+  if (extra && extra.style.display !== 'none') {
+    for (const field of extra.querySelectorAll('select, input')) if (!field.disabled) out.push(field)
+  }
   const cancel = document.getElementById('confirm-cancel-btn')
   if (cancel) out.push(cancel)
   const accept = document.getElementById('confirm-accept-btn')
@@ -120,6 +136,74 @@ function onConfirmKeydown(e) {
 
 document.addEventListener('keydown', onConfirmKeydown)
 
+/** Draw the question's options, or clear the last one's. Labels are written as text. */
+function renderConfirmChoices(choices, accept) {
+  confirmChoice = null
+  const box = document.getElementById('confirm-choices')
+  if (!box) return
+  box.innerHTML = ''
+  box.disabled = false
+  box.style.display = choices ? '' : 'none'
+  if (!choices) return
+  const pick = { value: '', radios: [] }
+  const choose = (value) => {
+    pick.value = value
+    if (!accept) return
+    accept.disabled = false
+    accept.textContent = choices.confirmLabel(value)
+  }
+  for (const option of choices.options) {
+    const row = document.createElement('label')
+    row.className = 'confirm-check'
+    const radio = document.createElement('input')
+    radio.type = 'radio'
+    radio.name = 'confirm-choice'
+    radio.value = option.value
+    radio.checked = option.value === choices.selected
+    radio.onchange = () => choose(option.value)
+    const label = document.createElement('span')
+    label.textContent = option.label
+    const note = document.createElement('small')
+    note.textContent = option.note
+    row.appendChild(radio)
+    row.appendChild(label)
+    row.appendChild(note)
+    box.appendChild(row)
+    pick.radios.push(radio)
+  }
+  if (accept) accept.disabled = true
+  if (choices.selected) choose(choices.selected)
+  confirmChoice = pick
+}
+
+/** Short lists under the question, each { title, rows: [[name, value]], text }, or clear the last one's. Written as text. */
+function renderConfirmFacts(facts) {
+  const box = document.getElementById('confirm-facts')
+  if (!box) return
+  box.innerHTML = ''
+  box.style.display = facts ? '' : 'none'
+  const add = (parent, tag, text, className = '') => {
+    const el = document.createElement(tag)
+    el.className = className
+    el.textContent = text
+    parent.appendChild(el)
+    return el
+  }
+  for (const { title, rows = [], text } of facts || []) {
+    const part = add(box, 'div', '', 'confirm-fact')
+    if (title) add(part, 'strong', title)
+    if (rows.length) {
+      const list = add(part, 'ul', '')
+      for (const [name, value] of rows) {
+        const row = add(list, 'li', '')
+        add(row, 'span', name)
+        add(row, 'span', value)
+      }
+    }
+    if (text) add(part, 'span', text)
+  }
+}
+
 /**
  * Ask before something irreversible.
  *
@@ -127,12 +211,17 @@ document.addEventListener('keydown', onConfirmKeydown)
  * @param {string} opts.title          headline, already translated
  * @param {string} opts.body           the consequence, in plain words
  * @param {string} opts.confirmLabel   what the accept button says
- * @param {(checked: boolean, done: () => void, progress: (text: string) => void) => any} opts.onConfirm
+ * @param {(checked: boolean, done: () => void, progress: (text: string) => void, choice?: string) => any} opts.onConfirm
  *   run on accept. `done()` closes this question and only this one, and
  *   `progress(text)` writes the accept button of this question and only this
  *   one.
  * @param {() => void} [opts.onClose]  run on dismiss, for the caller's state
  * @param {string} [opts.checkboxLabel] shows a modifier tick when non-empty
+ * @param {{ options: { value: string, label: string, note: string }[], selected: string, confirmLabel: (value: string) => string }} [opts.choices]
+ *   a pick-one list, each note under its label. The accept button waits for a pick and then says
+ *   `choices.confirmLabel(value)`; the value is `onConfirm`'s fourth argument.
+ * @param {{ title?: string, rows?: [string, string][], text?: string }[]} [opts.facts] short lists under the body
+ * @param {{ label: string, href: string }} [opts.more] a link to a help page, for the rest
  * @param {'danger'|'primary'} [opts.tone] visual weight for reversible actions
  * @returns {number} this question's generation — for tests and logging; the
  *   handle passed to `onConfirm` is what callers close with.
@@ -159,6 +248,14 @@ function openDangerConfirm(opts) {
     // with a dead button.
     accept.disabled = false
   }
+  renderConfirmChoices(opts.choices, accept)
+  renderConfirmFacts(opts.facts)
+  const more = document.getElementById('confirm-more')
+  if (more) {
+    more.style.display = opts.more ? '' : 'none'
+    more.textContent = opts.more ? opts.more.label : ''
+    more.href = opts.more ? opts.more.href : ''
+  }
 
   pendingConfirmAction = opts.onConfirm
   pendingConfirmClose = opts.onClose ?? null
@@ -181,6 +278,9 @@ function openDangerConfirm(opts) {
   // overwrite the target the first opener recorded.
   if (!dialog.classList.contains('open')) confirmReturnFocus = document.activeElement ?? null
   dialog.classList.add('open')
+  // One that is still on screen would cover the buttons on a phone.
+  const toast = document.getElementById('app-toast')
+  if (toast && typeof positionToastForOpenSheet === 'function') positionToastForOpenSheet(toast)
   // The sheet, not its first button: it is what carries the label and the
   // description, so focusing it is what gets the question read out.
   if (typeof dialog.focus === 'function') dialog.focus()
@@ -229,6 +329,8 @@ async function runConfirmAction() {
   if (runningConfirmActions.has(generation)) return
   const action = pendingConfirmAction
   if (!action) return
+  if (confirmChoice && !confirmChoice.value) return
+  const choice = confirmChoice ? confirmChoice.value : undefined
 
   const checked = document.getElementById('confirm-checkbox')?.checked === true
   const accept = document.getElementById('confirm-accept-btn')
@@ -245,10 +347,14 @@ async function runConfirmAction() {
 
   runningConfirmActions.add(generation)
   if (accept) accept.disabled = true
+  // Held with the button: a new pick mid-request would rename and re-enable it.
+  const choices = confirmChoice ? document.getElementById('confirm-choices') : null
+  if (choices) choices.disabled = true
   try {
-    await action(checked, done, progress)
+    await action(checked, done, progress, choice)
   } catch (e) {
     if (accept && confirmGeneration === generation) accept.disabled = false
+    if (choices && confirmGeneration === generation) choices.disabled = false
     throw e
   } finally {
     runningConfirmActions.delete(generation)

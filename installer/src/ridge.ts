@@ -5,8 +5,8 @@
 // holds his line, then pops back out. He never occupies a fixed dock.
 //
 // Pure decision logic is exported separately from the DOM-touching functions
-// below it, for the same reason `rotation-state.ts` and `connection-role.ts`
-// are pure: `main.ts` resolves `#app` at module scope and cannot be imported
+// below it, for the same reason `connection-role.ts`
+// is pure: `main.ts` resolves `#app` at module scope and cannot be imported
 // outside a webview, so anything worth a test has to be reachable without one.
 import { h } from "./shared";
 import { t } from "./i18n";

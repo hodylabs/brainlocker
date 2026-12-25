@@ -462,7 +462,6 @@ describe("the ledger sheet's filters (source, state)", () => {
       navigator: { language: "en-US" },
       WORKER_URL: "https://example.test",
       AUTH_TOKEN: "t",
-      closeMenu: () => {},
       fetch: async (url: string) => {
         fetchCalls.push(url);
         if (url.includes("/decisions/calibration")) return { ok: true, json: async () => ({ ok: true, ...responses.calibration }) };

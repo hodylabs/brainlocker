@@ -19,17 +19,27 @@ let trashNextCursor = null;
 /** TRASH_RETENTION_DAYS as the Worker resolved it, for the intro line. */
 let trashRetentionDays = null;
 
+// Opens over Settings, Data and retention > History and trash (trash.css layers it above), or from the Memories foot.
 function openTrashSheet() {
-  closeMenu();
+  const sheet = document.getElementById('trash-sheet');
+  if (!sheet.classList.contains('open')) trashOpener = document.activeElement || null;
   trashItems = [];
   trashNextCursor = null;
-  document.getElementById('trash-sheet').classList.add('open');
+  sheet.classList.add('open');
   loadTrashPage();
 }
 
+/** What opened the sheet, so closing puts focus back there. */
+let trashOpener = null;
+
 function closeTrashSheet() {
   document.getElementById('trash-sheet').classList.remove('open');
+  const opener = trashOpener;
+  trashOpener = null;
+  if (opener && typeof opener.focus === 'function') opener.focus();
 }
+
+document.addEventListener('keydown', (e) => sheetKeydown(e, document.getElementById('trash-sheet'), closeTrashSheet));
 
 function renderTrashIntro() {
   const intro = document.getElementById('trash-intro');
@@ -48,19 +58,20 @@ function renderTrashIntro() {
 /**
  * Who deleted it, and how.
  *
- * `deleted_by_name` is `resolveActorLabel`'s output (src/lib/actors.ts),
- * which already resolves the viewer's own id to the literal string "You" -
- * that is the "is this me" signal, not something this view has to guess.
+ * The Worker marks what the viewer deleted by id (`deleted_by_is_you`). The name never says it: a
+ * colleague may be called "You".
  */
 function trashWhoLine(item) {
   const date = formatDateUI(item.deleted_at, { year: 'numeric', month: 'short', day: 'numeric' });
   if (item.reason === 'mirror') return t('trash.removedBySync', { date, provider: providerName(item.source) || '' });
   if (item.reason === 'disconnect') return t('trash.removedByDisconnect', { date, provider: providerName(item.source) || '' });
+  if (item.reason === 'retention') return t('trash.removedByRetention', { date });
+  if (item.reason === 'merged') return t('trash.removedByMerge', { date });
   if (item.channel === 'mcp') {
     return item.client ? t('trash.deletedByClient', { date, client: item.client }) : t('trash.deletedByAgent', { date });
   }
-  if (item.deleted_by_name === 'You') return t('trash.deletedByYou', { date });
-  return t('trash.deletedByPerson', { date, name: item.deleted_by_name });
+  if (item.deleted_by_is_you) return t('trash.deletedByYou', { date });
+  return t('trash.deletedByPerson', { date, name: actorLabel({ actor_name: item.deleted_by_name, actor_kind: item.deleted_by_kind }) });
 }
 
 function trashDaysLine(item) {

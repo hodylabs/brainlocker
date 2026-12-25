@@ -1,19 +1,31 @@
+import { cameWithCode } from "../email-codes/limits"; import { actionsFor, addPerson, NO_ACTIONS, personForRole, setSuspended } from "../people/manager"; import { sessionHash } from "../lib/session";
+import { refusal } from "../license/freeze";
+import { letIn, neverIn } from "../license/waiting";
+import { approvalsPossible } from "../oauth/sign-in-settings";
+import { childFromStart, mayAddChild } from "../family/members";
+import { noteRead } from "../access-log/log"; import { namesOfLockers } from "../access-log/routes"; import { auditorDetail, AUDITOR_EVENTS, noteLogsOpened, SHARED_LOCKER_EVENTS } from "../people/auditor";
 import { hasCapsuleTag } from "../tags/system";
-import { deleteEntryVectors, persistPendingVectorDeletes } from "../vectorize/batch";
 import type { Env } from "../env";
-import { readOverrides, resetOverride, resolveConfig } from "../config";
-import { SB_VERSION } from "../env";
+import { anySharedLockerOpen } from "../lockers/switches"; import { WAITING_LOCKERS_SQL } from "../lib/lockers";
+import { resolveConfig } from "../config";
+import { refuseSecrets } from "../secrets/guard";
+import { FULL_VERSION, SB_VERSION } from "../env";
 import { COMPRESSION_MIN_AGE_MS, compressionEligibilitySql, isTopicTagSql } from "../compression/eligibility";
+import { tellOldAddress } from "../email-codes/notice";
 import { intParam, json } from "../lib/http";
-import { D1_MAX_BOUND_PARAMS, VECTORIZE_DELETE_MAX_IDS_PER_CALL, VECTORIZE_WORKSPACE_FILTER_UNSUPPORTED_KV_KEY, VERSIONS_SINCE_KV_KEY } from "../constants";
-import { requireAdmin, requireIdentity, type Identity } from "../lib/identity";
-import { effectiveWriteTarget, layerOf, primaryCompanyWorkspaceId, readableWorkspaces, scopeWhere, scopeWhereForIdRead } from "../lib/scope";
-import { lookupActorLabels, resolveActorLabel } from "../lib/actors";
-import { ensureTenantBootstrap } from "../lib/tenancy";
+import { D1_MAX_BOUND_PARAMS, VECTORIZE_WORKSPACE_FILTER_UNSUPPORTED_KV_KEY, VERSIONS_SINCE_KV_KEY } from "../constants";
+import { requireAdmin, requireIdentity, type Identity } from "../lib/identity"; import { can, permissionsOf } from "../lib/permissions";
+import { assertTeamWrite, SHARE_MODES, TEAM_ROLES, teamRefusal, teamRoleOf, type ShareMode, type TeamRole } from "../lib/team-policy";
+import { assertLockerOpen, effectiveWriteTarget, FOREIGN_TEAM_MESSAGE, layerOf, openTeams, primaryCompanyWorkspaceId, readableWorkspaces, scopeWhere, scopeWhereForIdRead } from "../lib/scope";
+import { actorFields, lookupActorLabels } from "../lib/actors";
+import { ensureTenantBootstrap, isOwnerNow } from "../lib/tenancy"; import { tokensOff } from "../lib/token-setting";
 import { graceMs } from "../lib/ai";
+import { aiPausedMessage, aiPauseFrom, type AiPause } from "../lib/ai-budget";
 import { classifyEntry } from "../capture/classify";
+import { IndexWriteRefusedError } from "../capture/store";
 import { PENDING_WHERE, indexPendingRow, type PendingRow } from "../vectorize/pending";
 import { INDEXABLE_SQL } from "../capture/lifecycle";
+import { hideUnreadableWorkspaces } from "../memory/history-visibility"; import { arrivedSql } from "../memory/history";
 import { PENDING_INSIGHT_SQL } from "../memory/patterns";
 import { STALE_REVIEW_SQL, hasStaleAsOf, withoutStaleAsOf, staleReasonFor } from "../memory/stale";
 import { openLoopSql, withTaskDone, withoutTask } from "../memory/loops";
@@ -21,19 +33,24 @@ import { openOutboundSql, openInboundSql, directionOf, counterpartyOf, dueKindOf
 import { getStatus, withStatus } from "../memory/status";
 import { assertCanEditContent, getReadableEntry } from "../lib/entry-access";
 import { withKind } from "../memory/kind";
-import { checkVectorizeHealth } from "../vectorize/health";
+import { checkVectorizeHealth, isVectorizeUnavailable } from "../vectorize/health";
 import { vectorizeFilterState } from "../vectorize/scope";
-import { TAG_LIKE_ESCAPE, tagLikePattern } from "../memory/tag-sql";
+import { tagLikePattern, tagLikeSql } from "../memory/tag-sql";
 import { notHeldSqlFor } from "../quarantine/tags";
 import { reasonOverPair, restatesRecent } from "../insight/reason";
 import { MAX_INSIGHTS_PER_RUN, RECENT_INSIGHT_WINDOW, rawInsightText } from "../insight/weekly";
 import { runInsightAccrual, isEligiblePair, parseTags } from "../insight/candidates";
 import { adminAuditEvent } from "../lib/admin-audit";
+import { MERGE_CHANNEL, sharedMergeSql } from "../teams/claim";
+import { auditPerTeam } from "./export-tokens";
+import { keepOwnSignIn } from "./own-sign-in"; import { ownAccount } from "../lib/own-account"; import { CHILD_ACCOUNT_SQL } from "../family/sql"; import { auditScriptKey } from "./script-keys"; import { invitePerson } from "./sign-in";
 import { auditEvent, auditEvents, type AuditEventInput } from "../lib/audit";
 import { resolveEntryAction, applyInsightResolution } from "../memory/actions";
-import { createMember, listMembers, listRoster, listTeamWorkspaces, lookupAuditNames, removeMember, renameTeamWorkspace, rotateMemberToken, setMemberDefaultShare, setMemberProfile, setMemberSuspended, isTeamBrain, TeamAdminError } from "../lib/team-admin";
+import { addressNeeded, addTeamMember, assertEmailText, assertCanManageTeam, assertOnTeam, createMember, onlyOwnerAddsAdmins, refuseIfAdmin, refuseIfOwnersToRestore, createTeam, listMembers, listRoster, listTeamPeople, listTeamWorkspaces, lookupAuditNames, memberDefaultTeam, memberIdByEmail, removeMember, renameTeamWorkspace, rotateMemberToken, setMemberDefaultShare, setMemberDefaultTeam, setMemberProfile, setMemberSuspended, setShareMode, setTeamRole, TeamAdminError } from "../lib/team-admin";
+import { readSignIns } from "../oidc/google";
+import { finishUnlink, NOT_LINKED } from "../oidc/flow"; import { passkeyTimes } from "../passkeys/store";
 import { readNightSummary, type NightSummary } from "../runtime/night-summary";
-import { readWhenCursor, fetchWhenCandidates, judgeCommitment } from "../when/pass";
+import { readWhenCursor, fetchWhenCandidates, judgeCommitment, type WhenCandidate } from "../when/pass";
 import { DUE_WITHIN_MS, dueSql, parseExplicitWhen } from "../when/input";
 
 /**
@@ -48,6 +65,15 @@ import { DUE_WITHIN_MS, dueSql, parseExplicitWhen } from "../when/input";
 
 /** How many nodes the degree ranking returns: a ranking, not a dump of the graph. */
 const GRAPH_STATS_TOP_DEGREE = 20;
+
+/** A request's `team`: an ID, or null to clear. Anything else is undefined (a 400). */
+function parseTeamOrNull(value: unknown): string | null | undefined {
+  if (value === null) return null;
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+/** A batch the daily AI limit stopped: the rows left are untouched, and the caller is told when to come back. */
+const pausedFields = (pause: AiPause | null) => (pause ? { paused: true, resets_at: pause.resetsAt, message: aiPausedMessage(pause) } : {});
 
 /** Rows per bucket on GET /due — a feed, not a full export. */
 const DUE_FEED_LIMIT = 20;
@@ -66,7 +92,16 @@ export async function handleAdminRoutes(
   if (url.pathname === "/team/members" && request.method === "GET") {
     const auth = await requireAdmin(request, env);
     if (auth instanceof Response) return auth;
-    return json({ ok: true, members: await listMembers(env), you: auth.userId });
+    const members = await listMembers(env, auth.companyWorkspaceIds);
+    const [{ signIns, former, ...offered }, passkeys] = [await readSignIns(env), await passkeyTimes(env)];
+    const ownerId = (await ensureTenantBootstrap(env)).ownerUserId;
+    const withSignIn = members.map((m) => ({ ...m, passkeys: passkeys.get(m.userId)?.length ?? 0, passkeysAt: passkeys.get(m.userId) ?? [], ...(signIns && { signIn: signIns.get(m.userId) ?? NOT_LINKED }), ...(former?.has(m.userId) && { formerSignIn: former.get(m.userId) }) }));
+    // For whoever only has a role. personForRole names each field, so nothing else of listMembers is in it. Only who may do something is told what.
+    if (!can(auth, "run")) {
+      const may = can(auth, "people.manage") ? await actionsFor(env, auth.userId) : null;
+      return json({ ok: true, members: withSignIn.map((m) => personForRole(m, may && (may.get(m.userId) ?? NO_ACTIONS))), ...offered, you: auth.userId, ...(!may && { ownerId }) });
+    }
+    return json({ ok: true, members: withSignIn, ...offered, you: auth.userId, ownerId });
   }
 
   // Member-facing roster: names and roles only. Sensitive member details remain
@@ -91,17 +126,46 @@ export async function handleAdminRoutes(
   if (url.pathname === "/team/members" && request.method === "POST") {
     const auth = await requireAdmin(request, env);
     if (auth instanceof Response) return auth;
-    let body: { name?: string; email?: string; role?: string };
-    try { body = await request.json(); } catch { return json({ ok: false, error: "Invalid JSON" }, 400); }
-    if (body.role !== undefined && body.role !== "admin" && body.role !== "member") {
-      return json({ ok: false, error: 'role must be "admin" or "member"' }, 400);
+    let body: { name?: string; email?: string; role?: string; team?: unknown; child?: unknown };
+    try { body = await request.json(); } catch { return json({ ok: false, error: "Invalid JSON" }, 400); } assertEmailText(body.email);
+    if (!can(auth, "run")) {
+      // Said, not quietly left out: whoever asks for one of these would believe they got it.
+      if (body.team !== undefined || body.child !== undefined || body.role !== undefined) {
+        return json({ ok: false, error: "A People manager adds ordinary members, in no shared locker. Leave out team, role and child.", code: "plain_member_only" }, 400);
+      }
+      refuseSecrets(cfg, body.name, body.email);
+      try {
+        return json({ ok: true, member: await addPerson(env, { id: auth.userId, session: (await sessionHash(request, env)) ?? "" }, { name: body.name, email: body.email }) }, 201);
+      } catch (e) {
+        if (e instanceof TeamAdminError) return json({ ok: false, error: e.message, code: e.code }, e.status);
+        throw e;
+      }
     }
+    if (body.child !== undefined && typeof body.child !== "boolean") return json({ ok: false, error: "child must be true or false" }, 400);
+    if (body.child && body.role === "admin") return json({ ok: false, error: "An admin cannot be a child account.", code: "admin_not_child" }, 409);
+    if (body.role !== undefined && body.role !== "admin" && body.role !== "member") return json({ ok: false, error: 'role must be "admin" or "member"' }, 400);
+    // The owner's session or AUTH_TOKEN, as for the settings: not their stored token.
+    if (body.role === "admin" && !(await (await import("./settings")).mayChangeSettings(request, env, auth))) throw onlyOwnerAddsAdmins(); if (!body.child && !(typeof body.email === "string" && body.email.trim())) throw addressNeeded();
+    // Absent means the company team, as before. Present but unusable is an error, never a silent default.
+    const team = body.team === undefined ? undefined : typeof body.team === "string" ? body.team.trim() : "";
+    if (team === "") return json({ ok: false, error: "team must be a team ID" }, 400);
+    // Names and emails show on every memory a person writes, so a key in one is refused like one in a memory.
+    refuseSecrets(await resolveConfig(env), body.name, body.email);
     try {
+      // No team named: the company team, or the only team of an admin who is not on that one.
+      const [own, companyId] = [auth.companyWorkspaceIds, (await ensureTenantBootstrap(env)).companyWorkspaceId];
+      const joinId = team || (own.length === 1 ? own[0] : companyId);
+      if (team) assertOnTeam(auth, team);
+      else if (!auth.companyWorkspaceIds.includes(joinId)) {
+        return json({ ok: false, error: "You are not in the locker everyone shares. Name one you are in." }, 400);
+      }
+      const parent = body.child ? await mayAddChild(request, env) : null;
       const { member, token } = await createMember(env, {
         name: body.name,
         email: body.email,
         role: body.role as "admin" | "member" | undefined,
-      });
+        team: { id: joinId, actorId: auth.userId },
+      }, parent ? (userId) => childFromStart(env, parent, userId) : undefined);
       // Never the token or its hash: this trail is read by more people than the
       // token is, and a role plus "was an email supplied" is the whole of what an
       // auditor needs to reconstruct the decision.
@@ -111,14 +175,22 @@ export async function handleAdminRoutes(
         event: "member_created",
         payload: { role: member.role, hasEmail: !!member.email },
       });
-      // A new member makes team mode effective. Clear a stale explicit "off"
-      // override without turning it into a permanent "on" override.
-      const overrides = await readOverrides(env);
-      if (overrides.TEAM_MODE === "off") await resetOverride(env, "TEAM_MODE").catch(() => {});
-      // The token is returned exactly once, only its hash is stored.
-      return json({ ok: true, member, token }, 201);
+      // Kept off member_created, which every admin can read, whatever teams they are on.
+      if (team || joinId !== companyId) {
+        adminAuditEvent(env, ctx, {
+          actorId: auth.userId, targetUserId: member.userId, workspaceId: joinId,
+          event: "team_member_added", payload: { teamId: joinId },
+        });
+      }
+      // The person is there already, so an invite that cannot be made must not look like a failure. It can be made again later.
+      const invite = await invitePerson(env, ctx, url.origin, auth.userId, member.userId).catch((e) => {
+        console.error("The person was added, but no invite was made:", e);
+        return null;
+      });
+      // The invite and the token are returned exactly once, only their hashes are stored. No token while they open nothing.
+      return json({ ok: true, member, invite, ...(!(await tokensOff(env)) && { token }) }, 201);
     } catch (e) {
-      if (e instanceof TeamAdminError) return json({ ok: false, error: e.message }, e.status);
+      if (e instanceof TeamAdminError) return json({ ok: false, error: e.message, code: e.code }, e.status);
       throw e;
     }
   }
@@ -130,17 +202,26 @@ export async function handleAdminRoutes(
     try { body = await request.json(); } catch { return json({ ok: false, error: "Invalid JSON" }, 400); }
     if (!body.id?.trim()) return json({ ok: false, error: "id is required" }, 400);
     try {
-      const token = await rotateMemberToken(env, body.id.trim());
-      // Deliberately an empty payload: that the rotation happened, to whom and by
-      // whom is the whole record. The new secret is not part of it.
+      if (!(await (await import("./settings")).mayChangeSettings(request, env, auth))) await refuseIfAdmin(env, body.id.trim(), auth.userId);
+      await keepOwnSignIn(request, env, auth, body.id.trim()); const { token, unlinked, revokedExportTokens: endedTokens } = await rotateMemberToken(env, body.id.trim(), auth.userId);
+      const revokedExportTokens = endedTokens.filter((t) => !t.scriptKey);
+      // Deliberately an empty payload: that it happened, to whom and by whom. The new secret is not part of it.
       adminAuditEvent(env, ctx, {
         actorId: auth.userId,
         targetUserId: body.id.trim(),
         event: "member_token_rotated",
       });
-      return json({ ok: true, id: body.id.trim(), token });
+      // Their backup tokens stopped with the old sign-in token; the admin must know a job needs a new one.
+      for (const t of revokedExportTokens) auditPerTeam(env, ctx, auth.userId, "export_token_revoked", t);
+      const scriptKeys = endedTokens.filter((t) => t.scriptKey);
+      for (const t of scriptKeys) auditScriptKey(env, ctx, auth.userId, "script_key_revoked", { ...t, teamId: t.teamIds[0] ?? "", ownerId: body.id.trim() });
+      // Whoever had the old token could have connected a tool with it, which would outlive it.
+      // The owner keeps their link and passkeys (see rotateMemberToken), so the tools approved through those stay too.
+      const isOwner = await isOwnerNow(env, body.id.trim());
+      const ended = await finishUnlink(env, ctx, auth.userId, body.id.trim(), unlinked, isOwner ? "token" : "all");
+      return json({ ok: true, id: body.id.trim(), ...(!(await tokensOff(env)) && { token }), ...ended, ...(isOwner && { unlinked: undefined }), ...(revokedExportTokens.length ? { exportTokensRevoked: revokedExportTokens.length } : {}), ...(scriptKeys.length ? { scriptKeysRevoked: scriptKeys.length } : {}) });
     } catch (e) {
-      if (e instanceof TeamAdminError) return json({ ok: false, error: e.message }, e.status);
+      if (e instanceof TeamAdminError) return json({ ok: false, error: e.message, code: e.code }, e.status);
       throw e;
     }
   }
@@ -153,6 +234,18 @@ export async function handleAdminRoutes(
     if (!body.id?.trim()) return json({ ok: false, error: "id is required" }, 400);
     try {
       const suspended = body.suspended !== false;
+      if (!can(auth, "run")) {
+        await setSuspended(env, { id: auth.userId, session: (await sessionHash(request, env)) ?? "" }, body.id.trim(), suspended);
+        return json({ ok: true, id: body.id.trim(), suspended });
+      }
+      if (!suspended) {
+        // Somebody who was in before comes back at any time. Whoever the directory added since waits like every new person.
+        const wait = await neverIn(env, body.id.trim()) && await refusal(request, env, ctx);
+        if (wait) return wait;
+        await keepOwnSignIn(request, env, auth, body.id.trim()); // restoring ends a confirmed address
+        // The owner's session or AUTH_TOKEN, as for the settings: not their stored token.
+        if (!(await (await import("./settings")).mayChangeSettings(request, env, auth))) await refuseIfOwnersToRestore(env, body.id.trim(), auth.userId);
+      }
       await setMemberSuspended(env, auth.userId, body.id.trim(), suspended);
       // Two event names rather than one with a boolean: an auditor scanning for
       // "who lost access" should not have to read a payload to find out.
@@ -163,9 +256,16 @@ export async function handleAdminRoutes(
       });
       return json({ ok: true, id: body.id.trim(), suspended });
     } catch (e) {
-      if (e instanceof TeamAdminError) return json({ ok: false, error: e.message }, e.status);
+      if (e instanceof TeamAdminError) return json({ ok: false, error: e.message, code: e.code }, e.status);
       throw e;
     }
+  }
+
+  // Everybody the directory added while new people waited for a license. Until there is one, handleFrozenRoutes refuses it.
+  if (url.pathname === "/team/members/let-in" && request.method === "POST") {
+    const auth = await requireAdmin(request, env);
+    if (auth instanceof Response) return auth;
+    return json({ ok: true, let_in: await letIn(env, auth.userId) });
   }
 
   // POST /team/members/default-share, per-member capture-visibility override.
@@ -181,7 +281,7 @@ export async function handleAdminRoutes(
       return json({ ok: false, error: 'default must be "personal", "company", or "inherit"' }, 400);
     }
     try {
-      await setMemberDefaultShare(env, body.id.trim(), body.default as "personal" | "company" | "inherit");
+      await setMemberDefaultShare(env, body.id.trim(), body.default as "personal" | "company" | "inherit", auth.userId);
       // Where a member's future captures land is a visibility decision, so the
       // value set is the point of the record.
       adminAuditEvent(env, ctx, {
@@ -192,7 +292,7 @@ export async function handleAdminRoutes(
       });
       return json({ ok: true, id: body.id.trim(), default: body.default });
     } catch (e) {
-      if (e instanceof TeamAdminError) return json({ ok: false, error: e.message }, e.status);
+      if (e instanceof TeamAdminError) return json({ ok: false, error: e.message, code: e.code }, e.status);
       throw e;
     }
   }
@@ -221,7 +321,7 @@ export async function handleAdminRoutes(
     // that cannot happen here: requireIdentity already resolved this row. No
     // try/catch, the same argument GET /team/me's unreachable 404 records
     // above. If the invariant ever breaks, it should reach the 500 handler.
-    await setMemberDefaultShare(env, auth.userId, body.default);
+    await setMemberDefaultShare(env, auth.userId, body.default, auth.userId);
     const orgDefault = cfg.TEAM_DEFAULT_WORKSPACE === "company" ? "company" : "personal";
     const defaultShare = body.default === "inherit" ? "" : body.default;
     // Audited like the admin twin, with self: true. Where a person's captures
@@ -242,19 +342,86 @@ export async function handleAdminRoutes(
     });
   }
 
+  // POST /team/members/default-team { id, team }, an admin sets or clears (team: null)
+  // the team someone's shared memories go to. The admin must be on the team being set;
+  // setMemberDefaultTeam repeats that inside the write. A clear answers the same whatever
+  // the default was, and is audited only when there was one, so an admin's activity feed
+  // cannot show that a default existed on a team they are not on.
+  if (url.pathname === "/team/members/default-team" && request.method === "POST") {
+    const auth = await requireAdmin(request, env);
+    if (auth instanceof Response) return auth;
+    let body: { id?: unknown; team?: unknown } | null;
+    try { body = await request.json(); } catch { return json({ ok: false, error: "Invalid JSON" }, 400); }
+    const id = typeof body?.id === "string" ? body.id.trim() : "";
+    if (!id) return json({ ok: false, error: "id is required" }, 400);
+    const team = parseTeamOrNull(body?.team);
+    if (team === undefined) return json({ ok: false, error: "team must be a team ID, or null to clear it" }, 400);
+    try {
+      if (team) {
+        assertOnTeam(auth, team);
+        assertLockerOpen(auth, team);
+      }
+      // Only for the audit row's workspace. If it changes between this read and the write,
+      // the row names the older team: accepted, the write itself rechecks everything.
+      const clearedFrom = team ? "" : await memberDefaultTeam(env, id);
+      await setMemberDefaultTeam(env, id, team ?? "", auth.userId);
+      // An empty workspaceId would show in every admin's feed, so nothing to clear means no row.
+      if (team || clearedFrom) {
+        adminAuditEvent(env, ctx, {
+          actorId: auth.userId, targetUserId: id, workspaceId: team ?? clearedFrom,
+          event: "member_default_team_set", payload: { teamId: team ?? clearedFrom, cleared: !team },
+        });
+      }
+      return json({ ok: true, id, team });
+    } catch (e) {
+      if (e instanceof TeamAdminError) return json({ ok: false, error: e.message, code: e.code }, e.status);
+      throw e;
+    }
+  }
+
+  // POST /team/me/default-team { team }, the caller's own. Like default-share above the
+  // subject is auth.userId, never a body field.
+  if (url.pathname === "/team/me/default-team" && request.method === "POST") {
+    const auth = await requireIdentity(request, env);
+    if (auth instanceof Response) return auth;
+    let body: { team?: unknown } | null;
+    try { body = await request.json(); } catch { return json({ ok: false, error: "Invalid JSON" }, 400); }
+    const team = parseTeamOrNull(body?.team);
+    if (team === undefined) return json({ ok: false, error: "team must be a team ID, or null to clear it" }, 400);
+    if (team && !auth.companyWorkspaceIds.includes(team)) {
+      return json({ ok: false, error: FOREIGN_TEAM_MESSAGE }, 400);
+    }
+    if (team) assertLockerOpen(auth, team);
+    try {
+      await setMemberDefaultTeam(env, auth.userId, team ?? "");
+    } catch (e) {
+      if (!(e instanceof TeamAdminError)) throw e;
+      // Setting: the caller left that team after the identity was read.
+      return json({ ok: false, error: team ? FOREIGN_TEAM_MESSAGE : e.message }, team ? 400 : e.status);
+    }
+    const teamId = team ?? auth.defaultTeamId;
+    if (teamId) {
+      adminAuditEvent(env, ctx, {
+        actorId: auth.userId, targetUserId: auth.userId, workspaceId: teamId,
+        event: "member_default_team_set", payload: { teamId, cleared: !team, self: true },
+      });
+    }
+    return json({ ok: true, defaultTeamId: team ?? "" });
+  }
+
   // POST /team/members/remove, soft offboarding. Marks the member removed,
   // deletes the personal workspace and everything in it; company-layer entries
   // the member authored stay (they are shared memory now). Guardrails inside
-  // removeMember: not self, not the last active admin. The confirmation UX is
+  // removeMember: not self, not the owner, not the last active admin. The confirmation UX is
   // the dashboard's.
   if (url.pathname === "/team/members/remove" && request.method === "POST") {
     const auth = await requireAdmin(request, env);
     if (auth instanceof Response) return auth;
-    let body: { id?: string };
+    let body: { id?: string; keep?: unknown };
     try { body = await request.json(); } catch { return json({ ok: false, error: "Invalid JSON" }, 400); }
-    if (!body.id?.trim()) return json({ ok: false, error: "id is required" }, 400);
+    if (!body.id?.trim()) return json({ ok: false, error: "id is required" }, 400); if (body.keep !== undefined && typeof body.keep !== "boolean") return json({ ok: false, error: "keep must be true or false" }, 400);
     try {
-      const result = await removeMember(env, auth.userId, body.id.trim());
+      const result = await removeMember(env, auth.userId, body.id.trim(), body.keep === true);
       // History remains: nothing is audited or deleted from the index yet. The dashboard calls
       // again, and the nightly run resumes it if nobody does.
       // FX3 finding 7: keeps the 3.7 removedEntries/removedVectors fields on the 202 too, rather
@@ -262,42 +429,10 @@ export async function handleAdminRoutes(
       // neither D1 rows nor vectors until the history cleanup finishes and done flips true.
       if (!result.done) {
         return json({ ok: true, done: false, id: body.id.trim(), remaining: result.remaining, removedEntries: 0, removedVectors: 0 }, 202);
-      }
-      // Audited before the Vectorize delete, not after: the D1 rows are already
-      // gone by here, so a Vectorize failure must not also cost the record of the
-      // destruction. The counts, never the content, this is the one
-      // administration action that destroys memories, so how many is what a later
-      // reader needs.
-      adminAuditEvent(env, ctx, {
-        actorId: auth.userId,
-        targetUserId: body.id.trim(),
-        event: "member_removed",
-        payload: { removedEntries: result.removedEntries, removedVectors: result.vectorIds.length },
-      });
-      // Capped (FX3 finding 2): a removed member's vectors can run into the tens of thousands, and
-      // an uncapped delete can exceed the platform's subrequest ceiling before anything is deleted.
-      // removedVectors defaults to the full intended count (unchanged on success or on a Vectorize
-      // failure, matching the existing "report the truth about the D1-side removal" contract below)
-      // and is trimmed only when the cap left something for the nightly drain to queue and finish.
-      let removedVectors = result.vectorIds.length;
-      if (result.vectorIds.length) {
-        try {
-          const deletion = await deleteEntryVectors(env, result.ownedVectors, { maxIds: VECTORIZE_DELETE_MAX_IDS_PER_CALL });
-          if (!deletion.done) {
-            removedVectors -= deletion.remaining.reduce((n, o) => n + o.vectorIds.length, 0);
-            await persistPendingVectorDeletes(env, deletion.remaining);
-          }
-        } catch (e) {
-          // The D1 rows and the audit row are already committed: the removal
-          // succeeded. A failed index delete only leaves dead vectors behind,
-          // the same degradation /patterns/resolve accepts, so the admin sees
-          // the truth (member removed) instead of a 500 for work that happened.
-          console.error("Vectorize deleteByIds failed during member removal (non-fatal):", e);
-        }
-      }
-      return json({ ok: true, done: true, id: body.id.trim(), removedEntries: result.removedEntries, removedVectors });
+      } else if (result.kept) return json({ ok: true, done: true, kept: true, id: body.id.trim(), removedEntries: 0, removedVectors: 0 });
+      return json({ ok: true, done: true, id: body.id.trim(), removedEntries: result.removedEntries, removedVectors: result.removedVectors });
     } catch (e) {
-      if (e instanceof TeamAdminError) return json({ ok: false, error: e.message }, e.status);
+      if (e instanceof TeamAdminError) return json({ ok: false, error: e.message, code: e.code }, e.status);
       throw e;
     }
   }
@@ -306,9 +441,9 @@ export async function handleAdminRoutes(
   if (url.pathname === "/team/me" && request.method === "GET") {
     const auth = await requireIdentity(request, env);
     if (auth instanceof Response) return auth;
-    const row = await env.DB.prepare(
-      `SELECT id AS userId, name, email, role FROM users WHERE id = ? AND (removed_at IS NULL OR removed_at = 0)`,
-    ).bind(auth.userId).first<{ userId: string; name: string; email: string | null; role: string }>();
+    // `newSignIn`: a way to sign in that was added in the last week. `emailConfirmed`: until then the address is only what somebody typed.
+    const row = await ownAccount(env, auth.userId);
+
     // Unreachable through a bearer token, and kept anyway. IDENTITY_SQL and
     // IDENTITY_BY_ID_SQL (src/lib/identity.ts) both exclude suspended and removed
     // users, so a caller who got past requireIdentity always has a row here, a
@@ -348,16 +483,23 @@ export async function handleAdminRoutes(
         ...row,
         // Consumed by installer/src-tauri/src/commands.rs::connection_role,
         // which hands it to installer/src/connection-role.ts.
-        owner: row.userId === roots.ownerUserId,
+        owner: row.userId === roots.ownerUserId, settingsOwner: await (await import("./settings")).mayChangeSettings(request, env, auth),
         // Already on the resolved Identity, no second column read, no second query.
         defaultShare: auth.defaultShare,
+        // Their own team ids only, and already resolved: no second read.
+        defaultTeamId: auth.defaultTeamId,
         orgDefault,
+        // The dashboard leaves out what such a sign-in may not do (src/email-codes/limits.ts). An admin is a member in it.
+        ...(cameWithCode(auth.auth) && { byCode: true, role: auth.role }),
+        // What this sign-in may do for the organization. `role` does not say it: a role counts only with some ways in (src/lib/identity.ts).
+        can: permissionsOf(auth),
         // Resolved by the same function the write path calls (src/lib/scope.ts),
         // with no explicit target, because that is the case the composer's
         // "Default" option describes. Computed here rather than in the client:
         // a client that re-derives the precedence order drifts from it silently,
         // showing "Personal" while the capture lands in the company layer.
         effectiveDefault: effectiveWriteTarget(auth, undefined, orgDefault),
+        ...(await readSignIns(env, auth.userId).then(({ signIns, ...offered }) => signIns && { ...offered, signIn: signIns.get(auth.userId) ?? NOT_LINKED })),
       },
     });
   }
@@ -367,45 +509,164 @@ export async function handleAdminRoutes(
   // Open to every member, not just admins: the name is how a member knows which
   // company they are sharing into, and the dashboard shows it in the sidebar for
   // everyone. Only the caller's own teams are ever returned, because the ids come
-  // from their resolved identity.
+  // from their resolved identity. `role` is the caller's own. ?people=1 adds the
+  // people on each team the caller owns, so an owner who is not an admin can manage them.
   if (url.pathname === "/team/workspaces" && request.method === "GET") {
     const auth = await requireIdentity(request, env);
     if (auth instanceof Response) return auth;
+    const managed = auth.companyWorkspaceIds.filter((id) => teamRoleOf(auth, id) === "owner");
+    const managing = url.searchParams.get("people") === "1";
+    const [teams, people, approvals, roots] = await Promise.all([
+      listTeamWorkspaces(env, auth.companyWorkspaceIds, auth),
+      listTeamPeople(env, managing ? managed : []),
+      // Whether an owner can choose that a team reviews what it is given.
+      managing ? approvalsPossible(env) : undefined,
+      // Memoized per database after the first request, so this costs nothing here. For `root` below.
+      ensureTenantBootstrap(env),
+    ]);
     return json({
       ok: true,
-      teams: await listTeamWorkspaces(env, auth.companyWorkspaceIds),
+      teams: teams.map((t) => ({
+        ...t,
+        role: teamRoleOf(auth, t.id),
+        mode: auth.teams.find((own) => own.id === t.id)?.mode,
+        // The company team, which can never be deleted: the dashboard hides Delete on it.
+        root: t.id === roots.companyWorkspaceId,
+        ...(people.has(t.id) ? { people: people.get(t.id) } : {}),
+      })),
       admin: auth.role === "admin",
+      ...(approvals === undefined ? {} : { approvals }),
     });
   }
 
-  // POST /team/workspaces/rename, name a team. Admin-only.
-  if (url.pathname === "/team/workspaces/rename" && request.method === "POST") {
+  // POST /team/workspaces, create another team and join it. Admin-only.
+  if (url.pathname === "/team/workspaces" && request.method === "POST") {
     const auth = await requireAdmin(request, env);
+    if (auth instanceof Response) return auth;
+    let body: { name?: unknown } | null;
+    try { body = await request.json(); } catch { return json({ ok: false, error: "Invalid JSON" }, 400); }
+    refuseSecrets(await resolveConfig(env), body?.name);
+    try {
+      const team = await createTeam(env, auth.userId, typeof body?.name === "string" ? body.name : "");
+      adminAuditEvent(env, ctx, {
+        actorId: auth.userId,
+        targetUserId: "",
+        workspaceId: team.id,
+        event: "team_created",
+        payload: { teamId: team.id, name: team.name },
+      });
+      return json({ ok: true, team }, 201);
+    } catch (e) {
+      if (e instanceof TeamAdminError) return json({ ok: false, error: e.message, ...(e.code && { code: e.code }) }, e.status);
+      throw e;
+    }
+  }
+
+  // POST /team/workspaces/members, { team, id } or { team, email }, and /members/remove,
+  // { team, id }. For the team's owners (a deployment admin on it counts as one); a team
+  // the caller is not on is the same 404 as an unknown one. The one exception is the
+  // deployment owner adding themselves, which is joining it (src/people/lockers.ts).
+  if (
+    (url.pathname === "/team/workspaces/members" || url.pathname === "/team/workspaces/members/remove")
+    && request.method === "POST"
+  ) {
+    const auth = await requireIdentity(request, env);
+    if (auth instanceof Response) return auth;
+    let body: { team?: unknown; id?: unknown; email?: unknown } | null;
+    try { body = await request.json(); } catch { return json({ ok: false, error: "Invalid JSON" }, 400); }
+    const team = typeof body?.team === "string" ? body.team.trim() : "";
+    const id = typeof body?.id === "string" ? body.id.trim() : "";
+    const removing = url.pathname.endsWith("/remove");
+    const email = !removing && typeof body?.email === "string" ? body.email.trim() : "";
+    if (!team || (removing && !id)) return json({ ok: false, error: "team and id are required" }, 400);
+    if (!id === !email) return json({ ok: false, error: "Name the person by id or by email, not both" }, 400);
+    try {
+      const roots = await ensureTenantBootstrap(env);
+      if (removing) {
+        // Leaving: anyone, on any team but the company one. removeTeamMember holds the same rule.
+        if (id !== auth.userId) assertCanManageTeam(auth, team);
+        else {
+          assertOnTeam(auth, team);
+          if (team === roots.companyWorkspaceId && teamRoleOf(auth, team) !== "owner") {
+            return json({ ok: false, error: "You cannot leave the company team. Ask an admin.", code: "company_locker_stays" }, 400);
+          }
+        }
+        // Writes the event too: the owner's leaving has one of its own.
+        await (await import("../people/lockers")).removeFromLocker(env, ctx, team, auth.userId, id, roots);
+        return json({ ok: true });
+      }
+      if (id === auth.userId && !auth.companyWorkspaceIds.includes(team) && auth.userId === roots.ownerUserId) return json({ ok: true, added: await (await import("../people/lockers")).joinAsOwner(request, env, ctx, auth, team) });
+      assertCanManageTeam(auth, team); // First, so nobody else can test an address here.
+      const personId = id || await memberIdByEmail(env, email, auth.role === "admin");
+      const { added, defaultShare } = await addTeamMember(env, team, auth.userId, personId);
+      if (added) {
+        adminAuditEvent(env, ctx, { actorId: auth.userId, targetUserId: personId, workspaceId: team, event: "team_member_added", payload: { teamId: team, ...(defaultShare ? { defaultShare } : {}) } });
+      }
+      return json({ ok: true, added, ...(email ? { id: personId } : {}) });
+    } catch (e) {
+      if (e instanceof TeamAdminError) return json({ ok: false, error: e.message, code: e.code }, e.status);
+      throw e;
+    }
+  }
+
+  // POST /team/workspaces/members/role { team, id, role }, for the team's owners.
+  if (url.pathname === "/team/workspaces/members/role" && request.method === "POST") {
+    const auth = await requireIdentity(request, env);
+    if (auth instanceof Response) return auth;
+    let body: { team?: unknown; id?: unknown; role?: unknown } | null;
+    try { body = await request.json(); } catch { return json({ ok: false, error: "Invalid JSON" }, 400); }
+    const team = typeof body?.team === "string" ? body.team.trim() : "";
+    const id = typeof body?.id === "string" ? body.id.trim() : "";
+    if (!team || !id) return json({ ok: false, error: "team and id are required" }, 400);
+    if (!TEAM_ROLES.includes(body?.role as TeamRole)) return json({ ok: false, error: `role must be one of: ${TEAM_ROLES.join(", ")}` }, 400);
+    const role = body?.role as TeamRole;
+    try {
+      assertCanManageTeam(auth, team);
+      await setTeamRole(env, team, id, role, auth.userId);
+      adminAuditEvent(env, ctx, { actorId: auth.userId, targetUserId: id, workspaceId: team, event: "team_role_set", payload: { teamId: team, role } });
+      return json({ ok: true, team, id, role });
+    } catch (e) {
+      if (e instanceof TeamAdminError) return json({ ok: false, error: e.message, code: e.code }, e.status);
+      throw e;
+    }
+  }
+
+  // POST /team/workspaces/mode { team, mode }, who may add to the team. For its owners.
+  if (url.pathname === "/team/workspaces/mode" && request.method === "POST") {
+    const auth = await requireIdentity(request, env);
+    if (auth instanceof Response) return auth;
+    let body: { team?: unknown; mode?: unknown } | null;
+    try { body = await request.json(); } catch { return json({ ok: false, error: "Invalid JSON" }, 400); }
+    const team = typeof body?.team === "string" ? body.team.trim() : "";
+    if (!team) return json({ ok: false, error: "team is required" }, 400);
+    if (!SHARE_MODES.includes(body?.mode as ShareMode)) return json({ ok: false, error: `mode must be one of: ${SHARE_MODES.join(", ")}` }, 400);
+    const mode = body?.mode as ShareMode;
+    try {
+      assertCanManageTeam(auth, team);
+      await setShareMode(env, team, mode, auth.userId);
+      return json({ ok: true, team, mode });
+    } catch (e) {
+      if (e instanceof TeamAdminError) return json({ ok: false, error: e.message, code: e.code }, e.status);
+      throw e;
+    }
+  }
+
+  // POST /team/workspaces/rename, name a team. For its owners.
+  if (url.pathname === "/team/workspaces/rename" && request.method === "POST") {
+    const auth = await requireIdentity(request, env);
     if (auth instanceof Response) return auth;
     let body: { id?: string; name?: string };
     try { body = await request.json(); } catch { return json({ ok: false, error: "Invalid JSON" }, 400); }
     // Defaults to the caller's primary team so a single-team brain, every brain
     // today, need not know its own workspace id to name itself.
     const id = body.id?.trim() || primaryCompanyWorkspaceId(auth);
-    // An admin of one company cannot rename another's: the id has to be a team
-    // this caller is actually in.
-    if (!id || !auth.companyWorkspaceIds.includes(id)) {
-      return json({ ok: false, error: "No team found with that ID" }, 404);
-    }
     try {
-      const name = await renameTeamWorkspace(env, id, body.name ?? "");
-      // The only administration event whose subject is a workspace rather than a
-      // member, so target_user_id stays empty and workspace_id carries the team.
-      adminAuditEvent(env, ctx, {
-        actorId: auth.userId,
-        targetUserId: "",
-        workspaceId: id,
-        event: "team_renamed",
-        payload: { name },
-      });
+      assertCanManageTeam(auth, id);
+      refuseSecrets(await resolveConfig(env), body.name);
+      const name = await renameTeamWorkspace(env, id, body.name ?? "", auth.userId);
       return json({ ok: true, id, name });
     } catch (e) {
-      if (e instanceof TeamAdminError) return json({ ok: false, error: e.message }, e.status);
+      if (e instanceof TeamAdminError) return json({ ok: false, error: e.message, code: e.code }, e.status);
       throw e;
     }
   }
@@ -415,25 +676,18 @@ export async function handleAdminRoutes(
     const auth = await requireIdentity(request, env);
     if (auth instanceof Response) return auth;
     let body: { id?: string; name?: string; email?: string | null };
-    try { body = await request.json(); } catch { return json({ ok: false, error: "Invalid JSON" }, 400); }
+    try { body = await request.json(); } catch { return json({ ok: false, error: "Invalid JSON" }, 400); } assertEmailText(body.email);
     const targetId = body.id?.trim() || auth.userId;
-    if (targetId !== auth.userId && auth.role !== "admin") {
-      return json({ ok: false, error: "Forbidden" }, 403);
-    }
+    if (targetId !== auth.userId && !can(auth, "run")) return json({ ok: false, error: "Forbidden" }, 403);
+    refuseSecrets(await resolveConfig(env), body.name, body.email);
     try {
-      await setMemberProfile(env, targetId, { name: body.name, email: body.email });
-      // `self` separates a member renaming themselves, routine, and the common
-      // case, from an admin renaming someone else, which is administration.
-      // The new name and email are omitted: they are member-supplied content.
-      adminAuditEvent(env, ctx, {
-        actorId: auth.userId,
-        targetUserId: targetId,
-        event: "member_profile_updated",
-        payload: { self: targetId === auth.userId },
-      });
-      return json({ ok: true, id: targetId });
+      // Their sign-in invites go to that address.
+      if (body.email !== undefined && !(await (await import("./settings")).mayChangeSettings(request, env, auth))) await refuseIfAdmin(env, targetId, auth.userId);
+      if (body.email !== undefined) await keepOwnSignIn(request, env, auth, targetId, "u.email IS NOT ?", body.email?.trim() || null); if (body.email !== undefined && !body.email?.trim() && !(await env.DB.prepare(`SELECT 1 WHERE ${CHILD_ACCOUNT_SQL("?")}`).bind(targetId).first())) throw addressNeeded(); const { oldAddress, invitesEnded } = await setMemberProfile(env, targetId, { name: body.name, email: body.email }, auth.userId);
+      if (oldAddress) ctx.waitUntil(tellOldAddress(env, targetId, oldAddress, url.host));
+      return json({ ok: true, id: targetId, invites_ended: invitesEnded, needs_invite: invitesEnded > 0 });
     } catch (e) {
-      if (e instanceof TeamAdminError) return json({ ok: false, error: e.message }, e.status);
+      if (e instanceof TeamAdminError) return json({ ok: false, error: e.message, code: e.code }, e.status);
       throw e;
     }
   }
@@ -455,6 +709,10 @@ export async function handleAdminRoutes(
   //    one column and disclosed in three others is not scoped, and
   //    listTeamWorkspaces binds only the caller's own workspace ids, so
   //    another company's id is reachable nowhere else on this deployment.
+  //    A readable memory's move event names two workspaces and the caller may
+  //    read only one (an admin on the destination team only), so `detail`
+  //    drops each of workspaceId and fromWorkspaceId that is not in the
+  //    caller's readable set (hideUnreadableWorkspaces). Stored rows keep both.
   //
   //    THE PRICE, accepted and pinned by a test: entry_events has no workspace
   //    column, so the joined entry is the only thing that can attribute a row.
@@ -467,15 +725,20 @@ export async function handleAdminRoutes(
   //    (idx_entry_events_entry) still holds those rows; this feed is the one
   //    place that cannot show them.
   //
-  //  - The ADMIN-EVENT arm is DEPLOYMENT-WIDE and is not scoped at all.
-  //    admin_events.workspace_id is populated only by `team_renamed`; every
-  //    member event stores "". So on a deployment with two companies, an admin
-  //    of one sees the other's member events. That is accepted, not overlooked:
-  //    it is exactly as wide as GET /team/members already is, listMembers is
-  //    scope-exempt with no membership filter, so it adds NO new exposure.
-  //    Narrowing it would mean stamping workspace_id on every admin event from
-  //    here on, which cannot repair rows already written, and would leave a feed
-  //    that is narrow for new rows and wide for old ones.
+  //  - The ADMIN-EVENT arm is scoped by the team an event names. Member events
+  //    store workspace_id "" and stay deployment-wide: that is exactly as wide as
+  //    GET /team/members already is, so they add NO new exposure. Events that
+  //    name a team (team_renamed, team_created, team_member_added,
+  //    team_member_removed, team_role_set, team_mode_set) carry it in workspace_id and are shown only to an
+  //    admin on that team, or to the deployment owner. An admin who leaves a
+  //    team stops seeing its events, which is intended. The filter is in the SQL
+  //    so paging stays correct, and the team ids travel as ONE json parameter
+  //    (json_each), not one bound parameter each, to stay under D1's limit of
+  //    100 per statement. Rows written before this carried workspace_id "" and
+  //    stay visible to every admin, except older team_renamed rows: those
+  //    already carry their team and are scoped like the new ones.
+  //    An Auditor gets the listed events of every shared locker (src/people/auditor.ts),
+  //    with the locker's name, and note events without a title or an ID.
   //
   // WHY THIS ROUTE IS UNCAUGHT, decided rather than inherited.
   //
@@ -521,7 +784,12 @@ export async function handleAdminRoutes(
     if (limit instanceof Response) return limit;
     const offset = intParam(url, "offset", { fallback: 0, min: 0 });
     if (offset instanceof Response) return offset;
-    const scope = scopeWhere(auth);
+    const isOwner = auth.userId === (await ensureTenantBootstrap(env)).ownerUserId;
+    // An Auditor: the listed events of every shared locker, and of notes only that something was done, in the shared lockers they are in.
+    const auditor = !isOwner && !can(auth, "run");
+    if (auditor) await noteLogsOpened(env, auth);
+    const scope = auditor ? { clause: "workspace_id IN (SELECT value FROM json_each(?))", bindings: [JSON.stringify(openTeams(auth))] } : scopeWhere(auth);
+    const mine = JSON.stringify(auditor ? openTeams(auth) : readableWorkspaces(auth).filter(id => id !== ""));
     // ONE compound statement, not two selects merged in JavaScript. Paging is
     // the reason: LIMIT/OFFSET over a merged list is only correct if the merge
     // happens before the window, and two independently-paged selects stitched
@@ -553,25 +821,40 @@ export async function handleAdminRoutes(
     // Worker wrote these two events in, whatever either one's own created_at claims.
     // First conjunct matches idx_entry_events_life_end's own WHERE syntactically (no json_extract
     // in the index) -- see src/brief/changes.ts's lifeFilter for the full reasoning.
+    //
+    // The last AND: a note out of the My Locker of somebody who was removed (src/leavers/) starts here with the move that
+    // shared it. What was done with it before was done while it was private. Any other note starts, as in its own history, with
+    // the move that brought it to this admin. Before that only its author sees all, and others the moves in and out of a locker they are in.
     const { results } = await env.DB.prepare(
       `SELECT 'admin' AS kind, ae.id AS event_id, ae.event AS event, ae.actor_id AS actor_id,
               ae.target_user_id AS subject_id, '' AS entry_id, NULL AS title,
-              ae.payload AS payload, ae.created_at AS created_at
+              ae.payload AS payload, ae.created_at AS created_at, ae.workspace_id AS workspace_id
          FROM admin_events ae
-        WHERE substr(ae.event, 1, 8) <> 'project_'
+        WHERE ${auditor
+          ? `ae.event IN (SELECT value FROM json_each(?)) AND (COALESCE(ae.workspace_id, '') = '' OR COALESCE((SELECT p.kind FROM workspaces p WHERE p.id = ae.workspace_id), CASE WHEN ae.event IN (SELECT value FROM json_each(?)) THEN 'company' END) = 'company')`
+          : `substr(ae.event, 1, 8) <> 'project_' AND substr(ae.event, 1, 10) <> 'own_skill_'
+          AND ((COALESCE(ae.workspace_id, '') = '' AND substr(ae.event, 1, 7) <> 'family_')
+               OR ae.workspace_id IN (SELECT value FROM json_each(?))
+               OR ?)`}
        UNION ALL
        SELECT 'entry', ev.id, ev.event, ev.actor_id, '', ev.entry_id,
-              substr(m.content, 1, 160), ev.payload, ev.created_at
+              ${auditor ? "NULL" : "substr(m.content, 1, 160)"}, ev.payload, ev.created_at, ''
          FROM entry_events ev
          JOIN entries m ON m.id = ev.entry_id AND m.${scope.clause}
         WHERE ev.event IN ('shared', 'unshared', 'insight_confirmed', 'insight_dismissed')
           AND ev.rowid > COALESCE((SELECT MAX(g.rowid) FROM entry_events g WHERE g.entry_id = ev.entry_id
                 AND g.event IN ('purged', 'deleted') AND (g.event = 'purged' OR json_extract(g.payload, '$.trash') = 0)), 0)
+          AND ev.rowid >= COALESCE((SELECT MAX(v.rowid) FROM entry_events v WHERE v.entry_id = ev.entry_id AND v.event IN ('shared', 'unshared')
+                AND CASE WHEN json_valid(v.payload) THEN json_extract(v.payload, '$.channel') = '${MERGE_CHANNEL}' AND NOT ${sharedMergeSql("v.payload")} END), 0)
+          AND (m.actor_id = ? OR (ev.event IN ('shared', 'unshared') AND CASE WHEN json_valid(ev.payload) THEN EXISTS (SELECT 1 FROM json_each(?) j
+                WHERE j.value IN (json_extract(ev.payload, '$.workspaceId'), json_extract(ev.payload, '$.fromWorkspaceId'))) END)
+            OR ev.rowid >= ${arrivedSql("ev.entry_id", "SELECT value FROM json_each(?)")})
        ORDER BY created_at DESC, event_id DESC
        LIMIT ? OFFSET ?`,
-    ).bind(...scope.bindings, limit, offset).all();
+    ).bind(...(auditor ? [JSON.stringify(AUDITOR_EVENTS), JSON.stringify(SHARED_LOCKER_EVENTS)] : [JSON.stringify(auth.companyWorkspaceIds), isOwner ? 1 : 0]), ...scope.bindings, auth.userId, mine, mine, limit, offset).all();
 
     const rows = results as Record<string, unknown>[];
+    noteRead(auth, rows.filter(r => r.title != null).length, { covered: scope.bindings });
     // Resolved once for the page, and through lookupAuditNames rather than
     // listRoster: see that function. `actor` and `subject` are NAMES OR NULL,
     // never ids, the rule Phase 2 established for the roster and Phase 3 for
@@ -584,6 +867,27 @@ export async function handleAdminRoutes(
     };
     // A hand-edited payload must not 500 the feed.
     const safeParse = (x: string) => { try { return JSON.parse(x); } catch { return {}; } };
+    if (auditor) {
+      const lockers = openTeams(auth);
+      const events = rows.map((r) => {
+        const event = String(r.event), payload = safeParse(String(r.payload ?? "{}"));
+        const place = r.kind === "entry" ? (event === "unshared" ? payload?.fromWorkspaceId : payload?.workspaceId) : r.workspace_id || payload?.teamId;
+        return { r, event, payload, place: r.kind === "admin" || lockers.includes(String(place)) ? String(place ?? "") : "" };
+      });
+      const lockerNames = await namesOfLockers(env, events.map(({ place }) => place).filter(Boolean));
+      return json({
+        ok: true,
+        events: events.map(({ r, event, payload, place }) => ({
+          at: Number(r.created_at) || 0, kind: String(r.kind), event, actor: nameOf(r.actor_id), subject: nameOf(r.subject_id), entryId: null, title: null,
+          locker: lockerNames.get(place) ?? null, detail: auditorDetail(event, payload, lockers),
+        })),
+        limit, offset,
+      });
+    }
+    const readable = readableWorkspaces(auth);
+    // The owner sees that something happened in every team, but a skill's name only where they read it.
+    const adminDetail = (d: Record<string, unknown> | null) =>
+      (d?.skill === undefined || readable.includes(String(d.teamId)) ? d : { ...d, skill: undefined, file_author: undefined, file_approved_by: undefined });
     return json({
       ok: true,
       events: rows.map((r) => ({
@@ -594,7 +898,9 @@ export async function handleAdminRoutes(
         subject: nameOf(r.subject_id),
         entryId: String(r.entry_id ?? "") || null,
         title: r.title == null ? null : String(r.title).split("\n")[0].slice(0, 120),
-        detail: safeParse(String(r.payload ?? "{}")),
+        // A move names two workspaces and the caller may read only one. Team events (admin kind)
+        // keep their teamId: the route already shows them only to an admin on that team or the owner.
+        detail: r.kind === "entry" ? hideUnreadableWorkspaces(safeParse(String(r.payload ?? "{}")), readable) : adminDetail(safeParse(String(r.payload ?? "{}"))),
       })),
       // There is no `total`: a COUNT(*) over the same compound is a second full
       // scan for a number nobody acts on, and "the page came back full, so
@@ -636,8 +942,8 @@ export async function handleAdminRoutes(
         `SELECT
            SUM(CASE WHEN ${scope.clause} THEN 1 ELSE 0 END) as count,
            AVG(CASE WHEN ${scope.clause} THEN importance_score END) as avg_importance,
-           SUM(CASE WHEN vector_ids = '[]' AND created_at < ? AND ${INDEXABLE_SQL} THEN 1 ELSE 0 END) as unvectorized,
-           SUM(CASE WHEN tags NOT LIKE '%"status:%' AND tags NOT LIKE '%"kind:%' THEN 1 ELSE 0 END) as unclassified
+           SUM(CASE WHEN vector_ids = '[]' AND created_at < ? AND ${INDEXABLE_SQL} AND workspace_id NOT IN ${WAITING_LOCKERS_SQL} THEN 1 ELSE 0 END) as unvectorized,
+           SUM(CASE WHEN tags NOT LIKE '%"status:%' AND tags NOT LIKE '%"kind:%' AND workspace_id NOT IN ${WAITING_LOCKERS_SQL} THEN 1 ELSE 0 END) as unclassified
          FROM entries`
       ).bind(...scope.bindings, ...scope.bindings, graceCutoff).first() as Promise<Record<string, any> | null>,
       // Reserved namespaces and pipeline markers are excluded here rather than
@@ -683,7 +989,7 @@ export async function handleAdminRoutes(
       // over, or a colleague's digest in an unreadable workspace silently
       // removes a real candidate from the admin's own list.
       const existing = await env.DB.prepare(
-        `SELECT id FROM entries WHERE tags LIKE '%"synthesized"%' AND tags LIKE ? ${TAG_LIKE_ESCAPE} AND created_at > ? AND ${scope.clause} LIMIT 1`
+        `SELECT id FROM entries WHERE tags LIKE '%"synthesized"%' AND ${tagLikeSql(row.tag as string)} AND created_at > ? AND ${scope.clause} LIMIT 1`
       ).bind(tagLikePattern(row.tag as string), cutoff, ...scope.bindings).first();
       if (!existing) digestCandidates.push({ tag: row.tag as string, count: row.count as number });
     }
@@ -889,6 +1195,7 @@ export async function handleAdminRoutes(
       ).bind(...scope.bindings).first() as Promise<Record<string, any> | null>,
     ]);
 
+    noteRead(auth, rows.results.length, { covered: scope.bindings });
     return json({
       ok: true,
       total_recalls: Number(totalRow?.total ?? 0),
@@ -942,19 +1249,10 @@ export async function handleAdminRoutes(
   if (url.pathname === "/health" && request.method === "GET") {
     const auth = await requireIdentity(request, env);
     if (auth instanceof Response) return auth;
-    const vectorize = await checkVectorizeHealth(env);
+    const vectorize = await checkVectorizeHealth(env, cfg);
     // "team" is the dashboard's signal to show the layer controls (capture
-    // target, share actions, layer filters). Layers exist on every v3 brain,
-    // but until a second member is invited the toggle is noise for a solo
-    // owner, so the flag reads actual membership, not provisioning.
-    //
-    // isTeamBrain owns the whole decision, the TEAM_MODE setting and, when it
-    // says "auto", the headcount. countActiveMembers, not a bare COUNT(*):
-    // a removed member keeps their `users` row as a tombstone so their shared
-    // memories stay attributable, and counting those made "team" a one-way door
-    //, add one colleague ever, and the brain could never read as solo again.
-    // Suspended people still count; see that function's comment for why.
-    const team = await isTeamBrain(env);
+    // target, share actions, layer filters): at least one shared locker is open.
+    const team = await anySharedLockerOpen(env);
     // Result-quality signal, not correctness: every hydration below this is
     // scoped at the SQL layer regardless, so a degraded filter never leaks
     // another workspace's data, it just lets foreign candidates crowd out
@@ -975,9 +1273,11 @@ export async function handleAdminRoutes(
     const historySinceRaw = await env.OAUTH_KV.get(VERSIONS_SINCE_KV_KEY).catch(() => null);
     return json({
       ok: vectorize.ok,
-      version: SB_VERSION,
+      version: SB_VERSION, product_version: FULL_VERSION,
       vectorize: { ...vectorize, workspaceFilter: { supported, degradedQueries, latchedAt } },
       team,
+      // So that the dashboard does not ask a member's Home for what only an admin gets.
+      admin: auth.role === "admin",
       ...(historySinceRaw ? { history_since: Number(historySinceRaw) } : {}),
     });
   }
@@ -1063,12 +1363,17 @@ export async function handleAdminRoutes(
       // what lets scripts/check-scope.mjs attribute the clause to `m` instead of
       // counting it against whichever table reference it reaches first.
       const mScope = scopeWhere(auth);
-      // scope-outer-join: the edges alias e is pinned by source_id IN (the scoped insight page above), so every row here already belongs to the caller; the entries alias m is reached by a LEFT JOIN and its clause is in the ON, which nulls a column rather than dropping a row. That is sufficient HERE and only here, because m contributes exactly one column: `content`. The row itself, and the `id` beside it, come from `e.target_id`, an edge of the caller's own insight, so an unreadable source renders as { missing: true }, which is what a source DELETED after the edge was written renders as, and what GET /entry answers for that id. A WHERE predicate would drop those rows and take the "missing" signal with them
-      const sourceRows = (await env.DB.prepare(
-        `SELECT e.source_id AS insight_id, e.target_id AS id, m.content AS content
-         FROM edges e LEFT JOIN entries m ON m.id = e.target_id AND m.${mScope.clause}
-         WHERE e.type = 'drawn_from' AND e.source_id IN (${pageIds.map(() => "?").join(",")})`,
-      ).bind(...mScope.bindings, ...pageIds).all()).results as Record<string, any>[];
+      const step = D1_MAX_BOUND_PARAMS - mScope.bindings.length;
+      const sourceRows: Record<string, any>[] = [];
+      for (let i = 0; i < pageIds.length; i += step) {
+        const ids = pageIds.slice(i, i + step);
+        // scope-outer-join: the edges alias e is pinned by source_id IN (the scoped insight page above), so every row here already belongs to the caller; the entries alias m is reached by a LEFT JOIN and its clause is in the ON, which nulls a column rather than dropping a row. That is sufficient HERE and only here, because m contributes exactly one column: `content`. The row itself, and the `id` beside it, come from `e.target_id`, an edge of the caller's own insight, so an unreadable source renders as { missing: true }, which is what a source DELETED after the edge was written renders as, and what GET /entry answers for that id. A WHERE predicate would drop those rows and take the "missing" signal with them
+        sourceRows.push(...(await env.DB.prepare(
+          `SELECT e.source_id AS insight_id, e.target_id AS id, m.content AS content
+           FROM edges e LEFT JOIN entries m ON m.id = e.target_id AND m.${mScope.clause}
+           WHERE e.type = 'drawn_from' AND e.source_id IN (${ids.map(() => "?").join(",")})`,
+        ).bind(...mScope.bindings, ...ids).all()).results as Record<string, any>[]);
+      }
       for (const r of sourceRows) {
         const list = sourcesByInsight.get(r.insight_id as string) ?? [];
         list.push(
@@ -1079,6 +1384,9 @@ export async function handleAdminRoutes(
         sourcesByInsight.set(r.insight_id as string, list);
       }
     }
+
+    const shownSources = [...sourcesByInsight.values()].flat().filter(source => "content" in source).length;
+    noteRead(auth, pageRows.length + shownSources, { covered: scope.bindings });
 
     // Exactly GET /list's layer rule, because it is literally that function
     // (src/lib/scope.ts). The client cannot infer this itself: it holds no
@@ -1102,11 +1410,11 @@ export async function handleAdminRoutes(
         content: r.content as string,
         created_at: r.created_at as number,
         sources: sourcesByInsight.get(r.id as string) ?? [],
-        workspace: layerOf(auth, r.workspace_id),
+        workspace: layerOf(auth, r.workspace_id), ...(auth.companyWorkspaceIds.length > 1 && { workspace_id: r.workspace_id as string }),
         // The same resolver /list, /entry and /graph call, given the same
         // inputs, so an insight cannot be attributed one way in the review
         // queue and another way on the card the reader opens next.
-        actor_name: resolveActorLabel(String(r.actor_id ?? ""), labelMap, {
+        ...actorFields(String(r.actor_id ?? ""), labelMap, {
           viewerId: auth.userId,
           source: String(r.source ?? ""),
         }),
@@ -1157,6 +1465,7 @@ export async function handleAdminRoutes(
       ).bind(...scope.bindings).first() as Promise<Record<string, any> | null>,
     ]);
 
+    noteRead(auth, rows.results.length, { covered: scope.bindings });
     return json({
       ok: true,
       // Oldest-touched first: the least recently confirmed claim is the one most
@@ -1194,7 +1503,7 @@ export async function handleAdminRoutes(
     if (!body.id?.trim()) return json({ ok: false, error: "id is required" }, 400);
 
     const result = await resolveEntryAction(env, ctx, auth, body.id.trim(), "still_true", undefined, { actorId: auth.userId, channel: "rest" });
-    if (!result.ok) return json({ ok: false, error: result.error }, result.status);
+    if (!result.ok) return json({ ok: false, error: result.error, code: result.code }, result.status);
     return json({ ok: true, id: result.id });
   }
 
@@ -1235,6 +1544,7 @@ export async function handleAdminRoutes(
       ).bind(...scope.bindings).first() as Promise<Record<string, any> | null>,
     ]);
 
+    noteRead(auth, rows.results.length, { covered: scope.bindings });
     return json({
       ok: true,
       entries: (rows.results as Record<string, any>[]).map(r => {
@@ -1277,14 +1587,14 @@ export async function handleAdminRoutes(
     }
 
     const result = await resolveEntryAction(env, ctx, auth, body.id.trim(), body.action === "done" ? "done" : "not_a_task", undefined, { actorId: auth.userId, channel: "rest" });
-    if (!result.ok) return json({ ok: false, error: result.error }, result.status);
+    if (!result.ok) return json({ ok: false, error: result.error, code: result.code }, result.status);
     return json({ ok: true, id: result.id, action: body.action });
   }
 
   // GET /due, the time-anchored feed: overdue commitments (when_at already
   // passed) and upcoming ones (within the next 48 hours), each capped and
-  // counted. This is the only source scripts/brief-preview.mjs's --dry-run
-  // check and the future push sender both read from — a due date exists on
+  // counted. The dashboard's due sheet (public/js/due.js) reads it.
+  // A due date exists on
   // an entry the moment when_at is set, by whichever of the three producers
   // (explicit, src/when/heuristic.ts, src/when/pass.ts) set it.
   if (url.pathname === "/due" && request.method === "GET") {
@@ -1336,6 +1646,7 @@ export async function handleAdminRoutes(
       ).bind(now, upcomingBefore, ...scope.bindings).first() as Promise<Record<string, any> | null>,
     ]);
 
+    noteRead(auth, overdueRows.results.length + upcomingRows.results.length, { covered: scope.bindings });
     return json({
       ok: true,
       overdue: (overdueRows.results as Record<string, any>[]).map(rowShape),
@@ -1365,7 +1676,7 @@ export async function handleAdminRoutes(
     if (!body.until?.trim()) return json({ ok: false, error: "until is required" }, 400);
 
     const result = await resolveEntryAction(env, ctx, auth, body.id.trim(), "snooze", body.until, { actorId: auth.userId, channel: "rest" });
-    if (!result.ok) return json({ ok: false, error: result.error }, result.status);
+    if (!result.ok) return json({ ok: false, error: result.error, code: result.code }, result.status);
     return json({ ok: true, id: result.id, when_at: result.when_at });
   }
 
@@ -1385,7 +1696,7 @@ export async function handleAdminRoutes(
     if (!body.id?.trim()) return json({ ok: false, error: "id is required" }, 400);
 
     const result = await resolveEntryAction(env, ctx, auth, body.id.trim(), "clear_date", undefined, { actorId: auth.userId, channel: "rest" });
-    if (!result.ok) return json({ ok: false, error: result.error }, result.status);
+    if (!result.ok) return json({ ok: false, error: result.error, code: result.code }, result.status);
     return json({ ok: true, id: result.id });
   }
 
@@ -1402,9 +1713,13 @@ export async function handleAdminRoutes(
     const limit = intParam(url, "limit", { fallback: 5, min: 1, max: 10 });
     if (limit instanceof Response) return limit;
 
-    const cursor = await readWhenCursor(env);
-    const scope = scopeWhere(auth);
-    const candidates = await fetchWhenCandidates(env, cursor, scope, limit);
+    // Locker by locker, each from its own position, as the nights do.
+    const candidates: WhenCandidate[] = [];
+    for (const id of new Set(scopeWhere(auth).bindings)) {
+      if (candidates.length >= limit) break;
+      const own = { clause: "workspace_id = ?", bindings: [id] };
+      candidates.push(...await fetchWhenCandidates(env, await readWhenCursor(env, id), own, limit - candidates.length));
+    }
 
     const cfg = await resolveConfig(env);
     const verdicts = [];
@@ -1425,6 +1740,7 @@ export async function handleAdminRoutes(
       // first hiccup.
     }
 
+    noteRead(auth, verdicts.length, { covered: scopeWhere(auth).bindings });
     return json({ ok: true, candidates: verdicts });
   }
 
@@ -1495,21 +1811,30 @@ export async function handleAdminRoutes(
       }
     }
 
-    const result = await applyInsightResolution(env, ctx, { actorId: auth.userId, channel: "rest" }, found, ids.length, action);
+    // A list can mix personal insights with a team's: settle what is allowed and name the rest. All refused is a 403.
+    const refused = found.filter((r) => teamRefusal(auth, r.workspace_id, "status") !== null);
+    if (refused.length === found.length && refused.length) assertTeamWrite(auth, refused[0].workspace_id, "status");
+    const allowed = found.filter((r) => !refused.includes(r));
+    const result = await applyInsightResolution(env, ctx, { actorId: auth.userId, channel: "rest" }, allowed, ids.length - refused.length, action);
     return json({
       ok: true,
       action,
       resolved: result.resolved.length,
       ids: result.resolved,
       skipped: result.skipped,
+      ...(refused.length ? { refused: refused.map((r) => r.id as string), message: teamRefusal(auth, refused[0].workspace_id, "status") } : {}),
       ...(body.ids === undefined ? { id: ids[0] } : {}),
     });
   }
 
   // POST /vectorize-pending
   if (url.pathname === "/vectorize-pending" && request.method === "POST") {
-    const auth = await requireAdmin(request, env);
+    const auth = await requireIdentity(request, env);
     if (auth instanceof Response) return auth;
+    const byKey = auth.auth.via === "key";
+    if (byKey ? !auth.auth.ownerIsAdmin : !can(auth, "run")) return json({ ok: false, error: "Forbidden" }, 403);
+    // An admin's script key repairs, and counts, its own locker only.
+    const own = byKey ? scopeWhere(auth) : { clause: "1 = 1", bindings: [] };
 
     const graceCutoff = Date.now() - graceMs(env);
 
@@ -1520,15 +1845,17 @@ export async function handleAdminRoutes(
     // brain to drop, and crowding the vector query with candidates that recall
     // discards at hydration anyway.
     const { results: toProcess } = await env.DB.prepare(
-      // scope-exempt: admin repair backlog: deployment-wide by design, returns counts not content
+      // scope-exempt: admin repair backlog: deployment-wide by design (a script key: its locker), returns counts not content
       // validity: any: a replaced row keeps its vectors and must stay re-indexable here (5.5)
       `SELECT id, content, tags, source, created_at, workspace_id, actor_id FROM entries
-       WHERE ${PENDING_WHERE}
+       WHERE ${PENDING_WHERE} AND ${own.clause}
        ORDER BY created_at DESC LIMIT 25`
-    ).bind(graceCutoff).all<PendingRow>();
+    ).bind(graceCutoff, ...own.bindings).all<PendingRow>();
 
     let processed = 0;
     let failed = 0;
+    let refused = false;
+    let pause: AiPause | null = null;
 
     for (const row of toProcess) {
       try {
@@ -1537,6 +1864,9 @@ export async function handleAdminRoutes(
         // False: the row changed content or workspace mid-embed; it stays pending for the next call.
         if (await indexPendingRow(env, row, cfg)) processed++; else failed++;
       } catch (e) {
+        pause = aiPauseFrom(e, env);
+        if (pause) break;
+        refused ||= e instanceof IndexWriteRefusedError;
         console.error("Re-embed failed for entry", row.id, e);
         failed++;
       }
@@ -1549,15 +1879,17 @@ export async function handleAdminRoutes(
     // drives retryAfterMs: 0 once nothing is left, otherwise how long until the longest-waiting
     // row leaves its grace window and this endpoint can actually make progress on it.
     const remaining = await env.DB.prepare(
-      // scope-exempt: admin repair backlog: deployment-wide by design, returns counts not content
+      // scope-exempt: admin repair backlog: deployment-wide by design (a script key: its locker), returns counts not content
       // validity: any: must match the toProcess selection above, replaced rows included (5.5)
-      `SELECT COUNT(*) as count, MIN(created_at) as oldest FROM entries WHERE vector_ids = '[]' AND ${INDEXABLE_SQL}`
-    ).first() as Record<string, any> | null;
+      `SELECT COUNT(*) as count, MIN(created_at) as oldest FROM entries WHERE vector_ids = '[]' AND ${INDEXABLE_SQL} AND workspace_id NOT IN ${WAITING_LOCKERS_SQL} AND ${own.clause}`
+    ).bind(...own.bindings).first() as Record<string, any> | null;
     const remainingCount = (remaining?.count as number) ?? 0;
     const oldestCreatedAt = remaining?.oldest as number | null;
     const retryAfterMs = remainingCount === 0 ? 0 : Math.max(0, (oldestCreatedAt as number) + graceMs(env) - Date.now());
 
-    return json({ processed, failed, remaining: remainingCount, retryAfterMs });
+    // A missing index refuses everything too, and has its own banner (GET /health).
+    const indexRefused = refused && !(await isVectorizeUnavailable(env, cfg));
+    return json({ processed, failed, remaining: remainingCount, retryAfterMs, ...(indexRefused && { index_refused: true }), ...pausedFields(pause) });
   }
 
   // POST /classify-pending
@@ -1569,7 +1901,7 @@ export async function handleAdminRoutes(
     const auth = await requireAdmin(request, env);
     if (auth instanceof Response) return auth;
 
-    const UNCLASSIFIED_WHERE = `tags NOT LIKE '%"status:%' AND tags NOT LIKE '%"kind:%'`;
+    const UNCLASSIFIED_WHERE = `tags NOT LIKE '%"status:%' AND tags NOT LIKE '%"kind:%' AND workspace_id NOT IN ${WAITING_LOCKERS_SQL}`;
 
     const { results: toProcess } = await env.DB.prepare(
       // scope-exempt: admin repair backlog: deployment-wide by design, returns counts not content
@@ -1581,6 +1913,7 @@ export async function handleAdminRoutes(
     let processed = 0;
     let failed = 0;
     let skipped = 0;
+    let pause: AiPause | null = null;
 
     for (const row of toProcess as Record<string, any>[]) {
       try {
@@ -1591,11 +1924,13 @@ export async function handleAdminRoutes(
         let tags: string[] = JSON.parse(readTags);
         if (kind) tags = withKind(tags, kind);
         if (canonical && getStatus(tags) === null && !hasCapsuleTag(tags)) tags = withStatus(tags, "canonical");
-        // versioning: exempt: hygiene, compare-and-set on the tags read (T-0089.10); a miss is skipped, not overwritten
-        const res = await env.DB.prepare(`UPDATE entries SET tags = ? WHERE id = ? AND tags = ?`).bind(JSON.stringify(tags), row.id, readTags).run();
+        // versioning: exempt: hygiene, compare-and-set on the tags read (T-0089.10) and the text judged; a miss is skipped, not overwritten
+        const res = await env.DB.prepare(`UPDATE entries SET tags = ? WHERE id = ? AND tags = ? AND content = ?`).bind(JSON.stringify(tags), row.id, readTags, row.content).run();
         if ((res.meta.changes ?? res.meta.rows_written ?? 0) === 0) skipped++;
         else processed++;
       } catch (e) {
+        pause = aiPauseFrom(e, env);
+        if (pause) break;
         console.error("Classification backfill failed for entry", row.id, e);
         failed++;
       }
@@ -1606,7 +1941,7 @@ export async function handleAdminRoutes(
       `SELECT COUNT(*) as count FROM entries WHERE ${UNCLASSIFIED_WHERE}`
     ).first() as Record<string, any> | null;
 
-    return json({ processed, failed, skipped, remaining: (remaining?.count as number) ?? 0 });
+    return json({ processed, failed, skipped, remaining: (remaining?.count as number) ?? 0, ...pausedFields(pause) });
   }
 
   // POST /insights/accrue, run one accrual pass on demand, right now.
@@ -1785,6 +2120,8 @@ export async function handleAdminRoutes(
         reason = "the model declined this pair";
       } else if (result.outcome === "failed") {
         reason = "the model call itself failed";
+      } else if (result.outcome === "paused") {
+        reason = "not asked: the daily AI limit is reached";
       } else if (written >= MAX_INSIGHTS_PER_RUN) {
         reason = `the weekly cap of ${MAX_INSIGHTS_PER_RUN} insights would already be reached`;
       } else if (restatesRecent(result.text, writtenThisRun)) {
@@ -1814,6 +2151,7 @@ export async function handleAdminRoutes(
       });
     }
 
+    noteRead(auth, candidates.filter(c => c.text !== null).length, { covered: scope.bindings });
     return json({ ok: true, candidates });
   }
 

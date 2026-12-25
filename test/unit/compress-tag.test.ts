@@ -17,8 +17,8 @@ function makeSseStream(response: string) {
 function makeDigestAI(digestText = "Work on the API redesign is progressing well with REST chosen over GraphQL.") {
   return {
     run: vi.fn().mockImplementation(async (_model: string, opts: any) => {
-      if (_model === "@cf/baai/bge-small-en-v1.5")
-        return { data: [new Array(384).fill(0.1)] };
+      if (_model === "@cf/google/embeddinggemma-2")
+        return { data: [new Array(512).fill(0.1)] };
       if (opts?.stream)
         return makeSseStream(digestText);
       return { response: "3" };
@@ -272,7 +272,7 @@ describe("compressTag()", () => {
 
   // The candidate query excludes these, so reaching here means something else called
   // compressTag directly. It matters more than it looks: without the guard a digest gets
-  // built for "everything the staleness pass touched", and markSourcesRolledUp then rolls
+  // built for "everything the staleness pass touched", and rolledUpStatements then rolls
   // up every one of those sources — taking them out of the running for the real topics
   // they were also tagged with.
   it("refuses to compress a volatility:* namespaced tag", async () => {
@@ -324,18 +324,12 @@ describe("compressTag()", () => {
   // shape a future guard takes, the same way it did before this round's change.
 
   /** Counts subrequests the way D1 bills them: a batch is one, whatever it carries. */
-  function countingDb(db: D1Mock, failBatch = false, failRowIds: string[] = []) {
+  function countingDb(db: D1Mock, failBatch = false) {
     const calls = { batches: 0, batchedStatements: 0, individualRuns: 0 };
-    // Fires once: it stands in for the whole 15-row batch hitting a transient D1 rejection,
-    // not every batch call forever — the per-row fallback batches must be free to succeed.
-    let armFailBatch = failBatch;
-    const rowsIn = (args: any[]) => failRowIds.filter(id => args.some(a => typeof a === "string" && a.includes(id)));
-    const wrap = (stmt: any, boundIds: string[] = []): any => ({
-      bind: (...args: any[]) => wrap(stmt.bind(...args), rowsIn(args)),
-      boundIds,
+    const wrap = (stmt: any): any => ({
+      bind: (...args: any[]) => wrap(stmt.bind(...args)),
       run: async () => {
         calls.individualRuns++;
-        if (boundIds.length) throw new Error(`row ${boundIds[0]} rejected`);
         return stmt.run();
       },
       first: () => stmt.first(),
@@ -348,10 +342,7 @@ describe("compressTag()", () => {
       batch: (stmts: any[]) => {
         calls.batches++;
         calls.batchedStatements += stmts.length;
-        if (armFailBatch) { armFailBatch = false; throw new Error("batch rejected"); }
-        // D1 batches are all-or-nothing: a single bad row anywhere in the batch fails the whole thing.
-        const failing = stmts.find((s: any) => s.boundIds?.length);
-        if (failing) throw new Error(`row ${failing.boundIds[0]} rejected`);
+        if (failBatch) throw new Error("batch rejected");
         return db.batch(stmts.map(s => s.__inner ?? s));
       },
     } as unknown as D1Database;
@@ -378,37 +369,24 @@ describe("compressTag()", () => {
     // count, measured against real workerd D1 at 50 sources of up to 1 MB
     // (digest-rollup-batch-size.workerd.test.ts): 2N+1 statements and ~100 MB in one batch before,
     // 3 statements and a few KB after.
-    expect(calls.batchedStatements).toBe(3);
+    // MOVED 3 -> 4: the digest itself is in it.
+    expect(calls.batchedStatements).toBe(4);
     expect(rolledUp(db)).toHaveLength(15);
   });
 
-  it("falls back to per-row writes when the batch is rejected", async () => {
-    // batch() is atomic, so without this fallback one bad row would un-mark every
-    // source for the tag — and an unmarked source is compressed again later,
-    // turning one duplicate digest into a whole tag's worth.
+  it("saves neither the digest nor a mark when the batch is rejected", async () => {
+    // A digest without its marks is made again from the same notes the next night. There used to be a batch per row after a
+    // failed one, for a digest that was saved already; now the digest is in the batch, and the next night tries again.
     seedEntries(db, "work", 15, { recall_count: 0 });
     const { DB, calls } = countingDb(db, true);
     const { ctx, drain } = makeCtx();
+    const before = db.entries.length;
 
-    const result = await compressTag("work", makeTestEnv(db, { AI: makeDigestAI(), DB }), ctx);
+    await expect(compressTag("work", makeTestEnv(db, { AI: makeDigestAI(), DB }), ctx)).rejects.toThrow();
     await drain();
 
-    expect(result.synthesizedId).not.toBeNull();
-    // The rejected big batch, plus one small [snapshot, mark, prune] batch per row on the fallback.
-    expect(calls.batches).toBe(16);
-    expect(rolledUp(db)).toHaveLength(15);
-  });
-
-  it("keeps marking the rest when one row fails during the fallback", async () => {
-    seedEntries(db, "work", 15, { recall_count: 0 });
-    const { DB } = countingDb(db, true, ["entry-7"]);
-    const { ctx, drain } = makeCtx();
-
-    await compressTag("work", makeTestEnv(db, { AI: makeDigestAI(), DB }), ctx);
-    await drain();
-
-    const marked = rolledUp(db);
-    expect(marked).toHaveLength(14);
-    expect(marked).not.toContain("entry-7");
+    expect(calls.batches).toBe(1);
+    expect(rolledUp(db)).toEqual([]);
+    expect(db.entries).toHaveLength(before);
   });
 });

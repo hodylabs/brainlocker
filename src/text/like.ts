@@ -1,8 +1,4 @@
-import { escapeLikeMeta } from "../constants";
-
-/** Literal substring pattern for content LIKE clauses. */
-export function contentLikePattern(token: string): string {
-  return `%${escapeLikeMeta(token)}%`;
-}
+/** The bound value of a literal substring test on content; the clause is `likeSql("content", token)`. */
+export { likeValue as contentLikePattern } from "../constants";
 
 export { LIKE_ESCAPE as CONTENT_LIKE_ESCAPE } from "../constants";

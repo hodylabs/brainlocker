@@ -61,3 +61,21 @@ export function visibleTimeline<E extends VisibleEvent>(
   }
   return { items: out, cut };
 }
+
+/**
+ * A move event names the workspace it left and the one it entered. The event may be visible to someone
+ * who cannot read one of them (an admin on the destination team only, a reader of an old private era),
+ * so output copies drop each id that is not in `readable`. Stored payloads and the visibility cut above
+ * keep the real values; this is for what leaves the Worker.
+ */
+export function hideUnreadableWorkspaces(
+  payload: Record<string, unknown>, readable: readonly string[],
+): Record<string, unknown> {
+  const out = { ...payload };
+  for (const key of ["workspaceId", "fromWorkspaceId"]) {
+    const v = out[key];
+    // "" is the pre-tenancy marker, not an id.
+    if (typeof v === "string" && v !== "" && !readable.includes(v)) delete out[key];
+  }
+  return out;
+}

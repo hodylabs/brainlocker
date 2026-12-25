@@ -53,10 +53,14 @@ describe("disconnect purge D1 calls", () => {
     const auditInserts = ((await env.DB.prepare(`SELECT COUNT(*) n FROM entry_events WHERE event='deleted'`).first()) as any).n;
 
     expect(auditInserts).toBe(200);
-    expect(d1Calls).toBe(19);
+    // 19 -> 20: one batch takes the app's sealed secret out of D1.
+    // 20 -> 21: one read before the record is marked as disconnecting, so an old copy of it is never written back.
+    // 21 -> 19: the log events ride in the four trash batches (4 less); what an ended sync had written down is read, and removed
+    // with the connection (2 more).
+    // 19 -> 18: the line in the activity log is in the batch that takes out the secret.
+    expect(d1Calls).toBe(18);
     expect(d1Calls).toBeLessThanOrEqual(50);
-    // The audit is still four batches of 50, one per chunk.
-    expect(sizes.filter(n => n === 50)).toHaveLength(4);
+    expect(sizes.filter(n => n >= 50)).toEqual([]);
     const trashed = ((await env.DB.prepare(`SELECT COUNT(*) n FROM entries_trash WHERE reason = 'disconnect'`).first()) as any).n;
     expect(trashed).toBe(200);
     sqlite.close(); vi.unstubAllGlobals();

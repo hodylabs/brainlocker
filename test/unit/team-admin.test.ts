@@ -27,6 +27,14 @@ async function activeAdminIds(env: Env): Promise<string[]> {
   return (results ?? []).map((row) => row.id);
 }
 
+/** Two admins who are not the owner, with the owner suspended: the only way another admin can be the last active one. */
+async function twoAdmins(env: Env, ownerId: string) {
+  const { member: ada } = await createMember(env, { name: "Ada", role: "admin" });
+  const { member: bea } = await createMember(env, { name: "Bea", role: "admin" });
+  await env.DB.prepare(`UPDATE users SET suspended = 1, created_at = 1 WHERE id = ?`).bind(ownerId).run();
+  return { ada, bea };
+}
+
 describe("team member administration", () => {
   it("creates a member with a personal workspace and both memberships", async () => {
     const { env, roots } = await makeEnv();
@@ -52,7 +60,7 @@ describe("team member administration", () => {
   });
 
   it("rejects member shapes a rogue client could post", async () => {
-    const { env } = await makeEnv();
+    const { env, roots } = await makeEnv();
     // createMember: name is required, bounded, and the email must look like one.
     await expect(createMember(env, {})).rejects.toMatchObject({ status: 400 });
     await expect(createMember(env, { name: "   " })).rejects.toMatchObject({ status: 400 });
@@ -61,12 +69,12 @@ describe("team member administration", () => {
     await expect(createMember(env, { name: "Ada", email: `${"a".repeat(250)}@x.io` })).rejects.toMatchObject({ status: 400 });
     // setMemberProfile: same rules, with the empty-string-cleared email allowed.
     const { member } = await createMember(env, { name: "Ada" });
-    await expect(setMemberProfile(env, member.userId, { name: "  " })).rejects.toMatchObject({ status: 400 });
-    await expect(setMemberProfile(env, member.userId, { name: "y".repeat(61) })).rejects.toMatchObject({ status: 400 });
-    await expect(setMemberProfile(env, member.userId, { email: "nope" })).rejects.toMatchObject({ status: 400 });
+    await expect(setMemberProfile(env, member.userId, { name: "  " }, roots.ownerUserId)).rejects.toMatchObject({ status: 400 });
+    await expect(setMemberProfile(env, member.userId, { name: "y".repeat(61) }, roots.ownerUserId)).rejects.toMatchObject({ status: 400 });
+    await expect(setMemberProfile(env, member.userId, { email: "nope" }, roots.ownerUserId)).rejects.toMatchObject({ status: 400 });
     // The good path is untouched, including clearing an email with null/"".
-    await expect(setMemberProfile(env, member.userId, { name: "Ada Lovelace", email: "ada@co.io" })).resolves.toBeUndefined();
-    await expect(setMemberProfile(env, member.userId, { email: "" })).resolves.toBeUndefined();
+    await expect(setMemberProfile(env, member.userId, { name: "Ada Lovelace", email: "ada@co.io" }, roots.ownerUserId)).resolves.toEqual({ oldAddress: null, invitesEnded: 0 });
+    await expect(setMemberProfile(env, member.userId, { email: "" }, roots.ownerUserId)).resolves.toEqual({ oldAddress: "ada@co.io", invitesEnded: 0 });
   });
 
   it("idx_users_email exists and enforces what the pre-check cannot", async () => {
@@ -117,11 +125,11 @@ describe("team member administration", () => {
     await removeMember(env, roots.ownerUserId, member.userId);
     // Both writes used to succeed against the tombstone — the rotated token was
     // a credential-shaped dead end no identity could ever resolve.
-    await expect(rotateMemberToken(env, member.userId)).rejects.toMatchObject({
+    await expect(rotateMemberToken(env, member.userId, roots.ownerUserId)).rejects.toMatchObject({
       status: 404,
       message: `No member found with ID: ${member.userId}`,
     });
-    await expect(setMemberDefaultShare(env, member.userId, "company")).rejects.toMatchObject({
+    await expect(setMemberDefaultShare(env, member.userId, "company", roots.ownerUserId)).rejects.toMatchObject({
       status: 404,
     });
   });
@@ -139,9 +147,9 @@ describe("team member administration", () => {
   });
 
   it("rotating a token invalidates the old one immediately", async ({ }) => {
-    const { env } = await makeEnv();
+    const { env, roots } = await makeEnv();
     const { member, token } = await createMember(env, { name: "Ada" });
-    const newToken = await rotateMemberToken(env, member.userId);
+    const { token: newToken } = await rotateMemberToken(env, member.userId, roots.ownerUserId);
     expect(newToken).not.toBe(token);
     const storedHash = (await env.DB.prepare(`SELECT token_hash FROM users WHERE id = ?`).bind(member.userId).first<{ token_hash: string }>())?.token_hash;
     expect(storedHash).toBe(await hashToken(newToken));
@@ -152,25 +160,25 @@ describe("team member administration", () => {
     const { member } = await createMember(env, { name: "Ada", role: "admin" });
     // Self-suspension.
     await expect(setMemberSuspended(env, roots.ownerUserId, roots.ownerUserId, true)).rejects.toMatchObject({ status: 400 });
-    // Two admins exist, so suspending the owner is fine...
-    await setMemberSuspended(env, member.userId, roots.ownerUserId, true);
-    // ...but now Ada is the last active admin and cannot be suspended.
-    await expect(setMemberSuspended(env, "x", member.userId, true)).rejects.toMatchObject({ status: 400 });
+    await env.DB.prepare(`UPDATE users SET suspended = 1 WHERE id = ?`).bind(roots.ownerUserId).run();
+    // Now Ada is the last active admin, and nobody is left who may suspend her.
+    await expect(setMemberSuspended(env, roots.ownerUserId, member.userId, true)).rejects.toMatchObject({ status: 403 });
+    expect(await activeAdminIds(env)).toEqual([member.userId]);
   });
 
   it("atomically preserves one active admin when two admins suspend each other", async () => {
     const { env, roots } = await makeEnv();
-    const { member: ada } = await createMember(env, { name: "Ada", role: "admin" });
+    const { ada, bea } = await twoAdmins(env, roots.ownerUserId);
 
     const results = await Promise.allSettled([
-      setMemberSuspended(env, ada.userId, roots.ownerUserId, true),
-      setMemberSuspended(env, roots.ownerUserId, ada.userId, true),
+      setMemberSuspended(env, ada.userId, bea.userId, true),
+      setMemberSuspended(env, bea.userId, ada.userId, true),
     ]);
 
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
     expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
     expect(results.find((result) => result.status === "rejected")).toMatchObject({
-      reason: { status: 400, message: "Cannot suspend the last active admin" },
+      reason: { status: 403, message: "Forbidden" },
     });
     expect(await activeAdminIds(env)).toHaveLength(1);
   });
@@ -188,20 +196,20 @@ describe("team member administration", () => {
   });
 
   it("suspension keeps rows but blocks identity resolution", async () => {
-    const { env } = await makeEnv();
+    const { env, roots } = await makeEnv();
     const { member, token } = await createMember(env, { name: "Ada" });
-    await setMemberSuspended(env, "someone-else", member.userId, true);
+    await setMemberSuspended(env, roots.ownerUserId, member.userId, true);
     const { resolveIdentity } = await import("../../src/lib/identity");
     const request = new Request("https://x/", { headers: { Authorization: `Bearer ${token}` } });
     expect(await resolveIdentity(request, env)).toBeNull();
     // Unsuspend restores access.
-    await setMemberSuspended(env, "someone-else", member.userId, false);
+    await setMemberSuspended(env, roots.ownerUserId, member.userId, false);
     expect(await resolveIdentity(request, env)).not.toBeNull();
   });
 
   it("surfaces unknown members as 404-class errors", async () => {
-    const { env } = await makeEnv();
-    await expect(rotateMemberToken(env, "usr-none")).rejects.toBeInstanceOf(TeamAdminError);
+    const { env, roots } = await makeEnv();
+    await expect(rotateMemberToken(env, "usr-none", roots.ownerUserId)).rejects.toBeInstanceOf(TeamAdminError);
   });
 
   describe("removeMember", () => {
@@ -223,7 +231,7 @@ describe("team member administration", () => {
 
       const result = await removeMember(env, roots.ownerUserId, member.userId);
       expect(result.removedEntries).toBe(1);
-      expect(result.vectorIds).toEqual(["v-p1"]);
+      expect(result.removedVectors).toBe(1);
 
       // Personal workspace: gone. User row: soft-deleted, not erased.
       const user = await env.DB.prepare(`SELECT removed_at FROM users WHERE id = ?`).bind(member.userId).first<{ removed_at: number | null }>();
@@ -251,33 +259,33 @@ describe("team member administration", () => {
       // Make the owner inactive directly (the suspension route blocks self-
       // suspension by design) so Ada becomes the only active admin.
       await env.DB.prepare(`UPDATE users SET suspended = 1 WHERE id = ?`).bind(roots.ownerUserId).run();
-      await expect(removeMember(env, roots.ownerUserId, member.userId)).rejects.toMatchObject({ status: 400 });
+      await expect(removeMember(env, roots.ownerUserId, member.userId)).rejects.toMatchObject({ status: 403 });
     });
 
     it("atomically preserves one active admin when two admins remove each other", async () => {
       const { env, roots } = await makeEnv();
-      const { member: ada } = await createMember(env, { name: "Ada", role: "admin" });
+      const { ada, bea } = await twoAdmins(env, roots.ownerUserId);
 
       const results = await Promise.allSettled([
-        removeMember(env, ada.userId, roots.ownerUserId),
-        removeMember(env, roots.ownerUserId, ada.userId),
+        removeMember(env, ada.userId, bea.userId),
+        removeMember(env, bea.userId, ada.userId),
       ]);
 
       expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
       expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
       expect(results.find((result) => result.status === "rejected")).toMatchObject({
-        reason: { status: 400, message: "Cannot remove the last active admin" },
+        reason: { status: 403, message: "Forbidden" },
       });
       expect(await activeAdminIds(env)).toHaveLength(1);
     });
 
     it("preserves one active admin when suspension races removal", async () => {
       const { env, roots } = await makeEnv();
-      const { member: ada } = await createMember(env, { name: "Ada", role: "admin" });
+      const { ada, bea } = await twoAdmins(env, roots.ownerUserId);
 
       const results = await Promise.allSettled([
-        setMemberSuspended(env, ada.userId, roots.ownerUserId, true),
-        removeMember(env, roots.ownerUserId, ada.userId),
+        setMemberSuspended(env, ada.userId, bea.userId, true),
+        removeMember(env, bea.userId, ada.userId),
       ]);
 
       expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
@@ -294,10 +302,10 @@ describe("team member administration", () => {
       ).bind(member.personalWorkspaceId, member.userId).run();
 
       const originalBatch = env.DB.batch.bind(env.DB);
-      let failCleanup = true;
+      // The first batch is the claim (it also ends the person's sessions); the second is the cleanup.
+      let batches = 0;
       env.DB.batch = (async (statements: D1PreparedStatement[]) => {
-        if (failCleanup) {
-          failCleanup = false;
+        if (++batches === 2) {
           throw new Error("injected cleanup failure");
         }
         return originalBatch(statements);
@@ -317,7 +325,7 @@ describe("team member administration", () => {
       expect(await resolveIdentityFromToken(token, env)).toBeNull();
 
       const retried = await removeMember(env, roots.ownerUserId, member.userId);
-      expect(retried).toMatchObject({ done: true, removedEntries: 1, vectorIds: ["retry-vector"] });
+      expect(retried).toMatchObject({ done: true, removedEntries: 1, removedVectors: 1 });
       expect(await env.DB.prepare(
         `SELECT id FROM workspaces WHERE id = ?`,
       ).bind(member.personalWorkspaceId).first()).toBeNull();

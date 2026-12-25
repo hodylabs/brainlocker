@@ -11,8 +11,8 @@
  * Saving used to answer "Kept. I'll remember that." and, if you had typed
  * hashtags, echo them back — which told you only what you already knew. The
  * capture pipeline does considerably more: it files under the tags it found,
- * notices when a memory contradicts something older, merges near-duplicates,
- * and flags similar entries. All of that came back in the response and none of
+ * refuses an exact repeat and flags similar entries (and merges or closes
+ * older ones when AUTO_REWRITE_SIMILAR is on). All of that came back in the response and none of
  * it was shown. The marketing site's demo card ("● stored to brain") is this
  * moment; this makes the product keep that promise.
  */
@@ -28,7 +28,13 @@ function captureReceipt(result, typedTags) {
 
   let headline = t('home.receiptStored')
   const notes = []
-  if (result.action === 'merged') {
+  if (result.pending) {
+    headline = t('approvals.receiptPending')
+    notes.push(t('approvals.receiptPendingNote', { team: placeName(result.pending.team) }))
+  } else if (result.not_sent) {
+    headline = t('approvals.receiptNotSent')
+    notes.push(refusedWords(result.not_sent_code, result.not_sent))
+  } else if (result.action === 'merged') {
     headline = t('home.receiptMerged')
     notes.push(t('home.receiptMergedNote'))
   } else if (result.action === 'replaced') {
@@ -44,6 +50,7 @@ function captureReceipt(result, typedTags) {
     headline = t('home.receiptSimilar')
     notes.push(t('home.receiptSimilarNote'))
   }
+  if (result.fell_back_from) notes.unshift(t('lockers.savedFellBack', { locker: placeName(result.fell_back_from) }))
 
   el.innerHTML =
     `<div class="receipt-headline"><span class="receipt-dot"></span>${escHtml(headline)}</div>` +

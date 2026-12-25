@@ -92,7 +92,7 @@ export async function loadCorpus(o: {
 
     // The real write path: chunking, embedding, Vectorize metadata, entries.vector_ids.
     const write = o.index?.storeEntry ?? storeEntry;
-    const cfg = Object.freeze({ ...DEFAULTS, EMBEDDING_MODEL: o.embeddingModel });
+    const cfg = Object.freeze({ ...DEFAULTS, EMBEDDING_MODEL: o.embeddingModel, EMBEDDING_DIM: dimensions });
     let done = 0;
     const queue = [...entries];
     await Promise.all(Array.from({ length: Math.max(1, o.concurrency ?? 1) }, async () => {

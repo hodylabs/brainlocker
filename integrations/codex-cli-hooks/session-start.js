@@ -25,7 +25,7 @@ const RETRY_WINDOW_MS = 3000;
  * source } shape performRecall takes. Field names are tried defensively:
  * session_id then sessionId for the id, cwd as-is, source then reason for why
  * this run happened, defaulting to startup when neither is present. UNVERIFIED
- * - see README.md's "Unverified" list.
+ * - see README.md's "Not tested in a live session yet" list.
  */
 function normalizeStartEvent(payload) {
   const p = payload && typeof payload === 'object' ? payload : {};

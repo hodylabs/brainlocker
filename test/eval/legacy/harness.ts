@@ -23,6 +23,7 @@ import {
   rawCandidates,
   type KeywordPool,
 } from "../../helpers/recall-benchmark-scoring";
+import { passagesOf, scoreReply } from "../../helpers/rerank";
 import { makeSqliteD1 } from "../../helpers/sqlite-d1";
 
 const TOP_K = 5;
@@ -103,23 +104,22 @@ interface LegacyOptions {
   rerank?: boolean;
   /** With `rerank`: eval-only weight/floor override, to see how root quality moves with the blend. */
   rerankTuning?: { weight?: number; floor?: number };
-  /** With `rerank`: answer with the real pinned local bge-reranker-base (opt-in, slow) or any other stand-in. */
+  /** With `rerank`: answer with this model instead of the default stand-in. */
   rerankModel?: { run(model: string, input: unknown): Promise<unknown> };
 }
 
 /** A model that agrees with the heuristic order: best first, in submission order. Isolates the blend plumbing from any judgment. */
 export const heuristicOrderModel = {
   async run(_model: string, input: unknown) {
-    const { contexts } = input as { contexts: unknown[] };
-    return { response: contexts.map((_c, id) => ({ id, score: contexts.length - id })) };
+    const passages = passagesOf(input);
+    return scoreReply(passages.map((_, i) => (10 * (passages.length - i)) / passages.length));
   },
 };
 
 /** A model unrelated to the heuristic order (a hash of each passage), so it reorders. Used only to check layout, never quality. */
 export const scramblingModel = {
   async run(_model: string, input: unknown) {
-    const { contexts } = input as { contexts: { text: string }[] };
-    return { response: contexts.map((c, id) => ({ id, score: (createHash("sha256").update(c.text).digest()[0] / 255) * 10 - 5 })) };
+    return scoreReply(passagesOf(input).map(text => (createHash("sha256").update(text).digest()[0] / 255) * 10));
   },
 };
 

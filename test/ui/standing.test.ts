@@ -139,7 +139,7 @@ describe("badge on standing cards only", () => {
 
   it("makeRecentCard shows the badge on a standing memory and not on an ordinary one", () => {
     const ctx = baseCtx();
-    run(ctx, ["public/utils.js", "public/js/state.js", "public/js/recent.js"]);
+    run(ctx, ["public/utils.js", "public/js/state.js", "public/js/teams.js", "public/js/recent.js"]);
     const standing = ctx.makeRecentCard({ id: "m1", content: "When choosing a database, prefer boring tech", tags: '["standing:active"]', created_at: Date.now(), source: "claude-desktop" });
     const ordinary = ctx.makeRecentCard({ id: "m2", content: "The pricing floor is $6k", tags: '["work"]', created_at: Date.now(), source: "claude-desktop" });
     expect(standing.innerHTML).toContain("tag-chip--standing");
@@ -148,7 +148,7 @@ describe("badge on standing cards only", () => {
 
   it("makeRecallCard shows the badge on a standing memory and not on an ordinary one", () => {
     const ctx = baseCtx();
-    run(ctx, ["public/utils.js", "public/js/state.js", "public/js/recall.js"]);
+    run(ctx, ["public/utils.js", "public/js/state.js", "public/js/teams.js", "public/js/recall.js"]);
     const standing = ctx.makeRecallCard({ id: "m1", content: "When choosing a database, prefer boring tech", tags: ["standing:active"], score: 80, hop: 0, created_at: Date.now(), source: "claude-desktop" });
     const ordinary = ctx.makeRecallCard({ id: "m2", content: "The pricing floor is $6k", tags: ["work"], score: 80, hop: 0, created_at: Date.now(), source: "claude-desktop" });
     expect(standing.innerHTML).toContain("tag-chip--standing");
@@ -166,7 +166,7 @@ describe("filter lists firing state from /standing", () => {
       return { ok: true, json: async () => response };
     };
     ctx.openView = vi.fn();
-    run(ctx, ["public/utils.js", "public/js/state.js", "public/js/recent.js"]);
+    run(ctx, ["public/utils.js", "public/js/state.js", "public/js/teams.js", "public/js/recent.js"]);
     ctx.__fetchCalls = fetchCalls;
     return ctx;
   }

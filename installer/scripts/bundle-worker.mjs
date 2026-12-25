@@ -24,7 +24,9 @@ const outDir = resolve(here, "..", "src-tauri", "worker-dist");
 
 // The Vectorize index is created by the installer, not declared in
 // wrangler.jsonc — these must match README.md / the Worker's expectations.
-const VECTORIZE_DIMENSIONS = 384;
+// This is the one place the search model's vector size is set (256, 512 or 768):
+// the app reads it from the manifest. It must equal EMBEDDING_DIM in src/config.ts.
+const VECTORIZE_DIMENSIONS = 512;
 const VECTORIZE_METRIC = "cosine";
 
 // Minimal JSONC → JSON: strips // and /* */ comments outside of strings.
@@ -87,16 +89,15 @@ if (!d1 || !vectorize || !kv || !wrangler.ai?.binding) {
   throw new Error("wrangler.jsonc is missing an expected binding (d1/vectorize/kv/ai)");
 }
 
-// The bundled Worker's version — the app compares this against a deployed
-// Worker's /health version to offer updates. Read from the same SB_VERSION
-// constant the Worker echoes, so both sides always agree.
-// SB_VERSION does not have to live in the entry file: splitting the Worker into
+// The bundled Worker's version: the app compares it against a deployed Worker's
+// /health to offer updates. Read from the same constants the Worker echoes, so
+// both sides always agree: BRAINLOCKER_VERSION is ours, SB_VERSION upstream's.
+// They do not have to live in the entry file: splitting the Worker into
 // modules moved it to src/env.ts. Check the entry first, then walk the source
 // tree, so moving it again does not break the desktop build.
-const SB_VERSION_RE = /export\s+const\s+SB_VERSION\s*=\s*["']([^"']+)["']/;
-
-function findWorkerVersion(entryFile) {
-  const entryMatch = readFileSync(entryFile, "utf8").match(SB_VERSION_RE);
+function findVersion(name) {
+  const re = new RegExp(`export\\s+const\\s+${name}\\s*=\\s*["']([^"']+)["']`);
+  const entryMatch = readFileSync(resolve(repoRoot, wrangler.main), "utf8").match(re);
   if (entryMatch) return entryMatch[1];
   const stack = [resolve(repoRoot, "src")];
   while (stack.length) {
@@ -104,22 +105,20 @@ function findWorkerVersion(entryFile) {
       const path = resolve(entry.parentPath, entry.name);
       if (entry.isDirectory()) stack.push(path);
       else if (entry.name.endsWith(".ts")) {
-        const match = readFileSync(path, "utf8").match(SB_VERSION_RE);
+        const match = readFileSync(path, "utf8").match(re);
         if (match) return match[1];
       }
     }
   }
-  return null;
+  throw new Error(`could not find \`export const ${name} = "..."\` anywhere under src/`);
 }
 
-const workerVersion = findWorkerVersion(resolve(repoRoot, wrangler.main));
-if (!workerVersion) {
-  throw new Error("could not find `export const SB_VERSION = \"...\"` anywhere under src/");
-}
+const workerVersion = findVersion("SB_VERSION");
 
 const manifest = {
   scriptName: wrangler.name,
   workerVersion,
+  productVersion: `${findVersion("BRAINLOCKER_VERSION")}.${workerVersion}`,
   compatibilityDate: wrangler.compatibility_date,
   compatibilityFlags: wrangler.compatibility_flags ?? [],
   vars: wrangler.vars ?? {},
@@ -127,7 +126,11 @@ const manifest = {
   d1Binding: d1.binding,
   d1Name: d1.database_name,
   vectorizeBinding: vectorize.binding,
-  vectorizeName: vectorize.index_name,
+  // An index's size is fixed when it is created, and the plain name is the
+  // 384-number index of installs made before this search model. So the current
+  // index carries its model and size, and can never be mistaken for that one.
+  vectorizeName: `${vectorize.index_name}-gemma2-${VECTORIZE_DIMENSIONS}`,
+  vectorizeBaseName: vectorize.index_name,
   vectorizeDimensions: VECTORIZE_DIMENSIONS,
   vectorizeMetric: VECTORIZE_METRIC,
   kvBinding: kv.binding,

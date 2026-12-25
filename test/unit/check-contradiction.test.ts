@@ -1,3 +1,4 @@
+import "../helpers/auto-rewrite-on";
 import { describe, it, expect, vi } from "vitest";
 import { checkDuplicateAndContradiction } from "../../src/capture/duplicate";
 import type { MergeAction } from "../../src/capture/duplicate";
@@ -14,8 +15,8 @@ function makeEnv(aiResponse: string, vectorMatches: any[] = [], dbEntries: any[]
     }),
     AI: {
       run: vi.fn().mockImplementation(async (model: string) => {
-        if (model === "@cf/baai/bge-small-en-v1.5")
-          return { data: [new Array(384).fill(0.1)] };
+        if (model === "@cf/google/embeddinggemma-2")
+          return { data: [new Array(512).fill(0.1)] };
         return new ReadableStream({
           start(c) {
             c.enqueue(new TextEncoder().encode(`data: {"response":${JSON.stringify(aiResponse)}}\n\n`));
@@ -40,7 +41,7 @@ function match(id: string, score: number) {
 
 describe("checkDuplicateAndContradiction()", () => {
   it("returns unique + no contradiction when all matches are below threshold", async () => {
-    const env = makeEnv("", [match("a", 0.3)], [entry("a", "I enjoy hiking")]);
+    const env = makeEnv("", [match("a", 0.447)], [entry("a", "I enjoy hiking")]);
     const { duplicate, contradiction } = await checkDuplicateAndContradiction("I live in Paris", env);
     expect(duplicate.status).toBe("unique");
     expect(contradiction.detected).toBe(false);
@@ -49,7 +50,7 @@ describe("checkDuplicateAndContradiction()", () => {
   it("returns no contradiction when LLM says no contradiction", async () => {
     const env = makeEnv(
       '{"contradicts": false}',
-      [match("a", 0.7)],
+      [match("a", 0.829)],
       [entry("a", "I enjoy hiking")]
     );
     const { contradiction } = await checkDuplicateAndContradiction("I live in NYC", env);
@@ -59,7 +60,7 @@ describe("checkDuplicateAndContradiction()", () => {
   it("detects a contradiction and returns conflicting_id and reason", async () => {
     const env = makeEnv(
       '{"contradicts": true, "conflicting_id": "abc123", "reason": "different city"}',
-      [match("abc123", 0.72)],
+      [match("abc123", 0.842)],
       [entry("abc123", "I live in NYC")]
     );
     const { contradiction } = await checkDuplicateAndContradiction("I moved to LA last year", env);
@@ -71,7 +72,7 @@ describe("checkDuplicateAndContradiction()", () => {
   it("ignores a hallucinated ID not in the candidate results", async () => {
     const env = makeEnv(
       '{"contradicts": true, "conflicting_id": "made-up-id", "reason": "different city"}',
-      [match("real-id", 0.72)],
+      [match("real-id", 0.842)],
       [entry("real-id", "I live in NYC")]
     );
     const { contradiction } = await checkDuplicateAndContradiction("I moved to LA", env);
@@ -81,7 +82,7 @@ describe("checkDuplicateAndContradiction()", () => {
   it("returns no contradiction when LLM returns malformed JSON", async () => {
     const env = makeEnv(
       "Sorry, I cannot help with that.",
-      [match("a", 0.7)],
+      [match("a", 0.829)],
       [entry("a", "I live in NYC")]
     );
     const { contradiction } = await checkDuplicateAndContradiction("I moved to LA", env);
@@ -94,11 +95,11 @@ describe("checkDuplicateAndContradiction()", () => {
     const env: Env = {
       DB: db as unknown as D1Database,
       VECTORIZE: makeVectorizeMock({
-        query: vi.fn().mockResolvedValue({ matches: [match("a", 0.72)] }),
+        query: vi.fn().mockResolvedValue({ matches: [match("a", 0.842)] }),
       }),
       AI: {
         run: vi.fn().mockImplementation(async (model: string) => {
-          if (model === "@cf/baai/bge-small-en-v1.5") return { data: [new Array(384).fill(0.1)] };
+          if (model === "@cf/google/embeddinggemma-2") return { data: [new Array(512).fill(0.1)] };
           throw new Error("AI service unavailable");
         }),
       } as unknown as Ai,
@@ -110,8 +111,8 @@ describe("checkDuplicateAndContradiction()", () => {
   });
 
   it("returns blocked duplicate and skips contradiction check", async () => {
-    const queryFn = vi.fn().mockResolvedValue({ matches: [match("a", 0.96)] });
-    const env = makeEnv("", [match("a", 0.96)], [entry("a", "Original content")]);
+    const queryFn = vi.fn().mockResolvedValue({ matches: [match("a", 0.996)] });
+    const env = makeEnv("", [match("a", 0.996)], [entry("a", "Original content")]);
     (env.VECTORIZE as any).query = queryFn;
     const { duplicate, contradiction } = await checkDuplicateAndContradiction("Original content", env);
     expect(duplicate.status).toBe("blocked");
@@ -121,17 +122,17 @@ describe("checkDuplicateAndContradiction()", () => {
   });
 
   it("returns flagged duplicate status", async () => {
-    // score 0.88 → flagged band; combined prompt runs; "keep_both" is the safe default
-    const env = makeEnv('{"action":"keep_both"}', [match("a", 0.88)], [entry("a", "Similar content")]);
+    // score 0.943 → flagged band; combined prompt runs; "keep_both" is the safe default
+    const env = makeEnv('{"action":"keep_both"}', [match("a", 0.943)], [entry("a", "Similar content")]);
     const { duplicate, mergeAction } = await checkDuplicateAndContradiction("Similar content", env);
     expect(duplicate.status).toBe("flagged");
     expect(mergeAction).toEqual({ action: "keep_both" });
   });
 
-  // ── Smart merge (flagged band 0.85–0.95) ────────────────────────────────────
+  // ── Smart merge (flagged band 0.92–0.995) ────────────────────────────────────
 
   it("returns mergeAction=keep_both for flagged entry when LLM says keep_both", async () => {
-    const env = makeEnv('{"action":"keep_both"}', [match("near", 0.88)], [entry("near", "I prefer dark mode")]);
+    const env = makeEnv('{"action":"keep_both"}', [match("near", 0.943)], [entry("near", "I prefer dark mode")]);
     const { mergeAction } = await checkDuplicateAndContradiction("I like dark mode", env);
     expect(mergeAction).toEqual({ action: "keep_both" });
   });
@@ -139,7 +140,7 @@ describe("checkDuplicateAndContradiction()", () => {
   it("returns mergeAction=replace with validated target_id for flagged entry", async () => {
     const env = makeEnv(
       '{"action":"replace","target_id":"near"}',
-      [match("near", 0.88)],
+      [match("near", 0.943)],
       [entry("near", "I use VSCode")]
     );
     const { mergeAction } = await checkDuplicateAndContradiction("I switched to Cursor", env);
@@ -149,7 +150,7 @@ describe("checkDuplicateAndContradiction()", () => {
   it("returns mergeAction=merge with target_id and merged_content for flagged entry", async () => {
     const env = makeEnv(
       '{"action":"merge","target_id":"near","merged_content":"I prefer dark mode in all apps, especially at night"}',
-      [match("near", 0.88)],
+      [match("near", 0.943)],
       [entry("near", "I prefer dark mode")]
     );
     const { mergeAction } = await checkDuplicateAndContradiction("I like dark mode especially at night", env);
@@ -163,7 +164,7 @@ describe("checkDuplicateAndContradiction()", () => {
   it("returns contradiction (not mergeAction) when combined prompt returns contradiction for flagged entry", async () => {
     const env = makeEnv(
       '{"action":"contradiction","conflicting_id":"near","reason":"different city"}',
-      [match("near", 0.88)],
+      [match("near", 0.943)],
       [entry("near", "I live in NYC")]
     );
     const { contradiction, mergeAction } = await checkDuplicateAndContradiction("I live in LA", env);
@@ -178,11 +179,11 @@ describe("checkDuplicateAndContradiction()", () => {
     const env: Env = {
       DB: db as unknown as D1Database,
       VECTORIZE: makeVectorizeMock({
-        query: vi.fn().mockResolvedValue({ matches: [match("near", 0.88)] }),
+        query: vi.fn().mockResolvedValue({ matches: [match("near", 0.943)] }),
       }),
       AI: {
         run: vi.fn().mockImplementation(async (model: string) => {
-          if (model === "@cf/baai/bge-small-en-v1.5") return { data: [new Array(384).fill(0.1)] };
+          if (model === "@cf/google/embeddinggemma-2") return { data: [new Array(512).fill(0.1)] };
           throw new Error("AI unavailable");
         }),
       } as unknown as Ai,
@@ -194,7 +195,7 @@ describe("checkDuplicateAndContradiction()", () => {
   });
 
   it("falls back to keep_both when flagged LLM returns malformed JSON", async () => {
-    const env = makeEnv("Sorry, I cannot help.", [match("near", 0.88)], [entry("near", "I prefer dark mode")]);
+    const env = makeEnv("Sorry, I cannot help.", [match("near", 0.943)], [entry("near", "I prefer dark mode")]);
     const { mergeAction } = await checkDuplicateAndContradiction("I like dark mode", env);
     expect(mergeAction).toEqual({ action: "keep_both" });
   });
@@ -202,7 +203,7 @@ describe("checkDuplicateAndContradiction()", () => {
   it("falls back to keep_both when replace target_id is a hallucinated ID", async () => {
     const env = makeEnv(
       '{"action":"replace","target_id":"made-up-id"}',
-      [match("real-id", 0.88)],
+      [match("real-id", 0.943)],
       [entry("real-id", "I use VSCode")]
     );
     const { mergeAction } = await checkDuplicateAndContradiction("I switched to Cursor", env);
@@ -212,7 +213,7 @@ describe("checkDuplicateAndContradiction()", () => {
   it("falls back to keep_both when merge target_id is hallucinated", async () => {
     const env = makeEnv(
       '{"action":"merge","target_id":"fake-id","merged_content":"combined text"}',
-      [match("real-id", 0.88)],
+      [match("real-id", 0.943)],
       [entry("real-id", "I prefer dark mode")]
     );
     const { mergeAction } = await checkDuplicateAndContradiction("I like dark mode at night", env);
@@ -222,17 +223,17 @@ describe("checkDuplicateAndContradiction()", () => {
   it("falls back to keep_both when merge merged_content is empty", async () => {
     const env = makeEnv(
       '{"action":"merge","target_id":"near","merged_content":"   "}',
-      [match("near", 0.88)],
+      [match("near", 0.943)],
       [entry("near", "I prefer dark mode")]
     );
     const { mergeAction } = await checkDuplicateAndContradiction("I like dark mode", env);
     expect(mergeAction).toEqual({ action: "keep_both" });
   });
 
-  it("returns mergeAction=null for non-flagged entries (0.45–0.85 range unchanged)", async () => {
+  it("returns mergeAction=null for non-flagged entries (0.67–0.92 range unchanged)", async () => {
     const env = makeEnv(
       '{"contradicts": false}',
-      [match("a", 0.72)],
+      [match("a", 0.842)],
       [entry("a", "I enjoy hiking")]
     );
     const { mergeAction, contradiction } = await checkDuplicateAndContradiction("I live in Paris", env);
@@ -241,17 +242,17 @@ describe("checkDuplicateAndContradiction()", () => {
   });
 
   it("returns mergeAction=null for blocked entries", async () => {
-    const env = makeEnv("", [match("a", 0.97)], [entry("a", "Original content")]);
+    const env = makeEnv("", [match("a", 0.997)], [entry("a", "Original content")]);
     const { mergeAction, contradiction } = await checkDuplicateAndContradiction("Original content", env);
     expect(mergeAction).toBeNull();
     expect(contradiction.detected).toBe(false);
   });
 
-  it("uses contradiction-only prompt (not combined) for 0.45–0.85 range", async () => {
+  it("uses contradiction-only prompt (not combined) for 0.67–0.92 range", async () => {
     // AI mock returns old contradiction format — should still be parsed correctly
     const env = makeEnv(
       '{"contradicts": true, "conflicting_id": "abc123", "reason": "different city"}',
-      [match("abc123", 0.72)],
+      [match("abc123", 0.842)],
       [entry("abc123", "I live in NYC")]
     );
     const { contradiction, mergeAction } = await checkDuplicateAndContradiction("I moved to LA", env);

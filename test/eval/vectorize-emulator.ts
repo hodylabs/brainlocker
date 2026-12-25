@@ -131,6 +131,7 @@ export class ExactVectorize {
   }
 
   async deleteByIds(ids: string[]) {
+    if (ids.length > 100) throw new Error("VECTOR_DELETE_ERROR (code = 40007): too many ids");
     for (const id of ids) this.entries.delete(id);
     return { mutationId: `m-${++this.mutation}` };
   }

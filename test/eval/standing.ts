@@ -16,8 +16,8 @@ export interface StandingProbe {
 /** Standing memories fire at most this many per query. */
 const MAX_FIRES = 2;
 export const THRESHOLD_GRID = Array.from({ length: 13 }, (_, i) => Number((0.3 + i * 0.05).toFixed(2)));
-/** Refined grid (C2): 0.01 steps between 0.60 and 0.80, where the coarse grid's cliff sits. */
-export const THRESHOLD_GRID_FINE = Array.from({ length: 21 }, (_, i) => Number((0.6 + i * 0.01).toFixed(2)));
+/** Refined grid (C2): 0.01 steps from 0.60 to 0.95. It ended at 0.80 for bge-small; embeddinggemma-2 scores sit higher. */
+export const THRESHOLD_GRID_FINE = Array.from({ length: 36 }, (_, i) => Number((0.6 + i * 0.01).toFixed(2)));
 export const PRECISION_TARGET = 0.9;
 
 /**

@@ -33,7 +33,7 @@ async function setup(publicPath = false, tagged = false, memberVectors = false) 
   });
   const getByIds = vi.fn().mockImplementation(async (ids: string[]) => ids.map(id => ({
     id,
-    values: new Array(384).fill(0.1),
+    values: new Array(512).fill(0.1),
     metadata: { parentId: id.split("-chunk-")[0] },
   })));
   const env = makeTestEnv(undefined, {
@@ -114,24 +114,25 @@ describe("internal.variant.arms", () => {
     expect(sqlite.batches.some(batch => batch.some(sql => sql.includes("SELECT e.id, e.content") && sql.includes("entries_fts MATCH")))).toBe(false);
   });
 
-  it("dense-only still sends a real 384-dimension embedding to Vectorize", async () => {
+  it("dense-only still sends a real 512-dimension embedding to Vectorize", async () => {
     const { env, query } = await setup();
     await run(env, { arms: "dense-only" });
     expect((env.AI.run as ReturnType<typeof vi.fn>).mock.calls.filter(([model]) => model === DEFAULTS.EMBEDDING_MODEL)).toHaveLength(1);
     expect(query).toHaveBeenCalledTimes(1);
     const vector = query.mock.calls[0][0] as number[];
-    expect(vector).toHaveLength(384);
-    expect(vector).toEqual(new Array(384).fill(0.1));
+    expect(vector).toHaveLength(512);
+    expect(vector).toEqual(new Array(512).fill(0.1));
   });
 
   it.each(["tag", "project"])("ignores every arm flag for %s-scoped member-first recall", async scope => {
-    const { env, getByIds } = await setup(false, true, true);
+    const { env, getByIds, sqlite } = await setup(false, true, true);
     const filters = scope === "tag"
       ? { tag: "work" }
       : { project: [{ id: "alpha", workspace_id: "", name: "Alpha", description: "", aliases: [], status: "active" as const, created_at: 1, updated_at: null }] };
     const variants = [undefined, { arms: "both" as const }, { arms: "dense-only" as const }, { arms: "keyword-only" as const }];
     const outputs = [];
     for (const variant of variants) {
+      await sqlite.db.prepare("UPDATE entries SET recall_count = 0").run(); // each recall counts, and the count is part of the score
       const before = getByIds.mock.calls.length;
       const ai = env.AI.run as ReturnType<typeof vi.fn>;
       const embeddingsBefore = ai.mock.calls.filter(([model]) => model === DEFAULTS.EMBEDDING_MODEL).length;

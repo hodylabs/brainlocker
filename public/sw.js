@@ -32,13 +32,25 @@ function parsePushPayload(event) {
   }
 }
 
-/** 'push' — src/push/send.ts's payload: {title, body?, entry_id?}. */
+/** A page of this dashboard, or null. A push must never be able to open another site. */
+function dashboardPath(path) {
+  if (typeof path !== "string") return null;
+  try {
+    const url = new URL(path, self.location.origin);
+    return url.origin === self.location.origin ? url.pathname + url.search + url.hash : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 'push': {title, body?, entry_id?} from src/push/send.ts, or {title, body, path?} from src/notify/push.ts. */
 function handlePush(event) {
   const payload = parsePushPayload(event);
   const title = payload.title || "Brain Locker";
+  const path = dashboardPath(payload.path);
   const options = {
     body: payload.body,
-    data: { entry_id: payload.entry_id || null },
+    data: { entry_id: payload.entry_id || null, ...(path ? { path } : {}) },
   };
   const showing = self.registration.showNotification(title, options);
   if (event && typeof event.waitUntil === "function") event.waitUntil(showing);
@@ -78,20 +90,26 @@ function handleNotificationClick(event) {
   if (notification && typeof notification.close === "function") notification.close();
 
   const entryId = notification && notification.data && notification.data.entry_id;
+  const path = dashboardPath(notification && notification.data && notification.data.path);
 
   const task = self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (clientList) => {
     // Unconditional, before either branch below — see the comment above.
     if (entryId && typeof stashPendingDueId === "function") await stashPendingDueId(entryId);
 
     for (const client of clientList) {
+      // A help page (public/help/) is not the app: it cannot show the memory the notification is about.
+      if (/^https?:\/\/[^/]+\/help(\/|$)/.test(client.url || "")) continue;
       if ("focus" in client) {
         if (entryId && typeof client.postMessage === "function") {
           client.postMessage({ type: "due-deep-link", entry_id: entryId });
         }
-        return client.focus();
+        const focused = client.focus();
+        // A page this worker does not control refuses to move; focusing it is still right.
+        if (path && typeof client.navigate === "function") await client.navigate(path).catch(() => {});
+        return focused;
       }
     }
-    const targetUrl = entryId ? `/?due=${encodeURIComponent(entryId)}#due/${encodeURIComponent(entryId)}` : "/";
+    const targetUrl = entryId ? `/?due=${encodeURIComponent(entryId)}#due/${encodeURIComponent(entryId)}` : path || "/";
     if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
     return undefined;
   });

@@ -72,7 +72,7 @@ describe("guard 2: tracked-data allowlist", () => {
   it("accepts exactly the committed shapes", () => {
     for (const f of [
       "test/eval/data/core/needles.jsonl", "test/eval/data/core/edges.jsonl", "test/eval/data/core/queries.jsonl", "test/eval/data/core/manifest.json",
-      "test/eval/data/core/replay.bge-small-en-v1.5.jsonl.gz", "test/eval/data/baselines/core-1k.bge-small-en-v1.5.json",
+      "test/eval/data/core/replay.embeddinggemma-2.jsonl.gz", "test/eval/data/baselines/core-1k.embeddinggemma-2.json",
     ]) expect(isAllowedDataFile(f), f).toBe(true);
   });
 

@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import vm from "node:vm";
 import { describe, it, expect } from "vitest";
+import { COMPANY, lockersCode } from "./_lockers-stub";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 
@@ -19,6 +20,7 @@ const SRC = [
   "public/utils.js",
   "public/js/i18n.js",
   "public/js/state.js",
+  "public/js/teams.js",
   "public/js/toast.js",
   "public/js/confirm-sheet.js",
   "public/js/recent.js",
@@ -105,7 +107,8 @@ function setup() {
   ctx.globalThis = ctx;
   vm.createContext(ctx);
   for (const f of SRC) vm.runInContext(readFileSync(resolve(ROOT, f), "utf8"), ctx);
-  vm.runInContext(`WORKER_URL = "http://localhost"; AUTH_TOKEN = "tok"; var TEAM_MODE = true`, ctx);
+  vm.runInContext(`WORKER_URL = "http://localhost"; AUTH_TOKEN = "tok"; TEAM_MODE = true`, ctx);
+  vm.runInContext(lockersCode([COMPANY]), ctx);
   ctx.initI18n("en");
   return ctx;
 }
@@ -135,7 +138,7 @@ describe("author lock on the list card", () => {
       expect(btn.getAttribute("aria-disabled"), `${sel} aria-disabled`).toBe("true");
       expect(btn.classList.contains("card-action-btn--locked"), `${sel} dimming`).toBe(true);
       // The same sentence the detail sheet uses, from the same catalog key.
-      expect(btn.title).toBe("Only the author can change a shared memory");
+      expect(btn.title).toBe("Only its author can change this memory");
     }
   });
 
@@ -149,6 +152,30 @@ describe("author lock on the list card", () => {
       expect(btn.classList.contains("card-action-btn--locked")).toBe(false);
       expect(btn.title).toBe("");
     }
+  });
+
+  it("a team that limits changes locks Append and Edit on the author's own card, says why, and leaves Forget", () => {
+    const ctx = setup();
+    const row = entry({ can_edit: true, edit_refusal: "This team limits who can add to it. Ask a team owner." });
+    const card = ctx.makeRecentCard(row);
+    for (const sel of [".append-btn", ".edit-btn"]) {
+      expect(card.querySelector(sel).disabled, sel).toBe(true);
+      expect(card.querySelector(sel).title).toContain("Your role in this locker");
+    }
+    expect(card.querySelector(".forget-btn").disabled).toBe(false);
+
+    ctx.applyAuthorLock(row);
+    const at = (id: string) => ctx.document.getElementById(id);
+    for (const id of ["view-btn-append", "view-btn-edit", "view-standing-stop", "view-held-release"]) expect(at(id).disabled, id).toBe(true);
+    expect(at("view-btn-forget").disabled).toBe(false);
+    ctx.renderViewStatusLockNote(row);
+    expect(at("view-status-lock-note").textContent).toBe("Your role in this locker does not let you change its memories. Ask one of its owners.");
+  });
+
+  it("someone else's card in that team still gives the author as the reason, on all three", () => {
+    const ctx = setup();
+    const card = ctx.makeRecentCard(entry({ can_edit: false, edit_refusal: "no" }));
+    for (const sel of AUTHORED) expect(card.querySelector(sel).title).toBe("Only its author can change this memory");
   });
 
   it("treats an absent can_edit as not locked, so a solo brain and an older Worker are untouched", () => {

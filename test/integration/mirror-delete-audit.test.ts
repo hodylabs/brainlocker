@@ -1,7 +1,7 @@
 /**
  * Mirror deletes and integration purges hard-delete rows, so each writes a
  * `deleted` entry_events row naming why (mirror or disconnect) and the provider.
- * A purge can remove many rows: its trail is ONE env.DB.batch, not one write per row.
+ * The event is in the batch that deletes the row; a purge of many rows writes them with one statement per chunk.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import worker from "../../src/index";
@@ -78,9 +78,6 @@ describe("mirror delete audit", () => {
     seedMirrored(1);
     const store = makeMirrorStore(env, { workspaceId: roots.ownerPersonalWorkspaceId, actorId: roots.ownerUserId }, undefined, "notion");
     await store.deleteEntry("page-0");
-    // Buffered, not one INSERT per delete inside the sync.
-    expect(await trail()).toHaveLength(0);
-    await store.flushAudit();
     const rows = await trail();
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ entry_id: "page-0", actor_id: roots.ownerUserId, event: "deleted" });
@@ -90,18 +87,19 @@ describe("mirror delete audit", () => {
   it("writes nothing when the row was already gone", async () => {
     const store = makeMirrorStore(env, undefined, undefined, "notion");
     await store.deleteEntry("missing");
-    await store.flushAudit();
     expect(await trail()).toHaveLength(0);
   });
 
-  it("a sync that deletes 120 items writes its trail in batches of at most 50, never one INSERT per delete", async () => {
+  it("a sync that deletes 120 items writes each event with its delete, and nothing after it", async () => {
     seedMirrored(120);
     const store = makeMirrorStore(env, { workspaceId: roots.ownerPersonalWorkspaceId, actorId: roots.ownerUserId }, undefined, "notion");
-    batches.length = 0;
+    batches.length = sqlite.batches.length = 0;
     for (let i = 0; i < 120; i++) await store.deleteEntry(`page-${i}`);
-    await store.flushAudit();
     expect(await trail()).toHaveLength(120);
-    expect(batches.filter(n => n >= 20)).toEqual([50, 50, 20]);
+    // MOVED: [50, 50, 20] audit batches after the deletes, which a run that ended before them lost.
+    expect(batches).toHaveLength(120);
+    const both = (sql: string[]) => sql.some((s) => /DELETE FROM entries\b/.test(s)) && sql.some((s) => /INSERT INTO entry_events\b/.test(s));
+    expect(sqlite.batches.filter(both)).toHaveLength(120);
   });
 });
 
@@ -140,12 +138,12 @@ describe("disconnect purge audit", () => {
     }
   });
 
-  it("the trail costs one batch whether the purge removes 4 rows or 12", async () => {
+  it("the trail costs the same whether the purge removes 4 rows or 12", async () => {
     await connectWithItems(4);
     await disconnect();
     await trail();
-    // The trash batch is 3 statements whatever the row count; the audit is the one batch of 4.
-    expect(batches.filter(n => n === 4)).toHaveLength(1);
+    // One batch of 8 statements whatever the row count, the trail among them.
+    expect(batches.filter(n => n === 8)).toHaveLength(1);
 
     // fresh brain, bigger purge
     sqlite.close();
@@ -164,16 +162,18 @@ describe("disconnect purge audit", () => {
     await connectWithItems(12);
     await disconnect();
     await trail();
-    expect(batches.filter(n => n === 12)).toHaveLength(1);
+    expect(batches.filter(n => n === 8)).toHaveLength(1);
+    expect(batches.filter(n => n === 12)).toHaveLength(0);
   });
 
-  it("a 200-row purge writes its trail in batches of at most 50, one per chunk of deletions", async () => {
+  it("a 200-row purge writes its trail in the four batches that delete", async () => {
     await connectWithItems(200);
     batches.length = 0;
     const body = await (await disconnect()).json() as any;
     expect(body.purged).toBe(200);
     expect(await trail()).toHaveLength(200);
-    expect(batches.filter(n => n >= 50)).toEqual([50, 50, 50, 50]);
+    expect(batches.filter(n => n === 8)).toHaveLength(4);
+    expect(batches.filter(n => n >= 50)).toEqual([]);
   });
 
   it("every deleted row has its event even when the purge dies before the connection is removed", async () => {
@@ -193,8 +193,8 @@ describe("disconnect purge audit", () => {
     const realBatch = db.batch.bind(db);
     // page-1 is deleted by another deleter between the purge's read and its batch.
     db.batch = async (stmts: unknown[]) => {
-      // The trash batch: insert, edges, entries, plus the D-RET restore hook's four (T-0089.2.4).
-      if (stmts.length === 7) await sqlite.db.prepare(`DELETE FROM entries WHERE id = 'page-1'`).run();
+      // The trash batch: insert, edges, entries, plus the D-RET restore hook's four (T-0089.2.4) and the trail.
+      if (stmts.length === 8) await sqlite.db.prepare(`DELETE FROM entries WHERE id = 'page-1'`).run();
       return realBatch(stmts);
     };
     const body = await (await disconnect()).json() as any;

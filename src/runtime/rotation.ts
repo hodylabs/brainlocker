@@ -1,3 +1,4 @@
+import { unreadLockerSql } from "../lib/lockers";
 import type { Env } from "../env";
 import { initializeDatabase } from "../db/init";
 
@@ -24,6 +25,8 @@ import { initializeDatabase } from "../db/init";
  * so on a fresh ring the first nights process the named workspaces and '' gets its
  * turn at the wrap-around — one turn per cycle, same as everyone else.
  *
+ * A closed locker (src/lib/lockers.ts) has no turn, and the passes leave it out of a whole-corpus run as well.
+ *
  * Race tolerance: two isolates firing together can both read the same cursor and both
  * advance it; the worst case is both processing the same slice, which is harmless
  * because these passes are idempotent. No CAS is worth adding for that.
@@ -43,7 +46,7 @@ export async function nextWorkspace(env: Env): Promise<string | null> {
 
     const { results } = await env.DB.prepare(
       // scope-exempt: cron: nextWorkspace takes no identity and has no caller — its whole job is to enumerate EVERY workspace in turn, so a scope clause would break the ring rather than secure it; `workspace_id > ?` is the cursor, not a filter, and one workspace id comes back, never a row
-      `SELECT DISTINCT workspace_id FROM entries WHERE workspace_id > ? ORDER BY workspace_id LIMIT 1`,
+      `SELECT DISTINCT workspace_id FROM entries WHERE workspace_id > ? AND NOT ${unreadLockerSql("workspace_id")} ORDER BY workspace_id LIMIT 1`,
     ).bind(current).all();
     let next = results[0]?.workspace_id as string | undefined;
 
@@ -51,7 +54,7 @@ export async function nextWorkspace(env: Env): Promise<string | null> {
       // Past the end of the ring (or an empty corpus): wrap to the first workspace.
       const wrap = await env.DB.prepare(
         // scope-exempt: cron: ring wrap-around; returns one workspace id, never a row
-        `SELECT DISTINCT workspace_id FROM entries ORDER BY workspace_id LIMIT 1`,
+        `SELECT DISTINCT workspace_id FROM entries WHERE NOT ${unreadLockerSql("workspace_id")} ORDER BY workspace_id LIMIT 1`,
       ).all();
       next = wrap.results[0]?.workspace_id as string | undefined;
       if (next === undefined) return null;

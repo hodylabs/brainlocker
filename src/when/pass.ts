@@ -4,9 +4,10 @@
  * as a commitment and, if so, when it is due.
  *
  * Budgeted hard, like every nightly pass sharing one scheduled() invocation:
- * at most WHEN_EXTRACT_PER_NIGHT model calls and, regardless of how many of
- * those are commitments, exactly one SELECT plus at most one batched UPDATE —
- * two D1 statements, well inside the ten this pass is held to.
+ * at most WHEN_EXTRACT_PER_NIGHT model calls, one SELECT, and at most one
+ * batched UPDATE and one cursor write per JUDGED_AT_A_TIME of them, so that a
+ * run that is ended on its way keeps what it was told: five D1 statements,
+ * inside the ten this pass is held to.
  *
  * The cursor is a KV keyset over (created_at, id), mirroring
  * src/insight/candidates.ts's ACCRUAL_CURSOR_KEY: cheap, and immune to a tie
@@ -48,10 +49,13 @@
  *     not one, so a single bad night for an otherwise-fine entry is not
  *     mistaken for a permanent block.
  */
+import { jobFailed } from "../sentry/report";
+import { unreadLockerSql } from "../lib/lockers";
 import type { Env } from "../env";
 import { DEFAULTS, resolveConfig, type Config } from "../config";
 import { WHEN_PASS_MAX_TOKENS } from "../constants";
 import { readStreamText } from "../lib/ai";
+import { AiPausedError, runLlm } from "../lib/ai-budget";
 import { initializeDatabase } from "../db/init";
 import { zonedMidnightMs } from "./timezone";
 import { openLoopSql } from "../memory/loops";
@@ -61,13 +65,21 @@ import { NOT_HELD_SQL } from "../quarantine/tags";
 /** Model calls spent per night, hard ceiling. */
 export const WHEN_EXTRACT_PER_NIGHT = 20;
 
+const JUDGED_AT_A_TIME = 5;
+
 /** Below this the model's own confidence says not to act on it. */
 export const WHEN_CONFIDENCE_THRESHOLD = 0.7;
 
 /** Overdue commitments are still worth surfacing; this bounds how overdue. */
 export const WHEN_MAX_PAST_MS = 30 * 24 * 60 * 60 * 1000;
 
+/**
+ * One position per locker, because a night reads one locker: a position they shared moved past the rows of all the
+ * others, and a closed locker's rows were never read after it opened again. The bare key is the shared one from before,
+ * where a locker without its own starts, and which a run over all lockers uses.
+ */
 export const WHEN_CURSOR_KEY = "when:cursor";
+const cursorKey = (workspaceId?: string | null) => (workspaceId == null ? WHEN_CURSOR_KEY : `${WHEN_CURSOR_KEY}:${workspaceId}`);
 
 /** Three consecutive nights failing on the SAME entry quarantines it. */
 export const WHEN_QUARANTINE_AFTER = 3;
@@ -118,18 +130,19 @@ export function parseWhenCursor(raw: string | null): WhenCursor | null {
 }
 
 /** Read-only: GET /extract/dry-run uses this to preview from the same position the real pass would start at. */
-export async function readWhenCursor(env: Env): Promise<WhenCursor | null> {
+export async function readWhenCursor(env: Env, workspaceId?: string | null): Promise<WhenCursor | null> {
   try {
-    return parseWhenCursor(await env.OAUTH_KV.get(WHEN_CURSOR_KEY));
+    const own = workspaceId == null ? null : await env.OAUTH_KV.get(cursorKey(workspaceId));
+    return parseWhenCursor(own ?? await env.OAUTH_KV.get(WHEN_CURSOR_KEY));
   } catch (e) {
     console.error("When-extraction cursor read failed; starting from the top (non-fatal):", e);
     return null;
   }
 }
 
-async function writeWhenCursor(env: Env, cursor: WhenCursor): Promise<void> {
+async function writeWhenCursor(env: Env, cursor: WhenCursor, workspaceId?: string | null): Promise<void> {
   try {
-    await env.OAUTH_KV.put(WHEN_CURSOR_KEY, JSON.stringify(cursor));
+    await env.OAUTH_KV.put(cursorKey(workspaceId), JSON.stringify(cursor));
   } catch (e) {
     console.error("When-extraction cursor write failed (non-fatal):", e);
   }
@@ -147,6 +160,7 @@ function candidateSql(hasCursor: boolean, scopeClause: string | null, now: numbe
           WHERE when_at IS NULL AND when_source IS NULL
             AND (${openLoopSql(now)} OR tags LIKE '%"volatility:volatile"%')
             AND ${NOT_HELD_SQL}
+            AND NOT ${unreadLockerSql("workspace_id")}
             ${cursorClause}
             ${sliceClause}
           ORDER BY created_at ASC, id ASC
@@ -185,7 +199,9 @@ export async function fetchWhenCandidates(
 export type CommitmentOutcome =
   | { outcome: "commitment"; what: string; dueAt: number; confidence: number; kind: "due" | "event" }
   | { outcome: "declined" }
-  | { outcome: "failed" };
+  | { outcome: "failed" }
+  // The daily AI limit: not asked. The pass stops here and starts from this memory next time.
+  | { outcome: "paused" };
 
 const ENTRY_EXCERPT_CHARS = 800;
 const MAX_WHAT_CHARS = 120;
@@ -266,13 +282,14 @@ Respond with JSON only. No text outside the JSON object.
     // config.WHEN_LLM_MODEL, deliberately not config.LLM_MODEL — see the cost
     // comment on constants.WHEN_PASS_MAX_TOKENS for why this defaults to the
     // same model INSIGHT_LLM_MODEL uses.
-    const stream = await (env.AI as any).run(config.WHEN_LLM_MODEL as any, {
+    const stream = await runLlm(env, config, "insights", config.WHEN_LLM_MODEL, {
       messages: [{ role: "user", content: prompt }],
       max_tokens: WHEN_PASS_MAX_TOKENS,
       stream: true,
     });
-    raw = await readStreamText(stream as ReadableStream);
+    raw = await readStreamText(stream);
   } catch (e) {
+    if (e instanceof AiPausedError) return { outcome: "paused" };
     // The call itself produced nothing to judge — stays eligible to be asked again.
     console.error("When-extraction call failed (non-fatal):", e);
     return { outcome: "failed" };
@@ -303,9 +320,9 @@ export interface WhenPassSummary {
   whenSkipped: number;
   /**
    * False only when this run judged at least one commitment but the batch
-   * that would have persisted it failed (Finding 1) — the run's whole cursor
-   * advance was rolled back, and every entry it looked at, judged or not,
-   * stays eligible to be asked about again. True otherwise, including the
+   * that would have persisted it failed (Finding 1): the cursor stays where
+   * the last batch that landed put it, and every entry looked at since, judged
+   * or not, stays eligible to be asked about again. True otherwise, including the
    * ordinary "found nothing to do" case.
    */
   ok: boolean;
@@ -318,27 +335,27 @@ export interface WhenPassSummary {
  */
 export async function runWhenExtractPass(
   env: Env,
-  _ctx: ExecutionContext,
+  ctx: ExecutionContext,
   workspaceId?: string | null,
 ): Promise<WhenPassSummary> {
   await initializeDatabase(env);
   const cfg = await resolveConfig(env);
   const now = Date.now();
 
-  const cursor = await readWhenCursor(env);
+  const cursor = await readWhenCursor(env, workspaceId);
 
   let candidates: WhenCandidate[] = [];
   try {
     const slice: ScopeClause | null = workspaceId != null ? { clause: "workspace_id = ?", bindings: [workspaceId] } : null;
     candidates = await fetchWhenCandidates(env, cursor, slice, WHEN_EXTRACT_PER_NIGHT);
   } catch (e) {
-    console.error("When-extraction candidate query failed (non-fatal):", e);
+    jobFailed(env, ctx, "when-extraction pass", e, "When-extraction candidate query failed (non-fatal):");
     return { whenExtracted: 0, whenJudged: 0, whenSkipped: 0, ok: true };
   }
 
   let whenJudged = 0;
   let whenSkipped = 0;
-  const writes: D1PreparedStatement[] = [];
+  let writes: D1PreparedStatement[] = [];
   // The position this run WOULD advance the cursor to, kept separate from
   // the write until the batch below (if any) actually lands — Finding 1.
   let nextPosition: { createdAt: number; id: string } | null = null;
@@ -346,8 +363,49 @@ export async function runWhenExtractPass(
   // Finding 2. Absent unless this run's loop stopped on a "failed" outcome.
   let nextFailure: { failedId: string; failCount: number } | undefined;
 
-  for (const candidate of candidates) {
+  let ok = true;
+  let whenExtracted = 0;
+  // Batched however many writes there are: the whole reason the loop below
+  // collects statements instead of running them as it goes. Nothing about
+  // the cursor position is written unless the batch succeeds: a
+  // judged-but-unpersisted commitment must stay eligible to be asked about
+  // again, not be silently skipped because the cursor said it was handled.
+  const save = async () => {
+    if (writes.length) {
+      try {
+        await env.DB.batch(writes);
+        whenExtracted += writes.length;
+        writes = [];
+      } catch (e) {
+        jobFailed(env, ctx, "when-extraction pass", e, "When-extraction batch write failed; not advancing the cursor this run (non-fatal):");
+        ok = false;
+        return;
+      }
+    }
+    // Quarantine's resulting position always wins over an in-progress
+    // failure streak on some OTHER, earlier id: nextFailure is already
+    // cleared in that branch below, so this just persists whichever of the
+    // two applies (or neither, on an empty candidate list).
+    const toWrite: WhenCursor = {
+      ...(nextPosition ? { createdAt: nextPosition.createdAt, id: nextPosition.id } : (cursor?.createdAt !== undefined ? { createdAt: cursor.createdAt, id: cursor.id! } : {})),
+      ...(nextFailure ? nextFailure : {}),
+    };
+    if (toWrite.createdAt !== undefined || toWrite.failedId !== undefined) {
+      await writeWhenCursor(env, toWrite, workspaceId);
+    }
+  };
+
+  for (const [i, candidate] of candidates.entries()) {
+    if (i && i % JUDGED_AT_A_TIME === 0) {
+      await save();
+      if (!ok) break;
+    }
     const verdict = await judgeCommitment(candidate.content, now, env, cfg);
+    if (verdict.outcome === "paused") {
+      // Not a failure of this memory: keep whatever streak it already had.
+      if (!nextPosition && cursor?.failedId) nextFailure = { failedId: cursor.failedId, failCount: cursor.failCount ?? 0 };
+      break;
+    }
     if (verdict.outcome === "failed") {
       const priorCount = cursor?.failedId === candidate.id ? (cursor.failCount ?? 0) : 0;
       const failCount = priorCount + 1;
@@ -376,36 +434,7 @@ export async function runWhenExtractPass(
     }
   }
 
-  // One batch however many writes it carries — the whole reason the loop
-  // above collects statements instead of running them as it goes. Nothing
-  // about this run's cursor position is written unless this succeeds: a
-  // judged-but-unpersisted commitment must stay eligible to be asked about
-  // again, not be silently skipped because the cursor said it was handled.
-  let ok = true;
-  let whenExtracted = 0;
-  if (writes.length) {
-    try {
-      await env.DB.batch(writes);
-      whenExtracted = writes.length;
-    } catch (e) {
-      console.error("When-extraction batch write failed; not advancing the cursor this run (non-fatal):", e);
-      ok = false;
-    }
-  }
-
-  if (ok) {
-    // Quarantine's resulting position always wins over an in-progress
-    // failure streak on some OTHER, earlier id — nextFailure is already
-    // cleared in that branch above, so this just persists whichever of the
-    // two applies (or neither, on an empty candidate list).
-    const toWrite: WhenCursor = {
-      ...(nextPosition ? { createdAt: nextPosition.createdAt, id: nextPosition.id } : (cursor?.createdAt !== undefined ? { createdAt: cursor.createdAt, id: cursor.id! } : {})),
-      ...(nextFailure ? nextFailure : {}),
-    };
-    if (toWrite.createdAt !== undefined || toWrite.failedId !== undefined) {
-      await writeWhenCursor(env, toWrite);
-    }
-  }
+  if (ok) await save();
 
   return { whenExtracted, whenJudged, whenSkipped, ok };
 }

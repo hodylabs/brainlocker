@@ -1,6 +1,7 @@
 // Auto-create for a write that names an unknown project: silent, best effort, one statement.
 import type { Env } from "../env";
 import { adminAuditEvent } from "../lib/admin-audit";
+import { slugForLog } from "../secrets/sensitive";
 import { ensureProject } from "./registry";
 
 /**
@@ -19,7 +20,7 @@ export async function autoCreateProject(
         actorId: target.actorId,
         workspaceId: target.workspaceId,
         event: "project_autocreated",
-        payload: { slug: target.slug },
+        payload: { slug: slugForLog(target.slug) },
       });
     }
   } catch (e) {

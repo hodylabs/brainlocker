@@ -1,0 +1,30 @@
+Brain Locker
+Copyright (C) 2026 HodyLabs LLC
+
+Brain Locker, from version 0.6.0 on, is under the Brain Locker License 1.0, in
+the file LICENSE. Personal and family use is free. A company needs a Business
+license once 5 people or more can sign in: see COMMERCIAL-LICENSE.md.
+
+It comes as is, WITHOUT ANY WARRANTY, as far as the law allows.
+
+Source code:       https://github.com/hodylabs/brainlocker
+Business license:  https://github.com/hodylabs/brainlocker/blob/main/COMMERCIAL-LICENSE.md
+
+The license covers the code, not the name. "Brain Locker" and its logo are names
+and marks of HodyLabs LLC, and no right to use them is given. Please give a
+changed version a name and a logo of its own. You may always say that it is
+based on Brain Locker.
+
+Brain Locker was developed from second-brain-cloudflare, called Second Brain, by
+Rahil Pirani (https://github.com/rahilp/second-brain-cloudflare). The parts that
+come from there, by him and the contributors to that project, are under the MIT
+license and stay under it. Its text and the original copyright notice are in the
+file LICENSE-UPSTREAM. Whatever is also in that project you may use under the
+MIT license, also when you took it from here.
+
+The history of this repository up to commit d879365b is the history of that
+project, with its name changed, and is under the MIT license. What HodyLabs LLC
+added after it is under the Brain Locker License.
+
+Brain Locker 0.2.0 to 0.5.1 were given out under the GNU Affero General Public
+License, version 3. Copies of those versions stay under that license.

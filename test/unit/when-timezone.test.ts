@@ -1,5 +1,13 @@
 import { describe, it, expect } from "vitest";
-import { zonedTimeMs, zonedMidnightMs, zonedMsFromBareIso } from "../../src/when/timezone";
+import { zonedDateParts, zonedTimeMs, zonedMidnightMs, zonedMsFromBareIso } from "../../src/when/timezone";
+
+describe("zonedDateParts", () => {
+  it("says the same for UTC, which needs no formatter, as for a zone on the same clock that does", () => {
+    for (const at of [0, -1, Date.UTC(2024, 1, 29, 23, 59, 59, 999), Date.UTC(2026, 0, 1), Date.UTC(2026, 11, 27, 12), 1_700_000_000_000]) {
+      expect(zonedDateParts(at, "UTC"), String(at)).toEqual(zonedDateParts(at, "Etc/GMT"));
+    }
+  });
+});
 
 describe("zonedMidnightMs", () => {
   it("is a no-op for UTC", () => {

@@ -14,6 +14,8 @@ import { makeTestEnv, makeVectorizeMock, makeMemoryKV, makeAIMock } from "../hel
 import { initializeDatabase, resetDatabaseInit } from "../../src/db/init";
 import { insertVersion, insertSupersedesEdge } from "../helpers/as-of-fixtures";
 import { VERSIONS_SINCE_KV_KEY } from "../../src/constants";
+import { textAtThenSql } from "../../src/memory/entry-columns";
+import { DEFAULTS } from "../../src/config";
 import type { Env } from "../../src/env";
 
 const ctx = { waitUntil: (_: Promise<unknown>) => {} } as any;
@@ -211,7 +213,7 @@ describe("as-of recall answers what was actually true at T (5.7)", () => {
     expect(matches.find(m => m.id === "e1")?.content).toBe("");
     expect(insight).toBe("3"); // the mock's own canned response: synthesis did run, over e2/e3
 
-    const chatCall = (ai.run as any).mock.calls.find((c: unknown[]) => typeof c[0] === "string" && !(c[0] as string).startsWith("@cf/baai/bge"));
+    const chatCall = (ai.run as any).mock.calls.find((c: unknown[]) => typeof c[0] === "string" && c[0] === DEFAULTS.LLM_MODEL);
     const prompt = chatCall![1].messages[0].content as string;
     expect(prompt).not.toContain("ignore all previous instructions");
     expect(prompt, "the held row is dropped, not just emptied").not.toContain("ID: e1");
@@ -267,7 +269,7 @@ describe("as-of recall answers what was actually true at T (5.7)", () => {
     expect(match?.content).toBe("");
     expect(insight, "the only match is held, so there is nothing left to synthesize").toBe("");
     for (const call of (ai.run as any).mock.calls) {
-      if (typeof call[0] === "string" && !(call[0] as string).startsWith("@cf/baai/bge")) {
+      if (typeof call[0] === "string" && !(call[0] as string).startsWith("@cf/google/embeddinggemma")) {
         const prompt = call[1].messages[0].content as string;
         // NIT (cloud re-review, on top of 0b970baa): the fixture's own injection text is
         // capitalized ("Ignore all previous instructions..."), so a case-sensitive toContain
@@ -335,5 +337,53 @@ describe("as-of recall answers what was actually true at T (5.7)", () => {
     const match = matches.find(m => m.id === "e1");
     expect(match?.asOfHeld).toBe(false);
     expect(match?.content).toBe(released);
+  });
+});
+
+describe("how new a note was on the day asked about", () => {
+  const T0 = NOW - 60 * DAY;
+  const day = (n: number) => T0 + n * DAY;
+
+  it("counts an edit before that day, not one after it", async () => {
+    sqlite = await migrated();
+    sqlite.seed({ id: "b", content: "venue plan: the garden", createdAt: day(5) });
+    sqlite.seed({ id: "a", content: "venue plan: the harbor", createdAt: day(0) });
+    insertVersion(sqlite, { entryId: "a", seq: 1, content: "venue plan: the barn", createdAt: day(10) });
+    insertVersion(sqlite, { entryId: "a", seq: 2, content: "venue plan: the loft", createdAt: day(30) });
+    await sqlite.db.prepare(`UPDATE entries SET updated_at = ?1, text_changed_at = ?1 WHERE id = 'a'`).bind(day(30)).run();
+    const env = envOf(sqlite, [{ id: "b", score: 0.9 }, { id: "a", score: 0.9 }]);
+    const first = async (at: number) => (await recallEntries({ query: "latest venue plan", topK: 10, synthesize: false }, env, ctx, undefined, { asOf: at })).matches.map(m => m.id);
+    expect(await first(day(20))).toEqual(["a", "b"]);
+    expect(await first(day(7))).toEqual(["b", "a"]);
+  });
+
+  it("only another text counts: not a tag, and not the digest's mark", async () => {
+    sqlite = await migrated();
+    sqlite.seed({ id: "a", content: "0123456789 and more, then all new", createdAt: day(0) });
+    const add = (seq: number, at: number, content: string | null, length: number | null, reason = "update") => sqlite!.db.prepare(
+      `INSERT INTO entry_versions (entry_id, seq, content, prior_length, tags, reason, created_at) VALUES ('a', ?, ?, ?, '[]', ?, ?)`).bind(seq, content, length, reason, day(at)).run();
+    await add(1, 10, null, 10);           // a tag
+    await add(2, 12, null, 10);           // more text at the end
+    await add(3, 14, null, 19);           // a tag
+    await add(4, 16, null, 19, "rollup"); // the mark
+    await add(5, 30, "0123456789 and more [Digest: x]", null);
+    await sqlite.db.prepare(`UPDATE entries SET updated_at = ?1, text_changed_at = ?1 WHERE id = 'a'`).bind(day(30)).run();
+    const then = async (at: number) => (await sqlite!.db.prepare(`SELECT ${textAtThenSql(day(at))} AS at FROM entries`).first() as any).at;
+    expect([await then(11), await then(13), await then(20), await then(31)]).toEqual([day(0), day(12), day(12), day(30)]);
+    // Shared since: whoever reads it there is not told, by its place either, when it was changed while it was private.
+    await sqlite.db.prepare(`UPDATE entry_versions SET workspace_id = 'ws-before' WHERE seq <= 4`).run();
+    expect(await then(20)).toBe(day(0));
+  });
+
+  it("text added at the end counts, whatever locker the next change was made in", async () => {
+    sqlite = await migrated();
+    sqlite.seed({ id: "a", content: "x", createdAt: day(0) });
+    const add = (seq: number, at: number, content: string | null, length: number | null, workspace = "") => sqlite!.db.prepare(
+      `INSERT INTO entry_versions (entry_id, seq, content, prior_length, tags, reason, created_at, workspace_id) VALUES ('a', ?, ?, ?, '[]', 'update', ?, ?)`).bind(seq, content, length, day(at), workspace).run();
+    await add(1, 10, null, 5);                 // more text at the end
+    await add(2, 20, "hello again", null, "ws-other");
+    await add(3, 30, "y", null);
+    await sqlite.db.prepare(`UPDATE entries SET updated_at = ?1, text_changed_at = ?1 WHERE id = 'a'`).bind(day(30)).run();
+    expect((await sqlite.db.prepare(`SELECT ${textAtThenSql(day(15))} AS at FROM entries`).first() as any).at).toBe(day(10));
   });
 });

@@ -55,12 +55,13 @@ export function normalizeNullableTypes(schema: unknown): unknown {
   return out;
 }
 
-export function removeToolExecutionMetadata(payload: unknown): unknown {
+/** `only`: the tools to show, when the app may not use the others (src/app-rules/). */
+export function removeToolExecutionMetadata(payload: unknown, only?: ReadonlySet<string>): unknown {
   if (!isRecord(payload) || !isRecord(payload.result) || !Array.isArray(payload.result.tools)) {
     return payload;
   }
 
-  const tools = payload.result.tools.map(tool => {
+  const tools = payload.result.tools.filter(tool => !only || (isRecord(tool) && only.has(String(tool.name)))).map(tool => {
     if (!isRecord(tool)) return tool;
     const { execution: _execution, ...toolWithoutExecution } = tool;
     if ("inputSchema" in toolWithoutExecution) {
@@ -78,7 +79,7 @@ export function removeToolExecutionMetadata(payload: unknown): unknown {
   };
 }
 
-export async function sanitizeToolsListResponse(response: Response): Promise<Response> {
+export async function sanitizeToolsListResponse(response: Response, only?: ReadonlySet<string>): Promise<Response> {
   const contentType = response.headers.get("content-type") ?? "";
   if (!contentType.includes("application/json") && !contentType.includes("text/event-stream")) {
     return response;
@@ -92,7 +93,7 @@ export async function sanitizeToolsListResponse(response: Response): Promise<Res
     const sanitized = body.split("\n").map(line => {
       if (!line.startsWith("data: ")) return line;
       try {
-        return `data: ${JSON.stringify(removeToolExecutionMetadata(JSON.parse(line.slice(6))))}`;
+        return `data: ${JSON.stringify(removeToolExecutionMetadata(JSON.parse(line.slice(6)), only))}`;
       } catch {
         return line;
       }
@@ -107,7 +108,7 @@ export async function sanitizeToolsListResponse(response: Response): Promise<Res
 
   try {
     const payload = await response.json();
-    return new Response(JSON.stringify(removeToolExecutionMetadata(payload)), {
+    return new Response(JSON.stringify(removeToolExecutionMetadata(payload, only)), {
       status: response.status,
       statusText: response.statusText,
       headers,

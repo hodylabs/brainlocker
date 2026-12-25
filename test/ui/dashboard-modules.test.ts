@@ -115,6 +115,19 @@ describe("dashboard modules", () => {
     }
   });
 
+  it("the About links are as high as a finger on a phone, each line clear of the next", () => {
+    const css = readFileSync(resolve(ROOT, "public/css/main.css"), "utf8");
+    expect(css).toMatch(/\.about-credits a \{ display: inline-block; min-width: 44px; line-height: 44px; \}\s*\.about-credits-line \{ margin: 0; \}/);
+  });
+
+  it("the questions on Home stay one line that scrolls, and Home takes a finger on a phone", () => {
+    const css = readFileSync(resolve(ROOT, "public/css/main.css"), "utf8");
+    expect(css).not.toMatch(/\.quick \.suggestions-row \{[^}]*flex-wrap: wrap;/);
+    const phone = readFileSync(resolve(ROOT, "public/css/board.css"), "utf8").split("@media (max-width: 767px)")[1];
+    expect(phone).toMatch(/\.seg button::after,\s*\.panel-act::after,\s*\.panel-head \.btn-sm::after \{[^}]*height: 44px;/);
+    expect(phone).toMatch(/\.bar,\s*button\.legend-item,\s*\.graph-chip \{\s*min-height: 44px;/);
+  });
+
   it("renderAboutCredits populates #about-credits without throwing", () => {
     const creditsRoot = {
       innerHTML: "",
@@ -141,9 +154,13 @@ describe("dashboard modules", () => {
     vm.runInContext(readFileSync(resolve(ROOT, "public/credits.js"), "utf8"), sandbox);
     expect(typeof sandbox.renderAboutCredits).toBe("function");
     (sandbox.renderAboutCredits as () => void)();
-    expect(creditsRoot.innerHTML).toMatch(/Created by/);
-    expect(creditsRoot.innerHTML).toMatch(/Maintainers/);
-    expect(creditsRoot.innerHTML).toMatch(/Rahil Pirani/);
+    const text = creditsRoot.innerHTML.replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim();
+    expect(text).toBe("Brain Locker is made by HodyLabs. It was developed from Second" + " Brain, the open source project by Rahil Pirani and its contributors. Website · Docs Brain Locker License · Source code · Licenses");
+    expect(creditsRoot.innerHTML).toContain('href="https://github.com/rahilp"');
+    expect(creditsRoot.innerHTML).toContain('href="https://github.com/hodylabs/brainlocker"');
+    expect(creditsRoot.innerHTML).toContain('href="/licenses.html"');
+    expect(creditsRoot.innerHTML).toContain('href="https://brainlocker.dev"');
+    expect(creditsRoot.innerHTML).toContain('href="https://docs.brainlocker.dev"');
   });
 });
 

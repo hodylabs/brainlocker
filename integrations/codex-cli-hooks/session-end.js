@@ -3,7 +3,7 @@
 // SessionEnd hook for Codex CLI: fast dispatcher only. Per the hard constraint
 // this adapter was built against, Codex's SessionEnd hook is capped at a 1s
 // default timeout and a 3s max (see install.sh's hooks.json entry and
-// README.md's "Unverified" section) - nowhere near enough to read a
+// README.md's "Not tested in a live session yet" section) - nowhere near enough to read a
 // transcript, call the Worker and wait on an embedding. So this file does the
 // minimum possible: read stdin, decide whether there is anything to capture,
 // and hand the real work to capture-worker.js in a DETACHED, unref'd child
@@ -11,7 +11,7 @@
 //
 // Whether Codex actually lets that child outlive the parent hook process is
 // UNVERIFIED - this is the one piece of this adapter that most needs a real
-// smoke test (see README.md's smoke-test list).
+// smoke test (see README.md's "Try it yourself").
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');

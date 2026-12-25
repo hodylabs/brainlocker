@@ -1,14 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { Identity } from "../../src/lib/identity";
-import { scopeWrite } from "../../src/lib/scope";
+import { scopeWrite, ScopeWriteError, TEAM_REQUIRED_MESSAGE } from "../../src/lib/scope";
+import { makeIdentity } from "../helpers/make-identity";
 
-const member: Identity = {
+const member: Identity = makeIdentity({
   userId: "member",
   role: "member",
   personalWorkspaceId: "ws-personal",
   companyWorkspaceIds: ["ws-team-a", "ws-team-b"],
   defaultShare: "",
-};
+});
 
 describe("scopeWrite", () => {
   it("rejects an explicitly named team that the caller cannot write to", () => {
@@ -20,7 +21,7 @@ describe("scopeWrite", () => {
 
   it("keeps the explicit team and the existing defaults for valid writes", () => {
     expect(scopeWrite(member, "company", "ws-team-b")).toBe("ws-team-b");
-    expect(scopeWrite(member, "company")).toBe("ws-team-a");
+    expect(scopeWrite({ ...member, defaultTeamId: "ws-team-a" }, "company")).toBe("ws-team-a");
     expect(scopeWrite(member, "personal")).toBe("ws-personal");
     expect(scopeWrite(member)).toBe("ws-personal");
     expect(scopeWrite({ ...member, companyWorkspaceIds: [] }, "company")).toBe("ws-personal");
@@ -64,7 +65,7 @@ describe("scopeWrite typed error", () => {
 
   it("[CP1-T02] message points to list_teams and GET /team/workspaces", async () => {
     const e = await expectScopeWriteError((s) => s.scopeWrite(member, "company", "ws-foreign"));
-    expect(e.message).toMatch(/team must be one of your teams/);
+    expect(e.message).toMatch(/team must be the ID of a locker you are in/);
     expect(e.message).toContain("list_teams");
     expect(e.message).toContain("GET /team/workspaces");
   });
@@ -105,12 +106,33 @@ describe("scopeWrite typed error", () => {
   });
 
   it("[CP1-T08] company write with no team goes to the default team", () => {
-    expect(scopeWrite(member, "company")).toBe("ws-team-a");
+    expect(scopeWrite({ ...member, defaultTeamId: "ws-team-a" }, "company")).toBe("ws-team-a");
     expect(scopeWrite(noTeams, "company")).toBe("ws-personal");
   });
 
   it("[CP1-T09] company write naming an own team lands in that team", () => {
     expect(scopeWrite(member, "company", "ws-team-b")).toBe("ws-team-b");
     expect(scopeWrite(member, "company", "ws-team-a")).toBe("ws-team-a");
+  });
+});
+
+describe("scopeWrite with a default team", () => {
+  const two = makeIdentity({ personalWorkspaceId: "ws-personal", companyWorkspaceIds: ["ws-a", "ws-b"] });
+
+  it("names a team, then the default, then the only team, then refuses", () => {
+    expect(scopeWrite({ ...two, defaultTeamId: "ws-b" }, "company")).toBe("ws-b");
+    expect(scopeWrite({ ...two, defaultTeamId: "ws-b" }, "company", "ws-a")).toBe("ws-a");
+    expect(scopeWrite({ ...two, companyWorkspaceIds: ["ws-a"], defaultTeamId: "" }, "company")).toBe("ws-a");
+    expect(scopeWrite({ ...two, companyWorkspaceIds: [], defaultTeamId: "" }, "company")).toBe("ws-personal");
+    expect(() => scopeWrite({ ...two, defaultTeamId: "" }, "company")).toThrow(TEAM_REQUIRED_MESSAGE);
+    expect(scopeWrite({ ...two, defaultTeamId: "" }, "personal")).toBe("ws-personal");
+  });
+
+  it("refuses with a typed 400, and ignores a default that is not one of their teams", () => {
+    const e = caught(() => scopeWrite({ ...two, defaultTeamId: "" }, "company")) as ScopeWriteError;
+    expect(e).toBeInstanceOf(ScopeWriteError);
+    expect(e.status).toBe(400);
+    expect(e.message).toBe(TEAM_REQUIRED_MESSAGE);
+    expect(() => scopeWrite({ ...two, defaultTeamId: "ws-elsewhere" }, "company")).toThrow(TEAM_REQUIRED_MESSAGE);
   });
 });

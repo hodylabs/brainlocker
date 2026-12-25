@@ -128,7 +128,8 @@ describe("POST /team/members/remove with a failing Vectorize index", () => {
     const res = await removeRequest(member.userId);
     expect(res.status).toBe(200);
     const body = await res.json() as { ok: boolean; removedEntries: number; removedVectors: number };
-    expect(body).toMatchObject({ ok: true, removedEntries: 1, removedVectors: VECTORIZE_DELETE_MAX_IDS_PER_CALL });
+    // Deleted now or queued for the drain: every one of them is accounted for.
+    expect(body).toMatchObject({ ok: true, removedEntries: 1, removedVectors: overCap });
     await settle();
 
     const deletedByFirstCall = (env.VECTORIZE.deleteByIds as any).mock.calls.flat(2) as string[];
@@ -138,5 +139,78 @@ describe("POST /team/members/remove with a failing Vectorize index", () => {
     await drainPendingVectorDeletes(env, overCap);
     const deletedTotal = (env.VECTORIZE.deleteByIds as any).mock.calls.flat(2) as string[];
     expect(new Set(deletedTotal)).toEqual(new Set(ids));
+  });
+
+  it("KV reads failing during the removal lose nothing: the ids the cap left are queued and the drain deletes them", async () => {
+    const { member } = await createMember(env, { name: "Ada" });
+    const overCap = VECTORIZE_DELETE_MAX_IDS_PER_CALL + 2;
+    const ids = Array.from({ length: overCap }, (_, i) => `v-p4-${i}`);
+    await sqlite.db.prepare(
+      `INSERT INTO entries (id, content, tags, source, created_at, vector_ids, workspace_id, actor_id)
+       VALUES ('p4', 'private', '[]', 'api', 1, ?, ?, ?)`,
+    ).bind(JSON.stringify(ids), member.personalWorkspaceId, member.userId).run();
+    env.VECTORIZE = makeVectorizeMock({ getByIds: ownedBy(Object.fromEntries(ids.map((id) => [id, "p4"]))) });
+    const kv = makeMemoryKV();
+    env.OAUTH_KV = kv;
+    // An old queue is already waiting, and reading any of it fails while the removal runs.
+    await kv.put("vectorize:pending-deletes", JSON.stringify([{ entryId: "older", vectorIds: ["v-older"] }]));
+    const get = kv.get;
+    (kv as any).get = async (k: string, ...rest: unknown[]) => {
+      if (String(k).startsWith("vectorize:pending-deletes")) throw new Error("KV is down");
+      return (get as any)(k, ...rest);
+    };
+
+    const res = await removeRequest(member.userId);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, removedEntries: 1, removedVectors: overCap });
+    await settle();
+    (kv as any).get = get;
+
+    await drainPendingVectorDeletes(env, overCap);
+    const deleted = new Set((env.VECTORIZE.deleteByIds as any).mock.calls.flat(2) as string[]);
+    for (const id of ids) expect(deleted.has(id)).toBe(true);
+    expect((await kv.list({ prefix: "vectorize:pending-deletes" })).keys).toEqual([]);
+  });
+
+  it("a Vectorize failure queues the ids instead of dropping them, and the drain deletes them later", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { member } = await createMember(env, { name: "Ada" });
+    await sqlite.db.prepare(
+      `INSERT INTO entries (id, content, tags, source, created_at, vector_ids, workspace_id, actor_id)
+       VALUES ('p5', 'private', '[]', 'api', 1, '["v-p5"]', ?, ?)`,
+    ).bind(member.personalWorkspaceId, member.userId).run();
+    const deleteByIds = vi.fn().mockRejectedValueOnce(new Error("vectorize down")).mockResolvedValue({});
+    env.VECTORIZE = makeVectorizeMock({ deleteByIds, getByIds: ownedBy({ "v-p5": "p5" }) });
+    env.OAUTH_KV = makeMemoryKV();
+
+    expect(await (await removeRequest(member.userId)).json()).toMatchObject({ ok: true, removedVectors: 1 });
+    await settle();
+    await drainPendingVectorDeletes(env);
+    expect(deleteByIds).toHaveBeenLastCalledWith(["v-p5"]);
+    expect((await env.OAUTH_KV.list({ prefix: "vectorize:pending-deletes" })).keys).toEqual([]);
+    vi.restoreAllMocks();
+  });
+
+  it("a queue write that fails is not counted as removed", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { member } = await createMember(env, { name: "Ada" });
+    const overCap = VECTORIZE_DELETE_MAX_IDS_PER_CALL + 3;
+    const ids = Array.from({ length: overCap }, (_, i) => `v-p6-${i}`);
+    await sqlite.db.prepare(
+      `INSERT INTO entries (id, content, tags, source, created_at, vector_ids, workspace_id, actor_id)
+       VALUES ('p6', 'private', '[]', 'api', 1, ?, ?, ?)`,
+    ).bind(JSON.stringify(ids), member.personalWorkspaceId, member.userId).run();
+    env.VECTORIZE = makeVectorizeMock({ getByIds: ownedBy(Object.fromEntries(ids.map((id) => [id, "p6"]))) });
+    const kv = makeMemoryKV();
+    const put = kv.put;
+    (kv as any).put = async (k: string, ...rest: unknown[]) => {
+      if (String(k).startsWith("vectorize:pending-deletes")) throw new Error("KV is down");
+      return (put as any)(k, ...rest);
+    };
+    env.OAUTH_KV = kv;
+
+    expect(await (await removeRequest(member.userId)).json()).toMatchObject({ ok: true, removedVectors: VECTORIZE_DELETE_MAX_IDS_PER_CALL });
+    await settle();
+    vi.restoreAllMocks();
   });
 });

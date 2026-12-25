@@ -68,10 +68,10 @@ describe("member removal keeps history consistent", () => {
     const P = m.personalWorkspaceId;
     t.seed("big", { workspace_id: P, actor_id: m.userId, vector_ids: '["vx"]' });
     const total = MEMBER_HISTORY_CHUNK * MEMBER_HISTORY_MAX_CHUNKS + 500;
-    await t.sqlite.db.exec(`
+    await t.sqlite.db.prepare(`
       WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${total})
       INSERT INTO entry_versions (entry_id, workspace_id, seq, content, prior_length, tags, actor_id, channel, reason, created_at)
-      SELECT 'big', '${P}', i, 'v', NULL, '[]', '', 'rest', 'update', i FROM n`);
+      SELECT 'big', '${P}', i, 'v', NULL, '[]', '', 'rest', 'update', i FROM n`).run();
 
     const first = await remove(m.userId);
     expect(first.status).toBe(202);
@@ -102,10 +102,10 @@ describe("member removal keeps history consistent", () => {
     const m = await withMember();
     const P = m.personalWorkspaceId;
     t.seed("big", { workspace_id: P, actor_id: m.userId });
-    await t.sqlite.db.exec(`
+    await t.sqlite.db.prepare(`
       WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3500)
       INSERT INTO entry_versions (entry_id, workspace_id, seq, content, prior_length, tags, actor_id, channel, reason, created_at)
-      SELECT 'big', '${P}', i, 'v', NULL, '[]', '', 'rest', 'update', i FROM n`);
+      SELECT 'big', '${P}', i, 'v', NULL, '[]', '', 'rest', 'update', i FROM n`).run();
     t.sqlite.issued.length = 0;
     await remove(m.userId);
     expect(t.sqlite.issued.filter((s) => /SELECT DISTINCT entry_id FROM entry_versions/.test(s))).toHaveLength(1);
@@ -116,10 +116,10 @@ describe("member removal keeps history consistent", () => {
     const P = m.personalWorkspaceId;
     t.seed("big", { workspace_id: P, actor_id: m.userId });
     await seedVersionsFor(t, [], 0);
-    await t.sqlite.db.exec(`
+    await t.sqlite.db.prepare(`
       WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10500)
       INSERT INTO entry_versions (entry_id, workspace_id, seq, content, prior_length, tags, actor_id, channel, reason, created_at)
-      SELECT 'big', '${P}', i, 'v', NULL, '[]', '', 'rest', 'update', i FROM n`);
+      SELECT 'big', '${P}', i, 'v', NULL, '[]', '', 'rest', 'update', i FROM n`).run();
     expect((await remove(m.userId)).status).toBe(202);
 
     const night = await runNightlyCleanup(t.env);
@@ -139,10 +139,10 @@ describe("member removal keeps history consistent", () => {
     const P = m.personalWorkspaceId;
     t.seed("big", { workspace_id: P, actor_id: m.userId, vector_ids: JSON.stringify(vectorIds) });
     await seedVersionsFor(t, [], 0);
-    await t.sqlite.db.exec(`
+    await t.sqlite.db.prepare(`
       WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10500)
       INSERT INTO entry_versions (entry_id, workspace_id, seq, content, prior_length, tags, actor_id, channel, reason, created_at)
-      SELECT 'big', '${P}', i, 'v', NULL, '[]', '', 'rest', 'update', i FROM n`);
+      SELECT 'big', '${P}', i, 'v', NULL, '[]', '', 'rest', 'update', i FROM n`).run();
     expect((await remove(m.userId)).status).toBe(202);
 
     // The nightly run finishes the D1 side (done:true) and its own vector delete is capped.
@@ -163,10 +163,10 @@ describe("member removal keeps history consistent", () => {
     const { member: m2 } = await createMember(t.env, { name: "Bea" });
     for (const [m, id] of [[m1, "b1"], [m2, "b2"]] as const) {
       t.seed(id, { workspace_id: m.personalWorkspaceId, actor_id: m.userId });
-      await t.sqlite.db.exec(`
+      await t.sqlite.db.prepare(`
         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 12000)
         INSERT INTO entry_versions (entry_id, workspace_id, seq, content, prior_length, tags, actor_id, channel, reason, created_at)
-        SELECT '${id}', '${m.personalWorkspaceId}', i, 'v', NULL, '[]', '', 'rest', 'update', i FROM n`);
+        SELECT '${id}', '${m.personalWorkspaceId}', i, 'v', NULL, '[]', '', 'rest', 'update', i FROM n`).run();
     }
     // Claim both removals (each answers 202 and leaves history behind).
     expect((await remove(m1.userId)).status).toBe(202);
@@ -181,7 +181,9 @@ describe("member removal keeps history consistent", () => {
     expect(before - after).toBe(2000);
     expect(night.rowsWritten).toBeLessThanOrEqual(NIGHTLY_CLEANUP_ROWS);
     // Pinned: purge read 1, probe 1, id reads 2, chunks 3 (1,000 + 1,000 + the empty one), vector read 1,
-    // counts 1, final batch 1, member_removed audit 1. A full 10-chunk night is 18.
+    // counts 1, final batch 1. A full 10-chunk night is 17.
+    // MOVED 11 -> 12: the sign-in cleanup reads the saved settings to learn single sign-on is off (src/settings/secrets.ts).
+    // MOVED 12 -> 11: member_removed is written in the final batch.
     expect(executions).toBe(11);
   });
 });

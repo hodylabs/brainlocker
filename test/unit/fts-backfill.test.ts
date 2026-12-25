@@ -356,7 +356,7 @@ describe("checkFtsIntegrity", () => {
     const allSql = [...d1.issued.filter(s => s !== "BATCH"), ...d1.batches.flat()];
 
     const planDetails = async (sql: string): Promise<string[]> =>
-      ((await d1.db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all()).results as { detail: string }[]).map(r => r.detail);
+      ((await d1.db.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...(sql.match(/\?/g) ?? []).map(() => null)).all()).results as { detail: string }[]).map(r => r.detail);
     const entriesScans: string[] = [];
     for (const sql of allSql) {
       if (!/\bFROM\s+entries\b/i.test(sql)) continue;

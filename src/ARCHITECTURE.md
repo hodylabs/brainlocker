@@ -8,7 +8,7 @@ Incremental split of the former monolithic `index.ts`. Entry point remains `src/
 |-------|------|-----------------|
 | Pure | `memory/`, `text/`, `recall/math.ts`, `recall/rrf.ts` | `constants.ts` only |
 | Infra | `env.ts`, `constants.ts`, `lib/`, `db/` | pure, same layer |
-| Domain | `capture/`, `recall/`, `graph/`, `compression/`, `integrations/`, `projects/` | infra, pure, domain peers |
+| Domain | `capture/`, `recall/`, `graph/`, `compression/`, `integrations/`, `projects/`, `skills/` | infra, pure, domain peers |
 | Edge | `routes/`, `mcp/`, `oauth/` | domain, infra |
 | Entry | `index.ts` | edge only (+ wiring) |
 
@@ -42,6 +42,9 @@ Incremental split of the former monolithic `index.ts`. Entry point remains `src/
 | staleness pass + classifier | `staleness/*` |
 | integration mirror | `integrations/mirror.ts` |
 | project registry, alias filter expansion, read-side resolution, auto-create | `projects/*` |
+| shared skills: format, rules (`service.ts`) and routes | `skills/*` |
+| error reports to the install's own Sentry | `sentry/*` |
+| scheduled backup to the install's own storage: signing (`storage.ts`), the run (`run.ts`), routes. What a backup file holds is read in `entries/export.ts`, for `GET /export` too | `backup/*` |
 | OAuth pages/register/authorize | `oauth/*` |
 | MCP server + sanitize | `mcp/*` |
 | REST routes | `routes/*` |
@@ -224,8 +227,9 @@ CPU is spent parsing it, lowercasing it and running a boundary regex over it per
 | 0 | the term is not in the note |
 | 1 | it is, but only inside longer words ("cat" in "concatenate") |
 | 2 | it stands as a word of its own: the characters either side are not `[A-Za-z0-9_]` |
+| 3 | as 2, within the note's first `LEAD_CHARS` characters: its title or opening line |
 
-Fusion weighs a term `idf` at level 2 and `idf * SUBSTRING_MATCH_WEIGHT` at level 1, exactly as before; the single-word df and
+Fusion weighs a term `idf * LEAD_MATCH_WEIGHT` at level 3, `idf` at level 2 and `idf * SUBSTRING_MATCH_WEIGHT` at level 1; the single-word df and
 the reranker's keyword evidence read the same levels. Note text is fetched by id only where something renders or scores it (the
 final results, the reranker's passages), which was already the case.
 
@@ -235,8 +239,8 @@ What the SQL does not reproduce, and why it was accepted:
   none in identifier, rare-word or common-word, and no category regresses (gate: overall MRR@10 +0.0002, multi-hop recall@10
   -0.0033 with a bound of 0.0000).
 - **Case is folded with SQLite's `lower()`, which is ASCII-only** (as `LIKE` is), so a term with non-ASCII characters is not decided
-  in SQL alone. The SQL searches the ASCII-lowered text for the lowercased term, and a 2 from that is exact; a match through an
-  upper-case form is not trusted, since ß, ﬁ and a capital Σ do not round-trip through lowercase. Any level below 2 for such a term is settled by `settleWideTerms` (keyword-rows.ts): the text of just those rows is read by id
+  in SQL alone. The SQL searches the ASCII-lowered text for the lowercased term, and a 3 from that is exact (a 2 is not: an opening occurrence in another case may come before it); a match through an
+  upper-case form is not trusted, since ß, ﬁ and a capital Σ do not round-trip through lowercase. Any level below 3 for such a term is settled by `settleWideTerms` (keyword-rows.ts): the text of just those rows is read by id
   (skipping notes `widePrefilter`'s LIKE says no fold of the term can match, in chunks that share D1's 100 bound values with the
   patterns) and the level is worked out in the Worker with the old rule (Unicode `toLowerCase`, the boundary above). An ASCII-only
   query never reads text, except for a note holding U+212A (Kelvin sign) or U+0130 (dotted İ), which the SQL flags with one `instr` each: lowercase turns them into ASCII `k` and `i`, which SQLite's `lower()` never sees, so every term of such a note is settled the same way. The worst case is a non-ASCII query whose candidates are mostly long notes without the term: it reads
@@ -256,22 +260,31 @@ Measured worker CPU per recall (local, response parsing included; D1 stand-in ti
 | 20% of notes 20-100 KB, FTS | 90.4 ms | 159.1 ms | 10.9 ms |
 | 20% of notes 20-100 KB, LIKE | 83.2 ms | 79.9 ms | 8.6 ms |
 
-## Recall cross-encoder reranker
+## Recall reranker
 
 `recall/model-reranker.ts` re-scores a bounded set of already fused candidates
-with `@cf/baai/bge-reranker-base` (one nonstreaming `AI.run`, request
-`{query, contexts: [{text}], top_k}`, answer `{response: [{id, score}]}` with raw
-logits). It sits after `rerankWithTimeDecay` and before `mmrRerank` and graph-root
+with `@cf/openai/gpt-oss-20b` (one nonstreaming `AI.run` chat request with
+`reasoning_effort: "low"`; the answer must be a JSON array of exactly one number
+from 0 to 10 per passage, and anything else is an `error` that keeps the normal
+order). It sits after `rerankWithTimeDecay` and before `mmrRerank` and graph-root
 selection, so dense and keyword candidate generation, fusion, graph expansion,
 evidence rescue, rendering and synthesis are untouched.
 
-- **Candidates.** Up to 25 direct parents in heuristic order plus up to 5 extra
-  graph-root parents (30 total, one batch). Only parents the scoped
+- **Untrusted passages.** The passages are other people's notes. They travel as JSON
+  strings with an instruction to treat them as data, but that is only the first
+  layer. What bounds a planted instruction is the code: exactly N finite in-range
+  numbers or nothing, and scores only reorder up to 12 notes recall had already
+  found. The model reads the passages together, so a hostile note that did sway it
+  could disturb the order of that batch, never add, remove or reveal a note. It could
+  also spoil the answer's shape; three spoiled answers in a row open the circuit breaker,
+  so the worst case is recall without ranking for six hours, not a wrong result.
+- **Candidates.** Up to 10 direct parents in heuristic order plus up to 2 extra
+  graph-root parents (12 total, one batch). Only parents the scoped
   candidate-signal read returned are eligible. At hops 0 one extra by-id read
   fetches their text (at hops above 0 the text is already in hand); it omits the
   scope clause on purpose, because with it SQLite scans the whole workspace instead
-  of doing 30 primary-key lookups. Vectorize and keyword metadata content never
-  reach the model. Each passage is `queryRelevantWindow(content, ..., 400)`.
+  of doing 12 primary-key lookups. Vectorize and keyword metadata content never
+  reach the model. Each passage is `queryRelevantWindow(content, ..., 300)`.
 - **Blend.** Model scores become rank percentiles within the batch (ties keep
   baseline order; all-equal is neutral). Only parents the model scored are
   reordered: each has its heuristic score multiplied by
@@ -285,15 +298,13 @@ evidence rescue, rendering and synthesis are untouched.
   within budget and overall recall@10 not below baseline) and then validated once
   on scale-20k and SciFact. At full weight the model's order dominates.
 - **Keyword evidence.** A parent the keyword arm returned that holds every distilled
-  query term is always scored (up to five), taking the seat of the lowest-ranked
+  query term is always scored (up to two), taking the seat of the lowest-ranked
   fused candidate, and enters the blend at the edge of the fused candidates. A
   single-term query counts only if its df is within the saturation fraction (the
   keyword rows holding the term over one `entry_counts` read, taken only when the
   model is about to be called and an evidence row lies outside the head), so a
-  common word takes no seats. At hops 0 the batch is 25 wide, so evidence extras
-  evict fused candidates while up to five seats stay empty; that is the
-  pre-registered rule, chosen to keep cost flat, and worth revisiting once real
-  Workers AI cost is measured.
+  common word takes no seats. At hops 0 the batch is 10 wide, so evidence extras
+  evict fused candidates while up to two seats stay empty, which keeps cost flat.
 - **Routing (no AI).** `RERANK_MODE` is `off`, `on` or `auto` (default `auto`;
   an unknown stored value reads as `off`). `on` needs at least three parents;
   `auto` also needs the top two heuristic scores within 15%. A lookup-shaped
@@ -301,24 +312,25 @@ evidence rescue, rendering and synthesis are untouched.
   `abc123`, `40mg`), a dotted name (`config.yaml`), a multi-dot number
   (`10.0.0.1`). Prose does not: a sentence-final period, a plain hyphenated word,
   a bare year, a plain number or percentage, and a dotted abbreviation of segments
-  of two letters or fewer (`U.S.`, `e.g.`). On the expanded core-1k set the
-  shipped `auto` mode skips 239 of 1,683 queries as lookups and 810 for a clear
-  leader, and calls the model on 634. The rule was fixed after seeing SciFact, so
+  of two letters or fewer (`U.S.`, `e.g.`). On core-1k the
+  shipped `auto` mode skips 247 of 1,751 queries as lookups and 982 for a clear
+  leader, and calls the model on 522. The rule was fixed after seeing SciFact, so
   SciFact is in-sample for routing and held out for the blend. `off` returns
   before any read of the latch.
-- **Readiness.** A model never runs until `reranker:ready:bge-base-v1` says the
+- **Readiness.** A model never runs until `reranker:ready:gpt-oss-20b-v1` says the
   probe passed. `probeReranker` sends a small ranking check (the relevant passage
-  must lead two unrelated ones by two logits; scores that all lie in [0,1] are read as sigmoid probabilities and compared in logit space, since Workers AI may return either scale, and a failure logs the raw scores) and then a production-shaped request
-  (30 passages of 400 characters, a 256-character query) that must come back
+  must lead two unrelated ones by four points of ten; a failure logs the scores) and then a production-shaped request
+  (12 passages of 300 characters, a 256-character query) that must come back
   complete; any rejection, truncation or wrong length latches "0". The first
   recall that would have used the model schedules the probe in `waitUntil` (one per
   isolate at a time; a passing verdict lives a week, a failing one six hours, and
   the isolate remembers the verdict even if the KV write fails), so the contract is
   re-proved lazily at no cost to the nightly cron's statement budget. The probe has
-  its own 15 s timeout; a recall allows 1.5 s (a judgment, unverified against
-  Workers AI). The probe also latches "0" if its full-batch leg takes longer than a recall may wait. Its Latin filler
-  under-probes a token-based size limit by about 4x for CJK text (400 CJK characters are
-  roughly 400 tokens, not 100), so the circuit breaker below is the runtime backstop.
+  its own 15 s timeout; a recall allows 1.5 s (measured inside a
+  Worker: 12 x 300 characters answers in about 0.45 s, p95 0.56 s; load varies, and 25 x 400
+  was seen to pass 1.5 s in one call of four). The probe also latches "0" if its full-batch leg takes longer than a recall may wait. Its Latin filler
+  under-probes a token-based size limit by about 4x for CJK text (300 CJK characters are
+  roughly one token each, not a quarter), so the circuit breaker below is the runtime backstop.
 - **Circuit breaker.** Three consecutive timeouts or errors in an isolate latch the
   model off for six hours (here and in KV) until the probe re-proves it. Every
   applied, timed-out or failed step logs one JSON line (route, ms, batch size) to
@@ -326,14 +338,25 @@ evidence rescue, rendering and synthesis are untouched.
   (`wrangler tail` or Workers Logs); the same route and latency are in
   `RecallDiagnostics.rerankRoute` and `rerankMs`.
 - **Failure.** A thrown error, quota (3036) or capacity (3040) failure, timeout,
-  or malformed, truncated or duplicate-id answer returns the un-reranked matches
+  or malformed, truncated or wrong-length answer returns the un-reranked matches
   exactly. `RecallDiagnostics.rerankRoute` records what happened.
 - **Cost.** One AI call, one D1 statement at hops 0 (none above), and one KV read
-  for the latch per reranked recall. At the published 283 neurons per million
-  input tokens the eval projects about 0.5 neurons per reranked recall on the
-  expanded core-1k set (the query is counted once per pair, so this is
-  conservative). Averaged over every recall in `auto`, that is about 0.4 extra AI
-  calls, 0.2 neurons, 0.4 D1 statements and 18 `rows_read`.
+  for the latch per reranked recall. A call costs 13 neurons on average as reported by
+  Workers AI on core-1k, and about 20 when all 12 passages are full. In `auto` 522 of
+  core-1k's 1,751 queries call the model, so a recall averages about 4 neurons: the free
+  10,000 a day cover roughly 750 ranked recalls if nothing else runs.
+
+**Measured with the shipped pair** (core-1k, 1,751 queries, reranker on against off): MRR@10
++0.024 [0.018, 0.030], nDCG@10 +0.018, recall@10 +0.002 [0, 0.005], no category worse, gate PASS;
+common-word MRR@10 0.627 to 0.884. The previous pair scored the same (MRR@10 0.539 now, 0.537
+before; recall@10 0.533 now, 0.537 before; both differences inside the noise). A second recording of the ranking model gave MRR@10
+0.540 and the same recall; it changed the top ten of 91 of the 522 ranked queries and the first result of 16.
+The new search model finds more than fusion lets through: a gold note is in the pool for 87% of paraphrase
+queries but in the top ten for 9%, and keyword matches seem to crowd it out: cutting
+that arm to one candidate raised paraphrase recall@10 to 28%. Fusion was tuned for the old model and is not retuned here; the
+closest note's seat (next section) makes up for most of it. These numbers are from before that seat. The rest of this
+section was measured with the previous reranker, a cross-encoder with raw logit scores, and is kept
+as the reason for the blend and the routing.
 
 What the persistent losers showed while the blend was tuned, on the original
 338-query set (core-1k `q-para-047/043/028/042`, `q-rare-011-c`, `q-long-003`;
@@ -380,9 +403,62 @@ result. Graph-root quality with the reranker on is covered two ways: the default
 with the heuristic order and a scrambling one, so linked memories keep their slots
 and every frozen gate holds; the quality pin against the real model (at least 14
 authoritative answers and no fewer than without the reranker, at most one
-authority-rank regression where the frozen gate says zero) runs only under
-`EVAL_LOCAL_MODELS=1` (`npm run test:eval:local-models`). `prepare` is the only path that runs the model (locally, pinned open
-weights). Real Workers AI latency and billing are unmeasured: no account is used.
+authority-rank regression where the frozen gate says zero) runs only when
+`EVAL_AI_URL` points at the recorder Worker. The hosted model does not answer the same way twice: of six runs, three gave
+14 authoritative answers and three gave 13 (13 is the count without the graph), so that pin fails about half the time.
+`prepare` is the only other path that runs the model (docs/FORK.md, "Recording the search benchmark").
+
+## Recall: the closest note's seat
+
+Fusion gives most places to keyword matches. A question in other words than its note shares only ordinary words with many
+unrelated notes, so the note that vector search ranks first often ended far down the list: on core-1k the right note was the
+first vector match for 40% of paraphrase questions, and in the final five for 4%. The fifth place therefore goes to the
+closest vector match when it is not already in the first five (`search.ts`, after MMR). It costs no AI call and no statement.
+
+- The first four places stay as ranked: the frozen root-quality benchmarks protect them. A filter applied after that
+  (a date limit, for example) can remove notes above the seat, and the seated note then moves up with the rest.
+- It runs after the ranking model, so the model's input is unchanged. A note the model read keeps the place it was given.
+- Only rows from the caller's scoped read can be seated. Deprecated, contradicted, rolled-up and short-append notes
+  are passed over. So are copied sources (`MIRRORED_SOURCES`, `TRANSCRIPT_SOURCES`), which can still earn a place by
+  ranking (then nothing is reserved); that is a ranking safeguard, not a security boundary, because whoever saves a note
+  declares its source. With their settings below the default of 1, stale notes (`STALE_PENALTY`) and notes from a source
+  with a lower weight (`SOURCE_WEIGHT_*`) are passed over too.
+- If a filter drops the seated note at hydration, the list from before the seat is used. A standing instruction that fires
+  is read apart from the filtered rows, so firing never keeps a filtered note in the results.
+- Known limit: with the optional `MIRROR_MAX_SHARE` below its default of 1, the occupancy cap runs last and moves surplus
+  mail and transcripts down, so the seated note can end above the fifth place.
+- At hops above 0 a linked memory may still take the place; another direct match may not.
+
+## Recall: questions about now
+
+"What is X right now", "today", "latest", "status", "version", "where are we with" (English and Italian, `CURRENT` in
+`recall/query-profile.ts`) set the intent `current`. Under it, and only under it unless said otherwise:
+
+- a `volatility:volatile` note of the person's own gets up to half as much again (`CURRENT_STATE_LIFT`), fading with its age on the recency half-life;
+- a short update that matched is not marked down. For other questions it still is, unless the note's own text was found too;
+- the words that only say "now" are taken out of the search terms, for every question that holds them;
+- "today" in a question about how things stand is no filter on the day a note was written. "What did I save today" still is.
+
+A note whose first 400 characters say "as of <date>" is no newer than that date, for every question.
+
+When the question asks how things stand (`newest`: "latest", "status", "version", but not a plain "current"), the newest
+text comes first among notes that match about equally well:
+
+- the lift (`NEWEST_LIFT`) is half as much again for a note written this moment, half of that after a day. It shrinks with
+  the square of the distance to the best match that can get it, and comes on top of the cap that one earlier recall already fills;
+- a note that holds the words of the subject only apart, while another one of the person's own holds them side by side, gets
+  no lift (`subjectMentions`). In a question for a fact it gains nothing from being new either. A floor on the vector score
+  cannot do this: the right new note can trail the best one by 0.057, and a mere mention trailed the fact by 0.014;
+- both are for the person's own notes. Copied text (`sourceClass`: mail, calendar, synced pages, transcripts) gets no lift
+  and sets nobody back, and a held note takes no place, also while its vector is still there.
+
+Words for how far along something is (`STATE_WORDS`) never outweigh the subject: at most one of them is a search term, and
+it weighs no more than the subject does.
+
+Age is when the text last changed: `entries.text_changed_at`, kept by the trigger `entries_text_changed`, whoever writes.
+Asked about a past day (`as_of`), an edit after that day does not count.
+Tags, "still true", a move and a restore leave it alone. A note not written to since the column came has none and falls back
+to its last write (`textAtSql`).
 
 ## Recall eval (developer tooling)
 
@@ -424,13 +500,14 @@ drops that write). `test/integration/recall-top-k-prefix.test.ts` sweeps this
 over seeded corpora.
 
 **Why the numbers can be trusted.** Runs are deterministic and need no network
-and no Cloudflare account. Embeddings (and any reranker scores) come from pinned
-open-weights models run locally with `@huggingface/transformers` (a dev
-dependency): bge-small-en-v1.5, bge-m3, and bge-reranker-base, fetched
-anonymously from Hugging Face into `.eval-cache/models/` and verified against
-recorded hashes. They are computed once and stored in a content-addressed replay
+and no Cloudflare account. The shipped models are hosted only, so their answers
+were recorded once from Workers AI (synthetic text only; recording again needs an
+account, see docs/FORK.md). The public sets and the corpora recorded before the
+model change use older open-weights models as test stand-ins, run locally with
+`@huggingface/transformers` (a dev dependency) and verified against recorded
+hashes. Either way the answers are stored in a content-addressed replay
 cache; a cache miss during a run fails instead of computing. The committed
-`core-1k` cache (8.16 MiB gzipped, 5,846 entries: chunk vectors plus the reranker's scores, which the baseline now includes, for the union of the variants the default suite replays (`COMMITTED_LAYER_VARIANTS`: LIKE embeds queries the FTS route skips), guarded by `committed-layer.test.ts`, which replays the committed layer alone; a test caps the committed layers at 9 MiB, raised from 8 because of those scores) means a contributor needs neither an account nor a model
+`core-1k` cache (10.6 MiB gzipped, 5,833 entries: chunk vectors plus the reranker's scores, which the baseline now includes, for the union of the variants the default suite replays (`COMMITTED_LAYER_VARIANTS`: LIKE embeds queries the FTS route skips), guarded by `committed-layer.test.ts`, which replays the committed layer alone; a test caps the committed layers at 12 MiB) means a contributor needs neither an account nor a model
 download to run that corpus. Every cached row records which model build produced
 it, and reports from different producers never compare. Vectorize is an
 exact-cosine emulator, the clock is frozen, and `recall_count` writes are
@@ -459,7 +536,7 @@ for natural-language and CJK realism. `node scripts/eval-fetch-public.mjs
 <scifact|miracl-ja>` downloads them into `.eval-cache/public/<id>/`, each file
 pinned and verified by sha256 (miracl-ja fetches about 1 GB of shards). They are
 local only: never committed, never locked, and always run with the model each
-was recorded for (`scifact` with bge-small-en-v1.5, `miracl-ja` with bge-m3;
+was recorded for (a test stand-in, pinned in `test/eval/public/neutral.ts`;
 naming another model is refused). Running one before fetching fails with a
 "MANIFEST.json not found" message. Licenses, for local evaluation use only and
 nothing redistributed: SciFact claims are CC BY 4.0 and its abstracts ODC-By 1.0
@@ -534,7 +611,7 @@ the note it came from, to find an answer buried deep in a long note. An early
 +0.21 long-context gain came from legacy notes built of topic-free filler, which
 favor such a prefix. On the balanced expanded set it did not clear its bar:
 long-context recall@10 +0.029 [0.0065, 0.0548] on core-1k with the reranker on,
-under the +0.05 target, and +0.016 [-0.0097, 0.042] on scale-5k (bge-small,
+under the +0.05 target, and +0.016 [-0.0097, 0.042] on scale-5k (the earlier search model,
 reranker off); the coherent-padding subset was flat. It would also have taken
 more index room per long note and a background re-embedding of every existing
 brain, so it was removed rather than shipped off. The write-path fixes it
@@ -644,8 +721,8 @@ refused `lock`).
 `calibration`, `observation-passive`, and the workerd lock) take minutes each and
 do not run in the default suite or on pull requests: they are gated behind
 `EVAL_FULL=1` (`test/eval/full.ts`), and the workerd ones behind `EVAL_WORKERD=1`.
-`npm run test:eval:full` runs everything the gates need (about 40 minutes, most of
-it the workerd lock) and is run by hand before merging any ranking change; the CI
+`npm run test:eval:full` runs everything the gates need (about 4 minutes on 8 cores:
+the replays run side by side, a process for each variant) and is run by hand before merging any ranking change; the CI
 `eval-full` job runs the same thing, manual trigger only (Actions > CI > Run
 workflow). The default suite keeps the fast harness check `test/eval/smoke.test.ts`
 (40 queries on a synthetic corpus, a few seconds) and the privacy scan.
@@ -658,12 +735,13 @@ was recorded on `workerd`, so `test/eval/baseline-lock.workerd.test.ts` also
 checks D1 statements (exactly) and `rows_read` (within 2 rows per query); it is
 opt-in, run by `npm run test:eval:full` (or `test:eval:workerd` alone) and by the manual `eval-full` CI job. The
 locked headline (core-1k, `workerd`, `--llm-tags stand-in`) excludes known gaps;
-with no gap tagged, all 1,683 queries are in the headline: recall@5 is 0.496,
-recall@10 0.535, MRR@10 0.492, and nDCG@10 0.451.
+with no gap tagged, all 1,751 queries are in the headline: recall@5 is 0.628,
+recall@10 0.641, MRR@10 0.561, and nDCG@10 0.530.
 
 **Power.** The MDE belongs to a comparison, not to the query set, so growing the
 set lowers it only as far as the comparison's own spread allows. Recall@10 MDE
-on `core-1k` (1,475 clusters; it was 299), by comparison against baseline:
+on `core-1k` (1,475 clusters; it was 299), by comparison against baseline, measured with the
+earlier models and not redone for the current pair:
 
 | comparison | overall | paraphrase | multi-hop | long-context | coherent subset | legacy 220 |
 |---|---|---|---|---|---|---|

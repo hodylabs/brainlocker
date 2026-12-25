@@ -22,7 +22,7 @@ describe("stampCache", () => {
   it("stamps legacy rows so the file loads and serves them as verified; a second run is a no-op", async () => {
     const root = tmp(), file = join(root, ".eval-cache", "c.jsonl");
     writeFileSync(file, [header(), legacy("a"), legacy("b")].join("\n") + "\n");
-    expect(() => makeReplayAi({ store: new ReplayStore([file], undefined, { root }), mode: "replay" }).ai.run(MODEL as never, { text: ["a"] } as never)).rejects.toThrow(/unverified/);
+    await expect(() => makeReplayAi({ store: new ReplayStore([file], undefined, { root }), mode: "replay" }).ai.run(MODEL as never, { text: ["a"] } as never)).rejects.toThrow(/unverified/);
     expect(stampCache({ file, model: MODEL, producer: P })).toEqual({ stamped: 2, already: 0 });
     const ai = makeReplayAi({ store: new ReplayStore([file], undefined, { root }), mode: "replay" });
     await expect(ai.ai.run(MODEL as never, { text: ["a"] } as never)).resolves.toBeDefined();

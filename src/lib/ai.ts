@@ -1,6 +1,7 @@
 import type { Env } from "../env";
 import { DEFAULTS, type Config } from "../config";
-import { EMBEDDING_MODEL } from "../constants";
+import { EMBED_BATCH_SIZE, EMBED_MAX_CHARS, EMBEDDING_MODEL } from "../constants";
+import { countAiUse } from "./ai-budget";
 
 export function graceMs(env: Env): number {
   return parseInt(env.VECTORIZE_GRACE_MS ?? "300000", 10) || 300000;
@@ -13,6 +14,8 @@ export function graceMs(env: Env): number {
  * OpenAI-style chat-completion delta instead, under `choices[0].delta.content`
  * — and the reasoning ones in that family emit chain-of-thought first, as
  * `delta.reasoning` / `delta.reasoning_content`, before any `delta.content`.
+ * Llama 4 sends both, and its `response` copy arrives with the quote marks
+ * around a piece removed, which breaks every JSON answer: so the delta wins.
  * That chain-of-thought is deliberately never returned here: every caller of
  * `readStreamText` treats the result as the answer — JSON.parse'ing it or
  * feeding it straight into a digest — not as reasoning prose.
@@ -24,9 +27,9 @@ export function graceMs(env: Env): number {
  * in sync: a change here is a prompt to check there, and vice versa.
  */
 function extractChunkText(d: any): string {
-  if (d?.response) return d.response;
   const content = d?.choices?.[0]?.delta?.content;
-  return typeof content === "string" ? content : "";
+  if (typeof content === "string" && content) return content;
+  return d?.response || "";
 }
 
 function consumeSseLine(line: string, onText: (chunk: string) => void): void {
@@ -78,39 +81,63 @@ export async function readStreamText(stream: ReadableStream): Promise<string> {
   return text;
 }
 
+/**
+ * What a text is embedded for. Search models of this kind place a question and a stored note differently, so a query
+ * vector is only ever compared with document vectors. Anything compared as text against text (the duplicate check, an
+ * appended part looking for neighbours, the graph pass) is a document on both sides: the stored vectors already are.
+ */
+export type EmbedPurpose = "query" | "document";
+
 export async function embed(
   text: string,
+  purpose: EmbedPurpose,
   env: Env,
   config: Readonly<Config> = DEFAULTS,
 ): Promise<number[]> {
-  const [vector] = await embedMany([text], env, config);
+  const [vector] = await embedMany([text], purpose, env, config);
   return vector;
 }
 
-/** Texts per embedding call. The bge-*-en-v1.5 schemas allow 100 (maxItems, Workers AI docs,
- * checked 2026-09-27); bge-m3 documents no limit, so it gets a conservative 25. */
-export function embedBatchSize(model: string): number {
-  return /^@cf\/baai\/bge-(small|base|large)-en-v1\.5$/.test(model) ? 100 : 25;
-}
+/** The prompts Google's model card requires; any other configured model gets the bare text. */
+const EMBEDDING_GEMMA_PROMPT: Record<EmbedPurpose, string> = {
+  query: "task: search result | query: ",
+  document: "title: none | text: ",
+};
 
 /**
- * Embeds every text in `texts`, in order, embedBatchSize(model) per AI call: one call for the few texts
- * standing memory (Track 7) and the single-text wrapper pass, a handful for a long note's chunks (T-0089.1.1). bge-m3
- * gets truncate_inputs (it rejects over-length input otherwise; the bge-en models reject the field; #326
- * spec, 10.6). Throws if a call returns a count that does not match its batch, so a caller never pairs a
- * vector with the wrong text.
+ * Embeds every text in `texts`, in order, EMBED_BATCH_SIZE per AI call: one call for the few texts
+ * standing memory (Track 7) and the single-text wrapper pass, a handful for a long note's chunks (T-0089.1.1).
+ * Texts are cut to EMBED_MAX_CHARS first: embeddinggemma-2 rejects an over-long input instead of shortening it.
+ * Throws if a call returns a count that does not match its batch, so a caller never pairs a vector with the wrong
+ * text, and if the vectors are not EMBEDDING_DIM long, so a model and an index of different sizes never mix.
  */
-export async function embedMany(texts: readonly string[], env: Env, config: Readonly<Config> = DEFAULTS): Promise<number[][]> {
-  const size = embedBatchSize(config.EMBEDDING_MODEL);
+export async function embedMany(texts: readonly string[], purpose: EmbedPurpose, env: Env, config: Readonly<Config> = DEFAULTS): Promise<number[][]> {
   const out: number[][] = [];
-  for (let i = 0; i < texts.length; i += size) {
-    const batch = texts.slice(i, i + size);
-    const input = config.EMBEDDING_MODEL === "@cf/baai/bge-m3" ? { text: batch, truncate_inputs: true } : { text: batch };
+  for (let i = 0; i < texts.length; i += EMBED_BATCH_SIZE) {
+    const batch = texts.slice(i, i + EMBED_BATCH_SIZE).map(t => t.slice(0, EMBED_MAX_CHARS));
+    const input = config.EMBEDDING_MODEL === EMBEDDING_MODEL
+      ? { input: batch.map(t => EMBEDDING_GEMMA_PROMPT[purpose] + t), dimensions: config.EMBEDDING_DIM }
+      : { text: batch };
     // Workers AI requires `as any` here — the SDK types don't cover all models
     const result = (await env.AI.run(config.EMBEDDING_MODEL as any, input as any)) as any;
-    const data = result?.data as number[][] | undefined;
-    if (!Array.isArray(data) || data.length !== batch.length) throw new Error(`embedMany: expected ${batch.length} vectors, got ${data?.length ?? 0}`);
-    out.push(...data);
+    countAiUse(env, "search", config.EMBEDDING_MODEL, batch, result?.usage);
+    const vectors = vectorsOf(result);
+    if (vectors.length !== batch.length) throw new Error(`embedMany: expected ${batch.length} vectors, got ${vectors.length}`);
+    for (const v of vectors) {
+      if (v?.length !== config.EMBEDDING_DIM) {
+        throw new Error(`embedMany: ${config.EMBEDDING_MODEL} returned ${v?.length ?? 0} dimensions but EMBEDDING_DIM is ${config.EMBEDDING_DIM}; the model, EMBEDDING_DIM and the Vectorize index must all agree`);
+      }
+    }
+    out.push(...vectors);
   }
+  return out;
+}
+
+/** Both answer shapes Workers AI uses: bare arrays, or `{index, embedding}` rows placed by their index. */
+export function vectorsOf(result: unknown): number[][] {
+  const data = (result as { data?: unknown } | null)?.data;
+  if (!Array.isArray(data)) return [];
+  const out: number[][] = [];
+  data.forEach((row, i) => { if (Array.isArray(row)) out[i] = row; else out[row?.index ?? i] = row?.embedding; });
   return out;
 }

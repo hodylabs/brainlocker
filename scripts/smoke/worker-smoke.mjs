@@ -65,6 +65,8 @@ function normalize(text, origin) {
     .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z?/g, "<time>")
     .replace(/\d{4}-\d{2}-\d{2}/g, "<date>")
     .replace(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2}, \d{4}/g, "<date>")
+    // A clock time after a date ("<date> 19:44 UTC" in history): two runs a minute apart must not differ.
+    .replace(/<date> \d{2}:\d{2}/g, "<date> <clock>")
     .replace(/\b1[6-9]\d{11}\b/g, "<ms>")
     .replace(/\b1[6-9]\d{8}\b/g, "<s>")
     .replace(/"pcv1-[^"]*"/g, '"pcv1-<etag>"')
@@ -191,7 +193,7 @@ async function mcpSession(origin) {
   check(
     "mcp",
     "tools/list",
-    ["remember", "recall", "update", "forget", "link"].every((n) => names.includes(n)),
+    ["remember", "recall", "update", "forget", "link", "list_skills", "get_skill", "save_skill"].every((n) => names.includes(n)),
     `missing core tools; got ${names.join(", ")}`,
     JSON.stringify(tools.map((t) => ({ name: t.name, inputSchema: t.inputSchema, annotations: t.annotations }))),
   );
@@ -258,7 +260,14 @@ async function mcpSession(origin) {
   await step("unlink", "unlink", (c) => ({ source_id: c.a, target_id: c.b }), { expect: /Removed/ });
   await step("set_status", "mark trusted", (c) => ({ id: c.a, status: "canonical" }), { expect: /trusted|canonical/ });
   await step("list_projects", "list projects", () => ({}), { expect: /smoke/ });
-  await step("list_teams", "list teams", () => ({}), { expect: /Teams/ });
+  // A new installation starts with its shared lockers closed (src/lockers/switches.ts).
+  await step("share", "a closed locker refuses", (c) => ({ id: c.a }), { expect: /is closed/, isError: true });
+  const opened = await fetch(`${origin}/lockers/switch`, {
+    method: "POST", headers: { ...AUTH, "content-type": "application/json" }, body: JSON.stringify({ which: "company", on: true }),
+  });
+  const lockers = await opened.text();
+  check("rest", "POST /lockers/switch", opened.status === 200 && /"company":\s*\{\s*"on":\s*true/.test(lockers), `status ${opened.status}, body ${lockers.slice(0, 160)}`, lockers);
+  await step("list_teams", "list teams", () => ({}), { expect: /Shared lockers/ });
   await step("brief", "brief", () => ({}), { expect: /Brain Locker/ });
   await step("digest", "digest a project", () => ({ project: "smoke" }), { expect: /digest/i });
   await step("get_prompt_capsule", "prompt capsule", () => ({ kind: "project", project_id: "smoke" }), {
@@ -407,6 +416,7 @@ async function restSurface(origin) {
     body: JSON.stringify({ content: "Smoke check capture from the REST endpoint about invoices", tags: ["smoke"], source: "cli" }),
   }, 200, /"ok": ?true/);
   await call("GET /recall", "/recall?query=invoices", { headers: AUTH }, 200, /invoices/);
+  await call("POST /recall", "/recall", { method: "POST", headers: json, body: JSON.stringify({ query: "invoices" }) }, 200, /invoices/);
   await call("MCP without a token is refused", "/mcp", {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
@@ -414,6 +424,7 @@ async function restSurface(origin) {
   }, 401);
   await call("MCP initialize, protocol 2024-11-05", "/mcp", { method: "POST", headers: mcpHeaders, body: initialize("2024-11-05") }, 200, /serverInfo/);
   await call("MCP initialize, protocol 2025-03-26", "/mcp", { method: "POST", headers: mcpHeaders, body: initialize("2025-03-26") }, 200, /serverInfo/);
+  await call("MCP initialize tells an app to look here first, and about skills", "/mcp", { method: "POST", headers: mcpHeaders, body: initialize("2025-03-26") }, 200, /"instructions":"[^"]*call recall[^"]*list_skills/);
   await call("OAuth server metadata", "/.well-known/oauth-authorization-server", {}, 200, /authorization_endpoint/);
   await call("OAuth resource metadata", "/.well-known/oauth-protected-resource", {}, 200, /authorization_servers/);
   await call("OAuth resource metadata for /mcp", "/.well-known/oauth-protected-resource/mcp", {}, 200, /authorization_servers/);

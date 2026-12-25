@@ -1,4 +1,7 @@
 import type { Env } from "../env";
+import { watchChild } from "../family/alerts";
+import { isChildSql } from "../family/sql";
+import type { Confirmation } from "../secrets/sensitive";
 
 /**
  * Immutable audit trail writes. entry_events is INSERT-only by design — there is
@@ -37,8 +40,10 @@ export type AuditChannel = "rest" | "mcp" | `system:${string}` | "unspecified";
 
 /** Who changed a memory and through which surface. Required on every content, tag or due-date
  * writer. `client` (BE-5, T-0101.5.1) is the resolved MCP client label — Claude, Cursor, and so
- * on — set only for `channel: "mcp"`; absent for REST and system writes. */
-export interface ChangeContext { actorId: string; channel: AuditChannel; client?: string }
+ * on: set only for `channel: "mcp"`; absent for REST and system writes. `byKey`: a REST write by a
+ * script key, so nobody was there to vouch for it. */
+/** `confirmSensitive`: this one call's answer to the sensitive data warning (src/secrets/sensitive.ts). "background": nobody is there to ask. */
+export interface ChangeContext { actorId: string; channel: AuditChannel; client?: string; byKey?: boolean; confirmSensitive?: Confirmation }
 
 export interface AuditEventInput {
   entryId: string;
@@ -71,10 +76,10 @@ export interface AuditEventInput {
  * This is a seam in the existing mechanism, not a second one: there is still
  * one place that knows the entry_events INSERT and one EntryEventName union.
  */
-export function auditEventStatement(env: Env, event: AuditEventInput): D1PreparedStatement {
+export function auditEventStatement(env: Env, event: AuditEventInput, askIfChild = false): D1PreparedStatement {
   const { entryId, actorId, event: name, payload, id } = event;
   return env.DB.prepare(
-    `INSERT INTO entry_events (id, entry_id, actor_id, event, payload, created_at) VALUES (?, ?, ?, ?, ?, ?)`
+    `INSERT INTO entry_events (id, entry_id, actor_id, event, payload, created_at) VALUES (?, ?, ?, ?, ?, ?)${askIfChild ? ` RETURNING ${isChildSql("actor_id")} AS child` : ""}`
   ).bind(id ?? crypto.randomUUID(), entryId, actorId, name, JSON.stringify(payload ?? {}), Date.now());
 }
 
@@ -103,13 +108,34 @@ function fireAndForget(
   }
 }
 
+/** What a child does that their parents may be alerted about (src/family/alerts.ts). */
+const WATCHED: readonly EntryEventName[] = ["created", "updated", "appended", "deleted"];
+
+/**
+ * The INSERTs of one request. Those of a watched event also say whether the person is a child, so that nobody else's
+ * request pays a statement to learn it.
+ */
+function writeAndWatch(env: Env, ctx: { waitUntil(promise: Promise<unknown>): void }, events: AuditEventInput[]): Promise<void> {
+  const watched = events.map((e) => WATCHED.includes(e.event));
+  const kept = events.map((e) => ({ ...e, id: e.id ?? crypto.randomUUID() }));
+  const write = (asking: boolean) => {
+    const statements = kept.map((e, i) => auditEventStatement(env, e, asking && watched[i]));
+    return statements.length === 1 ? statements[0].run<{ child: number }>().then((r) => [r]) : env.DB.batch<{ child: number }>(statements);
+  };
+  // Just updated, and no request has made that table yet: the trail comes first.
+  return write(true).catch(() => write(false)).then((results) => {
+    const byChild = kept.filter((_, i) => results?.[i]?.results?.[0]?.child);
+    if (byChild.length) return watchChild(env, ctx, byChild);
+  });
+}
+
 export function auditEvent(
   env: Env,
   ctx: { waitUntil(promise: Promise<unknown>): void },
   event: AuditEventInput,
 ): void {
   fireAndForget(ctx, "entry_events insert failed (non-fatal):", () =>
-    auditEventStatement(env, event).run());
+    writeAndWatch(env, ctx, [event]));
 }
 
 /**
@@ -125,7 +151,7 @@ export function auditEvents(
 ): void {
   if (!events.length) return;
   fireAndForget(ctx, "entry_events batch insert failed (non-fatal):", () =>
-    env.DB.batch(events.map((e) => auditEventStatement(env, e))));
+    writeAndWatch(env, ctx, events));
 }
 
 /** Most audit rows in one batch, so a large delete stays inside the ~50 statements a request allows. */

@@ -29,6 +29,9 @@ const EXPECTED_TOOLS = [
   "explore_memory",
   "list_teams",
   "list_projects",
+  "list_skills",
+  "get_skill",
+  "save_skill",
   "get_prompt_capsule",
   "get",
   "append",
@@ -103,7 +106,7 @@ describe("MCP tools contract (InMemoryTransport)", () => {
           return {
             matches: [{
               id: entry.id,
-              score: 0.95,
+              score: 0.995,
               metadata: { parentId: entry.id, isUpdate: false },
             }],
           };
@@ -456,7 +459,7 @@ describe("MCP tool descriptions teach generic recall behaviour", () => {
       const schema = await schemaFor("undo");
       expect(schema).not.toHaveProperty("permanent");
       expect(schema).not.toHaveProperty("confirm");
-      expect(Object.keys(schema).sort()).toEqual(["group", "id", "to_version"]);
+      expect(Object.keys(schema).sort()).toEqual(["confirm_sensitive", "group", "id", "to_version"]);
     });
 
     // S3 (T-0089.4.3, 5.9): group is a single string, never an array -- the schema itself is the
@@ -520,18 +523,18 @@ describe("tool definitions have a single source of truth", () => {
 });
 
 /**
- * The README's "Memory tools" table is the first thing a new user reads, and it
- * is the one place the tool list is written out by hand. It described six tools
+ * The "Memory tools" table in docs/reference.md is the one place the tool list
+ * is written out by hand. In the README, its first home, it described six tools
  * for the whole of v3's development while the server exposed twelve — `share`,
  * the tool the team edition is built around, was never mentioned. Nothing failed,
  * because nothing was looking.
  */
-describe("README's memory-tools table matches the server", () => {
-  const README = resolve(import.meta.dirname, "../../README.md");
+describe("the memory-tools table in docs/reference.md matches the server", () => {
+  const REFERENCE = resolve(import.meta.dirname, "../../docs/reference.md");
 
   it("names every tool the MCP server exposes, and no others", () => {
-    const readme = readFileSync(README, "utf8");
-    const table = readme.slice(readme.indexOf("### Memory tools"));
+    const reference = readFileSync(REFERENCE, "utf8");
+    const table = reference.slice(reference.indexOf("### Memory tools"));
     const documented = [...table.matchAll(/^\| `([a-z_]+)`\s*\|/gm)].map(m => m[1]);
 
     expect(documented.length).toBeGreaterThan(0);
@@ -541,14 +544,15 @@ describe("README's memory-tools table matches the server", () => {
   // Track 2 D4 (T-0089.6.10, spec 14 7.5): the recall, remember and update rows name
   // as_of/validity, and a line under the table explains what that buys the reader.
   it("names as_of on recall and validity on remember and update, with a line on time under the table", () => {
-    const readme = readFileSync(README, "utf8");
-    const table = readme.slice(readme.indexOf("### Memory tools"), readme.indexOf("### Projects"));
+    const reference = readFileSync(REFERENCE, "utf8");
+    const table = reference.slice(reference.indexOf("### Memory tools"), reference.indexOf("### Projects"));
     const rowFor = (tool: string) => table.match(new RegExp(`^\\| \`${tool}\`.*$`, "m"))?.[0] ?? "";
 
     expect(rowFor("recall")).toMatch(/as_of|past date/i);
     expect(rowFor("remember")).toMatch(/became.*true|valid_from/i);
     expect(rowFor("update")).toMatch(/stopped being true|valid_until/i);
-    expect(table).toMatch(/as_of/);
+    // Outside the table: the recall row alone would satisfy this.
+    expect(table.replace(/^\|.*$/gm, "")).toMatch(/as_of/);
   });
 });
 
@@ -841,7 +845,7 @@ describe("the layer parameter every non-browser client depends on", () => {
       // that really exists.
       httpEnv.VECTORIZE = makeVectorizeMock({
         query: vi.fn().mockResolvedValue({
-          matches: [{ id: first.id, score: 0.97, metadata: { parentId: first.id } }],
+          matches: [{ id: first.id, score: 0.997, metadata: { parentId: first.id } }],
         }),
       });
       const dup = (await (await call("POST", "/capture", {

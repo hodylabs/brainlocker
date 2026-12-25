@@ -47,6 +47,25 @@ function closeAppend() {
   clearAppendError()
 }
 
+/** Escape on a sheet with text in it: nothing typed closes it, otherwise it asks, and a save on its way is left alone. */
+function leaveSheet(typed, saveBtn, close) {
+  if (document.getElementById(saveBtn)?.disabled) return
+  if (!typed) return close()
+  openDangerConfirm({
+    title: t('memories.discardTitle'),
+    body: t('memories.discardBody'),
+    confirmLabel: t('memories.discard'),
+    onConfirm: (_checked, done) => {
+      done()
+      close()
+    },
+  })
+}
+
+function leaveAppend() {
+  leaveSheet(!!document.getElementById('append-textarea').value.trim(), 'append-save-btn', closeAppend)
+}
+
 async function saveAppend() {
   const addition = document.getElementById('append-textarea').value.trim()
   if (!addition || !pendingAppendId) return
@@ -76,13 +95,23 @@ async function saveAppend() {
         showAppendError(t('home.tooLong'))
         return
       }
-      throw new Error(t('auth.serverError', { status: res.status }))
+      // 422: the text holds a password or key. The Worker's own sentence names the kind; the text stays as typed.
+      if (res.status === 422 && data.error) {
+        showAppendError(data.error)
+        return
+      }
+      throw new Error(data.error || t('auth.serverError', { status: res.status }))
     }
     const data = await res.json()
     if (!data.ok) throw new Error(data.error || '')
     closeAppend()
+    if (data.pending) {
+      waitingToast(data.pending)
+      return
+    }
     notifyMemoryResolved(appendedId)
     refreshAll()
+    if (typeof editEndedWaiting === 'function' && editEndedWaiting(appendedId)) return
     if (typeof undoToast === 'function') {
       undoToast(t('undo.added'), appendedId, { onUndone: () => notifyMemoryRestored(appendedId) })
     }
@@ -96,6 +125,8 @@ async function saveAppend() {
 // The tags the sheet is currently offering to save. Held separately from the
 // entry so that removing one and then cancelling changes nothing.
 let pendingEditTags = []
+/** The text and tags the sheet opened with, to know whether anything was changed. */
+let editOpenedWith = ''
 
 function resetEditSaveBtn() {
   const btn = document.getElementById('edit-save-btn')
@@ -116,6 +147,7 @@ function openEdit(id, content, tags) {
 
   const ta = document.getElementById('edit-textarea')
   ta.value = content
+  editOpenedWith = editSheetState() // Read back: a text field turns line ends into its own.
   resetEditSaveBtn()
   clearEditError()
   document.getElementById('edit-sheet').classList.add('open')
@@ -127,6 +159,12 @@ function openEdit(id, content, tags) {
     ta.setSelectionRange(0, 0)
     ta.scrollTop = 0
   }, 100)
+}
+
+const editSheetState = () => JSON.stringify([document.getElementById('edit-textarea').value, pendingEditTags])
+
+function leaveEdit() {
+  leaveSheet(editSheetState() !== editOpenedWith, 'edit-save-btn', closeEdit)
 }
 
 function renderEditTags() {
@@ -194,12 +232,22 @@ async function saveEdit() {
         showEditError(t('home.tooLong'))
         return
       }
-      throw new Error(t('auth.serverError', { status: res.status }))
+      if (res.status === 422 && data.error) {
+        showEditError(data.error)
+        return
+      }
+      throw new Error(data.error || t('auth.serverError', { status: res.status }))
     }
     const editedId = pendingEditId
+    const { pending } = res.status === 202 ? await res.json() : {}
     closeEdit()
+    if (pending) {
+      waitingToast(pending)
+      return
+    }
     notifyMemoryResolved(editedId)
     refreshAll()
+    if (typeof editEndedWaiting === 'function' && editEndedWaiting(editedId)) return
     if (typeof undoToast === 'function') {
       undoToast(t('undo.saved'), editedId, { onUndone: () => notifyMemoryRestored(editedId) })
     }
@@ -290,17 +338,17 @@ function openDeleteForeverConfirm(id, cardElement, { onDone, onConflict, nonce }
           // trash row.
           body: JSON.stringify({ id, permanent: true, confirm: id, nonce }),
         })
-        const data = await res.json()
+        const data = heldBack(await res.json(), t('legalHold.keptForever'))
         if (!res.ok || !data.ok) {
           // A stale nonce (the row moved under the reader, e.g. someone else
           // already restored or deleted it) is the caller's to explain, not
           // a generic failure toast - trash.js's onConflict refreshes its list.
-          if ((res.status === 404 || res.status === 409) && typeof onConflict === 'function') {
+          if ((res.status === 404 || res.status === 409) && data.code !== 'on_hold' && typeof onConflict === 'function') {
             done()
             onConflict()
             return
           }
-          throw new Error(data.error || t('memories.deleteForeverFailed'))
+          throw new Error(data.code === 'not_allowed' ? t('memories.staysInTrash') : data.error || t('memories.deleteForeverFailed'))
         }
         done()
         if (cardElement) {
@@ -350,8 +398,8 @@ async function confirmForget(_checked, done) {
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH_TOKEN}` },
       body: JSON.stringify({ id: idToForget }),
     })
-    const data = await res.json()
-    if (!res.ok || !data.ok) throw new Error(data.error || t('memories.forgetFailed', { message: '' }))
+    const data = heldBack(await res.json(), t('legalHold.keptForget'))
+    if (!res.ok || !data.ok) throw new Error(data.code === 'not_allowed' ? t('memories.tooLargeToForget') : data.error || t('memories.forgetFailed', { message: '' }))
     closeThis()
     if (cardElement) {
       cardElement.style.transition = 'none'
@@ -517,6 +565,9 @@ function renderViewMeta(entry) {
   if (updated && created && Math.abs(updated - created) > 60000) {
     parts.push(`<span class="view-meta-item" title="${escAttr(new Date(updated).toLocaleString(localeTag()))}">${escHtml(t('memories.metaEdited', { relative: relativeTime(updated) }))}</span>`)
   }
+  // Which locker, in the list's own words. A card hands over no layer, so this comes with /entry.
+  if (entry.workspace === 'company') parts.push(layerChipHtml(entry, TEAM_MODE, cardTeam(entry)))
+  else if (entry.workspace === 'personal' && hasOpenLockers()) parts.push(`<span class="view-meta-item"><i class="ti ti-lock"></i>${escHtml(lockerName('personal'))}</span>`)
   el.innerHTML = parts.join('')
 }
 
@@ -682,14 +733,11 @@ function wireViewStatusButton(btn, entry) {
 function renderViewStatusLockNote(entry) {
   const el = document.getElementById('view-status-lock-note')
   if (!el) return
-  const locked = entry.can_edit === false && !!entry.actor_name
-  if (!locked) {
-    el.style.display = 'none'
-    el.textContent = ''
-    return
-  }
-  el.style.display = ''
-  el.textContent = t('memories.authorLocked', { name: entry.actor_name })
+  const why =
+    entry.can_edit === false ? (entry.actor_name ? t('memories.authorLocked', { name: actorLabel(entry) }) : '')
+      : entry.edit_refusal ? t('memories.teamLocked') : entry.edit_review ? t('approvals.teamReviews') : ''
+  el.style.display = why ? '' : 'none'
+  el.textContent = why
 }
 
 /**
@@ -989,13 +1037,13 @@ function renderViewTimeline(entry) {
   }
   const lines = []
   if (entry.workspace === 'company' && entry.actor_name) {
-    lines.push(`<div class="view-timeline-item">${escHtml(t('memories.authorLabel', { name: entry.actor_name }))}</div>`)
+    lines.push(`<div class="view-timeline-item">${escHtml(t('memories.authorLabel', { name: entry.actor_is_you ? t('memories.authorYou') : actorLabel(entry) }))}</div>`)
   }
   for (const item of items) {
     const when = item.created_at
       ? formatDateUI(item.created_at, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
       : ''
-    lines.push(`<div class="view-timeline-item">${escHtml(item.actor_name || '')} · ${escHtml(timelineEventLabel(item.event))}${when ? ` · ${escHtml(when)}` : ''}</div>`)
+    lines.push(`<div class="view-timeline-item">${escHtml(item.actor_is_you ? t('memories.authorYou') : actorLabel(item))} · ${escHtml(timelineEventLabel(item.event))}${when ? ` · ${escHtml(when)}` : ''}</div>`)
   }
   el.style.display = ''
   el.innerHTML = `<div class="view-timeline-label">${escHtml(t('memories.timelineLabel'))}</div>${lines.join('')}`
@@ -1016,10 +1064,28 @@ function renderViewTimeline(entry) {
  * only on readability (src/routes/graph.ts), so a reader may remove a link.
  */
 function applyAuthorLock(entry) {
-  lockAuthoredControls(entry, ['view-btn-append', 'view-btn-edit', 'view-btn-forget'].map((id) => document.getElementById(id)), 'view-btn--locked')
-  lockAuthoredControls(entry, Array.from(document.querySelectorAll('#view-status .status-option')), 'status-option--locked')
-  lockAuthoredControls(entry, [document.getElementById('view-standing-stop')], 'card-action-btn--locked')
-  lockAuthoredControls(entry, [document.getElementById('view-held-release')], 'card-action-btn--locked')
+  // Where an edit waits for an approver, everything but Append, Edit and Forget is refused.
+  const other = otherChanges(entry)
+  viewEditRefusal = other.edit_refusal || ''
+  lockRelatedLinks(Array.from(document.querySelectorAll('#view-related .related-unlink')))
+  lockAuthoredControls(entry, ['view-btn-append', 'view-btn-edit'].map((id) => document.getElementById(id)), 'view-btn--locked')
+  lockAuthoredControls({ can_edit: entry.can_edit }, [document.getElementById('view-btn-forget')], 'view-btn--locked')
+  lockAuthoredControls(other, Array.from(document.querySelectorAll('#view-status .status-option')), 'status-option--locked')
+  lockAuthoredControls(other, [document.getElementById('view-standing-stop')], 'card-action-btn--locked')
+  lockAuthoredControls(other, [document.getElementById('view-held-release')], 'card-action-btn--locked')
+}
+
+/** The memory as every control but Append, Edit and Forget should read it: `edit_review` lets only those through. */
+function otherChanges(entry) {
+  return entry.edit_review ? { ...entry, edit_refusal: t('approvals.teamReviews') } : entry
+}
+
+/** The open memory's edit_refusal: its links arrive on their own, before or after it. */
+let viewEditRefusal = ''
+
+/** Only the team's rule stops someone removing a link, so a button that is not held keeps its own title. */
+function lockRelatedLinks(buttons) {
+  if (viewEditRefusal) lockAuthoredControls({ edit_refusal: viewEditRefusal, edit_review: viewEditRefusal === t('approvals.teamReviews') }, buttons, 'card-action-btn--locked')
 }
 
 /**
@@ -1034,14 +1100,18 @@ function applyAuthorLock(entry) {
  *
  * `locked` is strictly `=== false`. Absent means "this Worker does not report
  * it", not "you may not", so an older Worker and a solo brain are untouched.
+ *
+ * `edit_refusal` is the team's own rule, which stops changes but never a
+ * Forget: callers leave it out for that one button.
  */
 function lockAuthoredControls(entry, buttons, lockedClass) {
-  const locked = entry.can_edit === false
+  const byAuthor = entry.can_edit === false
+  const locked = byAuthor || !!entry.edit_refusal
   for (const btn of buttons) {
     if (!btn) continue
     btn.disabled = locked
     btn.classList.toggle(lockedClass, locked)
-    btn.title = locked ? t('memories.authorLockedTitle') : ''
+    btn.title = byAuthor ? t('memories.authorLockedTitle') : !locked ? '' : entry.edit_review ? t('approvals.teamReviews') : t('memories.teamLocked')
     btn.setAttribute('aria-disabled', String(locked))
   }
   return locked
@@ -1058,9 +1128,10 @@ function lockAuthoredControls(entry, buttons, lockedClass) {
  * alone there - a different route with its own answer.
  */
 function applyCardAuthorLock(entry, card) {
+  lockAuthoredControls({ can_edit: entry.can_edit }, [card.querySelector('.forget-btn')], 'card-action-btn--locked')
   return lockAuthoredControls(
     entry,
-    ['.append-btn', '.edit-btn', '.forget-btn'].map((sel) => card.querySelector(sel)),
+    ['.append-btn', '.edit-btn'].map((sel) => card.querySelector(sel)),
     'card-action-btn--locked',
   )
 }
@@ -1130,11 +1201,19 @@ function openView(entry, cardElement) {
     editBtn.style.display = 'none'
   }
   applyAuthorLock(entry)
-  document.getElementById('view-sheet').classList.add('open')
+  const sheet = document.getElementById('view-sheet')
+  if (!sheet.classList.contains('open')) viewOpener = document.activeElement || null
+  sheet.classList.add('open')
   syncViewScrollBottomPadding()
+  document.getElementById('view-close')?.focus?.()
 }
+/** What opened the sheet, so closing puts focus back there. */
+let viewOpener = null
+
 function closeView() {
   document.getElementById('view-sheet').classList.remove('open')
+  viewOpener?.focus?.()
+  viewOpener = null
 }
 
 // ── Related memories (issue #16) ──────────────────────────────────────────
@@ -1164,7 +1243,7 @@ async function loadRelated(id, el) {
             const when = c.linkedAt
               ? ' · ' + formatDateUI(c.linkedAt, { year: 'numeric', month: 'short', day: 'numeric' })
               : ''
-            return `<div class="related-item" data-id="${escHtml(c.id)}" data-type="${escHtml(c.type)}"><button class="related-open"><span class="related-type">${escHtml(c.label)} · ${escHtml(who)}${escHtml(when)}</span>${escHtml((c.content || '').slice(0, 80))}</button><button class="related-unlink" aria-label="${escAttr(t('memories.removeLink'))}" title="${escAttr(t('memories.removeLink'))}"><i class="ti ti-unlink"></i></button></div>`
+            return `<div class="related-item" data-id="${escHtml(c.id)}" data-type="${escHtml(c.type)}"><button class="related-open"><span class="related-type">${escHtml(c.label)} · ${escHtml(who)}${escHtml(when)}</span>${escHtml(titleLine(c.content))}</button><button class="related-unlink" aria-label="${escAttr(t('memories.removeLink'))}" title="${escAttr(t('memories.removeLink'))}"><i class="ti ti-unlink"></i></button></div>`
           },
         )
         .join('')
@@ -1174,6 +1253,7 @@ async function loadRelated(id, el) {
         const c = data.connections.find((x) => x.id === row.dataset.id)
         if (c) openView({ id: c.id, content: c.content, tags: c.tags }, null)
       }
+      lockRelatedLinks([row.querySelector('.related-unlink')])
       row.querySelector('.related-unlink').onclick = () => {
         // The app's own sheet, not the browser's: this dialog is the only one
         // on the page that could not be translated or styled.
@@ -1183,11 +1263,12 @@ async function loadRelated(id, el) {
           confirmLabel: t('danger.removeLinkAction'),
           onConfirm: async (_checked, done) => {
             try {
-              await fetch(`${WORKER_URL}/unlink`, {
+              const res = await fetch(`${WORKER_URL}/unlink`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH_TOKEN}` },
                 body: JSON.stringify({ source_id: id, target_id: row.dataset.id, type: row.dataset.type }),
               })
+              if (!res.ok) showToast(heldBack(await res.json(), t('legalHold.keptUnlink')).error || t('team.actionFailed'))
             } catch {}
             await loadRelated(id, el)
             done()

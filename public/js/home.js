@@ -16,126 +16,46 @@ let homeMode = null
 /** Set once the user overrides, after which typing never changes it back. */
 let homeModeLocked = false
 
-// ── Capture layer (team edition) ──────────────────────────────────────────
-// null/"" = Auto: no workspace in the request body, so the member's configured
-// default decides. The dropdown only exists on team brains — /health says so
-// and checkVectorize() reveals it; solo brains never see layer UI anywhere.
-
-/** { defaultShare, orgDefault, effectiveDefault } from GET /team/me, or null
- * before it has answered (or on a solo brain, where it is never fetched). */
-let captureDefault = null
+// ── Save to ───────────────────────────────────────────────────────────────
+// The menu shows the locker the next note goes to, and only exists while there
+// is more than one to choose from. Where it goes and what the line under it
+// says are both teams.js's (composerDestination, composerHint).
 
 function onHomeLayerChange(value) {
-  homeLayer = value || null
+  const pick = layerChoice(value)
+  homeLayer = pick.layer
+  homeTeam = pick.team
   renderCaptureHint()
 }
 
-/** GET /team/me tells the composer what Auto will resolve to, and whose choice
- * that is — the member's own, or the org's fallback. Failure (offline, an
- * older Worker, a non-ok status) clears the hint rather than showing a stale
- * or guessed one. */
-async function loadCaptureDefault() {
-  try {
-    const res = await fetch(`${WORKER_URL}/team/me`, { headers: { Authorization: `Bearer ${AUTH_TOKEN}` } })
-    if (!res.ok) throw new Error(String(res.status))
-    const data = await res.json()
-    const p = data.profile || {}
-    captureDefault = { defaultShare: p.defaultShare, orgDefault: p.orgDefault, effectiveDefault: p.effectiveDefault }
-  } catch {
-    captureDefault = null
-  }
-  renderCaptureHint()
-}
-
-/**
- * Writes #home-layer-hint. Exhaustive table (a defaultShare that disagrees
- * with effectiveDefault cannot occur — the server computes one from the
- * other):
- *
- *   homeLayer | effectiveDefault | defaultShare | key
- *   null      | personal         | 'personal'   | autoPersonalYours
- *   null      | personal         | ''           | autoPersonalOrg
- *   null      | company          | 'company'    | autoSharedYours
- *   null      | company          | ''           | autoSharedOrg
- *   'personal'| —                | —            | pinnedPersonal
- *   'company' | —                | —            | pinnedShared
- *
- * The four Auto rows are chosen by captureDefaultKey() in utils.js rather than
- * inline, because the Team screen's own readout (js/team.js) has to reach the
- * same answer from the same profile and there must be exactly one table.
- */
+/** Whatever changes where a note goes calls this one function: the menu, the line under it and the tip. */
 function renderCaptureHint() {
   const el = document.getElementById('home-layer-hint')
-  // A branch rather than an early return, because the coach mark below has to
-  // run on BOTH paths — including the solo one, where its job is to hide.
-  if (el) {
-    if (!TEAM_MODE || captureDefault === null) {
-      el.style.display = 'none'
-      el.textContent = ''
-    } else {
-      let key
-      if (homeLayer === 'personal') key = 'home.pinnedPersonal'
-      else if (homeLayer === 'company') key = 'home.pinnedShared'
-      else key = captureDefaultKey(captureDefault)
-      el.style.display = ''
-      el.textContent = t(key)
+  if (typeof renderComposerMenu === 'function') {
+    renderComposerMenu()
+    clearStaleComposerProblem()
+    // Nothing is known about the other lockers: say that, rather than looking like there are none.
+    const unread = TEAM_MODE && lockersUnknown()
+    const text = unread ? t('lockers.unreadSave') : composerHint()
+    if (el) {
+      el.style.display = text ? '' : 'none'
+      if (unread) el.innerHTML = `${escHtml(text)} <button type="button" class="digest-btn digest-btn--quiet" onclick="loadTeams()">${escHtml(t('signIn.tryAgain'))}</button>`
+      else if (el.textContent !== text) el.textContent = text
     }
   }
   renderComposerCoach()
 }
 
-/**
- * At most one coach mark at a time, in a fixed order: what "shared" means, and
- * then — only once that has been dismissed — what "Auto" resolves to.
- *
- * Two callouts stacked under a one-line composer is a wall, and the second one
- * is only legible to someone who has already accepted the first: an "Auto"
- * that resolves to a layer presupposes that there is a team layer at all.
- *
- * When both have been dismissed the second call's own coachDismissed check
- * hides the container — that third state is the primitive's, not this
- * function's, which is also why the !TEAM_MODE case needs no branch here.
- */
+/** What saving outside My Locker means, once, while there is such a locker. */
 function renderComposerCoach() {
-  // The primitive gates on TEAM_MODE too, but it is restated here because
-  // choosing WHICH of the two marks is due means consulting the dismissal
-  // record — and coach.js's guarantee is that a solo brain does not so much as
-  // read that key. Leaning on the primitive alone would read it on every
-  // renderCaptureHint() and quietly falsify the claim. A null copy is the
-  // primitive's own hide branch, so this still states both branches.
-  if (!TEAM_MODE) {
-    renderCoachMark('coach-home', 'shared', null)
-    return
-  }
-  if (!coachDismissed('shared')) {
-    renderCoachMark('coach-home', 'shared', { title: t('coach.sharedTitle'), body: t('coach.sharedBody') })
-    return
-  }
-  // The second mark points at the hint line directly — "the line above says
-  // where it lands and whose setting decides that" — so it waits for that
-  // line to exist. When /team/me
-  // has not answered, renderCaptureHint has just emptied it, and a callout
-  // referring to a sentence that is not on screen is worse than no callout.
-  // Handing the primitive a null copy is its own hide branch, so this needs no
-  // second code path.
-  renderCoachMark(
-    'coach-home',
-    'auto',
-    captureDefault === null ? null : { title: t('coach.autoTitle'), body: t('coach.autoBody') },
-  )
+  const due = typeof saveLockers === 'function' && saveLockers().length > 1
+  renderCoachMark('coach-home', 'shared', due ? { title: t('coach.sharedTitle'), body: t('coach.sharedBody') } : null)
 }
 
-/** /health reports whether more than one member exists; solo brains never see layer UI. */
-async function maybeRevealHomeLayer(health) {
+/** /health says whether any locker besides My Locker is open; without one nobody sees a choice anywhere. */
+function maybeRevealHomeLayer(health) {
   TEAM_MODE = !!(health && health.team)
-  // Every layer control states both branches: the flag is the single source of
-  // truth, so a re-probe can always correct a stale reveal.
-  const wrap = document.getElementById('home-layer-wrap')
-  if (wrap) wrap.style.display = TEAM_MODE ? '' : 'none'
-  // Both branches: a brain that stops being a team drops the hint rather than
-  // leaving it to describe a policy that no longer applies to anyone.
-  if (TEAM_MODE) await loadCaptureDefault()
-  else renderCaptureHint()
+  renderCaptureHint()
 }
 
 /** Leading words that make a sentence a question even without a question mark. */
@@ -217,6 +137,8 @@ function handleHomeKey(e) {
  */
 async function submitHome() {
   const field = document.getElementById('home-field')
+  // Held for the whole save (the send button stays live), so a second press cannot file the note twice.
+  if (field.disabled) return
   const text = field.value.trim()
   if (!text) return
   const mode = homeMode || detectHomeMode(text) || 'remember'
@@ -234,12 +156,36 @@ async function submitHome() {
   // Capture in place, with the receipt that was the deleted Remember tab's one
   // good idea (captureReceipt, still in remember.js).
   field.disabled = true
+  // The menus too: what is sent is what they show from here on.
+  const menus = ['home-layer', 'home-project'].map((id) => document.getElementById(id)).filter(Boolean)
+  for (const menu of menus) menu.disabled = true
   const receipts = document.getElementById('home-more')
+  const same = orgSamePerson()
   try {
     // The Worker distinguishes hashtags from URL fragments, Markdown links
     // and code, and keeps any tags over the limit in the text.
     const tags = []
-    const result = await apiCapture(text, tags, 'web-ui', homeLayer, selectedComposerProject())
+
+    // Asked again when the wait changed the answer: the projects or the teams
+    // can arrive during it, and redraw the menus.
+    let project
+    let target
+    let before
+    // What the page said when they pressed: an answer that comes later never changes it unseen.
+    const shown = typeof composerShown === 'function' ? composerShown() : ''
+    do {
+      before = typeof composerState === 'function' ? composerState() : ''
+      project = selectedComposerProject()
+      target = await composerCaptureTarget(project, shown)
+    } while (typeof composerState === 'function' && composerState() !== before)
+    if (!same()) return // Never into the locker of whoever is here now.
+    if (target.problem) {
+      showComposerProblem(receipts, target, project)
+      return
+    }
+    const named = target.team ? teamLabel(target.team) : ''
+    const result = await apiCapture(text, tags, 'web-ui', target.workspace, project, target.team)
+    if (!same()) return
     // Rejected before anything is cleared: the too-large reply promises "your
     // text is still here", so the field keeps it exactly like a network
     // failure below does, and this is not a receipt (nothing was stored).
@@ -251,9 +197,18 @@ async function submitHome() {
       receipts.innerHTML = `<p class="inline-error">${escHtml(t('home.tooLong'))}</p>`
       return
     }
-    // A duplicate is acknowledged with ok:false. Other refusals (including
-    // daily_limit) must leave the draft in place, just like a network error.
-    if (result?.ok !== true && result?.duplicate !== true) throw new Error('Capture rejected')
+    // Any other refusal stored nothing, so it must not clear the field or look
+    // like a receipt. A duplicate is the one ok:false that is not a failure.
+    if (!result?.ok && !result?.duplicate) {
+      let why = result.code === 'locker_closed' ? result.error : result.message || result.error || `${t('home.receiptCouldNotSave')}. ${t('home.receiptCouldNotSaveNote')}`
+      let role = result.code === 'locker_closed' ? ' role="alert"' : ''
+      if (named && !(await stillOnTeam(target.team))) {
+        why = t('teams.goneSave', { team: named })
+        role = ' role="alert"'
+      }
+      receipts.innerHTML = `<p class="inline-error"${role}>${escHtml(why)}</p>`
+      return
+    }
     field.value = ''
     autoResize(field)
     if (result.duplicate) {
@@ -261,15 +216,16 @@ async function submitHome() {
     } else {
       receipts.innerHTML = ''
       receipts.appendChild(captureReceipt(result, tags))
-      // A merge or replacement returns the existing memory's id. Forgetting
-      // it would trash the original too. Only a new memory has no prior version.
-      if (result.id && (result.action === 'merged' || result.action === 'replaced')) {
-        undoToast(t('undo.saved'), result.id, {
-          onUndone: () => notifyMemoryRestored(result.id),
-          onOpen: openValidityLink,
-        })
-      } else if (result.id && typeof showToast === 'function') {
-        showToast(t('undo.saved'), {
+      if (result.id && typeof showToast === 'function') {
+        const saved = result.fell_back_from ? t('lockers.savedFellBack', { locker: placeName(result.fell_back_from) }) : result.pending ? t('approvals.sentToast', { team: placeName(result.pending.team) }) : result.not_sent ? t('approvals.notSentToast') : result.team ? t('teams.savedTo', { team: placeName(result.team) }) : TEAM_MODE && target.workspace === 'personal' ? t('teams.savedTo', { team: lockerName('personal') }) : t('undo.saved')
+        // A merge or replacement returns the existing memory's id. Forgetting
+        // it would trash the original too. Only a new memory has no prior version.
+        if (result.action === 'merged' || result.action === 'replaced') {
+          undoToast(saved, result.id, {
+            onUndone: () => notifyMemoryRestored(result.id),
+            onOpen: openValidityLink,
+          })
+        } else showToast(saved, {
           action: t('history.undo'),
           onAction: async () => {
             try {
@@ -278,8 +234,8 @@ async function submitHome() {
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH_TOKEN}` },
                 body: JSON.stringify({ id: result.id }),
               })
-              const data = await res.json()
-              if (!res.ok || !data.ok) throw new Error(data.error || t('team.actionFailed'))
+              const data = heldBack(await res.json(), t('legalHold.keptForget'))
+              if (!res.ok || !data.ok) throw new Error(data.code === 'not_allowed' ? t('memories.tooLargeToForget') : data.error || t('team.actionFailed'))
               showToast(data.trash === false ? t('memories.forgetHardDeleted') : t('undo.trashed'))
               refreshAll()
             } catch (e) {
@@ -293,9 +249,10 @@ async function submitHome() {
     // capture's receipt as "could not save" — that lie cost a user trust once.
     Promise.resolve(refreshAll()).catch((e) => console.error('refresh after capture failed:', e))
   } catch {
-    receipts.innerHTML = `<div class="receipt"><div class="receipt-headline"><span class="receipt-dot"></span>${escHtml(t('home.receiptCouldNotSave'))}</div><div class="receipt-note">${escHtml(t('home.receiptCouldNotSaveNote'))}</div></div>`
+    if (same()) receipts.innerHTML = `<div class="receipt"><div class="receipt-headline"><span class="receipt-dot"></span>${escHtml(t('home.receiptCouldNotSave'))}</div><div class="receipt-note">${escHtml(t('home.receiptCouldNotSaveNote'))}</div></div>`
   } finally {
     field.disabled = false
+    for (const menu of menus) menu.disabled = false
     field.focus()
   }
 }
@@ -316,6 +273,12 @@ function leaveHome() {
   if (board) board.style.display = 'none'
 }
 
+/** For the next person: not what the last one asked, what was found, nor their brief. */
+function forgetHome() {
+  briefData = null
+  clearRecall()
+}
+
 /**
  * And back again. A conversation is a state home enters, not a place the user
  * travels to, so it needs an exit — before this, asking one question replaced
@@ -323,6 +286,7 @@ function leaveHome() {
  * you were already on.
  */
 function returnHome() {
+  if (typeof dropSummary === 'function') dropSummary()
   const screen = document.getElementById('screen-home')
   if (screen) screen.classList.add('home-visible')
   const home = document.getElementById('home')

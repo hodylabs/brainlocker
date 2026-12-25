@@ -58,11 +58,11 @@ describe("DEFAULTS parity with shipped constants", () => {
     });
   }
 
-  // The split introduced by #245: recall widening used to read
-  // DUPLICATE_FLAG_THRESHOLD. It must start life at the same value, or recall
-  // widening changes for every existing user.
-  it("RECALL_WIDEN_THRESHOLD starts equal to DUPLICATE_FLAG_THRESHOLD", () => {
-    expect(DEFAULTS.RECALL_WIDEN_THRESHOLD).toBe(constants.DUPLICATE_FLAG_THRESHOLD);
+  // #245 split these two. They no longer share a value: widening compares a question with a note, duplicate
+  // detection a note with a note, and embeddinggemma-2 scores the two pairings on different scales.
+  it("RECALL_WIDEN_THRESHOLD and DUPLICATE_FLAG_THRESHOLD ship at their own measured values", () => {
+    expect(DEFAULTS.RECALL_WIDEN_THRESHOLD).toBe(0.89);
+    expect(DEFAULTS.DUPLICATE_FLAG_THRESHOLD).toBe(0.92);
   });
 
   // Brief v2's when-extraction pass defaults to the same model the weekly
@@ -106,9 +106,8 @@ describe("config rule coverage", () => {
     for (const [key, rule] of Object.entries(RULES)) {
       const v = (DEFAULTS as Record<string, unknown>)[key];
       if (rule.kind === "string") {
-        // PUSH_CONTACT is the one string setting whose default IS empty —
-        // see the config.ts comment on its DEFAULTS entry.
-        if (key === "PUSH_CONTACT") continue;
+        // Settings whose default IS empty: see OPTIONAL_STRINGS in config.ts.
+        if (["PUSH_CONTACT", "DASHBOARD_URL", "EMAIL_FROM"].includes(key)) continue;
         if (typeof v !== "string" || !v.trim()) violations.push(`${key}: not a non-empty string`);
         continue;
       }

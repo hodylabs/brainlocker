@@ -44,8 +44,8 @@ beforeEach(async () => {
 afterEach(() => d1.close());
 
 const seed = (id: string, content: string, tags: string[] = []) => d1.db.prepare(
-  `INSERT INTO entries (id, content, tags, source, created_at, updated_at, vector_ids, workspace_id, actor_id) VALUES (?, ?, ?, 'claude', 1000, NULL, '[]', ?, ?)`,
-).bind(id, content, JSON.stringify(tags), wsId, ownerId).run();
+  `INSERT INTO entries (id, content, tags, source, created_at, updated_at, vector_ids, workspace_id, actor_id) VALUES (?, ?, ?, 'claude', 1000, NULL, ?, ?, ?)`,
+).bind(id, content, JSON.stringify(tags), JSON.stringify([`${id}-0`]), wsId, ownerId).run();
 const live = async (id: string) => (await d1.db.prepare(`SELECT * FROM entries WHERE id = ?`).bind(id).first()) as any;
 const versions = async (id: string) => (await d1.db.prepare(`SELECT * FROM entry_versions WHERE entry_id = ? ORDER BY seq`).bind(id).all()).results as any[];
 const append = (e: Env, id: string, addition: string, existing = "") =>
@@ -104,7 +104,7 @@ describe("append concurrency (T-0089.9)", () => {
     expect(JSON.parse(row.tags)).toEqual(expect.arrayContaining(["a", "status:canonical"]));
     // The addition's chunk vector is independent of the row text: inserted once, not per attempt.
     expect(inserts.filter(i => parentIdOfVectorId(i) === "e1")).toHaveLength(1);
-    expect(JSON.parse(row.vector_ids)).toHaveLength(1);
+    expect(JSON.parse(row.vector_ids)).toEqual(["e1-0", expect.any(String)]);
     // The lost attempt wrote no version.
     expect(await versions("e1")).toHaveLength(1);
   });
@@ -160,7 +160,7 @@ describe("append concurrency (T-0089.9)", () => {
     // Per-upload vector ids (T-0089.1.1): each lost attempt deletes its own upload and nothing else.
     const indexed = [...store.values()].map(v => v.metadata.content as string).join("");
     expect(indexed).not.toContain("will-not-land");
-    expect((await live("e1")).vector_ids).toBe("[]");
+    expect((await live("e1")).vector_ids).toBe('["e1-0"]');
     expect([...store.keys()].filter(k => parentIdOfVectorId(k) === "e1")).toEqual([]);
   });
 

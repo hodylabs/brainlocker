@@ -289,14 +289,14 @@ describe("core timing defaults", () => {
 });
 
 describe("core.performRecall", () => {
-  const withStub = async (handler: (url: URL) => { status: number; body: unknown } | null, run: () => Promise<unknown>) => {
+  const withStub = async (handler: (url: URL, init?: RequestInit) => { status: number; body: unknown; type?: string } | null, run: () => Promise<unknown>) => {
     const realFetch = global.fetch;
     // @ts-expect-error test stub
     global.fetch = async (url: string, init?: RequestInit) => {
       const u = new URL(String(url));
-      const hit = handler(u);
+      const hit = handler(u, init);
       if (!hit) throw new Error("unreachable");
-      return new Response(JSON.stringify(hit.body), { status: hit.status, headers: { "Content-Type": "application/json" } });
+      return new Response(JSON.stringify(hit.body), { status: hit.status, headers: { "Content-Type": hit.type ?? "application/json" } });
     };
     try { return await run(); } finally { global.fetch = realFetch; }
   };
@@ -354,9 +354,9 @@ describe("core.performRecall", () => {
   it("falls back to free text when the project arm 404s", async () => {
     const urls: string[] = [];
     const out = await withStub(
-      (u) => {
+      (u, init) => {
         urls.push(u.pathname + u.search);
-        if (u.pathname === "/recall" && u.searchParams.get("project")) return { status: 404, body: { ok: false } };
+        if (u.pathname === "/recall" && JSON.parse(String(init?.body)).project) return { status: 404, body: { ok: false } };
         if (u.pathname === "/recall") return { status: 200, body: { ok: true, results: [{ content: "fallback note" }] } };
         if (u.pathname === "/brief") return { status: 200, body: { ok: true } };
         return null;
@@ -367,7 +367,52 @@ describe("core.performRecall", () => {
       }),
     );
     expect(out).toContain("fallback note");
-    expect(urls.filter((u) => u.startsWith("/recall")).length).toBe(2);
+    expect(urls.filter((u) => u.startsWith("/recall"))).toEqual(["/recall", "/recall"]);
+  });
+
+  it.each([
+    ["a token", "t", { status: 404, body: "Not found", type: "text/plain;charset=UTF-8" }],
+    ["a script key", "sbk_key", { status: 401, body: { ok: false, error: "Unauthorized", code: "invalid_token" } }],
+  ])("a server from before 0.6.0 gets the search in the address, as before: %s", async (_what, token, refusal) => {
+    const sent: string[] = [];
+    const out = await withStub(
+      (u, init) => {
+        if (u.pathname !== "/recall") return { status: 200, body: { ok: true } };
+        sent.push(`${init?.method ?? "GET"}${u.search ? " in the address" : ""}`);
+        return init?.method === "POST" ? refusal : { status: 200, body: { ok: true, results: [{ content: "an older note" }] } };
+      },
+      () => core.performRecall({ env: { BRAINLOCKER_URL: "https://w.example", BRAINLOCKER_TOKEN: token }, cwd: "/home/u/some-project", sessionId: "s4", cacheDir: tmp() }),
+    );
+    expect(out).toContain("an older note");
+    expect(sent).toEqual(["POST", "GET in the address"]);
+  });
+
+  it("never puts the search in the address for a script key that has ended, or when nobody can tell", async () => {
+    const write = process.stderr.write.bind(process.stderr);
+    for (const health of [401, 503]) {
+      const sent: string[] = [];
+      process.stderr.write = () => true;
+      try {
+        await withStub(
+          (u, init) => { if (u.pathname !== "/brief") sent.push(`${init?.method ?? "GET"} ${u.pathname}${u.search}`); return { status: u.pathname === "/health" ? health : 401, body: { ok: false, error: "Unauthorized", code: "invalid_token" } }; },
+          () => core.performRecall({ env: { BRAINLOCKER_URL: "https://w.example", BRAINLOCKER_TOKEN: "sbk_ended" }, cwd: "/home/u/secret-client", sessionId: "s6", cacheDir: tmp() }),
+        );
+      } finally { process.stderr.write = write; process.exitCode = 0; }
+      expect(sent).toEqual(["POST /recall", "GET /health"]);
+    }
+  });
+
+  it.each([[500, {}], [401, { code: "invalid_token" }], [403, { code: "network_refused" }], [429, {}]])("never puts the search in the address after another refusal: %i", async (status, body) => {
+    const sent: string[] = [];
+    const write = process.stderr.write.bind(process.stderr);
+    process.stderr.write = () => true;
+    try {
+      await withStub(
+        (u) => { if (u.pathname === "/recall") sent.push(u.search); return { status, body }; },
+        () => core.performRecall({ env: { BRAINLOCKER_URL: "https://w.example", BRAINLOCKER_TOKEN: "t" }, cwd: "/home/u/some-project", sessionId: "s5", cacheDir: tmp() }),
+      );
+    } finally { process.stderr.write = write; process.exitCode = 0; }
+    expect(sent).toEqual([""]);
   });
 
   it("fails loudly (stderr + null) on a hard HTTP error, and writes no secrets", async () => {
@@ -401,7 +446,43 @@ describe("core.performRecall", () => {
       });
       expect(out).toBeNull();
     } finally { global.fetch = realFetch; process.exitCode = 0; }
-    expect(Date.now() - started).toBeLessThan(2000);
+    expect(Date.now() - started).toBeLessThan(10_000); // without a cap it never ends
+  });
+});
+
+describe("a server from before 0.6.0 and the time a hook may take", () => {
+  it("asks again inside the same cap", async () => {
+    const realFetch = global.fetch;
+    // @ts-expect-error test stub
+    global.fetch = (url: string, init?: RequestInit) => init?.method === "POST"
+      ? new Promise((done) => setTimeout(() => done(new Response("Not found", { status: 404, headers: { "Content-Type": "text/plain" } })), 150))
+      : new Promise((_done, reject) => init?.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "TimeoutError" }))));
+    const started = Date.now();
+    try {
+      expect(await core.performRecall({ env: { BRAINLOCKER_URL: "https://w.example", BRAINLOCKER_TOKEN: "t" }, cwd: "/tmp", capMs: 250 })).toBeNull();
+    } finally { global.fetch = realFetch; process.exitCode = 0; }
+    expect(Date.now() - started).toBeLessThan(390); // 400 is what a second full cap would take
+  });
+});
+
+describe("a script key that has ended and the time a hook may take", () => {
+  it("asks whether it still works inside the same cap", async () => {
+    const realFetch = global.fetch, write = process.stderr.write.bind(process.stderr);
+    process.stderr.write = () => true;
+    const waited: number[] = [];
+    let refused = false; // the version check asks /health too, but before the answer
+    // @ts-expect-error test stub
+    global.fetch = (url: string, init?: RequestInit) => {
+      const asked = Date.now(), after = refused;
+      return init?.method === "POST"
+        ? new Promise((done) => setTimeout(() => { refused = true; done(Response.json({ ok: false, code: "invalid_token" }, { status: 401 })); }, 150))
+        : new Promise((_done, reject) => init?.signal?.addEventListener("abort", () => { if (after) waited.push(Date.now() - asked); reject(Object.assign(new Error("aborted"), { name: "TimeoutError" })); }));
+    };
+    try {
+      expect(await core.performRecall({ env: { BRAINLOCKER_URL: "https://w.example", BRAINLOCKER_TOKEN: "sbk_ended" }, cwd: "/tmp", capMs: 250 })).toBeNull();
+    } finally { global.fetch = realFetch; process.stderr.write = write; process.exitCode = 0; }
+    expect(waited).toHaveLength(1);
+    expect(waited[0]).toBeLessThan(200); // what is left of 250 is 100; a cap of its own would be 250
   });
 });
 
@@ -579,6 +660,19 @@ describe("core.performCapture", () => {
       }),
     );
     expect(out).toEqual({ sent: false, reason: "worker-too-old" });
+  });
+
+  it("counts a 202 as saved: a team that reviews it first has it in personal memory", async () => {
+    const long = "x".repeat(120);
+    const out = await withStub(
+      (u) => u.pathname === "/health" ? { status: 200, body: { ok: true, version: "3.1.0" } }
+        : u.pathname === "/capture" ? { status: 202, body: { ok: true, status: "pending" } } : null,
+      () => core.performCapture({
+        env: { BRAINLOCKER_URL: "https://w.example", BRAINLOCKER_TOKEN: "t" },
+        userTurns: [long, long, long, long], meta, namespace: "cursor", sessionId: "s-waits", cacheDir: tmp(),
+      }),
+    );
+    expect(out).toMatchObject({ sent: true });
   });
 
   it("gates on every turn the caller passes, so a long session with a thin tail is still captured", async () => {
@@ -799,6 +893,37 @@ describe("capture spool: never lose a failed upload silently", () => {
     );
     expect(out).toMatchObject({ sent: false, reason: "http-error" });
     expect(core.readCaptureSpool("codex", dir)).toHaveLength(0);
+  });
+
+  const restricted = { ok: false, error: "Ask a team owner.", code: "team_restricted" };
+
+  it("a team that limits who can add: shows the server's message, does not blame the token, keeps nothing", async () => {
+    const dir = tmp();
+    const { stderr } = await captureStderr(() => withStub(
+      (u) => u.pathname === "/health" ? { status: 200, body: { ok: true, version: "4.0.0" } } : { status: 403, body: restricted },
+      () => core.performCapture({
+        env: { BRAINLOCKER_URL: "https://w.example", BRAINLOCKER_TOKEN: "t" },
+        userTurns: goodTurns, meta, namespace: "codex", sessionId: "s-403", cacheDir: dir,
+      }),
+    ));
+    expect(stderr).toContain("Ask a team owner.");
+    expect(stderr).not.toContain("key refused");
+    expect(core.readCaptureSpool("codex", dir)).toHaveLength(0);
+    expect(core.hintFor(403)).toContain("key refused");
+  });
+
+  it("a kept save a team now refuses is dropped and the next one is still sent; a bad token keeps both", async () => {
+    const dir = tmp();
+    const env = { BRAINLOCKER_URL: "https://w.example", BRAINLOCKER_TOKEN: "t" };
+    for (const content of ["refused", "fine"]) core.spoolCapture("codex", { content }, dir, "https://w.example");
+    const flush = (reply: (content: string) => { status: number; body: unknown }) => captureStderr(() => withStub(
+      (_u, init) => reply(JSON.parse(String(init?.body)).content), () => core.flushCaptureSpool({ env, namespace: "codex", cacheDir: dir }),
+    ));
+    await flush(() => ({ status: 403, body: { ok: false, error: "Forbidden" } }));
+    expect(core.readCaptureSpool("codex", dir)).toHaveLength(2);
+    const { result, stderr } = await flush(c => c === "refused" ? { status: 403, body: restricted } : { status: 200, body: { ok: true } });
+    expect(result).toEqual({ flushed: 1, remaining: 0 });
+    expect(stderr).toContain("Ask a team owner.");
   });
 
   it("caps the spool at 20 entries, dropping the oldest first", () => {

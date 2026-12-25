@@ -18,6 +18,7 @@
  * another embed or another query would pass a "does it draw an edge" test and
  * fail the reason the work was worth doing.
  */
+import "../helpers/auto-rewrite-on";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { updateEntryContent } from "../../src/capture/store";
 import { captureEntry } from "../../src/capture/entry";
@@ -47,9 +48,9 @@ describe("edges from the update and merge paths", () => {
   function ai(verdict: string) {
     return {
       run: vi.fn().mockImplementation(async (model: string) => {
-        if (model.startsWith("@cf/baai/bge")) {
+        if (model.startsWith("@cf/google/embeddinggemma")) {
           embeds++;
-          return { data: [new Array(384).fill(0.1)] };
+          return { data: [new Array(512).fill(0.1)] };
         }
         return new ReadableStream({
           start(c) {
@@ -90,7 +91,7 @@ describe("edges from the update and merge paths", () => {
     it("links the rewritten entry to its new neighbours", async () => {
       sqlite.seed({ id: "edited", content: "the original text", createdAt: 1000 });
       sqlite.seed({ id: "friend", content: "a related memory", createdAt: 900 });
-      const env = envWith([{ id: "friend", score: 0.85 }], "3");
+      const env = envWith([{ id: "friend", score: 0.92 }], "3");
 
       const result = await updateEntryContent(env, "edited", "an entirely different subject", undefined, undefined, undefined, { workspaceId: "", actorId: "u1" }, { actorId: "u1", channel: "rest" }, "");
       expect(result.status).toBe("updated");
@@ -101,7 +102,7 @@ describe("edges from the update and merge paths", () => {
     it("spends no extra embed call doing it", async () => {
       sqlite.seed({ id: "edited", content: "the original text", createdAt: 1000 });
       sqlite.seed({ id: "friend", content: "a related memory", createdAt: 900 });
-      const env = envWith([{ id: "friend", score: 0.85 }], "3");
+      const env = envWith([{ id: "friend", score: 0.92 }], "3");
 
       await updateEntryContent(env, "edited", "an entirely different subject", undefined, undefined, undefined, { workspaceId: "", actorId: "u1" }, { actorId: "u1", channel: "rest" }, "");
 
@@ -113,8 +114,8 @@ describe("edges from the update and merge paths", () => {
 
   describe("merging a near-duplicate into its target", () => {
     /** 0.9 sits between the flag and block thresholds, where merge is decided. */
-    const MATCHES = [{ id: "target", score: 0.9 }, { id: "friend", score: 0.82 }];
-    const MERGE = '{"action":"merge","target_id":"target","merged_content":"the combined memory"}';
+    const MATCHES = [{ id: "target", score: 0.958 }, { id: "friend", score: 0.903 }];
+    const MERGE = '{"action":"merge","target_id":"target","merged_content":"the combined memory, being merged into"}';
 
     let pending: Promise<any>[];
     let mergeCtx: ExecutionContext;
@@ -173,8 +174,8 @@ describe("edges from the update and merge paths", () => {
 
       // top-match scores highest, so it is dup.matchId; the model merges into `second`.
       const env = envWith(
-        [{ id: "top-match", score: 0.93 }, { id: "second", score: 0.9 }],
-        '{"action":"merge","target_id":"second","merged_content":"the combined memory"}',
+        [{ id: "top-match", score: 0.98 }, { id: "second", score: 0.958 }],
+        '{"action":"merge","target_id":"second","merged_content":"the combined memory, being merged into"}',
       );
 
       const result = await captureEntry("the memory being merged in", [], "api", env, mergeCtx);

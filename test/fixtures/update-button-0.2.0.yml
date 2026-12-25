@@ -1,0 +1,156 @@
+# Update Brain Locker, for a copy made by the Deploy to Cloudflare button.
+# Save as .github/workflows/update-brain-locker.yml in your copy. It runs when you press Run workflow.
+# For automatic updates, download it in Brain Locker under Settings > General instead: that one also runs once a day.
+# The steps are in Brain Locker under Help > Updating.
+#
+# It takes the newest release of hodylabs/brainlocker and keeps your wrangler.jsonc names, IDs and variables.
+# The work is done by scripts/update-copy.mjs of that release, so this file rarely has to change.
+# That means you trust whoever controls the hodylabs/brainlocker repository, as you did when you installed it.
+name: Update Brain Locker
+
+on:
+  workflow_dispatch:
+    inputs:
+      backup:
+        description: "I downloaded a backup (in Brain Locker: Settings > Backup)"
+        type: boolean
+        default: false
+  # schedule:
+  #   - cron: "23 4 * * *"
+
+# The job can write to this repository and nothing else. It uses no secrets and no other people's actions.
+permissions:
+  contents: write
+
+concurrency:
+  group: update-brain-locker
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.repository != 'hodylabs/brainlocker'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SOURCE: hodylabs/brainlocker
+      # A run by the schedule has no repository in its event. It always runs on the main branch.
+      BRANCH: ${{ github.event.repository.default_branch || github.ref_name }}
+    steps:
+      # A run by the schedule. Brain Locker is asked before anything else happens, and only the word "on" lets it go on.
+      # Nothing it answers is printed or used in another way.
+      - name: Are automatic updates on?
+        if: github.event_name == 'schedule'
+        env:
+          ADDRESS: ""
+        run: |
+          set -euo pipefail
+          answer=""
+          if [[ "$ADDRESS" =~ ^https://[a-z0-9.-]+(:[0-9]+)?$ ]]; then
+            answer=$(curl --silent --fail --proto =https --max-time 30 --max-filesize 1000 "$ADDRESS/automatic-updates" | tr -d '\0' || true)
+          fi
+          if [ "$answer" = on ]; then
+            echo "AUTO=on" >> "$GITHUB_ENV"
+          else
+            echo "Automatic updates are off, or Brain Locker could not be asked. Nothing was changed."
+          fi
+
+      - name: Is there a backup?
+        if: github.event_name != 'schedule' && !inputs.backup
+        run: |
+          echo "::error::Nothing was changed. Download a backup first, then run this again and tick the box."
+          exit 1
+
+      - name: Get the newest release
+        if: github.event_name != 'schedule' || env.AUTO == 'on'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tags=$(gh api "repos/$SOURCE/releases?per_page=100" --jq '.[] | select((.draft or .prerelease) | not) | .tag_name')
+          tags=$(printf '%s\n' "$tags" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -rV || true)
+          if [ -z "$tags" ]; then echo "::error::There is no release of Brain Locker yet."; exit 1; fi
+          tag=${tags%%$'\n'*}
+          gh auth setup-git --hostname github.com
+          git clone --quiet --branch "$BRANCH" "https://github.com/$GITHUB_REPOSITORY.git" copy
+          git -C copy fetch --quiet --no-tags "https://github.com/$SOURCE.git" \
+            "refs/tags/v*:refs/brainlocker/tags/v*" refs/heads/main:refs/brainlocker/main
+
+          # The schedule waits 48 hours, so that a bad release can be withdrawn. It counts from when this copy first saw the
+          # release, because every date over there can be made up. The list of what it saw, one line with tag, commit and time
+          # for each release, is a commit of its own under refs/brainlocker/seen: no branch, so Cloudflare builds nothing.
+          # Other code under the same tag is a new line, and so is a time that cannot be read or has not come yet.
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            git -C copy fetch --quiet --no-tags origin refs/brainlocker/seen:refs/brainlocker/seen 2>/dev/null || true
+            before=$(git -C copy show -s --format=%B refs/brainlocker/seen 2>/dev/null || true)
+            now=$(date +%s)
+            declare -A first=()
+            while read -r name commit time; do
+              if [[ "$time" =~ ^[0-9]{10}$ ]] && [ "$time" -le "$now" ]; then first["$name $commit"]=$time; fi
+            done <<< "$before"
+            # While 0.2.2 waits, 0.2.1 is not taken either: 0.2.2 may be its repair. 0.3.0 holds no 0.2 back.
+            seen="" tag="" waiting=""
+            for name in $tags; do
+              commit=$(git -C copy rev-parse --verify --quiet "refs/brainlocker/tags/$name^{commit}") || continue
+              time=${first["$name $commit"]:-$now}
+              seen+="$name $commit $time"$'\n'
+              if [ "$((now - time))" -lt "$((48 * 3600))" ]; then waiting=${name%.*}
+              elif [ -z "$tag" ] && [ "${name%.*}" != "$waiting" ]; then tag=$name; fi
+            done
+            if [ "${seen%$'\n'}" != "$before" ]; then
+              note=$(git -C copy -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+                commit-tree -m "$seen" "$(git -C copy hash-object -t tree -w /dev/null)")
+              if ! git -C copy push --quiet origin "+$note:refs/brainlocker/seen"; then
+                echo "::error::It could not be written down in this copy which releases it saw, and the 48 hours count from there. Nothing was changed."
+                exit 1
+              fi
+            fi
+            if [ -z "$tag" ]; then echo "No release has finished its 48 hours of waiting. Nothing was changed."; exit 0; fi
+            proposed=$(git -C copy ls-remote --heads origin "refs/heads/update-brain-locker-$tag" "refs/heads/update-brain-locker-$tag-*")
+            if [ -n "$proposed" ]; then echo "There is already a proposal for $tag. Nothing was changed."; exit 0; fi
+          fi
+
+          # From here on it is this one commit, and nothing of it runs before it is known to be on our main branch.
+          release=$(git -C copy rev-parse --verify --quiet "refs/brainlocker/tags/$tag^{commit}")
+          if ! git -C copy merge-base --is-ancestor "$release" refs/brainlocker/main; then
+            echo "::error::The release $tag is not part of Brain Locker's main branch. Nothing was changed."
+            exit 1
+          fi
+          git -C copy update-ref refs/brainlocker/release "$release"
+          git -C copy show "$release:scripts/update-copy.mjs" > update-copy.mjs
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+
+      - name: Put it into this copy
+        if: env.TAG != ''
+        working-directory: copy
+        env:
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: node ../update-copy.mjs "$TAG"
+
+      - name: Save it
+        if: env.RESULT == 'push' || env.RESULT == 'review'
+        working-directory: copy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$RESULT" = push ] && git push --quiet origin "HEAD:refs/heads/$BRANCH"; then
+            echo "**Done.** Cloudflare now puts the new version online, which takes a few minutes. Then open Brain Locker once." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          proposal="update-brain-locker-$TAG"
+          if [ "$GITHUB_EVENT_NAME" != schedule ]; then proposal="$proposal-$GITHUB_RUN_NUMBER"; fi
+          git push --quiet origin "HEAD:refs/heads/$proposal"
+          {
+            echo "**Not online yet.** Read the text above. To go on, [open the proposal]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$BRANCH...$proposal?quick_pull=1), press **Create pull request**, then **Merge pull request**."
+            echo
+            echo "If Cloudflare shows a preview link there, do not open it: it may work on your real notes."
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            # Nobody is watching, and GitHub sends an email only when a run fails. This happens once for a release.
+            echo "::error::$TAG is not online yet: it needs you. Open the summary of this run and follow the link."
+            exit 1
+          fi
+          echo "::warning::Not online yet: open the summary of this run and follow the link."

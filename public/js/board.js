@@ -2,6 +2,11 @@
 // Every panel hides itself when its endpoint is missing (older Worker) or refused.
 async function boardFetch(path) {
   try {
+    if (path === '/stats' || path === '/stats/graph') {
+      if (typeof healthRead !== 'undefined') await healthRead
+      // For admins only.
+      if (typeof teamIsAdmin !== 'undefined' && teamIsAdmin === false) return null
+    }
     const res = await fetch(`${WORKER_URL}${path}`, { headers: { Authorization: `Bearer ${AUTH_TOKEN}` } })
     if (!res.ok) return null
     const data = await res.json()
@@ -204,7 +209,7 @@ function renderDecisionPanel(board, brief) {
   }
   if (attention.unindexed > 0) {
     stops.push(`<article class="stop">
-      <div class="stop-actions"><button class="attn" type="button" onclick="openMenu()"><i class="ti ti-eye-off"></i>${escHtml(t('brief.attentionUnindexed', { n: attention.unindexed }))}</button></div>
+      <div class="stop-actions"><button class="attn" type="button" onclick="openSettings('upkeep')"><i class="ti ti-eye-off"></i>${escHtml(t('brief.attentionUnindexed', { n: attention.unindexed }))}</button></div>
     </article>`)
   }
   if (attention.due > 0) {
@@ -498,7 +503,8 @@ async function renderGrowthPanel(board, brief) {
   // than fetching /stats/activity a second time for the initial paint.
   const initial = await boardFetch('/stats/activity?days=90')
   const live = !!(initial && Array.isArray(initial.series) && initial.series.length)
-  if (!live && !brief14.length) return
+  // It answered, and there is nothing in the range: no chart, and no word about an update.
+  if (initial && Array.isArray(initial.series) ? !live : !brief14.length) return
 
   const panel = boardPanel('growth', { title: t('board.growthTitle'), sub: t('board.growthSubDay'), span: 8 })
   panel.className += ' growth'
@@ -1114,8 +1120,10 @@ async function renderRailNote() {
     body = await res.json()
   } catch { el.textContent = ''; return }
 
+  window.SB_PRODUCT_VERSION = body.product_version
+  if (typeof renderAboutCredits === 'function') renderAboutCredits()
   const indexOk = !!(body.vectorize && body.vectorize.ok)
-  el.innerHTML = `<b>${escHtml(t('board.railVersion', { v: body.version || '' }))}</b>${escHtml(indexOk ? t('board.railIndexOk') : t('board.railIndexDegraded'))}` +
+  el.innerHTML = `<b>${escHtml(t('board.railVersion', { v: body.product_version || body.version || '' }))}</b>${escHtml(indexOk ? t('board.railIndexOk') : t('board.railIndexDegraded'))}` +
     (hostLine ? `<br>${escHtml(hostLine)}` : '')
   return body
 }
@@ -1132,7 +1140,9 @@ async function renderBoard(brief) {
   _boardFetchCache = new Map()
   tilesEl.innerHTML = ''; board.innerHTML = ''
   const week = ((brief && brief.activity) || []).slice(-7).reduce((n, d) => n + (d.count || 0), 0)
-  if (brief && brief.total) tilesEl.appendChild(boardTile('memories', { n: brief.total, label: t('board.tileMemories'), delta: t('board.tileWeek', { n: formatNumberUI(week) }), ariaLabel: t('board.tileOpenMemories'), onClick: () => switchTab('memories') }))
+  if (brief && brief.total) tilesEl.appendChild(boardTile('memories', { n: brief.total, label: t('board.tileMemories'), delta: tPlural('board.tileWeek', week, { n: formatNumberUI(week) }), ariaLabel: t('board.tileOpenMemories'), onClick: () => switchTab('memories') }))
+  // An older Worker does not count them.
+  if (brief && typeof brief.skills === 'number') tilesEl.appendChild(boardTile('skills', { n: brief.skills, label: tPlural('board.tileSkills', brief.skills), ...(brief.skills ? {} : { delta: t('board.tileSkillsNone') }), ariaLabel: t('board.tileOpenSkills'), onClick: () => switchTab('skills') }))
   const graph = await boardFetchOnce('graph', '/stats/graph')
   if (token !== _boardRenderToken) return
   if (graph && graph.edgeTypes) {
@@ -1158,6 +1168,5 @@ async function renderBoard(brief) {
   if (token !== _boardRenderToken) return
   let health
   try { health = await renderRailNote() } catch (e) { console.error('rail note failed:', e) }
-  if (typeof renderWhatsNewLine === 'function') renderWhatsNewLine(health)
   if (typeof renderUpdateBanner === 'function') void renderUpdateBanner(health).catch((e) => console.error('update banner failed:', e))
 }

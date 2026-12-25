@@ -92,15 +92,42 @@ function setup(status: number, body: unknown, locale: "en" | "it" = "en") {
 
 const errorText = (els: Map<string, any>) => els.get("auth-error").textContent;
 
+describe("the Worker address", () => {
+  it("is refused before the token is sent when it is plain http to another machine; http on this machine is allowed", async () => {
+    for (const [url, refused] of [["http://brain.example", true], ["HTTP://10.0.0.5:8787", true], ["http://localhost:8787", false], ["http://127.0.0.1", false], ["https://brain.example", false]] as const) {
+      const { ctx, els } = setup(401, { ok: false, code: "invalid_token" });
+      const sent: string[] = [];
+      const answer = ctx.fetch;
+      ctx.fetch = (u: string, init: unknown) => { sent.push(u); return answer(u, init); };
+      els.get("auth-url").value = url;
+      await ctx.connect();
+      expect([url, errorText(els), sent.length]).toEqual(refused ? [url, "The Worker address must start with https://", 0] : [url, "Invalid token", 1]);
+    }
+  });
+
+  it("is refused even when it is the page's own address, if that is plain http to another machine; a loopback page is fine", async () => {
+    for (const [origin, refused] of [["http://brain.lan", true], ["http://localhost:8787", false]] as const) {
+      const { ctx, els } = setup(401, { ok: false, code: "invalid_token" });
+      ctx.location = { origin };
+      const sent: string[] = [];
+      const answer = ctx.fetch;
+      ctx.fetch = (u: string, init: unknown) => { sent.push(u); return answer(u, init); };
+      els.get("auth-url").value = origin;
+      await ctx.connect();
+      expect([origin, sent.length]).toEqual([origin, refused ? 0 : 1]);
+    }
+  });
+});
+
 describe("sign-in 401 messages", () => {
   it("tells a suspended member to ask an admin, not to check their token", async () => {
     const { ctx, els } = setup(401, {
       ok: false,
-      error: "Your account is suspended. Ask a team admin to restore it.",
+      error: "Your account is suspended. Ask an admin to restore it.",
       code: "suspended",
     });
     await ctx.connect();
-    expect(errorText(els)).toBe("Your account is suspended. Ask a team admin to restore it.");
+    expect(errorText(els)).toBe("Your account is suspended. Ask an admin to restore it.");
     expect(errorText(els)).not.toBe("Invalid token");
     expect(errorText(els)).toMatch(/admin/i);
   });
@@ -108,7 +135,7 @@ describe("sign-in 401 messages", () => {
   it("tells a removed member they were removed from the team", async () => {
     const { ctx, els } = setup(401, { ok: false, error: "…", code: "removed" });
     await ctx.connect();
-    expect(errorText(els)).toBe("Your account has been removed from this team.");
+    expect(errorText(els)).toBe("Your account has been removed from this Brain Locker.");
   });
 
   it("still says Invalid token for a token that is simply wrong", async () => {
@@ -136,7 +163,7 @@ describe("sign-in 401 messages", () => {
     const { ctx, els } = setup(401, { ok: false, code: "suspended" }, "it");
     await ctx.connect();
     expect(errorText(els)).toBe(
-      "Il tuo account è sospeso. Chiedi a un amministratore del team di ripristinarlo.",
+      "Il tuo account è sospeso. Chiedi a un amministratore di ripristinarlo.",
     );
   });
 

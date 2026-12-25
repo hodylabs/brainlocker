@@ -46,8 +46,6 @@ function load(pages: any[] = [], { team = false }: { team?: boolean } = {}) {
     WORKER_URL: "https://example.test",
     AUTH_TOKEN: "t",
     TEAM_MODE: team,
-    closeMenu: () => {},
-    openMenu: () => {},
     refreshAll: () => {},
     setTimeout: (fn: () => void) => fn(),
     fetch: async (url: string, init?: any) => {
@@ -177,7 +175,7 @@ describe("loading the queue", () => {
 
     await ctx.loadPatternQueue();
 
-    expect(ctx.__els.get("patterns-list").innerHTML).toContain("no longer in your brain");
+    expect(ctx.__els.get("patterns-list").innerHTML).toContain("no longer in your locker");
   });
 
   it("renders an insight with no sources unchanged", async () => {
@@ -278,6 +276,35 @@ describe("acting on the selection", () => {
     expect(ctx.sent).toHaveLength(0);
   });
 
+  it("shows the reason and keeps the rows when a team refuses the whole selection", async () => {
+    const ctx = load([page(2)]);
+    const toasts: string[] = [];
+    ctx.showToast = (m: string) => { toasts.push(m); };
+    await ctx.loadPatternQueue();
+    ctx.togglePatternSelectAll(true);
+    ctx.fetch = async () => ({ ok: false, status: 403, json: async () => ({ ok: false, error: "Ask a team owner." }) });
+    await ctx.resolveSelectedPatterns("dismiss", ctx.__els.get("patterns-dismiss-btn"));
+    expect(toasts).toEqual(["Ask a team owner."]);
+    expect(ctx.__els.get("patterns-list").innerHTML.match(/class="pattern-row"/g)).toHaveLength(2);
+  });
+
+  it("keeps only the refused rows when a team refuses some", async () => {
+    const ctx = load([page(3)]);
+    const toasts: string[] = [];
+    const undone: string[][] = [];
+    ctx.showToast = (m: string, o?: any) => { toasts.push(m); o?.onAction?.(); };
+    ctx.undoMany = async (ids: string[]) => { undone.push([...ids]); };
+    await ctx.loadPatternQueue();
+    ctx.togglePatternSelectAll(true);
+    ctx.fetch = async () => ({ ok: true, json: async () => ({ ok: true, resolved: 2, refused: ["p1"], message: "Ask a team owner." }) });
+    await ctx.resolveSelectedPatterns("confirm", ctx.__els.get("patterns-confirm-btn"));
+    const html = ctx.__els.get("patterns-list").innerHTML;
+    expect(html).toContain('value="p1"');
+    expect(html.match(/class="pattern-row"/g)).toHaveLength(1);
+    expect(toasts[0]).toContain("Ask a team owner.");
+    expect(undone[0]).toEqual(["p0", "p2"]);
+  });
+
   it("keeps the rows when the request fails", async () => {
     // Removing them optimistically and then failing would tell the user their
     // backlog shrank when it did not.
@@ -359,7 +386,7 @@ describe("the layer chip on a pattern row", () => {
     await ctx.loadPatternQueue();
     const html = ctx.__els.get("patterns-list").innerHTML;
     expect(html).toContain("tag-chip--shared");
-    expect(html).toContain("shared · Brain Locker");
+    expect(html).toContain("Another locker · Brain Locker");
     // On the metadata line, where the date and the shape already are.
     expect(html.indexOf("tag-chip--shared")).toBeGreaterThan(html.indexOf("pattern-when"));
   });

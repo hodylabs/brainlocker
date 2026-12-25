@@ -59,11 +59,15 @@ describe("every life-end marker insert shares its delete's guard", () => {
   it("finds only the known sites", () => {
     const sites = scan().map((h) => `${h.file}:${h.line}`).sort();
     expect(sites).toEqual([
-      "src/lib/team-admin.ts:597",
-      "src/lib/team-admin.ts:605",
-      "src/memory/trash.ts:277",
-      "src/memory/trash.ts:531",
-      "src/memory/trash.ts:851",
+      "src/lib/team-admin.ts:747",
+      "src/lib/team-admin.ts:739",
+      "src/memory/trash.ts:307",
+      "src/memory/trash.ts:586",
+      "src/memory/trash.ts:924",
+      // The trash marker of a note a merge found twice, on the same condition as its move to the trash.
+      "src/moves/drain.ts:139",
+      // The notes a sync, a disconnect or a locker's time put in the trash, read back from it in the same batch.
+      "src/memory/trash.ts:367",
     ].sort());
   });
 

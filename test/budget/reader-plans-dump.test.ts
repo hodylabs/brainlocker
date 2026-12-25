@@ -46,7 +46,7 @@ describe.runIf(OUT)("reader route plans", () => {
       route = "buildStandingCache";
       const { buildStandingCache } = await import("../../src/standing/cache");
       const { DEFAULTS } = await import("../../src/config");
-      try { await buildStandingCache(env, { ...DEFAULTS, STANDING_MAX: 50, EMBEDDING_DIM: 384 } as any, t.roots.ownerPersonalWorkspaceId); } catch { /* plan capture only */ }
+      try { await buildStandingCache(env, { ...DEFAULTS, STANDING_MAX: 50, EMBEDDING_DIM: 512 } as any, t.roots.ownerPersonalWorkspaceId); } catch { /* plan capture only */ }
     }
     const out: { route: string; sql: string; plan: string[] }[] = [];
     for (const { route: r, sql, args } of captured) {

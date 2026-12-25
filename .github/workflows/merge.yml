@@ -1,0 +1,48 @@
+name: Merge a pull request
+# GitHub's merge button writes the name of whoever presses it into main. This merges as github-actions[bot] instead,
+# through the same door: the rules for main and the required checks hold here too. How to start it: docs/FORK.md.
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Number of the pull request
+        required: true
+      head:
+        description: Its last commit, the one you reviewed (all 40 characters)
+        required: true
+
+permissions: {}
+
+jobs:
+  merge:
+    # Not in copies of this repository: their owners merge as they like.
+    if: github.repository == 'hodylabs/brainlocker' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # the merge
+      pull-requests: write # the merge
+      actions: write # start CI on main
+    steps:
+      # Nothing of the pull request is checked out or run here.
+      - name: Merge, then start CI on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ inputs.pr }}
+          HEAD: ${{ inputs.head }}
+        run: |
+          if ! [[ "$PR" =~ ^[1-9][0-9]*$ && "$HEAD" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::pr is a number, head is a commit with all 40 characters"
+            exit 1
+          fi
+          if [ "$(gh pr view "$PR" --json baseRefName --jq .baseRefName)" != main ]; then
+            echo "::error::This pull request does not go into main"
+            exit 1
+          fi
+          gh pr merge "$PR" --merge --match-head-commit "$HEAD"
+          # GitHub starts no workflow for a merge made with this token, so CI is started here.
+          if ! gh workflow run ci.yml --ref main -f after_merge=true; then
+            echo "::error::Merged, but CI did not start on main. Start it: gh workflow run ci.yml -R $GH_REPO --ref main -f after_merge=true"
+            exit 1
+          fi

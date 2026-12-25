@@ -61,6 +61,11 @@ const OTHER_TABLE_EXEMPTIONS = [
     file: "src/memory/trash.ts",
     marker: "INSERT OR IGNORE INTO edges (id, source_id, target_id, type, weight, provenance, metadata, created_at, updated_at, workspace_id)",
   },
+  {
+    // The two locker switches: a row of sign_in_state, written after counting what is in the lockers.
+    file: "src/lockers/switches.ts",
+    marker: "INSERT INTO sign_in_state (name, value, updated_by, updated_at) SELECT 'COMPANY_LOCKER'",
+  },
 ];
 
 type Finding = { kind: string; detail: string };
@@ -104,15 +109,15 @@ function rawSqlReads(sql: string, relPath: string): Finding[] {
   // DESC` assigned to a constant and interpolated into a query elsewhere is the single
   // most likely way this bug gets reintroduced, and it names no table at all.
   // projects.updated_at is its own nullable column (registry rows, not memories), so
-  // statements on `projects` alone are exempt the same way.
-  if ((/\bedges\b/.test(sql) || /\bprojects\b/.test(sql)) && !/\bentries\b/.test(sql)) return [];
+  // statements on `projects` alone are exempt the same way, and `app_secrets`, `sign_in_state` and `skills`, whose column is NOT NULL.
+  if ((/\bedges\b/.test(sql) || /\bprojects\b/.test(sql) || /\b(app_secrets|sign_in_state|skills)\b/.test(sql)) && !/\bentries\b/.test(sql)) return [];
 
   const declarations = spans(sql, /ADD\s+COLUMN\s+updated_at/gi);
   // COALESCE or the equivalent IFNULL, with or without a table qualifier — a JOIN forces
-  // qualified names, and rejecting them would block correct code.
+  // qualified names, and rejecting them would block correct code. `${p}` is entry-columns.ts's own optional qualifier.
   const coalesced = spans(
     sql,
-    /(?:COALESCE|IFNULL)\s*\(\s*(?:\w+\s*\.\s*)?updated_at\s*,\s*(?:\w+\s*\.\s*)?created_at\s*\)/gi,
+    /(?:COALESCE|IFNULL)\s*\(\s*(?:\w+\s*\.\s*|\$\{p\})?updated_at\s*,\s*(?:\w+\s*\.\s*|\$\{p\})?created_at\s*\)/gi,
   );
   // The parenthesised column list of an INSERT — names the target, never reads a value.
   const insertColumns = spans(sql, /INSERT(?:\s+OR\s+\w+)?\s+INTO\s+entries\s*\([^)]*\)/gi);
@@ -121,10 +126,13 @@ function rawSqlReads(sql: string, relPath: string): Finding[] {
   // resolve to one write and one raw read rather than being exempted wholesale.
   const setClauses = spans(sql, /\bSET\b[\s\S]*?(?=\bWHERE\b|$)/gi);
 
+  // The columns a trigger listens to: names, never reads.
+  const triggerColumns = spans(sql, /\bUPDATE\s+OF\s+[\w\s,]+?\s+ON\b/gi);
+
   const findings: Finding[] = [];
   for (const m of sql.matchAll(/\bupdated_at\b/g)) {
     const i = m.index!;
-    if (inAny(i, declarations) || inAny(i, coalesced) || inAny(i, insertColumns)) continue;
+    if (inAny(i, declarations) || inAny(i, coalesced) || inAny(i, insertColumns) || inAny(i, triggerColumns)) continue;
     // In a SET clause and followed by `=` — an assignment target.
     if (inAny(i, setClauses) && /^\s*=/.test(sql.slice(i + "updated_at".length))) continue;
     if (relPath.replace(/\\/g, "/") === HYDRATION_EXEMPTION.file && sql.includes(HYDRATION_EXEMPTION.marker)) continue;
@@ -181,8 +189,8 @@ describe("entries.updated_at is never read without a created_at fallback", () =>
     const offenders: string[] = [];
     for (const file of files) {
       // Registry rows carry their own nullable updated_at (null until first edit) and
-      // surface it as-is; it is not entries.updated_at.
-      if (/^src\/(projects\/|routes\/projects\.ts$)/.test(relative(ROOT, file).replace(/\\/g, "/"))) continue;
+      // surface it as-is; it is not entries.updated_at. Skills have their own too, NOT NULL.
+      if (/^src\/(projects\/|skills\/|routes\/projects\.ts$)/.test(relative(ROOT, file).replace(/\\/g, "/"))) continue;
       // Column NAME metadata, not a row read: ENTRY_ROW_COLUMNS/EDGE_ROW_COLUMNS declare
       // "updated_at" as a string literal (the column this code builds SQL around), never
       // reading a row's value in JavaScript.

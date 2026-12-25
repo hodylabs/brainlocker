@@ -44,6 +44,17 @@ export const MODEL_PINS: Readonly<Record<string, ModelPin>> = {
       "onnx/model.onnx": "828e1496d7fabb79cfa4dcd84fa38625c0d3d21da474a00f08db0f559940cf35",
     },
   },
+  "sentence-transformers/all-MiniLM-L6-v2": {
+    model: "sentence-transformers/all-MiniLM-L6-v2", kind: "embedding", repo: "sentence-transformers/all-MiniLM-L6-v2", revision: "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+    dtype: "fp32", dir: "all-MiniLM-L6-v2-1110a243fdf4", maxTokens: 256, dims: 384,
+    files: {
+      "config.json": "953f9c0d463486b10a6871cc2fd59f223b2c70184f49815e7efbcab5d8908b41",
+      "tokenizer.json": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037",
+      "tokenizer_config.json": "acb92769e8195aabd29b7b2137a9e6d6e25c476a4f15aa4355c233426c61576b",
+      "special_tokens_map.json": "303df45a03609e4ead04bc3dc1536d0ab19b5358db685b6f3da123d05ec200e3",
+      "onnx/model.onnx": "6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452",
+    },
+  },
   // Xenova's repo is the transformers.js-ready export of BAAI/bge-m3; its weights blob (model.onnx_data) has the same sha256 as BAAI's own onnx/.
   "@cf/baai/bge-m3": {
     model: "@cf/baai/bge-m3", kind: "embedding", repo: "Xenova/bge-m3", revision: "4de13258303883538bd53b696b452bf8099f0858",
@@ -69,6 +80,9 @@ export const MODEL_PINS: Readonly<Record<string, ModelPin>> = {
     },
   },
 };
+
+/** Not a Workers AI model: the local dashboard's stand-in for the search model (scripts/ux-harness/local-env.ts). */
+export const HARNESS_EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2";
 
 export const localModels = (): string[] => Object.keys(MODEL_PINS);
 

@@ -53,7 +53,9 @@ describe("MCP list_teams", () => {
       expect(text).toContain("Platform");
       expect(text).toContain(TEAM_B);
       expect(text).toContain(roots.companyWorkspaceId);
-      expect(text).toContain("[primary");
+      // Two teams and no default: none is marked, and the text says to name one.
+      expect(text).not.toContain("used when team is omitted");
+      expect(text).toMatch(/no default locker/i);
     } finally {
       await client.close();
     }

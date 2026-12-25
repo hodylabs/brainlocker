@@ -40,7 +40,7 @@ const VERIFIER = "a".repeat(64);
 
 /** KV double that expires keys on the (faked) clock and reports `expiration` in list(). */
 function makeExpiringKV() {
-  const store = new Map<string, { value: string; expiration?: number }>();
+  const store = new Map<string, { value: string; expiration?: number; metadata?: unknown }>();
   const nowSec = () => Math.floor(Date.now() / 1000);
   const live = (k: string) => {
     const e = store.get(k);
@@ -55,16 +55,17 @@ function makeExpiringKV() {
       const type = typeof opts === "string" ? opts : opts?.type;
       return type === "json" ? JSON.parse(e.value) : e.value;
     },
-    async put(key: string, value: string, opts: { expirationTtl?: number; expiration?: number } = {}) {
+    async put(key: string, value: string, opts: { expirationTtl?: number; expiration?: number; metadata?: unknown } = {}) {
       if (opts.expirationTtl !== undefined && opts.expirationTtl < 60) throw new Error("KV PUT failed: 400 Invalid expiration_ttl");
       const expiration = opts.expiration ?? (opts.expirationTtl !== undefined ? nowSec() + opts.expirationTtl : undefined);
-      store.set(key, { value: String(value), expiration });
+      store.set(key, { value: String(value), expiration, metadata: opts.metadata });
     },
+    async getWithMetadata(key: string) { return { value: live(key)?.value ?? null, metadata: live(key)?.metadata ?? null, cacheStatus: null }; },
     async delete(key: string) { store.delete(key); },
     async list(opts: { prefix?: string } = {}) {
       const keys = [...store.keys()].filter(k => (!opts.prefix || k.startsWith(opts.prefix)) && live(k))
         .sort()
-        .map(name => ({ name, ...(store.get(name)!.expiration !== undefined ? { expiration: store.get(name)!.expiration } : {}) }));
+        .map(name => ({ name, metadata: store.get(name)!.metadata, ...(store.get(name)!.expiration !== undefined ? { expiration: store.get(name)!.expiration } : {}) }));
       return { keys, list_complete: true, cacheStatus: null };
     },
   };
@@ -94,7 +95,7 @@ async function connect(f: Fetcher, env: Env) {
     code_challenge: await pkceChallenge(VERIFIER), code_challenge_method: "S256",
   });
   const form = new FormData();
-  form.set("password", env.AUTH_TOKEN);
+  form.set("password", env.AUTH_TOKEN!);
   const auth = await f.fetch(new Request(`${ORIGIN}/oauth/authorize?${q}`, { method: "POST", body: form }), env, ctx);
   expect(auth.status).toBe(302);
   const code = new URL(auth.headers.get("Location")!).searchParams.get("code")!;
@@ -116,6 +117,7 @@ function token(f: Fetcher, env: Env, params: Record<string, string>) {
 
 /** The provider exactly as src/index.ts built it before 4.0.4: library defaults. */
 const preFixProvider = new OAuthProvider({
+  resourceMetadata: { resource: `${ORIGIN}/mcp` },
   apiRoute: "/mcp", apiHandler, defaultHandler,
   authorizeEndpoint: "/oauth/authorize", tokenEndpoint: "/oauth/token", clientRegistrationEndpoint: "/oauth/register",
 });
@@ -133,6 +135,51 @@ beforeEach(() => {
   vi.spyOn(console, "log").mockImplementation(() => {});
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+describe("a connection belongs to one address", () => {
+  it("opens and refreshes nothing on another hostname of the same Worker", async () => {
+    const { client_id, refresh_token } = await connect(worker, env);
+    const at = (origin: string, refresh: string) => worker.fetch(new Request(`${origin}/oauth/token`, {
+      method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refresh, client_id }),
+    }), env, ctx);
+    const elsewhere = await at("https://other.example", refresh_token);
+    expect([elsewhere.status, (await elsewhere.json() as any).error]).toEqual([400, "invalid_grant"]);
+
+    const here = await at(ORIGIN, refresh_token);
+    expect(here.status).toBe(200);
+    const { access_token } = await here.json() as { access_token: string };
+    const mcp = (origin: string) => worker.fetch(new Request(`${origin}/mcp`, { method: "POST", headers: { Authorization: `Bearer ${access_token}` }, body: "{}" }), env, ctx);
+    // The library's own refusal carries a challenge. Past it, our handler answers (this env has no people, so also 401).
+    expect((await mcp("https://other.example")).headers.get("www-authenticate")).toContain("invalid_token");
+    expect((await mcp(ORIGIN)).headers.get("www-authenticate") ?? "").not.toContain("invalid_token");
+  });
+  it("keeps two hostnames apart when both are used in one isolate", async () => {
+    // authorize names its resource from the helper the library puts in env: the second hostname must get its own.
+    for (const origin of [ORIGIN, "https://other.example", ORIGIN]) {
+      const reg = await worker.fetch(new Request(`${origin}/oauth/register`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ redirect_uris: [REDIRECT], client_name: "Claude", token_endpoint_auth_method: "none" }),
+      }), env, ctx);
+      const { client_id } = await reg.json() as { client_id: string };
+      const q = new URLSearchParams({
+        response_type: "code", client_id, redirect_uri: REDIRECT, state: "s", resource: `${origin}/mcp`,
+        code_challenge: await pkceChallenge(VERIFIER), code_challenge_method: "S256",
+      });
+      const form = new FormData();
+      form.set("password", env.AUTH_TOKEN!);
+      const auth = await worker.fetch(new Request(`${origin}/oauth/authorize?${q}`, { method: "POST", body: form }), env, ctx);
+      const back = new URL(auth.headers.get("Location")!);
+      expect([origin, auth.status, back.searchParams.get("error"), !!back.searchParams.get("code")]).toEqual([origin, 302, null, true]);
+    }
+  });
+  it("says which address, with or without the path tools may leave out", async () => {
+    for (const path of ["", "/mcp"]) {
+      const res = await worker.fetch(new Request(`${ORIGIN}/.well-known/oauth-protected-resource${path}`), env, ctx);
+      expect((await res.json() as any).resource).toBe(`${ORIGIN}/mcp`);
+    }
+  });
+});
 
 describe("OAuth connections outlive the old 90-day client window", () => {
   it("a client registered on 4.0.4 still exists and refreshes 91 days later", async () => {
@@ -153,6 +200,28 @@ describe("OAuth connections outlive the old 90-day client window", () => {
     vi.setSystemTime(Date.now() + 91 * DAY_MS);
     const again = await token(worker, env, { grant_type: "refresh_token", refresh_token: body.refresh_token, client_id });
     expect(again.status).toBe(200);
+  });
+
+  it("but an app nobody approved is forgotten after a week, and one that was disconnected is not", async () => {
+    const { client_id } = await connect(worker, env);
+    for (const key of [...store.keys()]) if (/^(grant|token):/.test(key)) store.delete(key);
+    const res = await worker.fetch(new Request(`${ORIGIN}/oauth/register`, { method: "POST", body: JSON.stringify({ redirect_uris: [REDIRECT] }) }), env, ctx);
+    const never = await res.json() as { client_id: string; client_secret_expires_at: number };
+    // The app is told nothing about it: once approved, its secret does not end.
+    expect(never.client_secret_expires_at).toBe(0);
+    const there = async () => [await env.OAUTH_KV.get(`client:${client_id}`), await env.OAUTH_KV.get(`client:${never.client_id}`)].map((v) => v !== null);
+    vi.setSystemTime(Date.now() + 6 * DAY_MS);
+    expect(await there()).toEqual([true, true]);
+    vi.setSystemTime(Date.now() + 2 * DAY_MS);
+    expect(await there()).toEqual([true, false]);
+  });
+
+  it("on a new install too, where the pass for old records runs after the first app registered", async () => {
+    const res = await worker.fetch(new Request(`${ORIGIN}/oauth/register`, { method: "POST", body: JSON.stringify({ redirect_uris: [REDIRECT] }) }), env, ctx);
+    const { client_id } = await res.json() as { client_id: string };
+    expect(await migrateOAuthRecordsToNoExpiry(env)).toMatchObject({ clients: 0, complete: true });
+    vi.setSystemTime(Date.now() + 8 * DAY_MS);
+    expect(await env.OAUTH_KV.get(`client:${client_id}`)).toBeNull();
   });
 
   it("control: a pre-4.0.4 connection is gone after 91 days without the migration", async () => {
@@ -261,8 +330,9 @@ describe("OAuth no-expiry migration", () => {
     expect(again.status).toBe(200);
     const next = ((await again.json()) as { refresh_token: string }).refresh_token;
 
-    // And a later run migrates the grant (the background run that worker.fetch
-    // starts may already have), which then outlives the old 30-day window.
+    // And a later run migrates the grant, which then outlives the old 30-day window. In another isolate: this one is
+    // still busy with the background run that worker.fetch started, and no request waits for another's.
+    resetOAuthNoExpiryMigrationLatch();
     await ensureOAuthNoExpiryMigration(env);
     const migrated = store.get(grantKey)!;
     expect(migrated.expiration).toBeUndefined();

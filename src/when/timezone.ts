@@ -81,6 +81,11 @@ function dateFormatterFor(timezone: string): Intl.DateTimeFormat {
 
 /** The calendar date and weekday of `utcMs`, as read on a wall clock in `timezone`. */
 export function zonedDateParts(utcMs: number, timezone: string): ZonedDateParts {
+  // The default zone, without a formatter: making the first one is 5 to 9 ms of the 10 the free plan gives a request.
+  if (timezone === "UTC") {
+    const d = new Date(utcMs);
+    return { year: d.getUTCFullYear(), month0: d.getUTCMonth(), day: d.getUTCDate(), weekday: d.getUTCDay() };
+  }
   const parts = dateFormatterFor(timezone).formatToParts(utcMs);
   const get = (type: string) => parts.find(p => p.type === type)?.value ?? "";
   return {

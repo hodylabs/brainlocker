@@ -16,7 +16,7 @@ async function main() {
     headers: { Authorization: `Bearer ${creds.token}` },
   }, 10000);
   if (!res.ok) {
-    console.error(`GET /health -> HTTP ${res.status}. Token or URL is wrong.`);
+    console.error(`GET /health -> HTTP ${res.status}. The URL is wrong, or the key is: it may be switched off or past its end date.`);
     process.exit(1);
   }
   const health = await res.json();

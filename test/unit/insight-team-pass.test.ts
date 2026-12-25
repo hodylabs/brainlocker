@@ -13,7 +13,7 @@
  * substring cannot tell a correct predicate from a broken one.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { runWeeklyInsights, companyWorkspaceIds, MAX_INSIGHTS_PER_RUN, MAX_SLICE_STATEMENTS, RECENT_INSIGHT_WINDOW } from "../../src/insight/weekly";
+import { runWeeklyInsights, MAX_INSIGHTS_PER_RUN, MAX_SLICE_STATEMENTS, RECENT_INSIGHT_WINDOW } from "../../src/insight/weekly";
 import { resetDatabaseInit } from "../../src/db/init";
 import { makeTestEnv, makeMemoryKV, makeVectorizeMock } from "../helpers/make-env";
 import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
@@ -62,7 +62,7 @@ function makeAI() {
   });
   return {
     run: vi.fn().mockImplementation(async (model: string, opts: any) => {
-      if (model === "@cf/baai/bge-small-en-v1.5") return { data: [new Array(384).fill(0.1)] };
+      if (model === "@cf/google/embeddinggemma-2") return { data: [new Array(512).fill(0.1)] };
       const prompt = String(opts?.messages?.[0]?.content ?? "");
       const tier = prompt.match(/tier (\d+)/)?.[1] ?? "0";
       const payload = `{"insight": true, "shape": "contradiction", "text": "${PER_TIER[tier] ?? PER_TIER["0"]}"}`;
@@ -216,7 +216,7 @@ describe("runWeeklyInsights — the workspace slice", () => {
   // ── Non-interference ───────────────────────────────────────────────────────
 
   it("an empty slice list is not a slice — it reasons over the whole corpus", async () => {
-    // `[]` is what a solo brain's companyWorkspaceIds() returns; it must mean
+    // `[]` is what a brain with no company team would pass; the team cron never does, but it must mean
     // "no restriction was asked for", not "restrict to nothing".
     seedTeamBrain(sqlite);
 
@@ -337,9 +337,9 @@ describe("runWeeklyInsights — the workspace slice", () => {
   });
 
   it("does not let one company's insight suppress another company's candidate", async () => {
-    // THE FLOOR IS PER-COMPANY, NOT PER-SLICE. companyWorkspaceIds() returns
-    // every company on the deployment and src/index.ts hands the whole list to
-    // ONE runWeeklyInsights call, so "the reader" under a slice is not a
+    // THE FLOOR IS PER-COMPANY, NOT PER-SLICE. A slice can name every company
+    // on the deployment and, before team rotation, src/index.ts handed the whole list to
+    // ONE runWeeklyInsights call (any caller may still pass several), so "the reader" under a slice is not a
     // company — it is all of them at once. Company A's written insights then
     // sit in company B's novelty floor, and suppression here does not defer a
     // candidate, it settles it `used`: B's insight is destroyed by content B's
@@ -695,32 +695,3 @@ describe("runWeeklyInsights — the workspace slice", () => {
   });
 });
 
-describe("companyWorkspaceIds()", () => {
-  let sqlite: SqliteD1;
-
-  beforeEach(() => { resetDatabaseInit(); sqlite = makeSqliteD1(); sqlite.db.prepare(`ALTER TABLE entries ADD COLUMN valid_until INTEGER`).run(); });
-  afterEach(() => sqlite.close());
-
-  const seedWorkspace = (id: string, kind: string) =>
-    sqlite.db.prepare(`INSERT INTO workspaces (id, kind, name, created_at) VALUES (?, ?, ?, 0)`)
-      .bind(id, kind, id).run();
-
-  it("returns only the company-kind rows", async () => {
-    seedWorkspace(WS_ALICE, "personal");
-    seedWorkspace(WS_CO, "company");
-    seedWorkspace(WS_BOB, "personal");
-    seedWorkspace(WS_CO2, "company");
-
-    const ids = await companyWorkspaceIds(makeTestEnv(undefined, { DB: sqlite.db as any }) as Env);
-
-    expect([...ids].sort()).toEqual([WS_CO, WS_CO2]);
-  });
-
-  it("returns an empty list on a brain with no company workspace", async () => {
-    seedWorkspace(WS_ALICE, "personal");
-
-    const ids = await companyWorkspaceIds(makeTestEnv(undefined, { DB: sqlite.db as any }) as Env);
-
-    expect(ids).toEqual([]);
-  });
-});

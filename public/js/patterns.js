@@ -21,16 +21,26 @@ let loadedPatterns = []
 /** How many the Worker says are waiting, which is more than are on screen. */
 let patternsTotal = 0
 
+// Opens over Settings, Upkeep (SETTINGS_ABOVE in settings-page.js), or from home.
 function openPatternsSheet() {
-  closeMenu()
+  const sheet = document.getElementById('patterns-sheet')
+  if (!sheet.classList.contains('open')) patternsOpener = document.activeElement || null
   selectedPatterns = new Set()
   loadedPatterns = []
-  document.getElementById('patterns-sheet').classList.add('open')
+  sheet.classList.add('open')
   loadPatternQueue()
 }
 
+/** What opened the sheet, so closing puts focus back there. */
+let patternsOpener = null
+
+document.addEventListener('keydown', (e) => sheetKeydown(e, document.getElementById('patterns-sheet'), closePatternsSheet))
+
 function closePatternsSheet() {
   document.getElementById('patterns-sheet').classList.remove('open')
+  const opener = patternsOpener
+  patternsOpener = null
+  if (opener && typeof opener.focus === 'function') opener.focus()
   // Ruling on patterns changes what home has to say, and the brief was fetched
   // before any of it happened.
   refreshAll({ list: false })
@@ -38,7 +48,7 @@ function closePatternsSheet() {
 
 function backToMenuFromPatterns() {
   closePatternsSheet()
-  openMenu()
+  openSettings('upkeep')
 }
 
 async function loadPatternQueue({ append = false } = {}) {
@@ -66,6 +76,13 @@ function loadMorePatterns(btn) {
   loadPatternQueue({ append: true })
 }
 
+/** Whether the team an insight is in would refuse this person's ruling on it. */
+function patternLimited(p) {
+  if (p.workspace !== 'company' || typeof teamTakesMine !== 'function') return false
+  const id = entryLocker(p)
+  return !!lockerById(id) && !teamTakesMine(id)
+}
+
 function patternRow(p) {
   const when = p.created_at
     ? formatDateUI(p.created_at, { year: 'numeric', month: 'short', day: 'numeric' })
@@ -89,7 +106,7 @@ function patternRow(p) {
   return `
     <label class="pattern-row" id="pattern-row-${escAttr(p.id)}">
       <input type="checkbox" class="pattern-check" value="${escAttr(p.id)}"
-             ${selectedPatterns.has(p.id) ? 'checked' : ''}
+             ${selectedPatterns.has(p.id) ? 'checked' : ''}${patternLimited(p) ? ` disabled title="${escHtml(t('memories.teamLocked'))}"` : ''}
              onchange="togglePatternSelection('${escAttr(p.id)}', this.checked)" />
       <span class="pattern-body">
         <span class="pattern-text">${escHtml(text)}</span>
@@ -98,7 +115,7 @@ function patternRow(p) {
       // team's, on the metadata line where the date and the shape already are.
       // The same helper the memories card uses (layerChipHtml, utils.js), so
       // there is one implementation of "this row is shared", not two.
-      `${layerChipHtml(p, TEAM_MODE)}` +
+      `${layerChipHtml(p, TEAM_MODE, typeof cardTeam === 'function' ? cardTeam(p) : '')}` +
       `
         ${sources ? `<ul class="pattern-sources">${sources}</ul>` : ''}
       </span>
@@ -147,9 +164,9 @@ function togglePatternSelection(id, on) {
  * the Worker will not take more than a page of ids in one request anyway.
  */
 function togglePatternSelectAll(on) {
-  selectedPatterns = on ? new Set(loadedPatterns.map((p) => p.id)) : new Set()
+  selectedPatterns = on ? new Set(loadedPatterns.filter((p) => !patternLimited(p)).map((p) => p.id)) : new Set()
   document.querySelectorAll('#patterns-list .pattern-check').forEach((el) => {
-    el.checked = on
+    el.checked = on && !el.disabled
   })
   syncPatternSelection()
 }
@@ -162,9 +179,10 @@ function syncPatternSelection() {
   const dismissBtn = document.getElementById('patterns-dismiss-btn')
 
   label.textContent = n ? t('patterns.nSelected', { n }) : t('patterns.selectAll')
-  all.checked = n > 0 && n === loadedPatterns.length
+  const most = loadedPatterns.filter((p) => !patternLimited(p)).length
+  all.checked = n > 0 && n === most
   // Some-but-not-all reads as neither ticked nor empty, which is the truth.
-  all.indeterminate = n > 0 && n < loadedPatterns.length
+  all.indeterminate = n > 0 && n < most
   confirmBtn.disabled = !n
   dismissBtn.disabled = !n
   confirmBtn.textContent = n > 1 ? t('patterns.confirmN', { n }) : t('brief.confirm')
@@ -194,13 +212,19 @@ async function resolveSelectedPatterns(action, btn) {
       body: JSON.stringify({ ids, action }),
     })
     const data = await res.json()
-    if (!data.ok) throw new Error(data.error || 'failed')
+    if (!data.ok) {
+      if (data.error && typeof showToast === 'function') showToast(data.error)
+      throw new Error(data.error || 'failed')
+    }
 
     // The Worker reports what it actually ruled on. Anything it skipped was
     // resolved elsewhere in the meantime, so it leaves the list either way.
-    const gone = new Set(ids)
+    // What a team refused was not settled: it stays, and the toast says why.
+    const refused = new Set(data.refused || [])
+    const settled = ids.filter((id) => !refused.has(id))
+    const gone = new Set(settled)
     loadedPatterns = loadedPatterns.filter((p) => !gone.has(p.id))
-    patternsTotal = Math.max(0, patternsTotal - ids.length)
+    patternsTotal = Math.max(0, patternsTotal - settled.length)
     selectedPatterns = new Set()
     renderPatternQueue()
 
@@ -212,10 +236,11 @@ async function resolveSelectedPatterns(action, btn) {
     // per entry, so undoing this toast calls undoMany rather than the usual
     // single-id undoToast.
     if (typeof showToast === 'function' && typeof undoMany === 'function') {
-      showToast(tPlural('undo.insightsUpdated', ids.length), {
+      const updated = tPlural('undo.insightsUpdated', settled.length)
+      showToast(refused.size ? `${updated} · ${refusedWords('team_restricted', data.message)}` : updated, {
         action: t('history.undo'),
         onAction: async () => {
-          await undoMany(ids)
+          await undoMany(settled)
           if (typeof loadPatternQueue === 'function') loadPatternQueue()
           if (typeof refreshAll === 'function') refreshAll()
         },
@@ -225,7 +250,7 @@ async function resolveSelectedPatterns(action, btn) {
     btn.classList.remove('digest-btn--loading')
     btn.innerHTML = `<i class="ti ti-alert-triangle"></i> ${escHtml(t('patterns.failed'))}`
     setTimeout(() => {
-      btn.innerHTML = original
+      btn.textContent = original
       bar.querySelectorAll('input').forEach((b) => (b.disabled = false))
       syncPatternSelection()
     }, 2500)

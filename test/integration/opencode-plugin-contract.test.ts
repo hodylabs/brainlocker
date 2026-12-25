@@ -4,6 +4,7 @@
  * the JSON the plugin writes on stdin reaches agent-hooks-core intact, and the
  * core's request/response contract is preserved on the OpenCode path.
  */
+import { recallParams } from "../helpers/recall-params";
 import {
   describe,
   it,
@@ -169,8 +170,8 @@ describe("session-recall.cjs", () => {
     expect(r.stdout).toContain("a remembered thing");
     expect(r.stderr).toBe("");
 
-    const recall = captured.find((c) => c.url.startsWith("/recall?"))!;
-    const params = new URL(`http://x${recall.url}`).searchParams;
+    const recall = captured.find((c) => c.url === "/recall")!;
+    const params = recallParams(recall);
     expect(params.get("project")).toBe("brain-app");
     expect(params.get("workspace")).toBe("personal");
     expect(params.get("synthesize")).toBe("0");
@@ -214,7 +215,7 @@ describe("session-recall.cjs", () => {
     });
     expect(second.code, second.stderr).toBe(0);
     expect(second.stdout).toBe(first.stdout);
-    expect(captured.some((c) => c.url.startsWith("/recall?"))).toBe(false);
+    expect(captured.some((c) => c.url.split("?")[0] === "/recall")).toBe(false);
   });
 });
 

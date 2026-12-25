@@ -80,7 +80,7 @@ function renderDownloadButton() {
   if (window.SB_DESKTOP) return
 
   const footer = document.querySelector('.sb-footer')
-  if (!footer) return
+  if (!footer || footer.hasAttribute('data-no-app-download')) return
   // Idempotent: the footer can re-render, and two buttons would be worse than
   // none.
   if (document.getElementById('sb-download-app')) return

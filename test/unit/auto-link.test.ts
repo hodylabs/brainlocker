@@ -1,3 +1,4 @@
+import "../helpers/auto-rewrite-on";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { captureEntry } from "../../src/capture/entry";
 import { makeTestDb, makeTestEnv, makeVectorizeMock } from "../helpers/make-env";
@@ -17,7 +18,7 @@ function makeCtx() {
 function makeAI(verdict: string) {
   return {
     run: vi.fn().mockImplementation(async (model: string) => {
-      if (model === "@cf/baai/bge-small-en-v1.5") return { data: [new Array(384).fill(0.1)] };
+      if (model === "@cf/google/embeddinggemma-2") return { data: [new Array(512).fill(0.1)] };
       return new ReadableStream({
         start(c) {
           c.enqueue(new TextEncoder().encode(`data: {"response":${JSON.stringify(verdict)}}\n\n`));
@@ -47,7 +48,7 @@ describe("auto-link on write (issue #16)", () => {
   it("links a newly-stored entry to a similar existing one (relates_to, inferred)", async () => {
     seedExisting(db);
     const env = makeTestEnv(db, {
-      VECTORIZE: makeVectorizeMock({ query: vi.fn().mockResolvedValue({ matches: [match("existing", 0.8)] }) }),
+      VECTORIZE: makeVectorizeMock({ query: vi.fn().mockResolvedValue({ matches: [match("existing", 0.891)] }) }),
       AI: makeAI('{"contradicts": false}'),
     });
     const { ctx, drain } = makeCtx();
@@ -68,12 +69,12 @@ describe("auto-link on write (issue #16)", () => {
   it("does NOT link when the capture is blocked as a duplicate", async () => {
     seedExisting(db);
     const env = makeTestEnv(db, {
-      VECTORIZE: makeVectorizeMock({ query: vi.fn().mockResolvedValue({ matches: [match("existing", 0.97)] }) }),
+      VECTORIZE: makeVectorizeMock({ query: vi.fn().mockResolvedValue({ matches: [match("existing", 0.997)] }) }),
       AI: makeAI('{"contradicts": false}'),
     });
     const { ctx, drain } = makeCtx();
 
-    const result = await captureEntry("Near-identical memory", [], "api", env, ctx);
+    const result = await captureEntry("Existing memory", [], "api", env, ctx);
     await drain();
 
     expect(result.status).toBe("blocked");
@@ -83,7 +84,7 @@ describe("auto-link on write (issue #16)", () => {
   it("does NOT link when the capture is merged/replaced into an existing entry", async () => {
     seedExisting(db);
     const env = makeTestEnv(db, {
-      VECTORIZE: makeVectorizeMock({ query: vi.fn().mockResolvedValue({ matches: [match("existing", 0.9)] }) }),
+      VECTORIZE: makeVectorizeMock({ query: vi.fn().mockResolvedValue({ matches: [match("existing", 0.958)] }) }),
       AI: makeAI('{"action":"replace","target_id":"existing"}'),
     });
     const { ctx, drain } = makeCtx();
@@ -98,7 +99,7 @@ describe("auto-link on write (issue #16)", () => {
   it("does NOT link a contradiction-protected draft (the new entry lost to a canonical)", async () => {
     seedExisting(db, ["status:canonical"]);
     const env = makeTestEnv(db, {
-      VECTORIZE: makeVectorizeMock({ query: vi.fn().mockResolvedValue({ matches: [match("existing", 0.9)] }) }),
+      VECTORIZE: makeVectorizeMock({ query: vi.fn().mockResolvedValue({ matches: [match("existing", 0.958)] }) }),
       AI: makeAI('{"action":"contradiction","conflicting_id":"existing","reason":"conflict"}'),
     });
     const { ctx, drain } = makeCtx();

@@ -21,6 +21,13 @@ function install(client: string, home: string) {
   });
 }
 
+/** Until when each request may run, in ms after now. AbortSignal.timeout still runs: only what it is asked for is noted. */
+function requestEnds() {
+  const began = performance.now(), ends: number[] = [], real = AbortSignal.timeout.bind(AbortSignal);
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => { ends.push(performance.now() - began + ms); return real(ms); });
+  return ends;
+}
+
 describe('hook contract and trust boundary repros', () => {
   it('Codex SessionEnd timeout is the documented maximum of 3 seconds', () => {
     const home = mkdtempSync(join(tmpdir(), 'sb-codex-review-'));
@@ -66,18 +73,15 @@ describe('hook contract and trust boundary repros', () => {
     mkdirSync(project);
     vi.stubGlobal('fetch', vi.fn((url: string, init: RequestInit) => {
       if (String(url).includes('/brief')) return Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200 }));
-      if (String(url).includes('project=')) return new Promise((resolve) => setTimeout(() => resolve(new Response(JSON.stringify({ results: [] }), { status: 200 })), 150));
+      if (JSON.parse(String(init.body)).project) return new Promise((resolve) => setTimeout(() => resolve(new Response(JSON.stringify({ results: [] }), { status: 200 })), 1500));
       return new Promise((_resolve, reject) => init.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true }));
     }));
-    const began = Date.now();
-    await core.performRecall({ cwd: project, sessionId: 's1', namespace: 'gemini-review', capMs: 200,
+    const ends = requestEnds();
+    await core.performRecall({ cwd: project, sessionId: 's1', namespace: 'gemini-review', capMs: 2000,
       env: { BRAINLOCKER_URL: 'http://127.0.0.1:9', BRAINLOCKER_TOKEN: 'local-test-token' }, cacheDir: join(scratch, 'cache') });
-    // 280ms cut it too close against real overhead (git subprocess spawn, JS
-    // scheduling) on a loaded machine, flaking on an already-fixed
-    // implementation about 1 run in 3. 330ms still fails unambiguously
-    // against the pre-fix behavior this measured at ~376ms (a fresh cap per
-    // recall step) while giving the fixed ~200-290ms path real margin.
-    expect(Date.now() - began).toBeLessThan(330);
+    // Two requests, and none may run past the 2,000 ms that all of them share. A cap of its own for the second, as it was once, ends at 3,500 ms.
+    expect(ends.length).toBeGreaterThan(1);
+    for (const end of ends) expect(end).toBeLessThan(2750);
   });
 
   it('recall cache containing private memories is owner-readable only', () => {

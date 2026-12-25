@@ -42,7 +42,7 @@ function load(opts: {
     innerHTML: "",
     textContent: "",
     style: {} as Record<string, string>,
-    classList: { add() {}, remove() {}, contains: () => false },
+    classList: { on: new Set<string>(), add() {}, remove() {}, toggle(c: string, on: boolean) { if (on) this.on.add(c); else this.on.delete(c); }, contains: () => false },
     addEventListener() {},
   });
 
@@ -61,6 +61,7 @@ function load(opts: {
 
   const fetchCalls: { url: string; init?: any }[] = [];
   const ctx: any = {
+    orgSamePerson: () => () => true,
     console,
     WORKER_URL: "https://example.test",
     AUTH_TOKEN: "t",
@@ -116,6 +117,8 @@ describe("notificationsSupported / loadNotificationsState", () => {
     await ctx.loadNotificationsState();
 
     const btn = ctx.__els.get("notifications-toggle-btn");
+    // Turning it on takes more than a code by email.
+    expect([...btn.classList.on]).toEqual(["not-by-code"]);
     expect(btn.disabled).toBe(false);
     expect(btn.textContent).toBe("Enable notifications");
   });

@@ -155,7 +155,7 @@ export class ImapClient {
     try {
       await this.readSimple(tag);
     } catch (e) {
-      throw new Error(`IMAP login failed — check the email and app password, and that IMAP is enabled. (${errMsg(e)})`);
+      throw new Error(`IMAP login failed. Check the email and app password, and that IMAP is enabled. (${errMsg(e)})`);
     }
   }
 

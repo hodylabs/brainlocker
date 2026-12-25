@@ -1,7 +1,9 @@
 import type { Env } from "../env";
 import { intParam, json, readWorkspaceParam, readTeamQueryParam } from "../lib/http";
 import { getReadableEntry } from "../lib/entry-access";
+import { KEPT_UNDONE, keptMessage } from "../hold/condition";
 import { requireIdentity } from "../lib/identity";
+import { assertTeamWrite } from "../lib/team-policy";
 import { readableWorkspaces } from "../lib/scope";
 import { createEdge, deleteEdge, isValidEdgeType, kindMismatchMessage, kindOfRow, kindsAllowEdge, CROSS_WORKSPACE_LINK_MESSAGE } from "../graph/edges";
 import { EDGE_TYPES } from "../graph/types";
@@ -38,6 +40,7 @@ export async function handleGraphRoutes(
     if (!source) return json({ ok: false, error: `No memory found with ID: ${sourceId}` }, 404);
     const target = await getReadableEntry(env, auth, targetId, "id, workspace_id, actor_id, tags");
     if (!target) return json({ ok: false, error: `No memory found with ID: ${targetId}` }, 404);
+    assertTeamWrite(auth, source.workspace_id, "link");
     // Same-workspace only. edges.workspace_id is one denormalized column copied
     // from the source entry, and a share re-stamps it to follow the entry that
     // moved — so an edge whose endpoints started in different workspaces has no
@@ -88,8 +91,12 @@ export async function handleGraphRoutes(
     if (!source) return json({ ok: false, error: `No memory found with ID: ${sourceId}` }, 404);
     const target = await getReadableEntry(env, auth, targetId);
     if (!target) return json({ ok: false, error: `No memory found with ID: ${targetId}` }, 404);
+    // Both ends: a link written before the same-workspace rule can join two teams.
+    assertTeamWrite(auth, source.workspace_id, "link");
+    assertTeamWrite(auth, target.workspace_id, "link");
 
     const deleted = await deleteEdge(sourceId, targetId, type, env);
+    if (deleted === "on_hold") return json({ ok: false, error: keptMessage(KEPT_UNDONE.unlink), code: "on_hold" }, 409);
     return json({ ok: true, deleted });
   }
 

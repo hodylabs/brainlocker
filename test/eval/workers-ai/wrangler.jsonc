@@ -1,0 +1,1 @@
+{ "name": "brainlocker-eval-recorder", "main": "worker.js", "compatibility_date": "2026-12-01", "ai": { "binding": "AI" } }

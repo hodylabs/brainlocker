@@ -9,13 +9,15 @@
 import type { Env } from "../env";
 import { writeAuditEvents, type AuditEventInput, type ChangeContext } from "../lib/audit";
 import type { Config } from "../config";
+import { childHistorySql } from "../family/sql";
+import { keptNoteSql } from "../hold/condition";
 import type { MemoryStatus } from "./status";
 import { zonedTimeMs } from "../when/timezone";
 import { edgeEndpointsReadableSql } from "../graph/edges";
 import { RETRACTED_SOURCE_TAG } from "../tags/system";
 
 export { RETRACTED_SOURCE_TAG };
-import { buildDerivedSnapshot, changesOf, Params, pruneStatement, snapshotStatement } from "./versions";
+import { buildDerivedSnapshot, changesOf, LOCKER_OPEN, Params, pruneStatement, snapshotStatement } from "./versions";
 import { buildStandingCache, standingTouched } from "../standing/cache";
 // This used to hand-roll its own quarantine:-prefix LIKE check instead of the shared exact-match
 // notHeldSqlFor (the aliased form: this query joins two tag-bearing tables).
@@ -158,6 +160,7 @@ export function supersedeStatements(
   const at = plan.at;
   const cas = (p: Params) => [
     `e.workspace_id = ${p.add(target.workspaceId)}`,
+    LOCKER_OPEN,
     `e.valid_until IS ${p.add(target.until)}`,
     `e.tags NOT LIKE ${DEPRECATED_LIKE}`,
     ...(guard ? [`(${guard(p)})`] : []),
@@ -237,7 +240,7 @@ const authorized = (pairs: string, x: string) =>
   `EXISTS (SELECT 1 FROM json_each(${pairs}) k WHERE json_extract(k.value, '$[0]') = ${x}.id AND json_extract(k.value, '$[1]') = ${x}.workspace_id)`;
 const ids = (pairs: string) => `(SELECT json_extract(k.value, '$[0]') FROM json_each(${pairs}) k)`;
 
-/** The digest a source's "[Digest: <id>]" marker names (compression/digest.ts markSourcesRolledUp), or NULL. */
+/** The digest a source's "[Digest: <id>]" marker names (compression/digest.ts rolledUpStatements), or NULL. */
 const digestOf = (x: string) =>
   `CASE WHEN instr(${x}.content, '[Digest: ') > 0 THEN substr(${x}.content, instr(${x}.content, '[Digest: ') + 9, instr(substr(${x}.content, instr(${x}.content, '[Digest: ') + 9), ']') - 1) END`;
 /** Memories built on the retracted rows: insights drawn from them, memories caused by them, their digests. */
@@ -247,7 +250,7 @@ const dependentsOf = (pairs: string) =>
      UNION SELECT ${digestOf("xd")} FROM entries xd WHERE xd.id IN ${ids(pairs)})`;
 /**
  * The retracted row the dependent `d` was built on, when the entry point's write landed. A digest
- * counts only as what markSourcesRolledUp made it: a synthesized row named by a rolled-up source,
+ * counts only as what rolledUpStatements made it: a synthesized row named by a rolled-up source,
  * so a hand-written "[Digest: id]" cannot flag an ordinary memory.
  */
 const builtOn = (p: Params, pairs: string, d: string, landed: LandedGuard) =>
@@ -288,6 +291,8 @@ export function retractionHook(
 ): ValidityHook {
   const nonce = crypto.randomUUID();
   const pairsJson = JSON.stringify(xs.map(x => [x.id, x.workspaceId]));
+  // LOCKER_OPEN in the snapshots here and in flagStatements, which the later statements depend on: a move to the trash has
+  // no landed guard, and is refused in a closed locker. Not in `authorized`: nested that deep, D1 refuses the statement (limit 100).
   const closer = (p: Params, pairs: string) =>
     // scope-checked: x is one of the caller's authorized rows (pairs pin id and workspace), y shares its workspace
     `(SELECT x.id FROM edges g JOIN entries x ON x.id = g.source_id
@@ -299,7 +304,7 @@ export function retractionHook(
   const snapshot = buildDerivedSnapshot({
     reason: "validity", change, now,
     meta: p => { const pairs = p.add(pairsJson); return `json_object('cause', 'retraction', 'retracted', ${closer(p, pairs)}, 'nonce', ${p.add(nonce)})`; },
-    where: p => { const pairs = p.add(pairsJson); return `WHERE e.id IN ${closedBy(p, pairs)} AND ${closer(p, pairs)} IS NOT NULL`; },
+    where: p => { const pairs = p.add(pairsJson); return `WHERE ${LOCKER_OPEN} AND e.id IN ${closedBy(p, pairs)} AND ${closer(p, pairs)} IS NOT NULL`; },
   });
   const mine = (p: Params, a: string) => `${a}.id IN ${closedBy(p, p.add(pairsJson))} AND json_extract(${NEWEST_META(a)}, '$.nonce') = ${p.add(nonce)}`;
 
@@ -358,7 +363,7 @@ function flagStatements(env: Env, pairsJson: string, landed: LandedGuard, change
     where: p => {
       const pairs = p.add(pairsJson);
       // scope-checked: d is a dependent of the caller's authorized rows, pinned to their workspace by builtOn
-      return `WHERE e.id IN (SELECT d.id FROM entries d
+      return `WHERE ${LOCKER_OPEN} AND e.id IN (SELECT d.id FROM entries d
          WHERE d.id IN ${dependentsOf(pairs)} AND d.tags NOT LIKE ${DEPRECATED}
            AND ${builtOn(p, pairs, "d", landed)} IS NOT NULL
            AND (d.tags NOT LIKE '%"${RETRACTED_SOURCE_TAG}"%'
@@ -477,10 +482,10 @@ function unflagStatements(env: Env, pairsJson: string, landed: LandedGuard, chan
 /** Prunes only the rows this hook versioned (its nonce): never another row's history. */
 function hookPrune(env: Env, candidates: (p: Params, pairs: string) => string, pairsJson: string, nonce: string, cfg: Readonly<Config>): D1PreparedStatement {
   const p = new Params();
-  // scope-exempt: by-id: rows this hook's own versions name (nonce), found through the caller's authorized pairs
+  // scope-exempt: by-id: rows this hook's own versions name (nonce), found through the caller's authorized pairs. hold: asks
   const sql = `DELETE FROM entry_versions WHERE entry_id IN (
-       SELECT v.entry_id FROM entry_versions v WHERE v.entry_id IN ${candidates(p, p.add(pairsJson))} AND json_extract(v.meta, '$.nonce') = ${p.add(nonce)})
-     AND seq <= (SELECT MAX(w.seq) FROM entry_versions w WHERE w.entry_id = entry_versions.entry_id) - ${p.add(cfg.VERSION_KEEP)}`;
+       SELECT v.entry_id FROM entry_versions v WHERE v.entry_id IN ${candidates(p, p.add(pairsJson))} AND json_extract(v.meta, '$.nonce') = ${p.add(nonce)} AND NOT ${childHistorySql("v.entry_id")})
+     AND seq <= (SELECT MAX(w.seq) FROM entry_versions w WHERE w.entry_id = entry_versions.entry_id) - ${p.add(cfg.VERSION_KEEP)} AND NOT ${keptNoteSql("entry_versions.entry_id")}`;
   return env.DB.prepare(sql).bind(...p.values());
 }
 
@@ -618,7 +623,7 @@ export async function updateEntryValidity(
   }
 
   const now = Date.now();
-  const cas = (p: Params) => `e.workspace_id = ${p.add(ws)} AND e.valid_from IS ${p.add(row.valid_from)} AND e.valid_until IS ${p.add(row.valid_until)}`;
+  const cas = (p: Params) => `e.workspace_id = ${p.add(ws)} AND e.valid_from IS ${p.add(row.valid_from)} AND e.valid_until IS ${p.add(row.valid_until)} AND ${LOCKER_OPEN}`;
   const up = new Params();
   // versioning: snapshot
   // scope-exempt: by-id: the row the caller's scoped read authorized; the CAS re-pins its workspace
@@ -636,7 +641,7 @@ export async function updateEntryValidity(
     // scope-exempt: by-id: the row this batch's own UPDATE just wrote
     `EXISTS (SELECT 1 FROM entries x WHERE x.id = ${p.add(id)} AND COALESCE(x.valid_from, x.created_at) = ${p.add(effectiveFrom)})`;
   for (const r of moving) {
-    const guard = (p: Params) => `e.workspace_id = ${p.add(ws)} AND e.valid_until = ${p.add(oldStart)} AND ${landed(p)}`;
+    const guard = (p: Params) => `e.workspace_id = ${p.add(ws)} AND ${LOCKER_OPEN} AND e.valid_until = ${p.add(oldStart)} AND ${landed(p)}`;
     const pp = new Params();
     // versioning: snapshot
     // scope-exempt: by-id: a row this one replaced, read above in the same workspace; the guard re-pins it

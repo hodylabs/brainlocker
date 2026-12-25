@@ -4,6 +4,7 @@
  * function, awaits its ctx.waitUntil'd rebuild, then reads KV directly — the same contract
  * readStandingCaches relies on, exercised without going through recall itself.
  */
+import "../helpers/auto-rewrite-on";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULTS } from "../../src/config";
 import type { Env } from "../../src/env";
@@ -20,6 +21,7 @@ import { makeMemoryKV, makeTestEnv, makeVectorizeMock } from "../helpers/make-en
 import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
 import type { Identity } from "../../src/lib/identity";
 import { initializeDatabase, resetDatabaseInit } from "../../src/db/init";
+import { makeIdentity } from "../helpers/make-identity";
 
 function insertEntry(sqlite: SqliteD1, opts: {
   id: string; content?: string; tags?: string[]; workspaceId?: string; actorId?: string; createdAt?: number;
@@ -33,7 +35,7 @@ function insertEntry(sqlite: SqliteD1, opts: {
   ).run();
 }
 
-const identity: Identity = { userId: "u1", role: "member", personalWorkspaceId: "ws-a", companyWorkspaceIds: [], defaultShare: "" };
+const identity: Identity = makeIdentity({ userId: "u1", role: "member", personalWorkspaceId: "ws-a", companyWorkspaceIds: [], defaultShare: "" });
 
 const open: SqliteD1[] = [];
 let deferred: Promise<unknown>[];
@@ -96,7 +98,9 @@ describe("standing invalidation: every touch writer refreshes the cache", () => 
   it("moveEntry touches both the source and the destination workspace", async () => {
     const { env, sqlite, kv } = await setup();
     insertEntry(sqlite, { id: "s1", workspaceId: "ws-a", actorId: "u1" });
-    const mover: Identity = { userId: "u1", role: "member", personalWorkspaceId: "ws-a", companyWorkspaceIds: ["ws-b"], defaultShare: "" };
+    // A move into a team is guarded on the team still existing (teamStillLive).
+    sqlite.db.prepare(`INSERT INTO workspaces (id, kind, name, created_at) VALUES ('ws-b', 'company', 'B', 0)`).run();
+    const mover: Identity = makeIdentity({ userId: "u1", role: "member", personalWorkspaceId: "ws-a", companyWorkspaceIds: ["ws-b"], defaultShare: "" });
     const result = await moveEntry("s1", "company", env, mover, { actorId: "u1", channel: "rest" }, "ws-b", ctx);
     expect(result.status).toBe("shared");
     const [source, dest] = await Promise.all([cacheAfter(kv, "ws-a"), cacheAfter(kv, "ws-b")]);
@@ -138,7 +142,7 @@ describe("standing invalidation: captureEntry and appendToEntry (lane W's files)
     c.enqueue(new TextEncoder().encode("data: [DONE]\n\n")); c.close();
   } });
   const decisionAI = (decision: string) =>
-    ({ run: vi.fn(async (model: string) => model.startsWith("@cf/baai/bge") ? { data: [new Array(384).fill(0.1)] } : stream(decision)) }) as unknown as Ai;
+    ({ run: vi.fn(async (model: string) => model.startsWith("@cf/google/embeddinggemma") ? { data: [new Array(512).fill(0.1)] } : stream(decision)) }) as unknown as Ai;
 
   it("merge into an already-standing target touches the cache, even when the incoming capture is not itself tagged standing", async () => {
     const { sqlite, kv } = await setup();
@@ -146,7 +150,7 @@ describe("standing invalidation: captureEntry and appendToEntry (lane W's files)
     const decision = JSON.stringify({ action: "merge", target_id: "s1", merged_content: "Old text. Incoming fact." });
     const env: Env = makeTestEnv(undefined, {
       DB: sqlite.db as unknown as D1Database, OAUTH_KV: kv,
-      VECTORIZE: makeVectorizeMock({ query: vi.fn().mockResolvedValue({ matches: [{ id: "s1", score: 0.9, metadata: { parentId: "s1" } }] }) }),
+      VECTORIZE: makeVectorizeMock({ query: vi.fn().mockResolvedValue({ matches: [{ id: "s1", score: 0.958, metadata: { parentId: "s1" } }] }) }),
       AI: decisionAI(decision),
     });
     await initializeDatabase(env);
@@ -162,7 +166,7 @@ describe("standing invalidation: captureEntry and appendToEntry (lane W's files)
     insertEntry(sqlite, { id: "old", content: "I live in NYC", workspaceId: "" });
     const env: Env = makeTestEnv(undefined, {
       DB: sqlite.db as unknown as D1Database, OAUTH_KV: kv,
-      VECTORIZE: makeVectorizeMock({ query: vi.fn().mockResolvedValue({ matches: [{ id: "old", score: 0.72, metadata: { parentId: "old" } }] }) }),
+      VECTORIZE: makeVectorizeMock({ query: vi.fn().mockResolvedValue({ matches: [{ id: "old", score: 0.842, metadata: { parentId: "old" } }] }) }),
       AI: decisionAI(JSON.stringify({ contradicts: true, conflicting_id: "old", reason: "different city" })),
     });
     await initializeDatabase(env);

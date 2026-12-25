@@ -234,7 +234,8 @@ let ledgerState = 'open'
 let loadedDecisions = []
 
 function openLedgerSheet() {
-  closeMenu()
+  // Opened from the page, over whatever was up: Settings closes, as the old menu did.
+  if (typeof closeSettings === 'function') closeSettings({ restoreFocus: false })
   ledgerSource = 'all'
   ledgerState = 'open'
   updateLedgerFilterTabs()

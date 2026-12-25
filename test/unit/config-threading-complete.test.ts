@@ -45,7 +45,9 @@ function allSourceFiles(dir: string): string[] {
   return out;
 }
 
-const TUNABLES = Object.keys(DEFAULTS);
+// Not LOCKER_WORDS: the owner's choice is a row in D1 (src/lib/organization-settings.ts), so its name stands in SQL and as a
+// key there. The compiled-in value is still only read through resolveConfig, by those that have no row.
+const TUNABLES = Object.keys(DEFAULTS).filter((name) => name !== "LOCKER_WORDS");
 
 function offendingReads(source: string): string[] {
   // Import statements are stripped wholesale — including multi-line ones —

@@ -7,8 +7,8 @@
  * seen-set, the typing gate, the reveal/settle rules, the placement decision,
  * the reaction throttle, and the pop/swap/pop-out phase machine are all plain
  * functions of plain data, exported alongside the DOM-touching ones for
- * exactly this reason, the same arrangement `rotation-state.ts` and
- * `connection-role.ts` use.
+ * exactly this reason, the same arrangement `connection-role.ts`
+ * uses.
  */
 import { describe, it, expect } from "vitest";
 import {

@@ -1,3 +1,4 @@
+import "../helpers/auto-rewrite-on";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../../src/env";
 import { resetDatabaseInit, initializeDatabase } from "../../src/db/init";
@@ -1130,7 +1131,7 @@ describe("prompt capsule routes", () => {
   ): Ai {
     return {
       run: vi.fn().mockImplementation(async (model: string, opts: { messages?: { content: string }[] }) => {
-        if (model.startsWith("@cf/baai/bge")) return { data: [new Array(384).fill(0.1)] };
+        if (model.startsWith("@cf/google/embeddinggemma")) return { data: [new Array(512).fill(0.1)] };
         const prompt = (opts?.messages ?? []).map(m => m.content).join("\n");
         const response = prompt.includes("Choose exactly one action")
           ? mergeResponse
@@ -1148,7 +1149,7 @@ describe("prompt capsule routes", () => {
 
   function nearMatch(id: string): void {
     (env.VECTORIZE.query as unknown as { mockResolvedValue: (v: unknown) => void })
-      .mockResolvedValue({ matches: [{ id, score: 0.88, metadata: { parentId: id } }] });
+      .mockResolvedValue({ matches: [{ id, score: 0.943, metadata: { parentId: id } }] });
   }
 
   it("stores a near-duplicate capsule entry for another slot as its own row and serves both slots", async () => {
@@ -1222,7 +1223,7 @@ describe("prompt capsule routes", () => {
   });
   it("重複blockedでもCapsule定義を保存し、通常メモリの重複拒否は維持する", async () => {
     await seed("existing", "A stable preference.", ["work"]);
-    vi.mocked(env.VECTORIZE.query).mockResolvedValue({ matches: [{ id: "existing", score: 0.999, metadata: { parentId: "existing" } }] } as never);
+    vi.mocked(env.VECTORIZE.query).mockResolvedValue({ matches: [{ id: "existing", score: 1.0, metadata: { parentId: "existing" } }] } as never);
     const ordinary = await defaultHandler.fetch(req("POST", "/capture", { body: { content: "A stable preference." } }), env, ctx);
     expect(await ordinary.json()).toMatchObject({ ok: false, duplicate: true, matchId: "existing" });
     const capture = capturingCtx();

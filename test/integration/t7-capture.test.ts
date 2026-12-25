@@ -172,7 +172,7 @@ describe("POST /capture — decision", () => {
     }), env, ctx);
     expect(res.status).toBe(200);
     const data = await res.json() as any;
-    expect(data.message).toContain("confidence 0.95 — the ledger's maximum, stated");
+    expect(data.message).toContain("confidence 0.95: the ledger's maximum, stated");
     expect(JSON.parse(db.entries[0].tags)).toContain("confidence:0.95");
   });
 });

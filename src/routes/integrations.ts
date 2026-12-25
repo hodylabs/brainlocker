@@ -9,17 +9,32 @@ import {
   narrowMirrorLayer,
 } from "../integrations";
 import type { IntegrationRecord } from "../integrations";
+import { dropAppSecret, readAppSecrets, retireAppSecrets, saveAppSecret, type AppSecretRef } from "../settings/secrets";
+import { isCurrent, JUST_CHANGED, secretRef } from "../integrations/app-secret";
+import { classifyD1DailyLimitError } from "../lib/daily-limit";
 import type { Env } from "../env";
 import { json } from "../lib/http";
-import { adminAuditEvent, writeAdminEvent } from "../lib/admin-audit";
-import { requireAdmin, requireIdentity } from "../lib/identity";
-import { listRoster } from "../lib/team-admin";
-import { makeMirrorStore, mirrorWriteContext } from "../integrations/mirror";
+import { logFirst, notLogged, writeAdminEvent, type AdminEvent } from "../lib/admin-audit";
+import { requireAdmin, requireIdentity, resolveIdentityByUserId, type Identity } from "../lib/identity";
+import { can } from "../lib/permissions";
+import { listRoster, listTeamWorkspaces, TeamAdminError } from "../lib/team-admin";
+import {
+  dropProgress,
+  makeMirrorStore,
+  settleProgress,
+  syncOnce,
+  writeContextOrRefusal,
+  MIRROR_OWNER_LEFT_MESSAGE,
+  MIRROR_STORED_TEAM_MESSAGE,
+  MIRROR_UNNAMED_TEAM_MESSAGE,
+} from "../integrations/mirror";
 import { moveEntry, restampVectorWorkspace } from "../capture/share";
+import { SecretRefusedError } from "../secrets/detect";
 import { ensureTenantBootstrap } from "../lib/tenancy";
 import { DISCONNECT_PURGE_PAGE, VECTORIZE_GET_BY_IDS_BATCH } from "../constants";
 import { trashMirroredEntries } from "../memory/trash";
-import { scopeWhere } from "../lib/scope";
+import { assertLockerOpen, FOREIGN_TEAM_MESSAGE, openTeams, primaryCompanyWorkspaceId, readTeamParam, scopeWhere } from "../lib/scope";
+import { mirrorTargetKey, narrowMirrorTeam } from "../integrations/framework";
 
 // Batch size for POST /integrations/:provider/move. No external fetch on this
 // path (unlike a sync batch), so the item-count ceiling is sized for D1 cost
@@ -37,6 +52,88 @@ const MOVE_BATCH_SIZE = 10;
 // both size against — the Workers free plan's per-invocation subrequest limit.
 const FREE_PLAN_SUBREQUESTS = 50;
 
+type MirrorTarget = { layer: "company" | "personal"; team: string | null };
+
+const refuse = (error: string) => json({ ok: false, error }, 400);
+
+/**
+ * Where a connect or layer request will save, or the 400 to send back.
+ *
+ * Everything synced belongs to the deployment owner, so a named team must be one the owner is on, and the
+ * admin changing it must be on it too (an admin off the team is told what they would be told for a team
+ * that does not exist). With no team named, a stored one is kept; with none stored the target is the
+ * owner's oldest team, and the admin must be on that.
+ */
+async function resolveTarget(
+  env: Env,
+  admin: Identity,
+  layer: "company" | "personal",
+  named: unknown,
+  current: MirrorTarget | null,
+): Promise<MirrorTarget | Response> {
+  const isNamed = named !== undefined && named !== null;
+  const stored = current?.team ?? null;
+  if (layer === "personal" && !stored && current?.layer !== "company") {
+    return isNamed ? refuse('team is only valid when workspace is "company"') : { layer, team: null };
+  }
+  const roots = await ensureTenantBootstrap(env);
+  const owner = await resolveIdentityByUserId(env, roots.ownerUserId);
+  // The team the connection saves to now is the stored one, or for a company connection with none the owner's
+  // oldest. An admin outside it may not clear or replace it while the owner is in it, closed or not: they can
+  // close it themselves. They may disconnect. Once the
+  // owner has left it the connection is stuck, so any admin may retarget it under the checks below.
+  const saving = stored ?? (current?.layer === "company" && owner ? primaryCompanyWorkspaceId(owner) : "");
+  if (saving && owner?.companyWorkspaceIds.includes(saving) && !admin.companyWorkspaceIds.includes(saving)) {
+    return refuse(MIRROR_STORED_TEAM_MESSAGE);
+  }
+  if (layer === "personal") {
+    return isNamed ? refuse('team is only valid when workspace is "company"') : { layer, team: null };
+  }
+  if (!owner) return refuse("The connection's owner could not be found, so no team can be chosen");
+  if (isNamed) {
+    const parsed = readTeamParam(named, admin, "company");
+    if (parsed.error) return refuse(parsed.error);
+    if (!owner.companyWorkspaceIds.includes(parsed.teamId!)) return refuse("The connection's owner is not in this locker");
+    return { layer, team: parsed.teamId! };
+  }
+  const writesTo = stored ?? primaryCompanyWorkspaceId(owner);
+  if (writesTo && !admin.companyWorkspaceIds.includes(writesTo)) return refuse(MIRROR_UNNAMED_TEAM_MESSAGE);
+  assertLockerOpen(admin, writesTo);
+  return { layer, team: stored };
+}
+
+/**
+ * Audit rows for a change of target. admin_events shows a row only to admins on the team in its
+ * workspace_id, so each team gets its own row naming only itself: an admin must not learn of a team
+ * they are not on from the other side of the change. No named team on either side is one row for all admins.
+ */
+function targetChangeEvents(actorId: string, provider: string, from: MirrorTarget, to: MirrorTarget) {
+  const base = { provider, from: from.layer, to: to.layer };
+  const teams = [...new Set([from.team, to.team].filter((t): t is string => !!t))];
+  if (!teams.length) return [{ actorId, event: "integration_layer_changed" as const, payload: base }];
+  return teams.map((team) => ({
+    actorId,
+    workspaceId: team,
+    event: "integration_layer_changed" as const,
+    payload: { ...base, ...(from.team === team ? { fromTeam: team } : {}), ...(to.team === team ? { toTeam: team } : {}) },
+  }));
+}
+
+const targetOf = (config: Record<string, unknown> | undefined): MirrorTarget =>
+  ({ layer: narrowMirrorLayer(config?.mirrorWorkspace), team: narrowMirrorTeam(config) });
+
+/** Same keys back in the record; a team is only stored while one is named. */
+function withTeam(config: Record<string, unknown>, team: string | null): Record<string, unknown> {
+  const { mirrorTeamId: _old, ...rest } = config;
+  return team ? { ...rest, mirrorTeamId: team } : rest;
+}
+
+const changedMeanwhile = (more: { logged?: false } = {}) =>
+  json({ ok: false, error: "This connection was changed while you were saving. Reload and try again.", code: "changed", ...more }, 409);
+
+/** Whether these are two connections: each connect has a secret of its own, and another account a new `createdAt` too. */
+const isAnother = (a: IntegrationRecord, b: IntegrationRecord) => a.createdAt !== b.createdAt || a.credentials?.secretId !== b.credentials?.secretId;
+
 export async function handleIntegrationsRoutes(
   request: Request,
   url: URL,
@@ -48,9 +145,16 @@ export async function handleIntegrationsRoutes(
     const auth = await requireIdentity(request, env);
     if (auth instanceof Response) return auth;
     const integrations = [];
+    const sealed: AppSecretRef[] = [];
     for (const provider of Object.values(INTEGRATION_PROVIDERS)) {
-      integrations.push(integrationStatus(provider, await loadIntegration(env, provider.id)));
+      const record = await loadIntegration(env, provider.id);
+      if (record && !record.credentials?.token) sealed.push(secretRef(provider.id, record));
+      // The route swaps the id for `mirrorTeam` below; integrationStatus itself never carries a team.
+      integrations.push({ ...integrationStatus(provider, record), mirrorTeamId: narrowMirrorTeam(record?.config) });
     }
+    // Only whether it can be read, never the secret. Asked now, so a reset of the saved keys shows before the next sync.
+    const secrets = sealed.length ? await readAppSecrets(env, sealed).catch(() => []) : [];
+    const lost = new Set(sealed.filter((_, i) => { const s = secrets[i]; return typeof s === "object" && "stale" in s; }).map((ref) => ref.provider));
     // Who connected it, as a NAME. Resolved through listRoster, not
     // lookupActorLabels: the id comes out of a KV blob rather than from an
     // already-scoped read, and the roster is the only people-list in this
@@ -69,6 +173,19 @@ export async function handleIntegrationsRoutes(
     // route will run for, since mirrored memories live in the owner's
     // workspace. Cheap: ensureTenantBootstrap memoises per DB binding.
     const roots = await ensureTenantBootstrap(env);
+    // A team's id and name go only to someone on it: everyone else learns that a team is set and nothing more.
+    const teamNames = integrations.some((i) => i.mirrorTeamId)
+      ? new Map((await listTeamWorkspaces(env, auth.companyWorkspaceIds)).map((t) => [t.id, t.name]))
+      : new Map<string, string>();
+    // What an admin may point a connection at: synced memories belong to the owner, so a team both are on.
+    // `unnamedTeam` is where one that names no team saves. Never a team the caller is not on.
+    let choices: { ownerTeams: string[]; unnamedTeam: string | null } | undefined;
+    if (can(auth, "run")) {
+      const owner = auth.userId === roots.ownerUserId ? auth : await resolveIdentityByUserId(env, roots.ownerUserId);
+      const ownerTeams = (owner?.companyWorkspaceIds ?? []).filter((id) => openTeams(auth).includes(id));
+      const unnamed = owner ? primaryCompanyWorkspaceId(owner) : "";
+      choices = { ownerTeams, unnamedTeam: ownerTeams.includes(unnamed) ? unnamed : null };
+    }
     // Read is open to every member; the write actions below are not. The flag
     // lets the dashboard render a member the connection state without also
     // rendering Connect and Disconnect buttons that can only answer 403.
@@ -78,12 +195,19 @@ export async function handleIntegrationsRoutes(
       // null and never an id, because a member has no use for a colleague's
       // user id and the roster's allowlist argument applies to every
       // people-shaped field this codebase publishes.
-      integrations: integrations.map(({ connectedByUserId, ...rest }) => ({
+      integrations: integrations.map(({ connectedByUserId, mirrorTeamId, ...rest }) => ({
         ...rest,
+        ...(lost.has(rest.provider) && { connectAgain: true }),
+        mirrorTeam: !mirrorTeamId
+          ? null
+          : auth.companyWorkspaceIds.includes(mirrorTeamId)
+            ? { id: mirrorTeamId, name: teamNames.get(mirrorTeamId) ?? "", onTeam: true }
+            : { onTeam: false },
         connectedBy: connectedByUserId ? nameOf.get(connectedByUserId) ?? null : null,
       })),
       admin: auth.role === "admin",
       owner: auth.userId === roots.ownerUserId,
+      ...choices,
     });
   }
 
@@ -111,59 +235,115 @@ export async function handleIntegrationsRoutes(
     // (server-side; the browser can't for CORS reasons) and store it only if
     // it works.
     if (action === "connect") {
-      let body: { token?: string; workspace?: string };
+      let body: { token?: string; workspace?: string; team?: unknown };
       try { body = await request.json(); } catch { return json({ ok: false, error: "Invalid JSON" }, 400); }
       const token = body.token?.trim();
       if (!token) return json({ ok: false, error: "token is required" }, 400);
-      const mirrorWorkspace = narrowMirrorLayer(body.workspace);
+      // A reconnect that names no workspace keeps the stored layer (and so its team); one that names a
+      // workspace takes it, and keeps the team only for "company".
+      const layerFor = (rec: IntegrationRecord | null) =>
+        body.workspace === undefined && rec ? narrowMirrorLayer(rec.config?.mirrorWorkspace) : narrowMirrorLayer(body.workspace);
+
+      // An early read, for a fast refusal before the provider is asked anything.
+      const early = await loadIntegration(env, provider.id);
+      const refused = await resolveTarget(env, auth, layerFor(early), body.team, early ? targetOf(early.config) : null);
+      if (refused instanceof Response) return refused;
 
       let workspaceName: string;
       try {
         workspaceName = await provider.validateToken(token);
       } catch (e) {
-        return json({ ok: false, error: e instanceof Error ? e.message : String(e) }, 400);
+        return json({ ok: false, error: e instanceof Error ? e.message : String(e), code: "connect_failed" }, 400);
       }
 
-      // Preserve the item map across reconnects so already-mirrored items
-      // update in place instead of duplicating.
+      // The provider call is outside our control and takes time: the layer, the team or the item map may have
+      // changed meanwhile, so everything saved below comes from a fresh read and the target is resolved again.
+      // Preserve the item map across reconnects so already-mirrored items update in place instead of duplicating.
       const existing = await loadIntegration(env, provider.id);
+      if (existing?.disconnecting) return json({ ok: false, error: `${provider.name} is being disconnected`, code: "disconnecting" }, 409);
+      // A token for another account would make every synced item look deleted at the source, and the next sync would
+      // trash them all. A calendar's name is its own title or host and changes with the same account, so those are not compared.
+      const otherAccount = provider.category !== "calendar" && !!existing?.workspaceName && existing.workspaceName !== workspaceName;
+      if (otherAccount && Object.keys(existing!.itemMap).length > 0) {
+        // Both names come from outside, so they are capped; the dashboard prints the message as text.
+        const cap = (s: string) => (s.length > 60 ? `${s.slice(0, 60)}...` : s);
+        return json({
+          ok: false,
+          error: `This is a different account (${cap(workspaceName)}, was ${cap(existing!.workspaceName!)}). Disconnect first, then connect it. Memories already synced are kept.`,
+          code: "different_account",
+        }, 409);
+      }
+      const mirrorWorkspace = layerFor(existing);
+      const target = await resolveTarget(env, auth, mirrorWorkspace, body.team, existing ? targetOf(existing.config) : null);
+      if (target instanceof Response) return target;
+
+      // The trail, not the blob. `connectedByUserId` below answers "who
+      // connected the thing that is connected NOW" and is overwritten by the
+      // next reconnect; it cannot answer "who connected it in March and who
+      // disconnected it in April". `mirrorWorkspace` is in the payload because
+      // where a connector's content lands is the visibility decision the
+      // connect makes. The token is not, and nothing that is or contains a
+      // credential ever will be: the rule member_token_rotated set.
+      const events: AdminEvent[] = [{
+        actorId: auth.userId,
+        event: "integration_connected",
+        // A named team rides on the row's own team column, so only admins on it see the id.
+        ...(target.team ? { workspaceId: target.team } : {}),
+        // provider.id, not `provider`: the local is the registry OBJECT here,
+        // and JSON.stringify of it would put the provider's display name and
+        // category in the trail instead of the id an auditor filters on.
+        payload: { provider: provider.id, mirrorWorkspace, ...(target.team ? { mirrorTeam: target.team } : {}) },
+      }];
+      // A reconnect that points at a different team leaves a change row for the old one too.
+      if (existing && narrowMirrorTeam(existing.config) !== target.team) events.push(...targetChangeEvents(auth.userId, provider.id, targetOf(existing.config), target));
+
+      // Refused with its own reason when it cannot be encrypted now, and then nothing changes. The lines go with it: the record
+      // that makes it count is in KV, right after, so a line can stand for a connect that failed there and never the other way.
+      let secretId: string;
+      try {
+        secretId = await saveAppSecret(env, provider.id, token, auth.userId, events);
+      } catch (e) {
+        if (e instanceof TeamAdminError || classifyD1DailyLimitError(e)) throw e;
+        return notLogged(e);
+      }
+
       const now = Date.now();
       const record: IntegrationRecord = {
         provider: provider.id,
         authKind: "token",
-        credentials: { token },
+        credentials: { token: "", secretId },
         // connectedByUserId is written on EVERY connect, reconnects included:
         // the person who last handed the deployment a token is the person to
         // ask about it, so it names the current connector rather than the
         // original one. It lives in `config` beside mirrorWorkspace — the
         // documented escape hatch, carried across reconnects by the spread, and
         // one place to look for connection policy.
-        config: { ...(existing?.config ?? {}), mirrorWorkspace, connectedByUserId: auth.userId },
+        config: withTeam({ ...(existing?.config ?? {}), mirrorWorkspace, connectedByUserId: auth.userId }, target.team),
         status: "connected",
         workspaceName,
         lastSyncedAt: existing?.lastSyncedAt ?? null,
         lastSyncError: null,
         itemMap: existing?.itemMap ?? {},
-        createdAt: existing?.createdAt ?? now,
+        createdAt: otherAccount ? now : existing?.createdAt ?? now,
         updatedAt: now,
       };
-      await saveIntegration(env, record);
-      // The trail, not the blob. `connectedByUserId` above answers "who
-      // connected the thing that is connected NOW" and is overwritten by the
-      // next reconnect; it cannot answer "who connected it in March and who
-      // disconnected it in April". `mirrorWorkspace` is in the payload because
-      // where a connector's content lands is the visibility decision the
-      // connect makes. The token is not, and nothing that is or contains a
-      // credential ever will be — the rule member_token_rotated set.
-      adminAuditEvent(env, ctx, {
-        actorId: auth.userId,
-        event: "integration_connected",
-        // provider.id, not `provider`: the local is the registry OBJECT here,
-        // and JSON.stringify of it would put the provider's display name and
-        // category in the trail instead of the id an auditor filters on.
-        payload: { provider: provider.id, mirrorWorkspace },
-      });
-      return json({ ok: true, provider: provider.id, workspaceName, mirrorWorkspace });
+      // This one write is the switch: until then the old record goes with its own secret.
+      try {
+        await saveIntegration(env, record);
+      } catch (e) {
+        await dropAppSecret(env, provider.id, secretId).catch((err) => console.error(`An unused secret of ${provider.id} was not removed:`, err));
+        throw e;
+      }
+      // A disconnect that began in between emptied it: that one wins, and no record stays without its secret.
+      const [own] = await readAppSecrets(env, [secretRef(provider.id, record)]).catch(() => []);
+      if (typeof own === "object" && "replaced" in own) {
+        const live = await loadIntegration(env, provider.id);
+        if (live?.credentials.secretId === record.credentials.secretId) await deleteIntegration(env, provider.id);
+        return changedMeanwhile();
+      }
+      await retireAppSecrets(env, provider.id, { old: existing?.credentials?.secretId, keep: record.credentials.secretId })
+        .catch((e) => console.error(`Old secrets of ${provider.id} were not removed:`, e));
+      return json({ ok: true, provider: provider.id, workspaceName, mirrorWorkspace, ...(target.team ? { mirrorTeam: target.team } : {}) });
     }
 
     // sync — one bounded batch; callers loop while `remaining` > 0 (same
@@ -171,22 +351,18 @@ export async function handleIntegrationsRoutes(
     if (action === "sync") {
       const record = await loadIntegration(env, provider.id);
       if (!record) {
-        return json({ ok: false, error: `${provider.name} is not connected` }, 404);
+        return json({ ok: false, error: `${provider.name} is not connected`, code: "not_connected" }, 404);
       }
       if (record.disconnecting) {
-        return json({ ok: false, error: `${provider.name} is being disconnected` }, 409);
+        return json({ ok: false, error: `${provider.name} is being disconnected`, code: "disconnecting" }, 409);
       }
       // The same context the nightly cron uses. Built from the caller before,
       // which meant one connection mirrored into different workspaces depending
       // on who pressed "Sync now" — so a page synced by hand and the same page
       // synced overnight landed in two different people's private space.
-      const store = makeMirrorStore(env, await mirrorWriteContext(env, record), undefined, provider.id);
-      let result: Awaited<ReturnType<typeof provider.sync>>;
-      try {
-        result = await provider.sync(env, store);
-      } finally {
-        await store.flushAudit();
-      }
+      const target = await writeContextOrRefusal(env, provider.id, record);
+      if (!("ctx" in target)) return json({ ok: false, error: target.error, code: target.code }, target.status);
+      const result = await syncOnce(env, provider, makeMirrorStore(env, target.ctx, undefined, provider.id, record));
       return json(result, result.ok ? 200 : 502);
     }
 
@@ -200,33 +376,48 @@ export async function handleIntegrationsRoutes(
       // email's checkpoint/ingestedIds landing in between is never written
       // back over (#348). The 404 below doesn't depend on the body, so
       // parsing it first costs nothing.
-      let body: { workspace?: string };
+      let body: { workspace?: string; team?: unknown };
       try { body = await request.json(); } catch { return json({ ok: false, error: "Invalid JSON" }, 400); }
       const record = await loadIntegration(env, provider.id);
       if (!record) {
-        return json({ ok: false, error: `${provider.name} is not connected` }, 404);
+        return json({ ok: false, error: `${provider.name} is not connected`, code: "not_connected" }, 404);
       }
       // Same narrowing on the way in as connect uses, and the same narrowing
       // applied to the STORED value before comparing — a malformed config
       // blob must not look like a change (or a non-change) that it isn't.
       const next = narrowMirrorLayer(body.workspace);
-      const current = narrowMirrorLayer(record.config?.mirrorWorkspace);
-      if (next === current) {
-        return json({ ok: true, provider: provider.id, mirrorWorkspace: current, changed: false });
-      }
+      const from = targetOf(record.config);
+      // The layer control sends only the layer, so company with no team named keeps a stored team
+      // instead of wiping it. Personal has no team, so moving to it clears one.
+      const named = body.team !== undefined && body.team !== null;
+      // No team id in either no-change answer: the caller may not be on the team that is stored. A team that
+      // is named is checked first, even when it turns out to be the stored one.
+      if (next === from.layer && !named) return json({ ok: true, provider: provider.id, mirrorWorkspace: from.layer, changed: false });
+      const to = await resolveTarget(env, auth, next, body.team, from);
+      if (to instanceof Response) return to;
+      if (to.layer === from.layer && to.team === from.team) return json({ ok: true, provider: provider.id, mirrorWorkspace: from.layer, changed: false });
+      // The change was authorized against the record read above. If the target moved since, or it is another connection now, leave
+      // it alone. Asked before the line is written, and again in the write.
+      const fresh = await loadIntegration(env, provider.id);
+      // Gone: nothing is written, because a connection that came back before the write would change without a line.
+      if (!fresh) return json({ ok: false, error: `${provider.name} is not connected`, code: "not_connected" }, 404);
+      if (isAnother(fresh, record) || mirrorTargetKey(fresh.config) !== mirrorTargetKey(record.config) || !(await isCurrent(env, provider.id, fresh))) return changedMeanwhile();
+      // Own event name, not integration_connected with a boolean: the
+      // member_suspended/member_unsuspended precedent (see disconnect below).
+      const unlogged = await logFirst(env, targetChangeEvents(auth.userId, provider.id, from, to));
+      if (unlogged) return unlogged;
+      let raced = false;
+      // KV has no compare-and-set: a connect that lands between this last look and the save right after it is still overwritten.
       const saved = await updateIntegration(env, provider.id, (r) => {
-        r.config = { ...r.config, mirrorWorkspace: next };
+        // A plain secret from before gets its id in this very write, which leaves `updatedAt` alone. A connect does not.
+        const sealedNow = !fresh.credentials?.secretId && r.createdAt === fresh.createdAt && r.updatedAt === fresh.updatedAt;
+        if ((isAnother(r, fresh) && !sealedNow) || mirrorTargetKey(r.config) !== mirrorTargetKey(record.config)) { raced = true; return; }
+        r.config = withTeam({ ...r.config, mirrorWorkspace: to.layer }, to.team);
         r.updatedAt = Date.now();
       });
-      if (!saved) return json({ ok: false, error: `${provider.name} is not connected` }, 404);
-      // Own event name, not integration_connected with a boolean — the
-      // member_suspended/member_unsuspended precedent (see disconnect below).
-      adminAuditEvent(env, ctx, {
-        actorId: auth.userId,
-        event: "integration_layer_changed",
-        payload: { provider: provider.id, from: current, to: next },
-      });
-      return json({ ok: true, provider: provider.id, mirrorWorkspace: next, changed: true });
+      if (!saved && !(await loadIntegration(env, provider.id))) return json({ ok: false, error: `${provider.name} is not connected`, code: "not_connected" }, 404);
+      if (!saved || raced) return changedMeanwhile();
+      return json({ ok: true, provider: provider.id, mirrorWorkspace: to.layer, changed: true, ...(to.team ? { mirrorTeam: to.team } : {}) });
     }
 
     // move — walk a connection's itemMap, moving already-mirrored memories
@@ -242,30 +433,42 @@ export async function handleIntegrationsRoutes(
     // refusal response below carries none of the count fields: a completed
     // zero-item move and a refused attempt must not look alike.
     if (action === "move") {
-      let body: { cursor?: string; expectedTarget?: string } = {};
+      let body: { cursor?: string; expectedTarget?: string; expectedTeam?: string } = {};
       try { body = await request.json(); } catch { /* empty body — start from the beginning */ }
 
       const roots = await ensureTenantBootstrap(env);
       if (auth.userId !== roots.ownerUserId) {
         return json(
-          { ok: false, error: "Only the brain's owner can move memories this connection already synced: they live in the owner's own workspace." },
+          { ok: false, error: "Only the owner of this Brain Locker can move memories this connection already synced: they are in the owner's My Locker." },
           403,
         );
       }
 
+      const settled = !!body.cursor || await settleProgress(env, provider.id);
       const record = await loadIntegration(env, provider.id);
-      if (!record) return json({ ok: false, error: `${provider.name} is not connected` }, 404);
+      if (!record) return json({ ok: false, error: `${provider.name} is not connected`, code: "not_connected" }, 404);
+      // The map does not have everything yet, and what it lacks would stay behind.
+      if (!settled) return json({ ok: false, error: JUST_CHANGED, code: "changed" }, 409);
 
-      const target = narrowMirrorLayer(record.config?.mirrorWorkspace);
+      const { layer: target, team } = targetOf(record.config);
 
       // The client captures the layer it showed the user at confirmation time
       // and sends it on every page of the drain (#347 review item 5) — if it
       // disagrees with the connection's CURRENT layer, the layer changed
       // mid-drain and this page must not silently move into the new target.
-      // Nothing moves for this page; the caller must re-confirm.
-      if (body.expectedTarget && body.expectedTarget !== target) {
+      // Nothing moves for this page; the caller must re-confirm. The team is
+      // part of the target: a client that names a layer must name the team too.
+      // The owner already left the stored team: moveEntry would refuse each memory one by one. Said first,
+      // so the real reason is not hidden behind a target-changed answer.
+      if (team && !auth.companyWorkspaceIds.includes(team)) {
+        return json({ ok: false, error: MIRROR_OWNER_LEFT_MESSAGE, code: "owner_left" }, 409);
+      }
+      // Said once for the whole move, not counted as an error for each memory.
+      if (target === "company") assertLockerOpen(auth, team ?? primaryCompanyWorkspaceId(auth));
+      const sent = body.expectedTarget !== undefined || body.expectedTeam !== undefined;
+      if (sent && ((body.expectedTarget && body.expectedTarget !== target) || (body.expectedTeam ?? null) !== team)) {
         return json(
-          { ok: false, error: "The layer changed since this move was confirmed. Reconfirm to continue." },
+          { ok: false, error: "The locker changed since this move was confirmed. Reconfirm to continue.", code: "changed" },
           409,
         );
       }
@@ -291,21 +494,29 @@ export async function handleIntegrationsRoutes(
       let alreadyThere = 0;
       let missing = 0;
       let refused = 0;
+      let kept = 0; // of the refused ones: under a legal hold
       let errored = 0;
+      let savedSensitive = 0;
       // D1 executions already spent this call: the roots lookup above, plus
       // one per moveEntry SELECT and one more for each that actually wrote.
       let d1Spent = 1;
       const toRestamp: { vectorIds: string[]; workspaceId: string }[] = [];
       for (const key of batchKeys) {
         const mapped = record.itemMap[key];
+        // An item whose text held a credential has no entry (SECRET_CHECK), so there is nothing to move.
+        if (!mapped.entryId) continue;
         try {
-          const result = await moveEntry(mapped.entryId, target, env, auth, { actorId: auth.userId, channel: "rest" }, undefined, ctx);
+          // The owner is a deployment admin, so a team's sharing mode never refuses this move.
+          // The owner's oldest team, as a sync writes it, unless a team is named. With no team moveEntry leaves a memory
+          // already in one of their teams where it is; with one it moves it there, even from another team.
+          const result = await moveEntry(mapped.entryId, target, env, { ...auth, defaultTeamId: primaryCompanyWorkspaceId(auth) }, { actorId: auth.userId, channel: "rest", confirmSensitive: "background" }, team ?? undefined, ctx);
           d1Spent += 1;
           switch (result.status) {
             case "shared":
             case "unshared":
               moved++;
               d1Spent += 1;
+              if ("savedSensitive" in result) savedSensitive++;
               toRestamp.push({ vectorIds: result.vectorIds, workspaceId: result.workspaceId });
               break;
             case "no_change":
@@ -332,6 +543,12 @@ export async function handleIntegrationsRoutes(
             case "forbidden":
               refused++;
               break;
+            case "on_hold":
+              // Found by the same reads as a conflict, and one more.
+              refused++;
+              kept++;
+              d1Spent += 3;
+              break;
             case "conflict":
               // The row moved (or was forgotten and re-captured) between this call's read and its
               // batch — the same class of transient race the disconnect-purge tests already cover
@@ -343,6 +560,8 @@ export async function handleIntegrationsRoutes(
               break;
           }
         } catch (e) {
+          // An old memory that holds a key, or a card number in mode block, stays where it is: counted as refused, the rest of the batch moves.
+          if (e instanceof SecretRefusedError) { refused++; d1Spent += 1; continue; }
           // Same per-item catch precedent as the purge loop below: one row's
           // D1 hiccup must not lose the rest of the batch or 500 the request.
           console.error("moveEntry threw for", mapped.entryId, e);
@@ -399,7 +618,8 @@ export async function handleIntegrationsRoutes(
         await writeAdminEvent(env, {
           actorId: auth.userId,
           event: "integration_memories_moved",
-          payload: { provider: provider.id, target, moved, alreadyThere, missing, refused, errored, vectorFailures },
+          ...(team ? { workspaceId: team } : {}),
+          payload: { provider: provider.id, target, ...(team ? { targetTeam: team } : {}), moved, alreadyThere, missing, refused, errored, vectorFailures },
         });
       } catch (e) {
         console.error("admin_events insert failed for integration_memories_moved (non-fatal):", e);
@@ -409,11 +629,14 @@ export async function handleIntegrationsRoutes(
         ok: true,
         provider: provider.id,
         target,
+        ...(team ? { team } : {}),
         moved,
         alreadyThere,
         missing,
         refused,
+        ...(kept ? { kept } : {}),
         errored,
+        ...(savedSensitive ? { savedSensitive } : {}),
         vectorFailures,
         remaining,
         cursor,
@@ -424,8 +647,12 @@ export async function handleIntegrationsRoutes(
     // (they're the user's data) unless purge=true.
     let body: { purge?: boolean; cursor?: unknown } = {};
     try { body = await request.json(); } catch { /* empty body — keep memories */ }
-    const record = await loadIntegration(env, provider.id);
-    if (!record) return json({ ok: false, error: `${provider.name} is not connected` }, 404);
+    const began = Date.now();
+    const settled = body.cursor !== undefined || await settleProgress(env, provider.id);
+    let record = await loadIntegration(env, provider.id);
+    if (!record) return json({ ok: false, error: `${provider.name} is not connected`, code: "not_connected" }, 404);
+    // As above. Only for deleting its notes: disconnecting alone needs no map, and must not wait.
+    if (body.purge && !settled) return json({ ok: false, error: JUST_CHANGED, code: "changed" }, 409);
 
     // A purge goes through the trash in bounded, resumable pages: at most DISCONNECT_PURGE_PAGE ids a call,
     // each answered 202 { done: false, next_cursor } until the last page, which removes the connection.
@@ -457,12 +684,18 @@ export async function handleIntegrationsRoutes(
         const tally = cursor === undefined ? { purged: 0, skipped: 0 } : (record.disconnecting ?? { purged: 0, skipped: 0 });
         if (cursor === undefined) {
           // Syncs skip a record marked disconnecting, so none re-creates memories mid-purge.
-          await updateIntegration(env, provider.id, (r) => { r.disconnecting = { purged: 0, skipped: 0 }; });
+          const marked = await updateIntegration(env, provider.id, (r) => { r.disconnecting = { purged: 0, skipped: 0 }; }, record);
+          if (!marked) return changedMeanwhile();
+          record = marked;
+        } else if (!(await isCurrent(env, provider.id, record))) {
+          return changedMeanwhile();
         }
-        const keys = Object.keys(record.itemMap).sort();
+        const { itemMap } = record;
+        const keys = Object.keys(itemMap).sort();
         const remainingKeys = cursor === undefined ? keys : keys.filter((k) => k > cursor);
         const page = remainingKeys.slice(0, DISCONNECT_PURGE_PAGE);
-        const pageIds = page.map((k) => record.itemMap[k].entryId);
+        // An item skipped for holding a credential has no entry to purge.
+        const pageIds = page.map((k) => itemMap[k].entryId).filter(Boolean);
         // A restart without a cursor re-walks pages this same purge already finished (its own trash
         // rows, not a foreign delete): trashMirroredEntries only sees "not live" and would count them
         // as skipped, understating purged and overstating kept on every restart (ADV-trash-9). Ids
@@ -478,28 +711,44 @@ export async function handleIntegrationsRoutes(
         skipped = tally.skipped + result.skipped;
         if (remainingKeys.length > page.length) {
           const nextCursor = page[page.length - 1];
-          await updateIntegration(env, provider.id, (r) => { r.disconnecting = { purged, skipped, fromCursor: cursor, nextCursor }; });
+          if (!(await updateIntegration(env, provider.id, (r) => { r.disconnecting = { purged, skipped, fromCursor: cursor, nextCursor }; }, record))) return changedMeanwhile();
           return json({ ok: true, done: false, purged, skipped, next_cursor: nextCursor }, 202);
         }
       }
     }
-    await deleteIntegration(env, provider.id);
-    // A separate name rather than integration_connected with a boolean, for the
+    const live = await loadIntegration(env, provider.id);
+    if (live && isAnother(live, record)) return changedMeanwhile();
+    // The secret first: while it cannot be removed the connection stays, so pressing again works. Without it the connection is over,
+    // so the line is in the same transaction, unless it is the line that fails: ending a connection does not wait for the log. A separate name rather than integration_connected with a boolean, for the
     // reason member_suspended/member_unsuspended already gives: an auditor
     // scanning for "when did this stop mirroring" should not have to read a
     // payload to find out.
-    adminAuditEvent(env, ctx, {
-      actorId: auth.userId,
-      event: "integration_disconnected",
-      payload: { provider: provider.id },
-    });
+    const secrets = { old: record.credentials?.secretId, upTo: began };
+    let logged = true as boolean;
+    try {
+      await retireAppSecrets(env, provider.id, secrets, { actorId: auth.userId, event: "integration_disconnected", payload: { provider: provider.id } }).catch(async (e) => {
+        await retireAppSecrets(env, provider.id, secrets);
+        console.error("integration_disconnected is not in the activity log, and was done all the same:", e);
+        logged = false;
+      });
+    } catch (e) {
+      if (classifyD1DailyLimitError(e)) throw e; // src/index.ts names the limit
+      console.error(`The secret of ${provider.id} was not removed:`, e);
+      return json({ ok: false, error: `The saved secret could not be removed, so ${provider.name} is still connected. Try again in a minute.`, code: "still_connected" }, 503);
+    }
+    // Another connection made meanwhile stays. KV has no compare-and-set: one saved between this look and the delete, or not shown here yet, still goes.
+    const now = await loadIntegration(env, provider.id);
+    if (now && isAnother(now, record)) return changedMeanwhile(logged ? {} : { logged: false });
+    await deleteIntegration(env, provider.id);
+    await dropProgress(env, provider.id).catch((e) => console.error(`What the syncs of ${provider.id} had written down was not removed:`, e));
     // `kept` counts what is deliberately left behind: everything, when no purge was
     // asked for, plus anything a purge was not allowed to touch.
     return json({
       ok: true,
       done: true,
+      ...(!logged && { logged }),
       purged,
-      kept: body.purge ? skipped : Object.keys(record.itemMap).length,
+      kept: body.purge ? skipped : Object.values(record.itemMap).filter((e) => e.entryId).length,
     });
   }
 

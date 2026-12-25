@@ -94,10 +94,10 @@ describe("threshold choice and intervals", () => {
 });
 
 describe("THRESHOLD_GRID_FINE", () => {
-  it("spans 0.60 to 0.80 in 0.01 steps (C2)", () => {
+  it("spans 0.60 to 0.95 in 0.01 steps (C2)", () => {
     expect(THRESHOLD_GRID_FINE[0]).toBe(0.6);
-    expect(THRESHOLD_GRID_FINE.at(-1)).toBe(0.8);
-    expect(THRESHOLD_GRID_FINE).toHaveLength(21);
+    expect(THRESHOLD_GRID_FINE.at(-1)).toBe(0.95);
+    expect(THRESHOLD_GRID_FINE).toHaveLength(36);
     for (let i = 1; i < THRESHOLD_GRID_FINE.length; i++) {
       expect(Number((THRESHOLD_GRID_FINE[i] - THRESHOLD_GRID_FINE[i - 1]).toFixed(2))).toBe(0.01);
     }

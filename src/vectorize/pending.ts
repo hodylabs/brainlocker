@@ -2,28 +2,30 @@ import type { Env } from "../env";
 import type { Config } from "../config";
 import { CHUNK_MAX_CHARS, CHUNK_OVERLAP_CHARS, MIRRORED_SOURCES } from "../constants";
 import { graceMs } from "../lib/ai";
+import { aiPauseFrom } from "../lib/ai-budget";
 import { MAX_CONTENT_BYTES } from "../lib/content-size";
 import { storeEntry, upsertEntryVectors, discardUpload } from "../capture/store";
 import { changedRows } from "../memory/trash";
 import { INDEXABLE_SQL } from "../capture/lifecycle";
+import { WAITING_LOCKERS_SQL } from "../lib/lockers";
 
 /**
  * Deferred rows: vector_ids = '[]' past the grace window, not deprecated. POST /vectorize-pending
  * indexes them on demand; the nightly cron indexes a few per night so none waits on a caller.
  */
-export const PENDING_WHERE = `vector_ids = '[]' AND created_at < ? AND ${INDEXABLE_SQL}`;
+export const PENDING_WHERE = `vector_ids = '[]' AND created_at < ? AND ${INDEXABLE_SQL} AND workspace_id NOT IN ${WAITING_LOCKERS_SQL}`;
 
 /**
  * Nightly budget (free plan: 1,000 Cloudflare-service subrequests per invocation, 10,000 neurons a
  * day). Up to 10 rows sharing 250 embedded chunks, 100 chunks per AI call. The oldest row always gets
  * the night, all of it if it needs more than 250 chunks, so no row is ever skipped for its size. D1's
  * 2 MB row cap bounds any row to about 3,400 chunks: 34 AI calls and 4 Vectorize upserts.
- * Neurons (bge-small, about 1,840 per M input tokens): a full 250-chunk night is under 100k tokens,
- * about 185 neurons; a 128 KB note is about 40k tokens, about 75 neurons.
+ * Neurons (embeddinggemma-2, 154 per M input tokens): a full 250-chunk night is under 100k tokens,
+ * about 15 neurons; a 128 KB note is about 40k tokens, about 6.
  */
 export const VECTORIZE_PENDING_NIGHTLY_ROWS = 10;
 /** Notes are capped at 128 KB; a deferred row over it can only be a legacy 3.7 note (no cap then, up to
- * D1's 2 MB, about 1,500 chunks and 1,000+ neurons in one night). The nightly pass never touches one:
+ * D1's 2 MB, about 1,500 chunks in one night). The nightly pass never touches one:
  * it takes no slot and blocks nothing, and one log line a night points to the admin routes a person runs
  * on purpose (POST /vectorize-pending, POST /migration/reembed), which still index it (budget auditor R11). */
 export const VECTORIZE_PENDING_NIGHTLY_MAX_BYTES = MAX_CONTENT_BYTES; // the note cap itself (src/lib/content-size.ts)
@@ -76,11 +78,12 @@ async function readFailures(env: Env): Promise<FailureCounts> {
  * ends the night and heads the next one, so nothing behind it overtakes it. Queue order is oldest
  * first, except that a row which failed VECTORIZE_PENDING_FAILURES_BEFORE_DEMOTION nights running
  * goes behind the rest (still retried, at the back), so one bad row never blocks the others. Only
- * the chosen rows' content is read. Chunks are embedded 100 per AI call, and the vector_ids writes
- * go in ONE batch. Config and the failure counts are read only when there is work.
+ * the chosen rows' content is read. Chunks are embedded 100 per AI call, and each row's vector_ids are
+ * written right after its upload, so a run that is ended leaves at most one upload nobody knows of.
+ * Config and the failure counts are read only when there is work.
  */
 export async function runNightlyVectorizePending(
-  env: Env, cfg: Readonly<Config> | (() => Promise<Readonly<Config>>),
+  env: Env, cfg: Readonly<Config> | (() => Promise<Readonly<Config>>), limit = VECTORIZE_PENDING_NIGHTLY_ROWS,
 ): Promise<{ processed: number; failed: number }> {
   // One statement, always one row: how many deferred rows are over the cap, and the queue (rows within
   // it, demoted rows last) as a JSON array, re-sorted below so order never rests on aggregate order.
@@ -93,7 +96,7 @@ export async function runNightlyVectorizePending(
                  FROM (SELECT id, length(content) AS len, source, created_at, (id IN (SELECT value FROM json_each(?))) AS demoted
                          FROM entries WHERE ${PENDING_WHERE} AND length(CAST(content AS BLOB)) <= ?
                         ORDER BY demoted ASC, created_at ASC, id LIMIT ?) q) AS queue`,
-    ).bind(cutoff, VECTORIZE_PENDING_NIGHTLY_MAX_BYTES, JSON.stringify(demoted), cutoff, VECTORIZE_PENDING_NIGHTLY_MAX_BYTES, VECTORIZE_PENDING_NIGHTLY_ROWS)
+    ).bind(cutoff, VECTORIZE_PENDING_NIGHTLY_MAX_BYTES, JSON.stringify(demoted), cutoff, VECTORIZE_PENDING_NIGHTLY_MAX_BYTES, limit)
       .first<{ oversize: number; queue: string | null }>();
     type Queued = { id: string; len: number; source: string; created_at: number; demoted: number };
     let results: Queued[] = [];
@@ -145,34 +148,31 @@ export async function runNightlyVectorizePending(
   };
 
   let failed = 0;
-  const upserted: { row: PendingRow; vectorIds: string[] }[] = [];
+  let processed = 0;
   for (const row of rows) {
+    let vectorIds: string[];
     try {
-      const stored = await upsertEntryVectors(env, row.id, row.content, JSON.parse(row.tags), row.source, row.created_at, config,
-        { workspaceId: row.workspace_id, actorId: row.actor_id }, { batchEmbeds: true });
-      upserted.push({ row, vectorIds: stored.vectorIds });
+      ({ vectorIds } = await upsertEntryVectors(env, row.id, row.content, JSON.parse(row.tags), row.source, row.created_at, config,
+        { workspaceId: row.workspace_id, actorId: row.actor_id }, { batchEmbeds: true }));
     } catch (e) {
+      if (aiPauseFrom(e, env)) break; // the day's AI allowance, not this row: it keeps its place in the queue
       console.error("Nightly re-embed failed for entry", row.id, e);
       failedIds.push(row.id);
       failed++;
+      continue;
     }
-  }
-  if (!upserted.length) return finish(0, failed);
-  // CAS on the content AND the workspace the vectors were stamped for (round 5), and on the row still
-  // being pending (round 6): whoever committed first won, and a loser discards only its own upload.
-  // Codex review, T-0102 D4: also gated on INDEXABLE_SQL, checked at commit time -- the same
-  // concurrent hold/deprecate-during-embed race store.ts's storeEntry closes, here for the
-  // nightly backfill's own vector_ids write.
-  const written = await env.DB.batch(upserted.map(({ row, vectorIds }) => env.DB.prepare(
-    // versioning: exempt: vector bookkeeping
-    `UPDATE entries SET vector_ids = ? WHERE id = ? AND content = ? AND workspace_id = ? AND vector_ids = '[]' AND ${INDEXABLE_SQL}`,
-  ).bind(JSON.stringify(vectorIds), row.id, row.content, row.workspace_id)));
-  let processed = 0;
-  for (let i = 0; i < upserted.length; i++) {
-    if (changedRows(written[i]) > 0) { processed++; indexedIds.push(upserted[i].row.id); continue; }
+    // CAS on the content AND the workspace the vectors were stamped for (round 5), and on the row still
+    // being pending (round 6): whoever committed first won, and a loser discards only its own upload.
+    // Codex review, T-0102 D4: also gated on INDEXABLE_SQL, checked at commit time -- the same
+    // concurrent hold/deprecate-during-embed race store.ts's storeEntry closes, here for the
+    // nightly backfill's own vector_ids write.
+    const written = await env.DB.prepare(
+      // versioning: exempt: vector bookkeeping
+      `UPDATE entries SET vector_ids = ? WHERE id = ? AND content = ? AND workspace_id = ? AND vector_ids = '[]' AND ${INDEXABLE_SQL}`,
+    ).bind(JSON.stringify(vectorIds), row.id, row.content, row.workspace_id).run();
+    if (changedRows(written) > 0) { processed++; indexedIds.push(row.id); continue; }
     // Lost the CAS (content edited, row shared or moved, or another writer committed first): this
     // upload's ids are its own, so delete them; a still-pending row retries next night.
-    const { row, vectorIds } = upserted[i];
     try {
       await discardUpload(env, row.id, vectorIds);
     } catch (e) {

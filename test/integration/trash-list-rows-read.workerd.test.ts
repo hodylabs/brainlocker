@@ -20,6 +20,7 @@ import { listTrash } from "../../src/memory/trash-list";
 import { DEFAULTS } from "../../src/config";
 import type { Env } from "../../src/env";
 import type { Identity } from "../../src/lib/identity";
+import { makeIdentity } from "../helpers/make-identity";
 
 afterAll(cleanTemp);
 
@@ -79,10 +80,10 @@ describe.runIf(process.env.EVAL_WORKERD === "1")("listTrash rows_read on workerd
 
       const log: { sql: string; rows: number }[] = [];
       const meteredEnv = { ...env, DB: metered(d1.db, log) as unknown as Env["DB"] };
-      const identity: Identity = {
+      const identity: Identity = makeIdentity({
         userId: "u1", role: "member", personalWorkspaceId: "ws-personal",
         companyWorkspaceIds: ["ws-company"], defaultShare: "",
-      };
+      });
 
       const limit = 20;
       const { items } = await listTrash(meteredEnv, identity, { limit, config: DEFAULTS });

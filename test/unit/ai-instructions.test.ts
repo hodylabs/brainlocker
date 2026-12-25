@@ -23,10 +23,11 @@ const ALL_FILES = {
   CODEX: readInstructions("CODEX_INSTRUCTIONS.md"),
   CURSOR: readInstructions("CURSOR_INSTRUCTIONS.md"),
   DEVIN: readInstructions("DEVIN_INSTRUCTIONS.md"),
+  OPENCODE: readInstructions("OPENCODE_INSTRUCTIONS.md"),
   CHATGPT: readInstructions("CHATGPT_INSTRUCTIONS.md"),
 } as const;
 
-const FULL_PROVIDERS = ["CLAUDE", "CODEX", "CURSOR", "DEVIN"] as const;
+const FULL_PROVIDERS = ["CLAUDE", "CODEX", "CURSOR", "DEVIN", "OPENCODE"] as const;
 
 /** Every MCP tool a team-aware client should know about. */
 let MCP_TOOLS: string[];
@@ -92,8 +93,19 @@ describe("AI instruction files — team workspace coverage", () => {
     describe(label, () => {
       const text = ALL_FILES[label];
 
-      it("documents v3.0.0 single-team default", () => {
-        expect(text).toMatch(/v3\.0\.0.*one shared team/i);
+      it("says where an unnamed save goes: the default locker, normally My Locker", () => {
+        expect(text).toMatch(/leave out `workspace` and `team`.*default.*My Locker/i);
+      });
+
+      it("says what to do when a locker is closed or approves changes first", () => {
+        expect(text).toMatch(/waiting for approval|waits for approval/i);
+        expect(text).toMatch(/closed/i);
+        expect(text).toMatch(/unasked/i);
+      });
+
+      it("names no old edition and no tool a person cannot get", () => {
+        expect(text).not.toMatch(/v3\.0\.0|Team Edition|one shared team/i);
+        expect(text).not.toMatch(/`brain`|`brain /);
       });
 
       it("lists all MCP memory tools including list_teams", () => {
@@ -124,17 +136,43 @@ describe("AI instruction files — team workspace coverage", () => {
   }
 
   for (const label of FULL_PROVIDERS) {
-    it(`${label}: has a dedicated Team workspaces section`, () => {
-      expect(ALL_FILES[label]).toMatch(/Team workspaces \(Team Edition\)/);
+    it(`${label}: has a dedicated Lockers section`, () => {
+      expect(ALL_FILES[label]).toMatch(/^Lockers:$/m);
     });
   }
 
+  // OpenAI's limit for paid plans (help.openai.com article 8096356, read 2026-12-22). Free and Go take 1,500.
+  it("ChatGPT's file fits the 5,000 characters its custom instructions take", () => {
+    expect(ALL_FILES.CHATGPT.length).toBeLessThanOrEqual(5000);
+  });
+
+  // Google's help gives no length limit for "Instructions for Gemini" (support.google.com/gemini/answer/16598625, read 2026-12-23).
+  // Gemini refused to save a longer text with tool names and rules (tried 2026-12-23), and took this one.
+  it("Gemini's file is short, without tool names, and says to look here first", () => {
+    const text = readInstructions("GEMINI_INSTRUCTIONS.md");
+    expect(text.length).toBeLessThanOrEqual(600);
+    expect(text).toMatch(/look there first/);
+    expect(text).toMatch(/skill/);
+    for (const tool of MCP_TOOLS) if (tool.includes("_") || tool === "recall") expect(text).not.toContain(tool);
+  });
+
+  it("the Cursor rule names every tool and nothing that is gone", () => {
+    const rule = readFileSync(resolve(ROOT, ".cursor/rules/brainlocker-memory.mdc"), "utf8");
+    for (const tool of MCP_TOOLS) expect(rule).toContain(tool);
+    expect(rule).not.toMatch(/v3\.0\.0|`brain |brain CLI/i);
+  });
+
+  it("ChatGPT asks which team only when none is marked default", () => {
+    expect(ALL_FILES.CHATGPT).toMatch(/ask which team only when more than one is returned and none is marked/i);
+  });
+
   it("keeps full-provider team guidance aligned on core rules", () => {
     const teamRules = [
-      /v3\.0\.0.*one shared team/i,
       /Call \*\*list_teams\*\* before writing to company/i,
       /never the display name/i,
-      /\[primary\]/i,
+      /marked `\[default\]` in list_teams/i,
+      /none is marked, ask which team/i,
+      /ask which team only when more than one is returned and none is marked/i,
       /Author or admin only for un-sharing/i,
     ];
     for (const rule of teamRules) {

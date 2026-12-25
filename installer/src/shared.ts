@@ -11,6 +11,9 @@ export interface ConnectionDetails {
   mcpUrl: string;
   /** True only when setup provisioned in team mode; absent reads as personal. */
   teamMode: boolean;
+  /** Nobody signs in with a token, so this app sends what needs one to the
+   *  dashboard in the browser. Only `get_connection_details` says so. */
+  tokensOff?: boolean;
 }
 
 export interface ToolStatus {
@@ -44,7 +47,9 @@ export type HooksOutcome =
   | "failed"
   /** A settings file the app will not touch; retrying changes nothing. */
   | "needsAttention"
-  | "otherBrain";
+  | "otherBrain"
+  /** No key for scripts is saved on this computer yet. */
+  | "needsKey";
 
 /** `hooks-runtime-progress`: the one-time download behind automatic saving. */
 interface RuntimeProgress {
@@ -80,6 +85,8 @@ export function connectedMessage(hooks: HooksOutcome): string {
       return t("tools.hooksNeedsAttention");
     case "otherBrain":
       return t("tools.hooksOtherBrain");
+    case "needsKey":
+      return t("tools.hooksNeedsKey");
     default:
       return t("tools.doneRestart");
   }
@@ -161,8 +168,8 @@ export function cliCanRetry(result: CliInstall): boolean {
   return result.status === "offline" || result.status === "failed";
 }
 
-/** `connect_cli`: written, or paused because the file names another brain. */
-type CliConnect = { status: "written"; path: string } | { status: "otherBrain"; host: string };
+/** `save_script_key`: written, refused, or paused because the file names another brain. */
+type SaveKey = { status: "written" } | { status: "notAKey" } | { status: "otherBrain"; host: string };
 
 export function h<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -234,14 +241,9 @@ export function urlCard(label: string, desc: string, value: string): HTMLElement
   ]);
 }
 
-/// A password on screen, with a Copy button and no description - the label
-/// carries the whole meaning, and it changes with the state (see #235 §4.1,
-/// where the same value is "not in use").
-///
-/// Deliberately separate from `urlCard`: once a password change lands, nothing
-/// can read that password back - not this app, not Cloudflare, not Wrangler -
-/// so every screen that reports what happened has to carry it. This is the card
-/// that does that, and there is no Email button anywhere near it.
+/// A secret on screen, with a Copy button and no description - the label carries
+/// the whole meaning. Nothing can read it back once the screen is gone, and
+/// there is no Email button anywhere near it.
 export function secretCard(label: string, value: string): HTMLElement {
   const copyBtn = h("button", { class: "btn-secondary" }, [t("common.copy")]);
   copyBtn.addEventListener("click", () => void copyText(value, copyBtn));
@@ -436,6 +438,90 @@ export function toolRows(details: ConnectionDetails, tools: ToolStatus): HTMLEle
     ]);
   };
 
+  // The one credential on this computer's disk in plain text, so it is a key
+  // the person made with only the rights scripts need, never their sign-in.
+  const keyRow = () => {
+    const input = h("input", {
+      type: "password",
+      autocomplete: "off",
+      spellcheck: "false",
+      "aria-label": t("tools.keyTitle"),
+      "aria-describedby": "script-key-note",
+      placeholder: "sbk_",
+    });
+    const save = h("button", { class: "btn-secondary", type: "submit" }, [t("tools.keySave")]);
+    const status = h("div", { class: "row-sub", role: "status" });
+    const line = h("form", { class: "url-line" }, [input, save]);
+    const say = (text: string, warn = false) => {
+      status.textContent = text;
+      status.classList.toggle("row-note", warn);
+    };
+
+    const run = async (force: boolean) => {
+      input.disabled = save.disabled = true;
+      let result: SaveKey;
+      try {
+        result = await invoke<SaveKey>("save_script_key", { key: input.value, force });
+      } catch (e) {
+        say(String(e), true);
+        input.disabled = save.disabled = false;
+        return;
+      }
+      if (result.status === "otherBrain") {
+        // The shared settings file names another Brain Locker: nothing was
+        // written. Ask, in plain words, before moving it.
+        const switchBtn = h("button", { class: "btn-secondary" }, [t("tools.cliSwitch")]);
+        const keepBtn = h("button", { class: "btn-ghost" }, [t("tools.cliKeep")]);
+        switchBtn.addEventListener("click", () => {
+          switchBtn.disabled = keepBtn.disabled = true;
+          void run(true);
+        });
+        keepBtn.addEventListener("click", () => {
+          input.value = "";
+          input.disabled = save.disabled = false;
+          say(t("tools.cliKept"));
+          input.focus();
+        });
+        status.classList.remove("row-note");
+        status.replaceChildren(
+          t("tools.cliOtherBrain", { host: result.host }),
+          h("div", { class: "row-sub-note" }, [t("tools.cliOtherBrainHooks")]),
+          h("div", { class: "row-actions" }, [switchBtn, keepBtn]),
+        );
+        switchBtn.focus();
+        return;
+      }
+      input.disabled = save.disabled = false;
+      if (result.status === "notAKey") {
+        say(t("tools.keyNotAKey"), true);
+        input.focus();
+        return;
+      }
+      input.value = "";
+      say(t("tools.keySaved"));
+    };
+    line.addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (input.value.trim()) void run(false);
+      else input.focus();
+    });
+
+    // Says so when a key is already there, unless the person has started.
+    void invoke<boolean>("has_script_key").then(
+      (has) => {
+        if (has && !status.hasChildNodes()) say(t("tools.keyAlready"));
+      },
+      () => undefined,
+    );
+
+    return h("div", { class: "opt-in key-row" }, [
+      h("div", { class: "row-title" }, [t("tools.keyTitle")]),
+      h("div", { class: "row-sub", id: "script-key-note" }, [t("tools.keyNote")]),
+      line,
+      status,
+    ]);
+  };
+
   const cliRow = () => {
     const cliTitle = t("tools.cliTitle");
     const sub = h("div", { class: "row-sub" }, [t("tools.cliSub")]);
@@ -459,7 +545,7 @@ export function toolRows(details: ConnectionDetails, tools: ToolStatus): HTMLEle
         status = { installed: false, appLocation: null };
       }
 
-      // After the config file is written: set the command up if it is not yet.
+      // With a key saved: set the command up if it is not yet.
       const finishSetup = async () => {
         if (status.installed) {
           setupBtn.textContent = t("common.connected");
@@ -508,52 +594,27 @@ export function toolRows(details: ConnectionDetails, tools: ToolStatus): HTMLEle
         }
       };
 
-      const runSetup = async (force: boolean) => {
+      const runSetup = async () => {
         setupBtn.disabled = true;
         setupBtn.textContent = t("tools.settingUp");
-        actions.replaceChildren(setupBtn);
-        row.classList.remove("row--ask");
         sub.classList.remove("row-note");
-        let result: CliConnect;
+        let problem = "";
         try {
-          result = await invoke<CliConnect>("connect_cli", { force });
+          if (!(await invoke<boolean>("has_script_key"))) problem = t("tools.cliNeedsKey");
         } catch (e) {
+          problem = String(e);
+        }
+        if (problem) {
           setupBtn.disabled = false;
           setupBtn.textContent = t("tools.setupCli");
-          sub.textContent = String(e);
+          sub.textContent = problem;
+          sub.classList.add("row-note");
           return;
         }
-
-        if (result.status === "otherBrain") {
-          // The shared settings file names another Brain Locker: nothing was
-          // written. Ask, in plain words, before moving it.
-          const switchBtn = h("button", { class: "btn-secondary" }, [t("tools.cliSwitch")]);
-          const keepBtn = h("button", { class: "btn-ghost" }, [t("tools.cliKeep")]);
-          switchBtn.addEventListener("click", () => {
-            switchBtn.disabled = true;
-            keepBtn.disabled = true;
-            void runSetup(true);
-          });
-          keepBtn.addEventListener("click", () => {
-            row.classList.remove("row--ask");
-            setupBtn.disabled = false;
-            setupBtn.textContent = t("tools.setupCli");
-            actions.replaceChildren(setupBtn);
-            sub.textContent = t("tools.cliKept");
-          });
-          sub.replaceChildren(
-            t("tools.cliOtherBrain", { host: result.host }),
-            h("div", { class: "row-sub-note" }, [t("tools.cliOtherBrainHooks")]),
-          );
-          actions.replaceChildren(switchBtn, keepBtn);
-          row.classList.add("row--ask");
-          return;
-        }
-
         await finishSetup();
       };
 
-      setupBtn.addEventListener("click", () => void runSetup(false));
+      setupBtn.addEventListener("click", () => void runSetup());
     })();
 
     return row;
@@ -583,6 +644,7 @@ export function toolRows(details: ConnectionDetails, tools: ToolStatus): HTMLEle
 
   container.append(
     optIn,
+    keyRow(),
     localTool(t("tools.claudeCode"), "claude-code", tools.claudeCode),
     localTool(t("tools.cursor"), "cursor", tools.cursor),
     localTool(t("tools.devin"), "devin", tools.devin),
@@ -700,7 +762,9 @@ export function integrationRows(details: ConnectionDetails): HTMLElement {
   const extension = h("div", { class: "row" }, [
     h("div", {}, [
       h("div", { class: "row-title" }, [t("integrations.extensionTitle")]),
-      h("div", { class: "row-sub" }, [t("integrations.extensionSub")]),
+      h("div", { class: "row-sub" }, [
+        t(details.tokensOff ? "integrations.extensionSubKey" : "integrations.extensionSub"),
+      ]),
     ]),
     h("div", { class: "row-actions" }, [extGet, extCopy]),
   ]);
@@ -736,6 +800,17 @@ export function integrationRows(details: ConnectionDetails): HTMLElement {
   // panel short as the provider list grows.
   const integrations = h("div", {});
   void (async () => {
+    if (details.tokensOff) {
+      const open = h("button", { class: "btn-secondary" }, [t("integrations.openInBrowser")]);
+      open.addEventListener("click", () => void invoke("open_dashboard_integrations"));
+      integrations.append(
+        h("div", { class: "row" }, [
+          h("div", { class: "row-sub" }, [t("integrations.inDashboard")]),
+          h("div", { class: "row-actions" }, [open]),
+        ]),
+      );
+      return;
+    }
     try {
       const list = await invoke<IntegrationStatus[]>("integration_status");
       if (list.length) renderIntegrationBrowser(integrations, list);

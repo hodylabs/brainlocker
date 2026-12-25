@@ -2,7 +2,7 @@
 # Installs, upgrades, checks or removes the Brain Locker hooks in Cursor's
 # user-level hooks file (~/.cursor/hooks.json).
 #
-#   bash install.sh https://your-worker.workers.dev your-token   install or upgrade
+#   bash install.sh https://your-worker.workers.dev your-key     install or upgrade
 #   bash install.sh                                              reuse ~/.config/brainlocker/config.json, or prompt
 #   bash install.sh --check                                      prove the hooks reach the Worker
 #   bash install.sh --uninstall                                  remove only our entries
@@ -58,15 +58,20 @@ if [[ "$MODE" == "install" ]]; then
   else
     if [[ -z "$WORKER_URL" || -z "$TOKEN" ]]; then
       if [[ ! -t 0 ]]; then
-        echo "Usage: bash install.sh <worker-url> <auth-token>   (no TTY to prompt on)" >&2
+        echo "Usage: bash install.sh <worker-url> <key>   (no TTY to prompt on)" >&2
         exit 2
       fi
       [[ -z "$WORKER_URL" ]] && read -rp "Enter your Brain Locker worker URL (e.g. https://your-worker.workers.dev): " WORKER_URL
-      [[ -z "$TOKEN" ]] && { read -rsp "Enter your AUTH_TOKEN: " TOKEN; echo; }
+      if [[ -z "$TOKEN" ]]; then
+        echo "Make a key in the Brain Locker dashboard: Settings, Backup, Keys for scripts."
+        echo "Tick: Read notes, Add and change notes. Other Brain Locker hooks on this computer use the same key, so tick what they need too."
+        read -rsp "Paste your key (sbk_...): " TOKEN; echo
+      fi
     fi
     while [[ "$WORKER_URL" == */ ]]; do WORKER_URL="${WORKER_URL%/}"; done
-    if [[ ! "$WORKER_URL" =~ ^https?:// ]]; then
-      echo "Error: worker URL must start with http:// or https://" >&2
+    HTTPS_OR_LOCAL='^(https://|http://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?(/|$))'
+    if [[ ! "$WORKER_URL" =~ $HTTPS_OR_LOCAL ]]; then
+      echo "Error: worker URL must start with https://" >&2
       exit 1
     fi
     mkdir -p "$CONFIG_DIR"
@@ -154,7 +159,7 @@ echo
 echo "Done. Brain Locker hooks installed for Cursor."
 echo "  sessionStart:        recalls context for the current project (fire-and-forget)"
 echo "  stop:                remembers where this conversation's transcript is (local only)"
-echo "  sessionEnd:          saves the last few turns of the conversation, once (needs Worker 3.0+)"
+echo "  sessionEnd:          saves the last few turns of the conversation, once"
 echo
 echo "Restart Cursor, or reload the window, so it re-reads hooks.json."
 echo "Verify with: bash $HOOKS_DIR/install.sh --check"

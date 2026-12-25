@@ -9,6 +9,9 @@
  * proposals and none were ever promoted; three filler insights a week is how a
  * review queue becomes something its owner stops opening.
  */
+import { jobFailed } from "../sentry/report";
+import { lockerStillOpen, skipClosed } from "../lib/team-policy";
+import { unreadLockerSql, teamClosedSql } from "../lib/lockers";
 import type { Env } from "../env";
 import { resolveConfig } from "../config";
 import { initializeDatabase } from "../db/init";
@@ -19,15 +22,16 @@ import { edgeInsertStatement, kindsAllowEdge, sameWorkspaceEdge } from "../graph
 import { getKind } from "../memory/kind";
 import type { TypedRelationship } from "./reason";
 import { isEligiblePair, parseTags } from "./candidates";
+import { assistantAuthoredSqlFor } from "./eligibility";
 import { D1_MAX_BOUND_PARAMS, SYSTEM_SOURCE } from "../constants";
 import { notHeldSqlFor } from "../quarantine/tags";
 
 /**
  * Weight for an edge the reasoning model proposed.
  *
- * Below an explicit link (1.0) and above ordinary vector inference (<=0.85):
- * a model that read both memories in full is better evidence than cosine
- * similarity, and worse evidence than a person saying so.
+ * Below an explicit link (1.0): a model that read both memories in full is
+ * worse evidence than a person saying so. The pair's inferred weight, when
+ * stronger, is inherited below.
  */
 const INSIGHT_EDGE_WEIGHT = 0.75;
 
@@ -95,13 +99,13 @@ export const RECENT_INSIGHT_WINDOW = 10;
  * Chunking the slice (below) trades the bound-parameter ceiling for a D1-call
  * one: each statement past the first is one more against this codebase's
  * self-imposed ~50-call budget per invocation (the platform's real ceiling is
- * 1,000 D1/KV/Vectorize calls), and the team invocation measures 47 of 50 at
- * its worst slate on one workspace and 48 of 50 at 50 and at 98 — both
- * MEASURED end to end through scheduled() in
- * test/integration/insight-cron-budget.test.ts, not inferred from the 47 by
- * adding one. The slack survives, and a regression past 50 is now a red test
- * rather than a silent cost-discipline regression. Two covers 98 company workspaces —
- * far past any brain this ships to — and leaves the novelty floor's own slice
+ * 1,000 D1/KV/Vectorize calls). The team cron now draws ONE team per run, so its
+ * slice is a single workspace and the second statement is not issued from there;
+ * the chunking stays for any caller that passes a longer list (and is measured
+ * through runWeeklyInsights directly in test/unit/insight-team-pass.test.ts). The
+ * team invocation's own cost is MEASURED end to end through scheduled() in
+ * test/integration/insight-cron-budget.test.ts. Two covers 98 company workspaces,
+ * far past any brain this ships to, and leaves the novelty floor's own slice
  * (which binds each id ONCE, so 98 + 1 = 99) inside the bound-parameter
  * ceiling without a second statement of its own.
  *
@@ -130,7 +134,7 @@ interface CandidateRow {
 
 /**
  * A stored auto-insight's `content` carries the reasoned text plus a fixed
- * "[Insight: shape — drawn from 2 memories]" footer (built below). Comparing
+ * "[Insight: shape, drawn from 2 memories]" footer (built below). Comparing
  * against the raw stored content would give every insight a few tokens
  * ("insight", "drawn", "memories", its shape word) that match purely because
  * they are boilerplate, not because the two insights say anything alike —
@@ -148,15 +152,66 @@ export function rawInsightText(content: string): string {
 }
 
 /**
- * Every company workspace on the deployment. A cron has no caller to
- * scope to; `kind` is the whole predicate and the result is a list of
- * ids, never content.
+ * Which pending candidates are still material, over `insight_candidates c` joined
+ * to `entries a` and `entries b`: pending, not deprecated, still valid. The weekly
+ * draw and the team pick both use this text, and both add the hold filter
+ * (`notHeldSqlFor`) beside it where held-reader-class.test.ts can see it, so a
+ * team counts as having work only when the draw would see a pair from it.
  */
-export async function companyWorkspaceIds(env: Env): Promise<string[]> {
+function liveCandidateConditions(now: number): string {
+  return `c.status = 'pending'
+           AND a.tags NOT LIKE '%"status:deprecated"%'
+           AND b.tags NOT LIKE '%"status:deprecated"%'
+           AND (a.valid_until IS NULL OR a.valid_until > ${now})
+           AND (b.valid_until IS NULL OR b.valid_until > ${now})`;
+}
+
+const WEEK_MS = 7 * 86400000;
+
+/**
+ * The one team to serve this week, or null when there is nothing to run.
+ *
+ * Every company team, ordered by id, in ONE query, with whether it holds a pair
+ * the weekly pass would accept: the draw's own conditions
+ * (`liveCandidateConditions`) plus the two rules the draw applies row by row,
+ * both sides in that team and not two assistant-authored notes. The pick is the
+ * week number modulo the team count, then forward (wrapping) to the first team
+ * with work. The weekly cron moves that start by one each run, so while the team
+ * list stays the same a team with work is served within `teams.length` weeks
+ * whatever the others do (adding or removing a team shifts the walk once), and
+ * with no stored position there is nothing to lose or to fail.
+ *
+ * The teams with work are collected once, not per team, and only when there are
+ * two or more company teams: a one-team install reads about what it did before.
+ * One team is returned whether or not it has work, so its run is the same as it
+ * always was. Several teams and no work anywhere returns null.
+ */
+export async function nextInsightTeam(env: Env, now: number): Promise<string | null> {
+  await initializeDatabase(env);   // valid_until is a migrated column
   const { results } = await env.DB.prepare(
-    `SELECT id FROM workspaces WHERE kind = 'company'`,
-  ).all<{ id: string }>();
-  return (results ?? []).map(r => r.id);
+    // scope-exempt: cron: no caller to scope to. Lists company workspace ids and whether each holds a pending pair (a flag, never content); the workspace predicate is the company kind itself
+    `SELECT w.id AS id,
+            CASE WHEN (SELECT COUNT(*) FROM workspaces lo WHERE lo.kind = 'company' AND lo.deleting = '' AND NOT ${teamClosedSql("lo.id")}) < 2 THEN 0
+                 ELSE w.id IN (
+                   SELECT a.workspace_id FROM insight_candidates c
+                   JOIN entries a ON a.id = c.a_id
+                   JOIN entries b ON b.id = c.b_id
+                   WHERE ${liveCandidateConditions(now)}
+                     AND ${notHeldSqlFor("a")} AND ${notHeldSqlFor("b")}
+                     AND a.workspace_id = b.workspace_id
+                     AND NOT (${assistantAuthoredSqlFor("a")} AND ${assistantAuthoredSqlFor("b")})
+                 ) END AS has_work
+     FROM workspaces w WHERE w.kind = 'company' AND w.deleting = '' AND NOT ${teamClosedSql("w.id")} ORDER BY w.id`,
+  ).all<{ id: string; has_work: number }>();
+  const teams = results ?? [];
+  if (teams.length < 2) return teams[0]?.id ?? null;
+
+  const start = Math.floor(now / WEEK_MS) % teams.length;
+  for (let i = 0; i < teams.length; i++) {
+    const team = teams[(start + i) % teams.length];
+    if (team.has_work) return team.id;
+  }
+  return null;
 }
 
 /**
@@ -244,6 +299,7 @@ export async function runWeeklyInsights(
     // and this weekly draw — the same re-check reasoning as status:deprecated/valid_until above,
     // for the one condition those two do not cover. Held content must never reach reasonOverPair.
     const drawn: CandidateRow[] = [];
+    const liveCandidateSql = liveCandidateConditions(now);
     for (const chunk of sliceChunks) {
       // Built here rather than inline in the template so the query carries a
       // plain identifier: a conditional written inside `${…}` is unscoped on the
@@ -254,7 +310,7 @@ export async function runWeeklyInsights(
         : "";
       // validity: current: a replaced side of a candidate pair is not insight material (5.5)
       const { results: chunkRows } = await env.DB.prepare(
-        // scope-exempt: cron: no caller to scope to. Both workspaces are projected, and the loop below compares them BEFORE the pair reaches the model: a candidate whose two entries sit in different workspaces is skipped and settled, never reasoned over and never written anywhere. Accrual refuses to pair across workspaces (candidates.ts), so that only fires for pre-tenancy candidate rows. sliceClause is optionally present and is a list of workspace IDS read from the `workspaces` table (companyWorkspaceIds, below), never from a request — it narrows this cron's slate, it does not scope it to a caller, and there is no caller to scope to on either invocation
+        // scope-exempt: cron: no caller to scope to. Both workspaces are projected, and the loop below compares them BEFORE the pair reaches the model: a candidate whose two entries sit in different workspaces is skipped and settled, never reasoned over and never written anywhere. Accrual refuses to pair across workspaces (candidates.ts), so that only fires for pre-tenancy candidate rows. sliceClause is optionally present and is a list of workspace IDS read from the `workspaces` table (nextInsightTeam, above), never from a request: it narrows this cron's slate, it does not scope it to a caller, and there is no caller to scope to on either invocation
         `SELECT c.id, c.score, c.a_id, c.b_id, a.content AS a_content, b.content AS b_content,
                 a.tags AS a_tags, b.tags AS b_tags,
                 a.created_at AS a_created_at, b.created_at AS b_created_at,
@@ -262,13 +318,11 @@ export async function runWeeklyInsights(
          FROM insight_candidates c
          JOIN entries a ON a.id = c.a_id
          JOIN entries b ON b.id = c.b_id
-         WHERE c.status = 'pending'
-           AND a.tags NOT LIKE '%"status:deprecated"%'
-           AND b.tags NOT LIKE '%"status:deprecated"%'
-           AND (a.valid_until IS NULL OR a.valid_until > ${now})
-           AND (b.valid_until IS NULL OR b.valid_until > ${now})
+         WHERE ${liveCandidateSql}
            AND ${notHeldSqlFor("a")}
            AND ${notHeldSqlFor("b")}
+           AND NOT ${unreadLockerSql("a.workspace_id")}
+           AND NOT ${unreadLockerSql("b.workspace_id")}
            ${sliceClause}
          ORDER BY c.score DESC
          LIMIT ?`,
@@ -306,8 +360,8 @@ export async function runWeeklyInsights(
     //
     // It was first written unsliced, which let a member's personal insight
     // destroy a company one. Slicing it by the pass's own slice fixed that and
-    // introduced the same fault one level up: companyWorkspaceIds() returns
-    // EVERY company on the deployment and src/index.ts hands the whole list to
+    // introduced the same fault one level up: the team list
+    // is EVERY company on the deployment and src/index.ts used to hand all of it to
     // one call, so on a two-company deployment company A's last ten insights
     // sat in company B's floor. "The reader" was never the slice; both
     // spellings were approximations of the workspace, so this reads the
@@ -497,6 +551,8 @@ export async function runWeeklyInsights(
       // second chance is by never having been marked settled in the first
       // place.
       if (result.outcome === "failed") continue;
+      // The daily AI limit: this pair and the rest stay pending for the next run.
+      if (result.outcome === "paused") { candidatesReasoned--; break; }
 
       // Read before the decline is handled, and deliberately so. Declining to
       // write a publishable sentence is not the same as having no view on how
@@ -524,14 +580,16 @@ export async function runWeeklyInsights(
         used.push(candidate.id);
         continue;
       }
-      seenHere.push(result.text);
-
       // insightWorkspace was settled above, before the pair reached the model.
-      const content = `${result.text}\n\n[Insight: ${result.shape} — drawn from 2 memories]`;
+      const content = `${result.text}\n\n[Insight: ${result.shape}, drawn from 2 memories]`;
       // actorId stays "": the insight is system-authored regardless of whose
-      // workspace it inherits.
+      // workspace it inherits. Not credential-checked (systemWrite): it is drawn from two memories
+      // already stored, so it can only hold a key that was already there.
       const captured = await captureEntry(content, ["auto-insight"], SYSTEM_SOURCE, env, ctx, cfg,
-        { workspaceId: insightWorkspace, actorId: "" }, undefined, { systemWrite: "insight", channel: "system:insight" });
+        { workspaceId: insightWorkspace, actorId: "", onlyIf: lockerStillOpen(insightWorkspace) }, undefined, { systemWrite: "insight", channel: "system:insight" }).catch(skipClosed);
+      // The locker closed while this ran. The pair stays unused and comes round again.
+      if (!captured) continue;
+      seenHere.push(result.text);
 
       // Mark it used either way, or the pass re-proposes and re-pays for this pair forever.
       used.push(candidate.id);
@@ -576,6 +634,7 @@ export async function runWeeklyInsights(
         `UPDATE insight_candidates SET status = 'used' WHERE id = ?`).bind(id)),
       ...[...new Set(replacedInsightIds)].map(id => env.DB.prepare(
         // scope-exempt: cron: by-id, an insight the system job just replaced in the workspace it was drawing from
+        // hold: not asked: the app's own links, drawn again by the next statements
         `DELETE FROM edges WHERE source_id = ? AND type = 'drawn_from' AND provenance = 'system'`).bind(id)),
       ...[...drawnFromByInsight.entries()]
         .flatMap(([insightId, pairs]) => pairs.map(({ targetId, workspaceId }) => edgeInsertStatement(
@@ -598,22 +657,22 @@ export async function runWeeklyInsights(
           // even after the content is rewritten and re-inference scores it 0.79;
           // inheriting carries that figure onto the typed edge, and nothing ever
           // lowers it — the nightly prune's `weight < 0.3` cannot match an
-          // inferred edge, whose floor is 0.78.
+          // inferred edge, whose floor is EDGE_INFER_THRESHOLD.
           //
           // Taken deliberately as the lesser of two errors. Weight here decides
           // ORDERING under a fanout cap, not truth; an overstated ordering hint
           // keeps a historically-strong pair reachable, whereas NOT inheriting
-          // drops a 0.85 pair to 0.75 and can push it out of the cap entirely —
+          // drops a 0.90 pair to 0.75 and can push it out of the cap entirely:
           // losing the memory rather than mis-ranking it. Letting the update
           // path SET rather than MAX its inferred weight would fix the drift at
           // the source; that is a change to pre-existing upsert semantics and is
           // left as follow-up.
           //
           // Inherit the retired edge's weight when it was stronger. Inferred
-          // edges exist only at EDGE_INFER_THRESHOLD (0.78) and above, so the
+          // edges exist only at EDGE_INFER_THRESHOLD (0.88) and above, so the
           // flat INSIGHT_EDGE_WEIGHT is BELOW every generic edge this replaces
           // — and graph expansion sorts by weight under a per-node fanout cap.
-          // Without this, replacing a 0.85 edge with a 0.75 one can push a
+          // Without this, replacing a 0.90 edge with a 0.75 one can push a
           // neighbour past the cap and make a reachable memory unreachable,
           // which is the opposite of what typing it was for.
           env.DB.prepare(
@@ -627,12 +686,15 @@ export async function runWeeklyInsights(
           ).bind(sourceId, targetId, targetId, sourceId, sourceId, targetId, type),
           // Typed replaces generic, and only the INFERRED generic: a relates_to
           // the person drew themselves is a statement, not a guess this supersedes.
+          // Only once the typed one is there: its insert is refused when the locker closed meanwhile.
           env.DB.prepare(
             // scope-exempt: cron: by-id pair, both endpoints already confirmed to share one workspace before the pair reached the model
+            // hold: not asked: a guess of the app, and a better one takes its place
             `DELETE FROM edges
              WHERE ((source_id = ? AND target_id = ?) OR (source_id = ? AND target_id = ?))
-               AND type = 'relates_to' AND provenance = 'inferred'`,
-          ).bind(sourceId, targetId, targetId, sourceId),
+               AND type = 'relates_to' AND provenance = 'inferred'
+               AND EXISTS (SELECT 1 FROM edges t WHERE t.source_id = ? AND t.target_id = ? AND t.type = ?)`,
+          ).bind(sourceId, targetId, targetId, sourceId, sourceId, targetId, type),
         ])
         .filter((stmt): stmt is D1PreparedStatement => stmt !== null),
     ];
@@ -643,7 +705,7 @@ export async function runWeeklyInsights(
     // line: without it a rejected statement on the team pass reads exactly like
     // one on the personal pass, and a pass that dies permanently and says
     // nothing distinguishable is how the unchunked bind above stayed invisible.
-    console.error("Weekly insight pass failed (non-fatal):",
-      { sliceWorkspaces: opts?.onlyWorkspaceIds?.length ?? 0 }, e);
+    jobFailed(env, ctx, opts?.onlyWorkspaceIds ? "team insights" : "weekly insights", e, "Weekly insight pass failed (non-fatal):",
+      { sliceWorkspaces: opts?.onlyWorkspaceIds?.length ?? 0 });
   }
 }

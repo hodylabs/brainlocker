@@ -31,6 +31,7 @@ import { resetDatabaseInit, initializeDatabase } from "../../src/db/init";
 import { ensureTenantBootstrap } from "../../src/lib/tenancy";
 import { createMember } from "../../src/lib/team-admin";
 import type { Env } from "../../src/env";
+import { organizationSettings } from "../../src/lib/organization-settings";
 
 const ctx = { waitUntil: (_: Promise<any>) => {} } as ExecutionContext;
 const BASE = "http://localhost";
@@ -162,6 +163,8 @@ describe("GET /list?actor= — narrowing the shared layer by author", () => {
   });
 
   it("resolves actor=me with no lookup at all — the zero-query path", async () => {
+    // The access log's settings are read once a minute for each isolate (src/lib/organization-settings.ts): not this call's cost.
+    await organizationSettings(env);
     const withoutFilter = await statementsDuring(() => listIds(aliceToken, `?n=50`));
     const withMe = await statementsDuring(() => listIds(aliceToken, `?n=50&actor=me`));
 
@@ -207,6 +210,7 @@ describe("GET /list?actor= — narrowing the shared layer by author", () => {
     // two prepared statements), the listing itself, and one author-label lookup
     // for the company rows on the page. Pinned because the filter must be free
     // for every caller who does not use it.
+    await organizationSettings(env);
     const traced = await statementsDuring(() => listIds(aliceToken, `?n=50`));
     expect(traced).toHaveLength(4);
     expect(traced.filter((s) => s.includes("FROM entries"))).toHaveLength(1);

@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
 import { heldDigestSql } from "../../src/compression/digest";
-import { TAG_LIKE_ESCAPE } from "../../src/memory/tag-sql";
+import { LIKE_ESCAPE as TAG_LIKE_ESCAPE } from "../../src/constants";
 
 let d1: SqliteD1 | undefined;
 afterEach(() => d1?.close());
@@ -18,7 +18,7 @@ async function plan(sql: string, binds: unknown[]): Promise<string> {
 
 describe("compressTag's existence checks are index-backed", () => {
   it("the held-draft check is served by idx_entries_conflict_held", async () => {
-    const p = await plan(heldDigestSql(true), ["ws", '%"work"%']);
+    const p = await plan(heldDigestSql(true, "work"), ["ws", '%"work"%']);
     expect(p).toContain("idx_entries_conflict_held");
     expect(p).not.toMatch(/SCAN entries(?! USING)/);
   });

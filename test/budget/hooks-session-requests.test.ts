@@ -27,19 +27,19 @@ const core = require("../../integrations/agent-hooks-core/core.js");
 afterEach(cleanTemp);
 const tmp = () => mkdtempSync(join(tmpdir(), "sb-hooks-budget-"));
 
-function countingFetchStub(handler: (url: URL) => { status: number; body: unknown } | null) {
+function countingFetchStub(handler: (url: URL, init?: { body?: string }) => { status: number; body: unknown; type?: string } | null) {
   const calls: string[] = [];
   return {
     calls,
     install: () => {
       const real = global.fetch;
       // @ts-expect-error test stub
-      global.fetch = async (url: string) => {
+      global.fetch = async (url: string, init?: { body?: string }) => {
         const u = new URL(String(url));
         calls.push(u.pathname);
-        const hit = handler(u);
+        const hit = handler(u, init);
         if (!hit) throw new Error(`unreachable: ${u.pathname}`);
-        return new Response(JSON.stringify(hit.body), { status: hit.status, headers: { "Content-Type": "application/json" } });
+        return new Response(JSON.stringify(hit.body), { status: hit.status, headers: { "Content-Type": hit.type ?? "application/json" } });
       };
       return () => { global.fetch = real; };
     },
@@ -66,8 +66,8 @@ describe("session start: performRecall request count", () => {
   });
 
   it("worst case (project arm 404s, falls back unscoped) is still bounded: 2 recall + 1 brief = 3", async () => {
-    const stub = countingFetchStub((u) => {
-      if (u.pathname === "/recall" && u.searchParams.get("project")) return { status: 404, body: { ok: false } };
+    const stub = countingFetchStub((u, init) => {
+      if (u.pathname === "/recall" && JSON.parse(init!.body!).project) return { status: 404, body: { ok: false } };
       if (u.pathname === "/recall") return { status: 200, body: { ok: true, results: [] } };
       if (u.pathname === "/brief") return { status: 200, body: { ok: true } };
       return null;
@@ -80,6 +80,41 @@ describe("session start: performRecall request count", () => {
       });
     } finally { restore(); }
     expect(stub.calls.length).toBe(3);
+  });
+
+  it("a server from before 0.6.0 costs one more, not one for each step", async () => {
+    const asked: string[] = [];
+    const stub = countingFetchStub((u, init) => {
+      if (u.pathname === "/brief") return { status: 200, body: { ok: true } };
+      asked.push(init?.body ? "body" : "address");
+      return init?.body ? { status: 404, body: "Not found", type: "text/plain" } : { status: 200, body: { ok: true, results: [] } };
+    });
+    const restore = stub.install();
+    try {
+      await core.performRecall({
+        env: { BRAINLOCKER_URL: "https://w.example", BRAINLOCKER_TOKEN: "t" },
+        cwd: "/some/project", sessionId: "s3",
+      });
+    } finally { restore(); }
+    expect(asked).toEqual(["body", "address", "address"]);
+  });
+
+  it("and with a script key one question more, once for the whole start", async () => {
+    const asked: string[] = [];
+    const stub = countingFetchStub((u, init) => {
+      if (u.pathname === "/brief") return { status: 200, body: { ok: true } };
+      asked.push(u.pathname === "/health" ? "health" : init?.body ? "body" : "address");
+      if (u.pathname === "/health") return { status: 200, body: { version: "0.5.1" } };
+      return init?.body ? { status: 401, body: { ok: false, code: "invalid_token" } } : { status: 200, body: { ok: true, results: [] } };
+    });
+    const restore = stub.install();
+    try {
+      await core.performRecall({
+        env: { BRAINLOCKER_URL: "https://w.example", BRAINLOCKER_TOKEN: "sbk_key" },
+        cwd: "/some/project", sessionId: "s4",
+      });
+    } finally { restore(); }
+    expect(asked).toEqual(["body", "health", "address", "address"]);
   });
 });
 

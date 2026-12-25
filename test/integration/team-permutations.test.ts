@@ -11,7 +11,7 @@ import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
 import { makeTestEnv, makeMemoryKV, makeVectorizeMock } from "../helpers/make-env";
 import { resetDatabaseInit, initializeDatabase } from "../../src/db/init";
 import { ensureTenantBootstrap } from "../../src/lib/tenancy";
-import { createMember } from "../../src/lib/team-admin";
+import { createMember, setMemberDefaultTeam } from "../../src/lib/team-admin";
 import { resolveIdentityFromToken } from "../../src/lib/identity";
 import type { Env } from "../../src/env";
 
@@ -108,7 +108,7 @@ beforeEach(async () => {
     }),
     AI: {
       run: vi.fn().mockImplementation(async (model: string, opts?: { stream?: boolean }) => {
-        if (model === "@cf/baai/bge-small-en-v1.5") return { data: [new Array(384).fill(0.1)] };
+        if (model === "@cf/google/embeddinggemma-2") return { data: [new Array(512).fill(0.1)] };
         if (opts?.stream) {
           const sse = (text: string) => new ReadableStream({
             start(c) {
@@ -213,6 +213,8 @@ describe("REST read routes — workspace/team permutations", () => {
   }
 
   it("GET /team/workspaces matches MCP list_teams ids", async () => {
+    // Two teams: the default is the one marked, so set one.
+    await setMemberDefaultTeam(env, dana.userId, roots.companyWorkspaceId);
     const rest = await jsonOf(await call("GET", "/team/workspaces", dana.token));
     const { client, close } = await mcpClient(dana.token);
     try {
@@ -221,7 +223,7 @@ describe("REST read routes — workspace/team permutations", () => {
         expect(mcp).toContain(t.id);
         expect(mcp).toContain(t.name);
       }
-      expect(mcp).toContain("[primary");
+      expect(mcp).toContain("[default");
     } finally {
       await close();
     }
@@ -257,6 +259,7 @@ describe("REST write routes — workspace/team permutations", () => {
   });
 
   it("POST /capture company primary (default team)", async () => {
+    await setMemberDefaultTeam(env, dana.userId, roots.companyWorkspaceId);
     const body = await jsonOf(await call("POST", "/capture", dana.token, {
       content: "Captured to primary team",
       workspace: "company",
@@ -406,6 +409,8 @@ describe("MCP tools — workspace/team permutations", () => {
 
   for (const c of rememberCases()) {
     it(`remember ${c.label}`, async () => {
+      // Two teams: an unnamed share needs a default team to go to.
+      if (c.label === "company primary") await setMemberDefaultTeam(env, dana.userId, roots.companyWorkspaceId);
       const { client, close } = await mcpClient(dana.token);
       try {
         const res = await client.callTool({ name: "remember", arguments: c.args }) as any;
@@ -589,7 +594,7 @@ describe("GET /digest — team scoping", () => {
     prompts.length = 0;
     env.AI = {
       run: vi.fn().mockImplementation(async (model: string, opts?: { stream?: boolean; messages?: { content: string }[] }) => {
-        if (model === "@cf/baai/bge-small-en-v1.5") return { data: [new Array(384).fill(0.1)] };
+        if (model === "@cf/google/embeddinggemma-2") return { data: [new Array(512).fill(0.1)] };
         if (opts?.stream) {
           prompts.push(String(opts?.messages?.[0]?.content ?? ""));
           const sse = (text: string) => new ReadableStream({

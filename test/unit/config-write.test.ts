@@ -103,6 +103,27 @@ describe("writeOverrides()", () => {
     expect(result.ok).toBe(false);
   });
 
+  it("changes and resets nothing while the stored settings cannot be read, so the others survive", async () => {
+    const { env, kv } = envWithKV();
+    await writeOverrides(env, { MMR_LAMBDA: 0.42 });
+    const before = await kv.get(CONFIG_KEY);
+    const down = { ...env, OAUTH_KV: { ...kv, get: async () => { throw new Error("KV down"); }, put: kv.put } } as never;
+
+    expect(await writeOverrides(down, { RECENCY_FLOOR: 0.4 })).toMatchObject({ ok: false, unavailable: true });
+    expect(await resetOverride(down, "MMR_LAMBDA")).toMatchObject({ ok: false, unavailable: true });
+
+    expect(await kv.get(CONFIG_KEY)).toBe(before);
+  });
+
+  it("repairs a stored blob of the wrong shape", async () => {
+    for (const damaged of ["[1]", "null", '"text"', "{ not json"]) {
+      const { env, kv } = envWithKV();
+      await kv.put(CONFIG_KEY, damaged);
+      expect(await writeOverrides(env, { MMR_LAMBDA: 0.42 })).toEqual({ ok: true });
+      expect(JSON.parse((await kv.get(CONFIG_KEY))!)).toEqual({ MMR_LAMBDA: 0.42 });
+    }
+  });
+
   it("writes nothing when the patch is rejected", async () => {
     const { env, kv } = envWithKV();
 
@@ -196,5 +217,40 @@ describe("readOverrides()", () => {
       OAUTH_KV: { get: async () => { throw new Error("down"); } } as unknown as KVNamespace,
     });
     expect(await readOverrides(env)).toEqual({});
+  });
+});
+
+describe("a value that cannot be right", () => {
+  const MODELS = ["LLM_MODEL", "EMBEDDING_MODEL", "INSIGHT_LLM_MODEL", "WHEN_LLM_MODEL"] as const;
+  const refused: [string, unknown, string][] = [
+    ...["RECALL_LOG", "TEAM_INSIGHTS"].flatMap((key) =>
+      ["banana", "", "ON", true].map((v): [string, unknown, string] => [key, v, `${key} must be one of off, on`])),
+    ...["banana", "", "Company", "0b0e7c1e-5d0f-4a55-9f0e-2f6c1f0f7a11"].map((v): [string, unknown, string] =>
+      ["TEAM_DEFAULT_WORKSPACE", v, "TEAM_DEFAULT_WORKSPACE must be one of personal, company"]),
+    ...MODELS.flatMap((key) => ["nope", "@cf/", "@cf/meta/llama 4", " @cf/meta/llama-4", "@cf/meta/llama-4\n", "https://example.com/@cf/a/b"].map((v): [string, unknown, string] =>
+      [key, v, `${key} must be the name of a Workers AI model, like ${DEFAULTS[key]}`])),
+  ];
+  it.each(refused)("refuses %s = %j, says what is allowed and stores nothing", async (key, value, error) => {
+    const { env, kv } = envWithKV();
+    expect(await writeOverrides(env, { TIMEZONE: "Europe/Rome", [key]: value } as never)).toEqual({ ok: false, error });
+    expect(await kv.get(CONFIG_KEY)).toBeNull();
+  });
+
+  it("takes the values that mean something, and a model that no list knows", async () => {
+    const { env } = envWithKV();
+    const good = { RECALL_LOG: "on", TEAM_INSIGHTS: "on", TEAM_DEFAULT_WORKSPACE: "company", LLM_MODEL: "@cf/some/new-model_v1.5", EMBEDDING_MODEL: "@hf/some/model" };
+    expect(await writeOverrides(env, good as never)).toEqual({ ok: true });
+    expect(await resolveConfig(env)).toMatchObject(good);
+  });
+
+  it("still reads what an earlier version stored, and changes other settings beside it", async () => {
+    const { env, kv } = envWithKV();
+    const old = { TEAM_INSIGHTS: "banana", TEAM_DEFAULT_WORKSPACE: "banana", LLM_MODEL: "nope" };
+    await kv.put(CONFIG_KEY, JSON.stringify(old));
+    expect(await resolveConfig(env)).toMatchObject(old);
+    expect(await writeOverrides(env, { TIMEZONE: "Europe/Rome" })).toEqual({ ok: true });
+    expect(await readOverrides(env)).toEqual({ ...old, TIMEZONE: "Europe/Rome" });
+    expect(await resetOverride(env, "LLM_MODEL")).toEqual({ ok: true });
+    expect((await resolveConfig(env)).LLM_MODEL).toBe(DEFAULTS.LLM_MODEL);
   });
 });

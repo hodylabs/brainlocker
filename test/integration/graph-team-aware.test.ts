@@ -21,6 +21,7 @@ import { createMember } from "../../src/lib/team-admin";
 import { GRAPH_VIEW_MAX_NODES } from "../../src/graph/traverse";
 import { D1_MAX_BOUND_PARAMS } from "../../src/constants";
 import type { Env } from "../../src/env";
+import { organizationSettings } from "../../src/lib/organization-settings";
 
 const ctx = { waitUntil: (_: Promise<any>) => {} } as ExecutionContext;
 const BASE = "http://localhost";
@@ -176,7 +177,7 @@ describe("GET /graph — layer and author on every node", () => {
 
     const data = await jsonOf(await call("/graph", aliceToken));
 
-    expect(nodeById(data, "a-shared")).toMatchObject({ workspace: "company", actor_name: "You" });
+    expect(nodeById(data, "a-shared")).toMatchObject({ workspace: "company", actor_name: "You", actor_is_you: true });
   });
 
   it("calls a pipeline-written shared node 'Brain Locker', exactly as /list does", async () => {
@@ -290,6 +291,8 @@ describe("GET /graph author lookup cost", () => {
       if (i > 0) seedEdge(`c${i - 1}`, `c${i}`, companyWorkspaceId, 0.9);
     }
 
+    // The access log's settings are read once a minute for each isolate (src/lib/organization-settings.ts): not this call's cost.
+    await organizationSettings(env);
     sqlite.issued.length = 0;
     const personal = await jsonOf(await call("/graph?workspace=personal", aliceToken));
     const personalCost = sqlite.issued.length;

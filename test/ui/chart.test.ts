@@ -154,6 +154,22 @@ function loadWithDom() {
   return ctx;
 }
 
+describe("the numbers at the side", () => {
+  it("are whole and different, from no notes to many: they count notes", () => {
+    for (const counts of [[0], [1], [0, 2], [3], [7, 1], [26], [430]]) {
+      const ctx = loadWithDom();
+      const { chartEl } = buildChartDom();
+      ctx.renderActivityChart(chartEl, { rows: counts.map((n, i) => ({ d: String(i), label: String(i), s: [n] })), series: [{ name: "All" }], mode: "day" });
+      const axis = /<g class="axis">(.*?)<\/g>/s.exec(chartEl.querySelector("svg").innerHTML)![1];
+      const numbers = [...axis.matchAll(/text-anchor="end">([^<]*)</g)].map((m) => m[1]);
+      expect(numbers.every((n) => /^\d+$/.test(n))).toBe(true);
+      expect(new Set(numbers).size).toBe(numbers.length);
+      expect(numbers.length).toBeGreaterThan(1);
+      expect(Number(numbers.at(-1))).toBeLessThanOrEqual(Math.max(2, Math.max(...counts) * 2));
+    }
+  });
+});
+
 describe("chart legend and aria-label totals", () => {
   it("sums the raw daily counts, not the bucketed (averaged) values, in avg7 mode", () => {
     const ctx = loadWithDom();

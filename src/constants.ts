@@ -1,5 +1,13 @@
 export const LLM_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
 
+/** Company teams one person can be on. Counted in the SQL writes, not read first. */
+export const MAX_TEAMS_PER_PERSON = 40;
+/** Requests one person, and one team, can have waiting for an approver, so nobody can bury a team's queue. */
+export const MAX_PENDING_PER_PERSON = 50;
+export const MAX_PENDING_PER_TEAM = 500;
+/** Each one is an outside request for every notice of the team. */
+export const MAX_WEBHOOKS_PER_TEAM = 5;
+
 /**
  * Escape a literal value before placing it inside a SQL LIKE pattern.
  * Pair the result with LIKE_ESCAPE: without it, backslashes are literal and
@@ -14,6 +22,25 @@ export function escapeLikeMeta(value: string): string {
  * backslashes are literal and the pattern matches nothing instead of too much.
  */
 export const LIKE_ESCAPE = `ESCAPE '\\'`;
+
+/** D1 refuses a longer LIKE pattern, in bytes with its wildcards and escapes: "LIKE or GLOB pattern too complex". */
+export const D1_MAX_LIKE_BYTES = 50;
+
+const likePattern = (needle: string) => `%${escapeLikeMeta(needle)}%`;
+const fitsLike = (needle: string) => new TextEncoder().encode(likePattern(needle)).length <= D1_MAX_LIKE_BYTES;
+
+/**
+ * The condition that `column` holds `needle`, whose bound value is `likeValue(needle)`. A needle too long for LIKE is found
+ * with instr(). LIKE and lower() both ignore the case of A to Z and of no other letter, so the answer is the same.
+ */
+export function likeSql(column: string, needle: string, placeholder = "?"): string {
+  return fitsLike(needle) ? `${column} LIKE ${placeholder} ${LIKE_ESCAPE}` : `instr(lower(${column}), lower(${placeholder})) > 0`;
+}
+
+/** The value to bind for `likeSql(column, needle)`. */
+export function likeValue(needle: string): string {
+  return fitsLike(needle) ? likePattern(needle) : needle;
+}
 
 /**
  * Model for `reasonOverPair` (src/insight/reason.ts) only — every other call
@@ -50,16 +77,22 @@ export const LIKE_ESCAPE = `ESCAPE '\\'`;
  */
 export const INSIGHT_LLM_MODEL = "@cf/openai/gpt-oss-120b";
 
-export const DUPLICATE_BLOCK_THRESHOLD = 0.95;
-export const DUPLICATE_FLAG_THRESHOLD = 0.85;
-export const CANDIDATE_SCORE_THRESHOLD = 0.45;
+export const DUPLICATE_BLOCK_THRESHOLD = 0.995;
+export const DUPLICATE_FLAG_THRESHOLD = 0.92;
+// Note to note, embeddinggemma-2: any two notes sit around 0.65, so this keeps the nearest quarter of pairs.
+export const CANDIDATE_SCORE_THRESHOLD = 0.67;
 export const TAG_BOOST_STEP = 0.15;
 export const TAG_BOOST_MAX = 1.5;
 // Each net contradiction (win or loss) shifts a memory's effective importance by
 // log1p(|net|) * this step, clamped to the [1,5] importance band. Tunable.
 export const CONTRADICTION_IMPORTANCE_STEP = 1.0;
 
-export const EMBEDDING_MODEL = "@cf/baai/bge-small-en-v1.5";
+export const EMBEDDING_MODEL = "@cf/google/embeddinggemma-2";
+// Texts per embedding call.
+export const EMBED_BATCH_SIZE = 100;
+// Over the 8,192-token context embeddinggemma-2 rejects the call. A UTF-16 unit is at most 3 bytes, so at most 3 tokens:
+// 2,000 always fits, and covers a full chunk (CHUNK_MAX_CHARS).
+export const EMBED_MAX_CHARS = 2000;
 
 export const CHUNK_MAX_CHARS = 1600;
 // Vectorize's per-call ceiling for a Worker upsert.
@@ -137,13 +170,25 @@ export const DIGEST_MAX_TOKENS = 400;
 
 // Recall filters on workspace_id, which matches nothing without its metadata index (#394).
 export const VECTORIZE_FIX_HINT =
-  "run `npx wrangler vectorize create brainlocker-vectors --dimensions=384 --metric=cosine` and then `npx wrangler vectorize create-metadata-index brainlocker-vectors --propertyName=workspace_id --type=string` (if the index already held memories, re-embed afterwards as the README describes), or grant the build token Vectorize Edit and redeploy";
+  "run `npx wrangler vectorize create brainlocker-vectors --dimensions=512 --metric=cosine` and then `npx wrangler vectorize create-metadata-index brainlocker-vectors --propertyName=workspace_id --type=string` (if the index already held memories, re-embed afterwards as the README describes), or grant the build token Vectorize Edit and redeploy";
 
 // Shared by REST and MCP recall so the two never diverge in what they claim:
 // a failed Vectorize call does not establish WHY it failed, so the assertion
 // is neutral and the missing-index diagnosis is offered only as a possibility.
 export const SEMANTIC_UNAVAILABLE_DETAIL =
   `This is often temporary; if it persists, the Vectorize index may be missing (fix: ${VECTORIZE_FIX_HINT}).`;
+
+// The same notice when the cause is known: Cloudflare refused the query's embedding for the day.
+export const SEMANTIC_PAUSED_DETAIL =
+  "Cloudflare's free AI allowance for this account is used up for today. It resets at midnight UTC, and search by meaning comes back then.";
+
+// A change saved while the allowance is used up: its text is kept, its vectors are made later.
+export const INDEX_LATER_DETAIL =
+  "Cloudflare's free AI allowance for this account is used up for today, so for now it is findable by its words only. Search by meaning follows on its own after the reset at midnight UTC.";
+
+// A change saved while the search index took no vectors. Cloudflare does not say whether it is full, so this does not either.
+export const INDEX_REFUSED_DETAIL =
+  "The search index did not take it, so for now it is findable by its words only. Brain Locker tries again every night. If this keeps happening, the index may be full: see \"When the search index is full\" in the help page \"AI limit and costs\".";
 
 // Durable marker written once, by src/recall/search.ts and src/capture/duplicate.ts,
 // the first time this isolate's workspace-filter latch (src/vectorize/scope.ts)
@@ -168,6 +213,8 @@ export const RECALL_MAX_TOP_K = 20;
 // getByIds batch size for tag-scoped recall — Vectorize rejects more than 20 IDs
 // per call (VECTOR_GET_ERROR, code 40007)
 export const VECTORIZE_GET_BY_IDS_BATCH = 20;
+// The same error above 100 ids in one deleteByIds. Not in Cloudflare's list of limits; measured.
+export const VECTORIZE_DELETE_BY_IDS_BATCH = 100;
 // D1 allows at most 100 bound parameters per query
 export const D1_MAX_BOUND_PARAMS = 100;
 
@@ -182,6 +229,10 @@ export const KEYWORD_CANDIDATE_LIMIT = 500;
 // and hyphenated near-matches stay retrievable, they just stop outranking
 // genuine word-boundary matches.
 export const SUBSTRING_MATCH_WEIGHT = 0.25;
+// A note opens with what it is about (its title, or its first sentence), so a term standing in the first LEAD_CHARS
+// characters counts LEAD_MATCH_WEIGHT times: the page about a thing outranks the many pages that mention it.
+export const LEAD_CHARS = 120;
+export const LEAD_MATCH_WEIGHT = 3;
 export const KEYWORD_MIN_TOKEN_LEN = 2;
 // The most LIKE terms this codebase will put into a single D1 statement: the
 // frequency scan's SUM columns (distill.ts) and the keyword arm's OR chain
@@ -211,25 +262,31 @@ export const FTS_MIN_TOKEN_LENGTH = 3;
 // Readiness cache lifetime. Bounds both the KV read rate and how long a warm
 // isolate keeps using FTS after the integrity check clears the flag.
 export const FTS_READY_CACHE_MS = 5 * 60 * 1000;
-// Cross-encoder reranker (src/recall/model-reranker.ts). The readiness latch is
+// Reranker (src/recall/model-reranker.ts). The readiness latch is
 // written only by the model probe: "1" once the model answers in the documented
 // shape and ranks a known relevant passage first, "0" after a failed probe.
-export const RERANK_MODEL = "@cf/baai/bge-reranker-base";
-export const RERANK_READY_KV_KEY = "reranker:ready:bge-base-v1";
+export const RERANK_MODEL = "@cf/openai/gpt-oss-20b";
+export const RERANK_READY_KV_KEY = "reranker:ready:gpt-oss-20b-v1";
 // A ready verdict is re-proved after a week, a failed one retried after six hours.
 export const RERANK_READY_TTL_S = 7 * 24 * 3600;
 export const RERANK_NOT_READY_TTL_S = 6 * 3600;
 // Warm-isolate cache for the latch, both directions, like FTS_READY_CACHE_MS.
 export const RERANK_READY_CACHE_MS = 5 * 60 * 1000;
-// One batch: up to 25 direct parents plus up to 5 extra graph-root parents.
-export const RERANK_MAX_CANDIDATES = 30;
-export const RERANK_MAX_DIRECT = 25;
-export const RERANK_EXCERPT_CHARS = 400;
+// One batch: up to 10 direct parents plus up to 2 extra (keyword evidence or graph-root). Both cost and wait grow with
+// the batch: 12 passages of 300 characters is about 22 neurons, 25 of 400 about 47 and slower (docs/FORK.md).
+export const RERANK_MAX_CANDIDATES = 12;
+export const RERANK_MAX_DIRECT = 10;
+export const RERANK_EXCERPT_CHARS = 300;
 export const RERANK_QUERY_MAX_CHARS = 256;
-// Unverified against Workers AI (no account here). The reranker sits on the recall critical path, and the rest of
+// Output cap, reasoning included. A reply cut off here is not a complete list, so it counts as an error.
+export const RERANK_MAX_TOKENS = 400;
+// The reranker sits on the recall critical path, and the rest of
 // a recall (embedding, D1, Vectorize) finishes well under a second, so a batch that has not answered in 1.5 s
 // costs more in waiting than a reordering is worth. The circuit breaker below stops paying that wait repeatedly.
 export const RERANK_TIMEOUT_MS = 1500;
+// How long the usage count waits for a ranking answer that came after our timeout. Cloudflare cancels background work
+// 30 s after the response, so this leaves 5 s to save the counts. A later answer is billed but not counted.
+export const RERANK_COUNT_WAIT_MS = 25_000;
 // Consecutive timeouts or errors in one isolate that latch the reranker off (for RERANK_NOT_READY_TTL_S).
 export const RERANK_BREAKER_FAILURES = 3;
 // The probe runs off the hot path and may hit a cold model, so it waits longer than a recall does.
@@ -259,6 +316,8 @@ export const KEYWORD_STOPWORDS = new Set([
   "the", "a", "an", "and", "or", "of", "to", "in", "on", "for", "is", "are", "was", "were", "be", "been",
   "i", "me", "my", "we", "you", "it", "this", "that", "these", "those", "with", "about", "from", "at", "as", "by",
   "do", "did", "does", "what", "when", "where", "who", "whom", "how", "why", "which",
+  // Italian, without the ones that are English words too ("come", "in").
+  "il", "gli", "di", "del", "dello", "della", "dei", "delle", "su", "sul", "sulla", "con", "che", "qual", "quale", "quali", "cosa", "sono", "siamo",
 ]);
 
 // The scaffolding an agent wraps around a subject ("User wants to X about Y — what should I know?", "tell me all about Y",
@@ -268,6 +327,15 @@ export const KEYWORD_STOPWORDS = new Set([
 // a query made only of them ("help", "user") still searches for them.
 export const QUERY_FRAME_WORDS = new Set([
   "user", "wants", "want", "should", "know", "tried", "tell", "show", "find", "help", "remind", "recommended", "please", "have", "has", "had", "done",
+  "goes", "going", "went", "gone", "get", "gets", "getting", "got", "into", "still", "there", "then", "than", "can", "could", "would",
+  "so", "if", "your", "our", "his", "her", "their", "its", "them", "they", "he", "she", "him", "just", "also", "any", "happen", "happens", "happened", "called",
+]);
+
+// Words for how far along something is. Beside a subject they never outweigh it: at most one of them takes one of the
+// MAX_QUERY_TERMS places, and in fusion it weighs no more than the subject and nothing extra in a note's opening.
+export const STATE_WORDS = new Set([
+  "status", "state", "version", "versions", "release", "releases", "released", "live", "current", "update", "updates", "updated",
+  "stato", "versione", "versioni", "rilascio", "rilasciata", "rilasciato", "aggiornamento",
 ]);
 
 // Function words for the scripts Intl.Segmenter splits without spaces (#326).
@@ -345,14 +413,34 @@ export const MEMBER_HISTORY_CHUNK = 1000;
 export const MEMBER_HISTORY_SLICE = 1000;
 export const MEMBER_HISTORY_MAX_CHUNKS = 10;
 export const MEMBER_REMOVAL_NIGHTLY_MAX = 1;
+/** Deleting a team (src/teams/delete.ts): memories and trash rows moved per chunk, history rows per pass once they are out. */
+export const TEAM_DELETE_CHUNK = 10;
+export const TEAM_DELETE_TRASH_CHUNK = 50;
+export const TEAM_DELETE_VERSION_ROWS = 1000;
+/** A merge reads the texts of the history that comes along: bytes at once, and how often in one call for a note that has more. */
+export const MERGE_HISTORY_BYTES = 4 * 1024 * 1024;
+export const MERGE_HISTORY_READS = 8;
+/** How long merging a locker into another can be undone (src/moves/). */
+export const MERGE_UNDO_DAYS = 30;
+/** Subrequests one chunk may spend: the same self-imposed budget the integrations drain keeps per call. */
+export const TEAM_DELETE_CHUNK_SUBREQUESTS = 50;
+/** Chunks the nightly run drains of the one claimed team it resumes, after member removal: at most about 5 x 50
+ * subrequests plus one finish, about 260, beside the busiest measured night's ~95, well inside the platform's 1,000. */
+export const TEAM_DELETE_NIGHTLY_CHUNKS = 5;
 /**
  * Vector ids deleteEntryVectors checks and deletes in one call, when a caller opts into the cap
- * (FX3 finding 2). At VECTORIZE_GET_BY_IDS_BATCH that is at most 30 getByIds calls plus one
+ * (FX3 finding 2). At VECTORIZE_GET_BY_IDS_BATCH that is at most 30 getByIds calls plus six
  * deleteByIds — comfortably under the platform's 1,000-subrequest ceiling with room left for
  * everything else the same invocation does, for a removed member's vectors that can run into the
  * tens of thousands.
  */
 export const VECTORIZE_DELETE_MAX_IDS_PER_CALL = 600;
+/**
+ * Queued-delete keys (src/vectorize/batch.ts) one nightly drain reads. Each costs a get, a delete or put, and at
+ * most one getByIds and one deleteByIds beyond the shared id cap's 30 and 6: with the list, at most 1 + 4 * 10 + 36 = 77
+ * subrequests on the worst night, nothing like the 1,000 ceiling. Most nights hold no key and cost the one list.
+ */
+export const VECTORIZE_PENDING_DELETE_KEYS_PER_DRAIN = 10;
 /** Undo: a to_version rollback re-creates one row per merge it crosses, but only re-embeds this
  * many inline (AI + Vectorize, one call each) — at VERSION_KEEP's ceiling that could otherwise be
  * hundreds of merges in one request, over the platform's per-invocation service subrequest limit.

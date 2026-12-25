@@ -3,8 +3,8 @@
  *
  * Three answers, because the app has three different things to say. "owner" is
  * the identity holding this deployment's AUTH_TOKEN - the person who created
- * the brain in their own Cloudflare account, and the only one who can rotate
- * the password or update the Worker. "admin" is a team admin holding a member
+ * the brain in their own Cloudflare account, and the only one who can get a
+ * setup code or update the Worker. "admin" is a team admin holding a member
  * token with the admin role: they can invite people from the dashboard but have
  * no Cloudflare account here, so both of those dead-end for them. "member" can
  * do neither.
@@ -18,7 +18,7 @@
  *
  * Imports nothing, deliberately - `main.ts` resolves `#app` at module scope and
  * cannot be loaded outside a webview, so the rules only get a test if they live
- * somewhere a test runner can reach. Same arrangement as `rotation-state.ts`.
+ * somewhere a test runner can reach. Same arrangement as `ridge-logic.ts`.
  */
 export type ConnectionRole = "owner" | "admin" | "member";
 
@@ -227,22 +227,22 @@ export function teamCardKeys(role: ConnectionRole): { label: string; body: strin
 }
 
 /**
- * Whether this install may offer to change the brain's password.
+ * Whether this install may offer a new setup code ("Lost access?").
  *
  * Takes a role and nothing else, and must keep taking a role and nothing else.
  * The Worker-update route below has a legacy allowance and this one deliberately
  * does not - the asymmetry is explained there, and the two rules are NOT the
  * same rule wearing different names any more.
  */
-export function canRotatePassword(role: ConnectionRole): boolean {
+export function canRecoverAccess(role: ConnectionRole): boolean {
   return role === "owner";
 }
 
 /**
  * Whether this install may offer to update the deployed Worker.
  *
- * The same answer as `canRotatePassword`, for the same reason and not by
- * coincidence: both redeploy something inside the Cloudflare account the Worker
+ * The same answer as `canRecoverAccess`, for the same reason and not by
+ * coincidence: both change something inside the Cloudflare account the Worker
  * lives in, and `start_worker_update` resolves that account by matching the
  * brain's workers.dev subdomain against the signed-in session. A team admin has
  * no more access to it than a member does, so "admin" does not unlock this.
@@ -272,10 +272,9 @@ export function canRotatePassword(role: ConnectionRole): boolean {
  * update the brain can say who is asking, and this argument is false forever
  * after.
  *
- * THE ASYMMETRY WITH `canRotatePassword` IS DELIBERATE. Do not simplify the two
- * back into one rule. Rotation gets no legacy allowance because rotation is not
- * a way out of anything: nobody needs a new password to update a Worker, the
- * card comes back on its own once the Worker can answer, and unlike this route
+ * THE ASYMMETRY WITH `canRecoverAccess` IS DELIBERATE. Do not simplify the two
+ * back into one rule. A setup code gets no legacy allowance because a Worker
+ * that old has no setup page to use it on, the card comes back on its own once the Worker can answer, and unlike this route
  * the app cannot tell an owner from a member while it is suppressed.
  *
  * Defaults to false so that a caller who has not thought about it gets the

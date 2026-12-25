@@ -79,6 +79,19 @@ describe("as-of surfaces: MCP recall and GET /recall (5.9)", () => {
     expect(text).toContain("cellar plan: wine racks along the west wall".slice(0, 40));
   });
 
+  it("the day of an edit made after the day asked about is not shown", async () => {
+    sqlite = await migrated();
+    await seedScenario(sqlite);
+    sqlite.db.prepare(`UPDATE entries SET text_changed_at = ? WHERE id IN ('old', 'wrong-new')`).bind(NOW - 5 * DAY).run();
+    const env = envOf(sqlite, [{ id: "current", score: 0.9 }, { id: "old", score: 0.5 }]);
+    const query = "cellar wine racks kayak river";
+
+    expect(await mcpRecall(env, { query })).toContain(", edited ");
+    const text = await mcpRecall(env, { query, as_of: new Date(NOW - 20 * DAY).toISOString().slice(0, 10) });
+    expect(text).toContain("Believed then, later retracted");
+    expect(text).not.toContain(", edited ");
+  });
+
   it("REST as_of returns the as_of object and per-result fields", async () => {
     sqlite = await migrated();
     const { retractedAt, changedAt } = await seedScenario(sqlite);

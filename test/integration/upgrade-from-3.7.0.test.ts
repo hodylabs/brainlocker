@@ -7,6 +7,8 @@
  * the new tables), which is the only way "no backfill writes" is a fact about production rather
  * than about a hand-trimmed fixture.
  */
+import { ENTRY_TEXT_CHANGED_TRIGGER_DDL } from "../../src/memory/entry-columns";
+import "../helpers/auto-rewrite-on";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
@@ -29,6 +31,7 @@ import { DEFAULTS } from "../../src/config";
 import { isHeld, NOT_HELD_SQL, heldReason } from "../../src/quarantine/tags";
 import type { Env } from "../../src/env";
 import { recallEntries } from "../../src/recall/search";
+import { makeIdentity } from "../helpers/make-identity";
 
 // A string path, not new URL(...): a duplicate global URL type (DOM lib vs node:url) makes
 // readFileSync's URL overload unresolvable under this project's tsconfig. Same convention as
@@ -43,7 +46,7 @@ function make370D1(): SqliteD1 & { changes: () => number } {
   for (const statement of splitSchemaStatements(stripSqlComments(schema))) {
     const sql = statement.trim();
     if (!sql) continue;
-    d1.db.exec(sql);
+    void d1.db.exec(sql.replace(/\s+/g, " "));
   }
   return d1 as any;
 }
@@ -65,14 +68,14 @@ describe("upgrade from a 3.7.0-shaped database", () => {
     // edges between them — not the two-row toy a passing test could rubber-stamp.
     const entryTuples = Array.from({ length: 50 }, (_, i) =>
       `('e${i}', 'memory number ${i}', '["a"]', 'api', ${1000 + i}, '[]')`).join(",\n      ");
-    d1.db.exec(`INSERT INTO entries (id, content, tags, source, created_at, vector_ids) VALUES
+    d1.db.prepare(`INSERT INTO entries (id, content, tags, source, created_at, vector_ids) VALUES
       ${entryTuples},
       ('cap', 'the capsule content', '["capsule:core","status:canonical"]', 'api', 6000, '[]'),
-      ('dep', 'a deprecated memory', '["status:deprecated"]', 'api', 6100, '[]')`);
+      ('dep', 'a deprecated memory', '["status:deprecated"]', 'api', 6100, '[]')`).run();
     const edgeTuples = Array.from({ length: 20 }, (_, i) =>
       `('edge${i}', 'e${i}', 'e${(i + 1) % 50}', 'relates_to', 0.5, 'inferred', '{}', 1000, 1000)`).join(",\n      ");
-    d1.db.exec(`INSERT INTO edges (id, source_id, target_id, type, weight, provenance, metadata, created_at, updated_at) VALUES
-      ${edgeTuples}`);
+    d1.db.prepare(`INSERT INTO edges (id, source_id, target_id, type, weight, provenance, metadata, created_at, updated_at) VALUES
+      ${edgeTuples}`).run();
     const before = await totalChanges();
 
     env = makeTestEnv(undefined, { DB: d1.db as unknown as D1Database, OAUTH_KV: makeMemoryKV(), AI: makeAIMock(), VECTORIZE: makeVectorizeMock() });
@@ -302,10 +305,10 @@ describe("upgrade from a 3.7.0-shaped database", () => {
     const roots = await ensureTenantBootstrap(env);
     await (d1.db as any).prepare(`UPDATE entries SET workspace_id = ?, actor_id = ? WHERE id = 'e1'`).bind(roots.ownerPersonalWorkspaceId, roots.ownerUserId).run();
 
-    const identity: Identity = {
+    const identity: Identity = makeIdentity({
       userId: roots.ownerUserId, role: "admin", personalWorkspaceId: roots.ownerPersonalWorkspaceId,
       companyWorkspaceIds: [roots.companyWorkspaceId], defaultShare: "",
-    };
+    });
     const change = { actorId: roots.ownerUserId, channel: "rest" as const };
     const result = await resolveEntryAction(env, ctx, identity, "e1", "snooze", "2027-01-01", change);
     expect(result.ok).toBe(true);
@@ -319,7 +322,7 @@ describe("upgrade from a 3.7.0-shaped database", () => {
   it("a pre-4.0 row's first merge versions correctly: seq 1, valid_from = COALESCE(updated_at, created_at)", async () => {
     d1.db.exec(`INSERT INTO entries (id, content, tags, source, created_at, vector_ids, importance_score) VALUES ('e1', 'I prefer dark mode', '["ui"]', 'api', 1000, '[]', 0)`);
     const vectorize = makeVectorizeMock({
-      query: vi.fn().mockResolvedValue({ matches: [{ id: "e1", score: 0.88, metadata: { parentId: "e1" } }] }),
+      query: vi.fn().mockResolvedValue({ matches: [{ id: "e1", score: 0.943, metadata: { parentId: "e1" } }] }),
     });
     // Merge-decision-only AI stub: embed calls answer with a vector, everything else (the merge
     // prompt) answers with the fixed decision below, matching test/integration/smart-merge.test.ts's
@@ -327,7 +330,7 @@ describe("upgrade from a 3.7.0-shaped database", () => {
     const mergedContent = "I prefer dark mode, especially at night";
     const ai = {
       run: vi.fn().mockImplementation(async (model: string) => {
-        if (model === "@cf/baai/bge-small-en-v1.5") return { data: [new Array(384).fill(0.1)] };
+        if (model === "@cf/google/embeddinggemma-2") return { data: [new Array(512).fill(0.1)] };
         const response = JSON.stringify({ action: "merge", target_id: "e1", merged_content: mergedContent });
         return new ReadableStream({
           start(c) {
@@ -377,8 +380,8 @@ describe("upgrade from a 3.7.0-shaped database", () => {
     // recall_count/importance_score/contradiction_wins/contradiction_losses already exist as
     // nullable columns at 3.7.0 (unlike updated_at/when_*, which only arrive by ALTER); a real
     // pre-4.0 brain can hold rows where an older write path left them NULL rather than 0.
-    d1.db.exec(`INSERT INTO entries (id, content, tags, source, created_at, vector_ids, recall_count, importance_score, contradiction_wins, contradiction_losses)
-      VALUES ('leg', 'legacy content', '["x"]', 'voice', 4000, '[]', NULL, NULL, NULL, NULL)`);
+    d1.db.prepare(`INSERT INTO entries (id, content, tags, source, created_at, vector_ids, recall_count, importance_score, contradiction_wins, contradiction_losses)
+      VALUES ('leg', 'legacy content', '["x"]', 'voice', 4000, '[]', NULL, NULL, NULL, NULL)`).run();
     env = makeTestEnv(undefined, { DB: d1.db as unknown as D1Database, OAUTH_KV: makeMemoryKV(), AI: makeAIMock(), VECTORIZE: makeVectorizeMock() });
     await initializeDatabase(env);
     const roots = await ensureTenantBootstrap(env);
@@ -442,6 +445,8 @@ describe("upgrade from a 3.7.0-shaped database", () => {
     env = makeTestEnv(undefined, { DB: d1.db as unknown as D1Database, OAUTH_KV: makeMemoryKV(), AI: makeAIMock(), VECTORIZE: makeVectorizeMock() });
     await initializeDatabase(env);
     const roots = await ensureTenantBootstrap(env);
+    // On a real upgrade the shared memory is there before the switches get their first value, which opens the locker.
+    await env.DB.prepare(`UPDATE sign_in_state SET value = 'on' WHERE name = 'COMPANY_LOCKER'`).run();
     // Landed in the company workspace before 4.0 ever recorded fromWorkspaceId on a move event.
     await (d1.db as any).prepare(`UPDATE entries SET workspace_id = ?, actor_id = ? WHERE id = 'p1'`)
       .bind(roots.companyWorkspaceId, roots.ownerUserId).run();
@@ -474,7 +479,7 @@ describe("the 3.7.0 d1-mock probe shape", () => {
   const NEW_OBJECTS = new Set(["entry_versions", "idx_entry_versions_entry", "entries_trash", "idx_entries_trash_deleted"]);
   const TRIGGER_BODIES = new Map(
     [...SCHEMA_SQL.matchAll(/CREATE TRIGGER IF NOT EXISTS (\w+)[\s\S]*?END;/g)].map((m) => [m[1], m[0].slice(0, -1)]),
-  );
+  ).set("entries_text_changed", ENTRY_TEXT_CHANGED_TRIGGER_DDL); // reads a runtime ALTER column, so it is not in schema.sql
   const CAPSULE_INDEX_DDL = SCHEMA_SQL.match(/CREATE INDEX IF NOT EXISTS idx_entries_capsule[^;]*/)?.[0] ?? "";
   const PRE_TASK11_OBJECTS = [
     ...[...SCHEMA_SQL.matchAll(/CREATE (?:UNIQUE\s+)?(?:VIRTUAL\s+)?(TABLE|INDEX|TRIGGER)(?:\s+IF NOT EXISTS)?\s+(\w+)/g)]
@@ -491,7 +496,8 @@ describe("the 3.7.0 d1-mock probe shape", () => {
   const ENTRIES_ALTER_COLUMNS = ["updated_at", "staleness_checked_at", "when_at", "when_kind", "when_source", "when_label"];
   const BASE_ENTRIES_COLUMNS = ["id", "content", "tags", "source", "created_at", "vector_ids", "recall_count", "importance_score", "contradiction_wins", "contradiction_losses", "workspace_id", "actor_id"];
   const EDGES_ALTER_COLUMNS = ["workspace_id"];
-  const USERS_ALTER_COLUMNS = ["default_share", "removed_at", "last_used_at"];
+  const USERS_ALTER_COLUMNS = ["default_share", "removed_at", "last_used_at", "default_team", "email_notices", "email_confirmed", "email_confirmed_at", "never_signed_in", "added_by"];
+  const WORKSPACES_ALTER_COLUMNS = ["share_mode", "deleting", "retention_days", "retention_from", "retention_ran_at"];
   const ADMIN_EVENTS_ALTER_COLUMNS = ["target_user_id", "workspace_id"];
   const PROBE = /^WITH probe\(kind, tbl\) AS \(VALUES \(\?, \?\)/;
 
@@ -511,12 +517,21 @@ describe("the 3.7.0 d1-mock probe shape", () => {
               ? [
                 ...[...objects].map(([name, kind]) => ({
                   kind, name,
-                  definition: name === "idx_entries_capsule" ? CAPSULE_INDEX_DDL : TRIGGER_BODIES.get(name),
+                  definition: name === "idx_entries_capsule" ? CAPSULE_INDEX_DDL : name === "idx_user_identities_user" ? "CREATE UNIQUE INDEX idx_user_identities_user ON user_identities(user_id, (issuer = 'google'))" : TRIGGER_BODIES.get(name),
                 })),
                 ...BASE_ENTRIES_COLUMNS.map((name) => ({ kind: "column", name })),
                 ...ENTRIES_ALTER_COLUMNS.map((name) => ({ kind: "column", name })),
                 ...EDGES_ALTER_COLUMNS.map((name) => ({ kind: "edge_column", name })),
                 ...USERS_ALTER_COLUMNS.map((name) => ({ kind: "user_column", name })),
+                ...WORKSPACES_ALTER_COLUMNS.map((name) => ({ kind: "workspace_column", name })),
+                { kind: "team_webhook_column", name: "name" },
+                { kind: "export_token_column", name: "scopes" },
+                { kind: "export_token_column", name: "locker" },
+                { kind: "export_token_column", name: "expires_at" },
+                { kind: "skill_version_column", name: "client" },
+                { kind: "membership_column", name: "by_group" },
+                { kind: "scim_user_column", name: "trust" },
+                { kind: "user_identity_column", name: "hd" },
                 ...ADMIN_EVENTS_ALTER_COLUMNS.map((name) => ({ kind: "admin_event_column", name })),
                 // entry_versions does not exist yet: no entry_version_column rows at all.
               ]
@@ -566,10 +581,12 @@ describe("the 3.7.0 d1-mock probe shape", () => {
       "idx_entries_trash_deleted",
       "entries.valid_from",
       "entries.valid_until",
+      "entries.text_changed_at", // MOVED by 0.3.3
       "entry_versions.prior_length_utf16",
       "entries_trash.nonce",
     ]);
     expect(execd[0]).toContain("prior_length_utf16"); // created already the wide way, not by a later ALTER
-    expect(prepared).toEqual([expect.stringMatching(PROBE)]);
+    // MOVED by 0.3.3: and the trigger that keeps text_changed_at.
+    expect(prepared).toEqual([expect.stringMatching(PROBE), "DROP TRIGGER IF EXISTS entries_text_changed", ENTRY_TEXT_CHANGED_TRIGGER_DDL]);
   });
 });

@@ -63,10 +63,10 @@ it("every trash mutation is conditional on the exact row it read or the workspac
   // replaced by a fresh, unexpired row under the same id before the delete batch actually ran, must survive.
   {
     const { member: bob } = await createMember(t.env, { name: "Bob-purge" });
-    await t.sqlite.db.exec(
+    await t.sqlite.db.prepare(
       `INSERT INTO entries_trash (id, workspace_id, actor_id, content, row_json, edges_json, vector_ids, deleted_at, deleted_by, channel, reason)
        VALUES ('id-purge', '${t.roots.ownerPersonalWorkspaceId}', '', 'c', '{"created_at":1}', '[]', '[]', 1, '', 'rest', 'forget')`,
-    );
+    ).run();
 
     const realBatch = t.env.DB.batch.bind(t.env.DB);
     let swapped = false;
@@ -198,10 +198,10 @@ it("every trash mutation resists a same-millisecond, rowid-reusing row swap, not
     try {
       vi.spyOn(Date, "now").mockReturnValue(FROZEN);
       const { member: bob } = await createMember(env.env, { name: "Bob" });
-      await env.sqlite.db.exec(
+      await env.sqlite.db.prepare(
         `INSERT INTO entries_trash (id, workspace_id, actor_id, content, row_json, edges_json, vector_ids, deleted_at, deleted_by, channel, reason, nonce)
          VALUES ('x', '${env.roots.ownerPersonalWorkspaceId}', '', 'c', '{"created_at":1}', '[]', '[]', 1, '', 'rest', 'forget', lower(hex(randomblob(16))))`,
-      );
+      ).run();
       const ownerRowid = (await env.one<{ rowid: number }>("SELECT rowid FROM entries_trash WHERE id = ?", "x"))!.rowid;
 
       const realBatch = env.env.DB.batch.bind(env.env.DB);

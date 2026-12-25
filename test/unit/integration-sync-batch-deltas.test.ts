@@ -64,7 +64,7 @@ describe("Notion sync: in-batch reads see earlier deltas", () => {
 
     expect(out).toMatchObject({ ok: true, created: 1, updated: 1, failed: 0 });
     expect(s.createEntry).toHaveBeenCalledTimes(1);
-    expect(s.updateEntry).toHaveBeenCalledWith("e-1", expect.any(String));
+    expect(s.updateEntry).toHaveBeenCalledWith("e-1", expect.any(String), expect.anything());
     expect((await loadIntegration({ OAUTH_KV: kv }, "notion"))!.itemMap.p).toEqual({ entryId: "e-1", version: "v2" });
   });
 
@@ -103,7 +103,7 @@ describe("Notion sync: in-batch reads see earlier deltas", () => {
 
     expect(out).toMatchObject({ ok: true, created: 1, deleted: 1 });
     expect(s.deleteEntry).toHaveBeenCalledTimes(1);
-    expect(s.deleteEntry).toHaveBeenCalledWith("e-1");
+    expect(s.deleteEntry).toHaveBeenCalledWith("e-1", "p");
     expect((await loadIntegration({ OAUTH_KV: kv }, "notion"))!.itemMap).toEqual({});
   });
 });
@@ -129,7 +129,7 @@ describe("calendar sync: in-batch reads see earlier deltas", () => {
 
     expect(out).toMatchObject({ ok: true, total: 2, created: 1, updated: 1, failed: 0 });
     expect(s.createEntry).toHaveBeenCalledTimes(1);
-    expect(s.updateEntry).toHaveBeenCalledWith("e-1", expect.any(String));
+    expect(s.updateEntry).toHaveBeenCalledWith("e-1", expect.any(String), expect.anything());
     const rec = (await loadIntegration({ OAUTH_KV: kv }, "calendar-google"))!;
     expect(Object.keys(rec.itemMap)).toEqual(["series@test"]);
     expect(rec.itemMap["series@test"].entryId).toBe("e-1"); // the one mirror stays tracked
@@ -210,7 +210,7 @@ describe("calendar sync: an event whose UID is an inherited object name", () => 
     const out = await provider().sync({ OAUTH_KV: kv }, s);
 
     expect(out).toMatchObject({ ok: true, created: 0, updated: 1 });
-    expect(s.updateEntry).toHaveBeenCalledWith("old", expect.any(String)); // not undefined
+    expect(s.updateEntry).toHaveBeenCalledWith("old", expect.any(String), expect.anything()); // not undefined
     expect(s.createEntry).not.toHaveBeenCalled();
   });
 });

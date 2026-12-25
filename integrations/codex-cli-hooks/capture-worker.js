@@ -10,7 +10,7 @@
 // in the vendor docs the 2026-09-26 hooks survey worked from, and it is
 // described there as unstable. This tries several plausible record shapes and
 // quietly skips anything else; a malformed line or an unrecognized shape must
-// never crash the worker. See README.md's "Unverified" section.
+// never crash the worker. See README.md's "Not tested in a live session yet" section.
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');

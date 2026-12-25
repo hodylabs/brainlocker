@@ -28,7 +28,6 @@ export type Messages = {
     notFound: string;
     demoMode: string;
     appTitle: string;
-    continueToCloudflare: string;
     continueToConnectionDetails: string;
     trySetupAgain: string;
     skipUpdateForNow: string;
@@ -42,6 +41,7 @@ export type Messages = {
   };
   settingsPanel: {
     title: string;
+    tokensOff: string;
     lede: string;
     sectionRecall: string;
     sectionRemember: string;
@@ -89,19 +89,12 @@ export type Messages = {
       entries: string;
       entriesOne: string;
       entriesNone: string;
-      pickLabel: string;
-      inUse: string;
       unknownValue: string;
       storageWarning: string;
-      pickNote: string;
-      /**
-       * Named levels, keyed by the `level` each choice carries. These are the
-       * only labels the picker shows - the model id is secondary text on the
-       * confirm screen and nowhere else, because this is the last thing read
-       * before an operation that cannot be undone.
-       */
-      levels: { standard: LevelCopy; finer: LevelCopy; finest: LevelCopy; multilingual: LevelCopy };
-      sameAsCurrent: string;
+      /** Already on this version's search model, so there is nothing to start. */
+      upToDate: string;
+      /** Why a rebuild is worth starting. */
+      offer: string;
       dirtyNote: string;
       startButton: string;
       confirmTitle: string;
@@ -113,8 +106,7 @@ export type Messages = {
       /** How long, expressed in rounds - the only unit that can be honest. */
       point3: string;
       point4: string;
-      targetLine: string;
-      /** The raw model id, for anyone who wants to audit what they picked. */
+      /** The raw model id, for anyone who wants to check it. */
       modelLine: string;
       confirmButton: string;
       cancelButton: string;
@@ -147,7 +139,6 @@ export type Messages = {
       stuck: string;
       doneTitle: string;
       doneBody: string;
-      changeAgain: string;
       freeLabel: string;
       freeDesc: string;
       freeButton: string;
@@ -186,19 +177,8 @@ export type Messages = {
     /** The narrow-window row, which replaces the list with a position. */
     compact: string;
   };
-  /**
-   * The editorial band above the task (`valuePanel.ts`). Furniture only: the
-   * testimonials themselves are other people's published words and stay in
-   * English in both locales, so nothing here is a quote.
-   */
+  /** The three facts under a setup screen (`valuePanel.ts`). */
   value: {
-    /** The kicker line over the pull quote. */
-    editorialHeading: string;
-    /** The accessible name of the quote as a figure. */
-    label: string;
-    /** Where a quote was published. Proper nouns, so both read the same. */
-    sourceProductHunt: string;
-    sourceReddit: string;
     /**
      * The three facts in the foot strip, read left to right. Kept as three keys
      * so the separator between them stays with the CSS rather than with the
@@ -254,28 +234,11 @@ export type Messages = {
     noneFound: string;
     unlockTitle: string;
     unlockLede: string;
-    /** Door B into the password change (#235) - a ghost link on both screens. */
+    /** Into the "Lost access?" flow: a ghost link on both screens. */
     lostPassword: string;
     memberTokenHelp: string;
     memberTokenHelpTitle: string;
     memberTokenHelpLede: string;
-  };
-  password: {
-    title: string;
-    lede: string;
-    placeholder: string;
-    confirmPlaceholder: string;
-    generateTitle: string;
-    tooShort: string;
-    checking: string;
-    foundInBreaches: string;
-    strong: string;
-    good: string;
-    easyToGuess: string;
-    breachHint: string;
-    mismatch: string;
-    notice: string;
-    footnote: string;
   };
   /**
    * Changing the password on an existing Brain Locker (#235). Two doors reach
@@ -287,118 +250,29 @@ export type Messages = {
    * screen that reports a failure without the password on it is how someone
    * loses a brain.
    */
-  changePassword: {
-    // Door A intro
+  lostAccess: {
     title: string;
     lede: string;
+    bodySignedIn: string;
+    bodySignIn: string;
     notice: string;
+    makeCodeButton: string;
     signInButton: string;
-    signInFootnote: string;
     waitingLede: string;
-    // Blocked by a rebuild, rendered inside the Connection pane's card
-    blockedTitle: string;
-    blockedBody: string;
-    /** An abandoned rebuild blocks this forever without a way out on screen. */
-    blockedEscape: string;
-    blockedButton: string;
-    /**
-     * Added to the blocked *screen* - never the Connection pane's card - when an
-     * earlier attempt in the same window reached the brain and never confirmed.
-     * Being blocked and having a password that may already be live are both
-     * true at once, and the screen that drops either one is lying about the
-     * other.
-     */
-    blockedMayBeLive: string;
-    // Door B intro - one screen, two variants
-    lostTitle: string;
-    lostLede: string;
-    lostBodySignedIn: string;
-    lostBodySignIn: string;
-    lostNotice: string;
-    lostContinueButton: string;
-    lostSignInButton: string;
-    // Finding the brain again in lost mode
     pickBrainLedeOne: string;
     pickBrainLedeMany: string;
     addressTitle: string;
     addressLede: string;
-    /** Same screen, reached deliberately rather than because nothing was found. */
     addressLedeManual: string;
-    // Choosing the new one
-    pickTitle: string;
-    pickLede: string;
-    generatedNote: string;
-    pickNotice: string;
-    // The save gate
-    saveTitle: string;
-    saveLede: string;
-    /** The label on the password card, shared with every failure screen. */
-    passwordLabel: string;
-    saveAdvice: string;
-    saveConfirm: string;
-    saveBack: string;
-    // Progress
-    progressTitle: string;
-    progressLede: string;
-    stepSend: string;
-    stepConfirm: string;
-    stepLocal: string;
-    // Done
-    doneTitle: string;
-    doneTitleLost: string;
-    doneLede: string;
-    doneNeedsHead: string;
-    doneNeeds1: string;
-    /**
-     * The extension and the Obsidian plugin hold the old password on *this*
-     * computer too - `persist` writes secure storage, the CLI config and the
-     * open dashboard window, and nothing else - so this list is not scoped to
-     * "any other computer". Door B's `lostNotice` has always said so.
-     */
-    doneNeeds2: string;
-    doneNeeds3: string;
-    doneNeeds4: string;
-    doneKeptHead: string;
-    doneKept: string;
-    /** Conditional, not a warning: most changes are hygiene, not a leak. */
-    doneLeak: string;
-    doneDisconnectButton: string;
-    doneShow: string;
-    doneHide: string;
-    // Nothing was changed
-    failNotSentTitle: string;
-    failNotSentBody: string;
-    /** Labelled by what it actually is here: a password that is not in use. */
-    failNotSentLabel: string;
-    failDetail: string;
-    // It may already be live - never says "failed"
-    failUnsureTitle: string;
-    failUnsureBody: string;
-    failUnsureRetry: string;
-    failUnsureFootnote: string;
-    failUnsureLeave: string;
-    recheckButton: string;
-    recheckConfirmed: string;
-    recheckUnconfirmed: string;
-    /** The third answer: we could not ask, which settles nothing either way. */
-    recheckUnreachable: string;
-    // Changed, but not saved on this computer
-    failLocalTitle: string;
-    /** When secure storage took it and something else here did not, so the
-     *  unconditional heading above would be untrue. */
-    failLocalTitlePartial: string;
-    failLocalBody: string;
-    failLocalCli: string;
-    failLocalDashboard: string;
-    failLocalReconnect: string;
-    /**
-     * The save gate confirms a password that is merely proposed. By the time a
-     * failure screen renders, the same password may already be the only key to
-     * the brain - so the exits from those screens get the same acknowledgement.
-     */
-    leaveWarn: string;
-    leaveConfirm: string;
-    leaveKeep: string;
+    workingTitle: string;
+    workingStep: string;
+    codeTitle: string;
+    codeLede: string;
+    codeLabel: string;
+    codeNotice: string;
+    openSetup: string;
+    passkeyMade: string;
+    leave: string;
   };
   /** The other machines, holding a password that was replaced elsewhere (#235 §5). */
   passwordChangedElsewhere: {
@@ -449,6 +323,13 @@ export type Messages = {
     setupCli: string;
     settingUp: string;
     cliDone: string;
+    keyTitle: string;
+    keyNote: string;
+    keySave: string;
+    keySaved: string;
+    keyAlready: string;
+    keyNotAKey: string;
+    cliNeedsKey: string;
     cliOtherBrain: string;
     cliOtherBrainHooks: string;
     cliSwitch: string;
@@ -486,6 +367,7 @@ export type Messages = {
     hooksNeedsAttention: string;
     hooksFailed: string;
     hooksOtherBrain: string;
+    hooksNeedsKey: string;
     connectAgain: string;
     cliTitle: string;
     chatgpt: string;
@@ -500,18 +382,13 @@ export type Messages = {
     addressDesc: string;
     mcpLabel: string;
     mcpDesc: string;
+    forOwner: string;
+    accessLabel: string;
+    accessDesc: string;
+    accessButton: string;
     /**
-     * The password card in the Connection pane. It has no value and no Copy
-     * button, unlike the two cards above it, so the description explains the
-     * absence rather than leaving it to be inferred.
-     */
-    passwordLabel: string;
-    passwordDesc: string;
-    passwordButton: string;
-    /**
-     * Disconnecting every AI tool (#235 §6). Deliberately not part of changing
-     * the password: tools that went through the connection link hold their own
-     * access and never used the password, so a rotation does not reach them.
+     * Disconnecting every AI tool (#235 §6). Tools that went through the
+     * connection link hold their own access, so nothing else here reaches them.
      */
     disconnectLabel: string;
     disconnectDesc: string;
@@ -523,8 +400,11 @@ export type Messages = {
     disconnectDone: string;
     disconnectDoneNone: string;
     disconnectFailed: string;
+    disconnectNotLogged: string;
     connectToolsTitle: string;
     connectToolsDesc: string;
+    updateAnywayLabel: string;
+    updateAnywayDesc: string;
     integrationsTitle: string;
     integrationsDesc: string;
     navConnection: string;
@@ -549,7 +429,7 @@ export type Messages = {
     teamCardLabel: string;
     /** The owner-admin's copy: what only they can do, and where. */
     teamCardBody: string;
-    /** A team admin can invite from the dashboard but cannot rotate AUTH_TOKEN. */
+    /** A team admin can invite from the dashboard but cannot update the Worker. */
     teamCardBodyAdmin: string;
     /** A member can do neither, and needs to know who to ask. */
     teamCardBodyMember: string;
@@ -559,6 +439,9 @@ export type Messages = {
   integrations: {
     extensionTitle: string;
     extensionSub: string;
+    extensionSubKey: string;
+    inDashboard: string;
+    openInBrowser: string;
     getExtension: string;
     obsidianTitle: string;
     obsidianSub: string;
@@ -601,6 +484,10 @@ export type Messages = {
     whatsNew: { title: string; undo: string; trash: string; notRecorded: string };
     /** The Done screen's own line. {days} is the freshly-read retention value. */
     doneMajorLine: string;
+    /** Added when the update kept an index of an older size. Names the settings section and its button. */
+    doneRebuild: string;
+    doneRebuildTokensOff: string;
+    openAdvanced: string;
   };
   email: {
     subject: string;
@@ -616,7 +503,6 @@ export type Messages = {
   mascot: {
     dismiss: string;
     welcome: { intro: string; guard: string };
-    password: { intro: string; breached: string };
     cloudflare: { why: string; waiting: string; pickerWhy: string };
     progress: { intro: string };
     tools: { intro: string };
@@ -633,10 +519,6 @@ export type Messages = {
       wrongCredentialMemberAware: string;
       cfSignIn: string;
       discoverFailed: string;
-      rotateNotSent: string;
-      rotateUnsure: string;
-      rotateBlocked: string;
-      rotateLocal: string;
       staleLocal: string;
       /** v2: details.ts's Connections window is muted in v1 and never calls this. */
       disconnectPartial: string;

@@ -9,7 +9,8 @@
  *
  * AI and Vectorize are local stands-ins:
  *   - embedding calls run for real, in-process, through test/eval/local-ai.ts's transformers.js
- *     runtime (the same BGE weights Workers AI serves) — deterministic, and meaningful similarity
+ *     runtime. The shipped model has no local copy here, so a small open one stands in, brought to
+ *     the shipped size and score range (likeShipped): deterministic, with meaningful similarity
  *     for a walkthrough's recall/search to actually show.
  *   - chat-completion-style calls (classify, merge decisions, digest synthesis) return fixed,
  *     deterministic canned replies. A real local LLM is not part of this: the walkthroughs are
@@ -20,7 +21,8 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { makeLocalAi } from "../../test/eval/local-ai";
+import { DEFAULTS } from "../../src/config";
+import { HARNESS_EMBEDDING_MODEL, makeLocalAi } from "../../test/eval/local-ai";
 
 export const ROOT = resolve(fileURLToPath(import.meta.url), "../../..");
 export const STATE_ROOT = join(ROOT, ".ux-harness", "state");
@@ -40,6 +42,15 @@ function cosine(a: number[], b: number[]): number {
   for (let i = 0; i < a.length; i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
   const denom = Math.sqrt(na) * Math.sqrt(nb);
   return denom > 0 ? dot / denom : 0;
+}
+
+/**
+ * The shipped model scores any two notes near 0.65, and the thresholds in src/config.ts expect that; the stand-in scores
+ * them near 0.1. One added constant c turns each cosine s into (s + c2) / (1 + c2), so the order stays the same.
+ */
+export function likeShipped(v: readonly number[]): number[] {
+  const c2 = 1.6;
+  return [...v, Math.sqrt(c2), ...new Array(DEFAULTS.EMBEDDING_DIM - v.length - 1).fill(0)].map((x) => x / Math.sqrt(1 + c2));
 }
 
 /** A real, deterministic Vectorize double: cosine search over vectors this same process embedded,
@@ -71,7 +82,7 @@ function makeLocalVectorize(persistPath: string): VectorizeIndex {
       return { mutationId: `local-${Date.now()}` };
     },
     async getByIds(ids: string[]) { return ids.map((id) => store.get(id)).filter((v): v is StoredVector => !!v); },
-    async describe() { return { dimensions: 384, vectorsCount: store.size }; },
+    async describe() { return { dimensions: DEFAULTS.EMBEDDING_DIM, vectorsCount: store.size }; },
     async query(vector: number[], opts: { topK?: number; filter?: Record<string, unknown>; returnMetadata?: boolean } = {}) {
       const topK = opts.topK ?? 5;
       const matches = [...store.values()]
@@ -186,7 +197,11 @@ function makeLocalAiBinding(): Ai {
   const local = makeLocalAi();
   return {
     async run(model: string, opts: any) {
-      if (model.startsWith("@cf/baai/bge")) return local.run(model, opts);
+      if (model === DEFAULTS.EMBEDDING_MODEL) {
+        const text = (opts.input as string[]).map((t) => t.replace(/^(task: search result \| query|title: none \| text): /, ""));
+        const { data } = (await local.run(HARNESS_EMBEDDING_MODEL, { text })) as { data: number[][] };
+        return { data: data.map((v, index) => ({ index, embedding: likeShipped(v) })) };
+      }
       const prompt: string = (opts?.messages ?? []).map((m: { content: string }) => m.content).join("\n");
       return cannedChatCompletion(prompt);
     },
@@ -226,7 +241,8 @@ export async function openLocalBrain(name: string): Promise<LocalEnvHandle> {
     DB: proxy.env.DB,
     OAUTH_KV: proxy.env.OAUTH_KV,
     AI: makeLocalAiBinding(),
-    VECTORIZE: makeLocalVectorize(join(dir, "vectorize.json")),
+    // Named for the stand-in, so vectors an earlier one saved are never compared with its own.
+    VECTORIZE: makeLocalVectorize(join(dir, "vectorize-minilm.json")),
     VECTORIZE_GRACE_MS: "300000",
     AUTH_TOKEN: "ux-harness-local-token",
   } as unknown as import("../../src/env").Env;

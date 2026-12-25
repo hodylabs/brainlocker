@@ -65,6 +65,10 @@ export async function recordPushOrigin(env: Env, origin: string): Promise<void> 
   await env.OAUTH_KV.put(PUSH_ORIGIN_KV_KEY, origin);
 }
 
+export function readPushOrigin(env: Env): Promise<string | null> {
+  return env.OAUTH_KV.get(PUSH_ORIGIN_KV_KEY);
+}
+
 /**
  * config.PUSH_CONTACT when the deployment has set one, else the origin
  * recorded at subscribe time, else undefined — an omitted VAPID `sub` is
@@ -78,8 +82,7 @@ export async function recordPushOrigin(env: Env, origin: string): Promise<void> 
 async function resolveVapidSubject(env: Env): Promise<string | undefined> {
   const config = await resolveConfig(env);
   if (config.PUSH_CONTACT) return config.PUSH_CONTACT;
-  const origin = await env.OAUTH_KV.get(PUSH_ORIGIN_KV_KEY);
-  return origin ?? undefined;
+  return (await readPushOrigin(env)) ?? undefined;
 }
 
 /** `Authorization: vapid t=<jwt>, k=<public key>` (RFC 8292 section 4), audience derived from the endpoint being called. */

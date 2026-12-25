@@ -1,4 +1,6 @@
 import type { EdgeProvenance, EdgeType } from "../graph/types";
+import type { ActorFields } from "../lib/actors";
+import type { AiPause } from "../lib/ai-budget";
 import type { Identity } from "../lib/identity";
 import type { MemoryStatus } from "../memory/status";
 import type { EmbeddingQueryMode } from "./query-profile";
@@ -19,10 +21,10 @@ export interface CompoundStaleSignal {
   oldestUpdatedAt: number;
 }
 
-/** How one query term matched a note: level 2 = as a word of its own, 1 = only inside a longer word. */
+/** How one query term matched a note: level 3 = as a word in its title or opening line, 2 = as a word of its own, 1 = only inside a longer word. */
 export interface KeywordTermTrace {
   term: string;
-  level: 1 | 2;
+  level: 1 | 2 | 3;
   idf: number;
 }
 
@@ -36,7 +38,7 @@ export interface WhyTrace {
   keyword_terms: KeywordTermTrace[];
   /** Null on memories that were not scored through the direct ranking (linked ones). */
   multipliers: RankMultipliers | null;
-  /** The cross-encoder's percentile among what it scored (1 best, 0 worst), null when it did not score this memory. */
+  /** The reranker's percentile among what it scored (1 best, 0 worst), null when it did not score this memory. */
   rerank_percentile: number | null;
   /** Whether blending the model's scores moved this memory up or down the list; null when it did not move or was not scored. */
   rerank_move: "up" | "down" | null;
@@ -52,6 +54,8 @@ export interface RecallMatch {
   score: number;
   createdAt: number;
   updatedAt: number;
+  /** When the text last changed (textAtSql). */
+  textAt?: number;
   tags: string[];
   source: string;
   isUpdate: boolean;
@@ -59,8 +63,13 @@ export interface RecallMatch {
   staleAsOf?: boolean;
   /** Which layer this memory lives in, so clients can show or act on it. */
   workspace?: "personal" | "company" | "system";
+  /** The workspace itself, so someone on several teams can be told which one. */
+  workspaceId?: string;
   /** Resolved author label on company-layer matches (shared memories). */
   actorName?: string;
+  /** Only on the caller's own (actorFields, src/lib/actors.ts). */
+  actorIsYou?: true;
+  actorKind?: ActorFields["actor_kind"];
   // Set only on graph-expanded matches (hop > 0): why / when / whence the edge that surfaced this memory.
   viaProvenance?: EdgeProvenance; // "explicit" (you linked) / "inferred" (auto) / "system"
   viaType?: EdgeType;
@@ -102,8 +111,10 @@ export interface StandingFire {
   content: string;
   createdAt: number;
   workspace: "personal" | "company" | "system";
+  workspaceId: string;
   /** Set only when the row is not the caller's own (2.9: "set by Dana, Jul 3, 2026"). */
   actorName?: string;
+  actorKind?: ActorFields["actor_kind"];
   project: string | null;
   score: number;
   /** Present only when the caller asked to explain the ranking (2.9). */
@@ -114,6 +125,10 @@ export interface RecallSearchResult {
   matches: RecallMatch[];
   insight: string;
   semanticUnavailable: boolean;
+  /** Set when search matched words only because Cloudflare's daily AI allowance is used up. */
+  semanticPause?: AiPause;
+  /** Set when the summary was left out because of the daily AI limit. */
+  insightPause?: AiPause;
   queryUsed?: string;
   // Distilled query terms, reused to pick a query-relevant excerpt when a long
   // memory has to be shortened for the response.
@@ -156,7 +171,9 @@ export interface RecallDiagnostics {
   ftsRoute?: "fts" | "fts-bounded" | "like-not-ready" | "like-ineligible-token" | "like-match-budget" | "like-error" | "like-member-first" | "skipped-by-variant";
   /** T-0059: how df/total were obtained on the last recall's term distillation. */
   distillSource?: "fts" | "like" | "scan" | "shortcut";
-  /** What the cross-encoder step did on the last recall; "applied" means one model call reordered the candidates. */
+  /** Why the query has no vector, when embedding it failed; recall itself carries on with words only. */
+  embeddingError?: string;
+  /** What the reranker step did on the last recall; "applied" means one model call reordered the candidates. */
   rerankRoute?: RerankRoute;
   /** Set when single-term keyword evidence was withheld: the term is too common (df over the saturation fraction, or the keyword window filled) or the corpus size was unavailable. */
   rerankEvidence?: "suppressed-saturated" | "suppressed-no-total";
@@ -164,7 +181,7 @@ export interface RecallDiagnostics {
   rerankMs?: number;
 }
 
-export type RerankRoute = "off" | "not-ready" | "too-few" | "exact-id" | "clear-leader" | "attempted" | "applied" | "error" | "timeout";
+export type RerankRoute = "off" | "not-ready" | "paused" | "too-few" | "exact-id" | "clear-leader" | "attempted" | "applied" | "error" | "timeout";
 
 export type RecallStage = "setup" | "querySignals" | "candidateGeneration" | "candidateHydration"
   | "graphExpansion" | "finalHydration" | "selection" | "synthesis" | "total";
@@ -238,8 +255,10 @@ export interface KeywordRow {
   tags: string;
   source: string;
   created_at: number;
-  /** Per query term, how the note holds it: 0 not at all, 1 only inside longer words, 2 as a word of its own. */
-  hits?: ReadonlyMap<string, 0 | 1 | 2>;
+  /** When the text last changed (textAtSql). */
+  text_at?: number;
+  /** Per query term, how the note holds it: 0 not at all, 1 only inside longer words, 2 as a word of its own, 3 as one in its opening. */
+  hits?: ReadonlyMap<string, 0 | 1 | 2 | 3>;
   /** The note holds U+212A or U+0130, which lowercase turns into ASCII: its `hits` are settled from the text (keyword-rows.ts). */
   odd?: boolean;
 }

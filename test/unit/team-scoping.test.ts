@@ -16,17 +16,18 @@ import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
 import { makeTestEnv, makeMemoryKV } from "../helpers/make-env";
 import type { Identity } from "../../src/lib/identity";
 import type { Env } from "../../src/env";
+import { makeIdentity } from "../helpers/make-identity";
 
 const DAY = 86400000;
 const NOW = 400 * DAY;
 
-const identity = (personal: string): Identity => ({
+const identity = (personal: string): Identity => (makeIdentity({
   userId: "u1",
   role: "member",
   personalWorkspaceId: personal,
   companyWorkspaceIds: ["ws-co"],
   defaultShare: "" as const,
-});
+}));
 
 /** Insert an edge row directly, workspace_id included — the unit under test IS that column. */
 function seedEdge(sqlite: SqliteD1, sourceId: string, targetId: string, workspaceId: string) {
@@ -184,7 +185,7 @@ describe("digest rollup partitioning", () => {
   function makeDigestAI() {
     const prompts: string[] = [];
     const run = vi.fn().mockImplementation(async (_model: string, opts: any) => {
-      if (_model === "@cf/baai/bge-small-en-v1.5") return { data: [new Array(384).fill(0.1)] };
+      if (_model === "@cf/google/embeddinggemma-2") return { data: [new Array(512).fill(0.1)] };
       if (opts?.stream) {
         prompts.push(opts.messages[0].content as string);
         const body = new ReadableStream({

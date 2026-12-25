@@ -122,12 +122,12 @@ describe("POST /capture", () => {
     expect(db.entries[0].content).toBe("Test note");
   });
 
-  it("blocks a near-exact duplicate (score ≥ 0.95)", async () => {
+  it("blocks an exact duplicate (score ≥ 0.995)", async () => {
     // The verdict only counts a match whose row the writer's workspace holds.
     db.entries.push({ id: "existing", content: "Duplicate note", tags: "[]", source: "api", created_at: Date.now(), vector_ids: '["existing"]', recall_count: 0, importance_score: 0 });
     const vectorize = makeVectorizeMock({
       query: vi.fn().mockResolvedValue({
-        matches: [{ id: "existing", score: 0.97, metadata: { parentId: "existing" } }],
+        matches: [{ id: "existing", score: 0.997, metadata: { parentId: "existing" } }],
       }),
     });
     env = makeTestEnv(db, { VECTORIZE: vectorize });
@@ -216,12 +216,12 @@ describe("POST /capture", () => {
     expect(tags).toContain("task");
   });
 
-  it("stores flagged duplicate (score 0.85–0.94) with duplicate-candidate tag", async () => {
+  it("stores flagged duplicate (score 0.92–0.99) with duplicate-candidate tag", async () => {
     // The verdict only counts a match whose row the writer's workspace holds.
     db.entries.push({ id: "near", content: "Similar note, earlier", tags: "[]", source: "api", created_at: Date.now(), vector_ids: '["near"]', recall_count: 0, importance_score: 0 });
     const vectorize = makeVectorizeMock({
       query: vi.fn().mockResolvedValue({
-        matches: [{ id: "near", score: 0.88, metadata: { parentId: "near" } }],
+        matches: [{ id: "near", score: 0.943, metadata: { parentId: "near" } }],
       }),
     });
     env = makeTestEnv(db, { VECTORIZE: vectorize });
@@ -246,11 +246,11 @@ describe("POST /capture", () => {
     });
     env = makeTestEnv(db, {
       VECTORIZE: makeVectorizeMock({
-        query: vi.fn().mockResolvedValue({ matches: [{ id: "protected", score: 0.88, metadata: { parentId: "protected" } }] }),
+        query: vi.fn().mockResolvedValue({ matches: [{ id: "protected", score: 0.943, metadata: { parentId: "protected" } }] }),
       }),
       AI: {
         run: vi.fn().mockImplementation(async (model: string) => {
-          if (model.startsWith("@cf/baai/bge")) return { data: [new Array(384).fill(0.1)] };
+          if (model.startsWith("@cf/google/embeddinggemma")) return { data: [new Array(512).fill(0.1)] };
           return new ReadableStream({
             start(c) {
               c.enqueue(new TextEncoder().encode(`data: {"response":${JSON.stringify('{"action":"merge","target_id":"protected","merged_content":"merged"}')}}\n\n`));
