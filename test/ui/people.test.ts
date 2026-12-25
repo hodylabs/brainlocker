@@ -99,6 +99,80 @@ describe("the list", () => {
   });
 });
 
+describe("another email address", () => {
+  const change = (d: Dashboard, id: string, to: string) => { d.ctx.openPerson(id); d.ctx.askPersonEmail(id); d.el("person-email-new").value = to; return d.ctx.runConfirmAction(); };
+  const sent = (d: Dashboard) => posts(d).filter(([path]) => path === "/team/profile").map(([, body]) => body);
+  const answers = (reply: Reply) => ({ answer: (r: Sent) => (r.path === "/team/profile" ? reply : undefined) });
+  const shown = (d: Dashboard) => d.el("person-email-extra").style.display !== "none";
+
+  it("asks with the address there is, says what goes on, and saves the new one", async () => {
+    const d = await open(answers({ body: { ok: true, invites_ended: 0, needs_invite: false } }));
+    d.ctx.openPerson("bo");
+    d.ctx.askPersonEmail("bo");
+    expect([asked(d), shown(d), d.el("person-email-new").value, d.el("person-email-new").focused]).toEqual([true, true, "bo@example.test", 1]);
+    expect(d.el("confirm-body").textContent).toContain("codes by email");
+    expect(d.el("confirm-facts").children.map(words).join()).toContain("remove");
+    d.el("person-email-new").value = "  bo.new@example.test ";
+    // Enter saves, as in any form.
+    await d.el("person-email-new").onkeydown({ key: "Enter" });
+    await settle();
+    expect(sent(d)).toEqual([{ id: "bo", email: "bo.new@example.test" }]);
+    expect([asked(d), shown(d), d.el("person-email-new").value, d.toasts.at(-1)!.message]).toEqual([false, false, "", "Address saved"]);
+  });
+
+  it("keeps the question open with the reason, in the person's language, and sends nothing for an empty or an equal one", async () => {
+    for (const [code, status, en, it] of [["email_taken", 409, "already belongs", "appartiene già"], ["email_invalid", 400, "look like an email", "non sembra"], ["admin_protected", 403, "Only the owner", "Solo il proprietario"]] as const) {
+      for (const [locale, words] of [["en", en], ["it", it]] as const) {
+        const d = await open({ locale, ...answers({ status, body: { ok: false, code, error: "worker words" } }) });
+        await change(d, "bo", "x@example.test");
+        expect([asked(d), d.el("person-email-error").textContent]).toEqual([true, expect.stringContaining(words)]);
+        expect([d.el("confirm-accept-btn").disabled, d.el("person-email-new").value]).toEqual([false, "x@example.test"]);
+      }
+    }
+    const d = await open();
+    await change(d, "bo", " ");
+    expect([asked(d), d.el("person-email-error").textContent, sent(d)]).toEqual([true, "Give the person an email address.", []]);
+    await change(d, "bo", "bo@example.test");
+    expect([asked(d), sent(d)]).toEqual([false, []]);
+  });
+
+  it("offers the link somebody needs, when their invite ended with the address or only codes let them in", async () => {
+    const ended = await open(answers({ body: { ok: true, invites_ended: 1, needs_invite: true } }));
+    await change(ended, "di", "di@example.test");
+    expect(ended.toasts.at(-1)!.message).toContain("1 old invite for them stopped working.");
+    await ended.toasts.at(-1)!.onAction!();
+    expect(posts(ended).at(-1)).toEqual(["/team/members/invite", { id: "di" }]);
+    const coded = await open({ people: [...PEOPLE(), member("eve", "Eve", { emailConfirmed: true })], ...answers({ body: { ok: true, invites_ended: 0, needs_invite: false } }) });
+    coded.ctx.openPerson("eve");
+    coded.ctx.askPersonEmail("eve");
+    expect(coded.el("confirm-facts").children.map(words).join()).toContain("will need a sign-in link");
+    await change(coded, "eve", "eve.new@example.test");
+    expect([coded.toasts.at(-1)!.message, typeof coded.toasts.at(-1)!.onAction]).toEqual([expect.stringContaining("They need a sign-in link"), "function"]);
+  });
+
+  it("may be emptied for a child account only", async () => {
+    const d = await open({ people: [...PEOPLE(), member("kid", "Kid", { child: true })], ...answers({ body: { ok: true, invites_ended: 0 } }) });
+    await change(d, "kid", "");
+    expect(sent(d)).toEqual([{ id: "kid", email: null }]);
+  });
+
+  it("is not offered for the owner to another admin, for another admin, for oneself, or to a role", async () => {
+    const admin = await open({ you: "adm", people: [...PEOPLE(), member("eve", "Eve", { role: "admin" }), member("fay", "Fay", { role: "auditor" })] });
+    expect(["own", "eve", "fay", "adm", "bo"].map((id) => buttons(at(admin, id)).includes("email"))).toEqual([false, false, false, false, true]);
+    const role = await open({ admin: false, can: ["people.see", "people.manage"], people: [member("own", "Olga", { role: "admin" }), member("bo", "Bo", { may: ["suspend", "invite"] })], you: "own" });
+    expect(role.el("people-one-body").innerHTML).not.toContain("askPersonEmail");
+  });
+
+  it("leaves nothing behind when it is cancelled, and says nothing after somebody else signed in", async () => {
+    const d = await open();
+    d.ctx.openPerson("bo");
+    d.ctx.askPersonEmail("bo");
+    d.el("person-email-new").value = "half@";
+    d.ctx.closeConfirm();
+    expect([shown(d), d.el("person-email-new").value, sent(d)]).toEqual([false, "", []]);
+  });
+});
+
 describe("a person's page", () => {
   it("gives the focus to the name, and back to their line", async () => {
     const d = await open();
@@ -110,17 +184,17 @@ describe("a person's page", () => {
 
   it("offers the owner everything, the dangerous ones last, and nothing dangerous about themselves", async () => {
     const d = await open();
-    expect(buttons(at(d, "bo"))).toEqual(["role", "reset", "suspend", "remove"]);
-    expect(buttons(at(d, "adm"))).toEqual(["role", "reset", "suspend", "remove"]);
+    expect(buttons(at(d, "bo"))).toEqual(["role", "reset", "email", "suspend", "remove"]);
+    expect(buttons(at(d, "adm"))).toEqual(["role", "reset", "email", "suspend", "remove"]);
     expect(at(d, "adm")).toContain("pickPersonRole('adm')");
     // Somebody suspended comes back first.
-    expect(buttons(at(d, "cy"))).toEqual(["restore", "reset", "remove"]);
+    expect(buttons(at(d, "cy"))).toEqual(["restore", "reset", "email", "remove"]);
     expect(buttons(at(d, "own"))).toEqual([]);
   });
 
   it("gives an admin no control over roles, over the owner, or over how another admin signs in", async () => {
     const d = await open({ you: "adm", people: [...PEOPLE(), member("eve", "Eve", { role: "admin", signIn: { linked: true, label: "eve@idp.test", linkedAt: DAY } }), member("fay", "Fay", { role: "admin", suspended: true })] });
-    expect(buttons(at(d, "bo"))).toEqual(["reset", "suspend", "remove"]);
+    expect(buttons(at(d, "bo"))).toEqual(["reset", "email", "suspend", "remove"]);
     expect(buttons(at(d, "own"))).toEqual([]);
     const eve = at(d, "eve");
     expect(buttons(eve)).toEqual(["suspend", "remove"]);
@@ -129,7 +203,7 @@ describe("a person's page", () => {
     // Only the owner lets another admin back in.
     expect(buttons(at(d, "fay"))).toEqual(["remove"]);
     expect(at(d, "fay")).toContain(d.ctx.t("team.restoreByOwner"));
-    expect(buttons(at(d, "cy"))).toEqual(["restore", "reset", "remove"]);
+    expect(buttons(at(d, "cy"))).toEqual(["restore", "reset", "email", "remove"]);
     // Their own page is theirs.
     expect(at(d, "adm")).not.toContain(d.ctx.escHtml(d.ctx.t("team.adminProtected")));
   });
@@ -417,7 +491,7 @@ describe("the role of a person", () => {
   it("can only be ended while somebody is suspended", async () => {
     const d = await open({ people: HELD(), answer: (r) => (r.path === "/team/members/role" ? { body: { ok: true, changed: true } } : undefined) });
     session(d);
-    expect(buttons(at(d, "sus"))).toEqual(["role", "restore", "reset", "remove"]);
+    expect(buttons(at(d, "sus"))).toEqual(["role", "restore", "reset", "email", "remove"]);
     await d.ctx.pickPersonRole("sus");
     expect(d.el("confirm-title").textContent).toBe("End the role Auditor of Sue?");
     expect(d.el("confirm-body").textContent).toBe(`${d.ctx.t("person.endRoleBody")} ${d.ctx.t("person.endSuspended")}`);
@@ -459,7 +533,7 @@ describe("the role of a person", () => {
       expect(at(d, id)).toContain(d.ctx.t("team.adminProtected"));
     }
     expect(buttons(at(d, "sus"))).toEqual(["remove"]);
-    expect(buttons(at(await open({ people: HELD() }), "sus"))).toEqual(["role", "restore", "reset", "remove"]);
+    expect(buttons(at(await open({ people: HELD() }), "sus"))).toEqual(["role", "restore", "reset", "email", "remove"]);
   });
 });
 

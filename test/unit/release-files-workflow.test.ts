@@ -102,6 +102,6 @@ it("the steps publish nothing when the check of one file fails", () => {
   for (const f of ["a", "b"]) writeFileSync(join(cwd, "release-files", f), "");
   // Typed into a shell, which goes on after a command that failed.
   const said = (bad: string) => spawnSync("bash", ["-c", `gh() { echo "$1 $2 $3"; [ "$3" != "${bad}" ]; }\n${steps}`], { cwd, encoding: "utf8" }).stdout;
-  expect(said("none")).toContain("release create v0.7.0");
+  expect(said("none")).toContain("release create v0.8.0");
   for (const bad of ["release-files/a", "release-files/b"]) expect(said(bad)).not.toContain("release create");
 });

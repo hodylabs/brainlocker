@@ -1,7 +1,7 @@
 import { isChildSql } from "../family/sql";
 import type { Env } from "../env";
 import { getStatus, withStatus, type MemoryStatus } from "../memory/status";
-import { deleteEntryVectors } from "../vectorize/batch";
+import { deleteOrQueueEntryVectors } from "../vectorize/batch";
 import { NOT_HELD_SQL } from "../quarantine/tags";
 import { reembedOrDegrade, discardUpload } from "./store";
 import type { Config } from "../config";
@@ -12,7 +12,7 @@ import { TRASH_PURGE_ON_FORGET, FORGET_PURGE_ROWS } from "../constants";
 import { noteKept } from "../hold/condition";
 import { goingGuard, planTrash, purgeLimit, purgeTrash, queueTooLarge, readTrashCandidates, trashHookOffset, trashManyStatements, type TrashReason } from "../memory/trash";
 import {
-  auditValidity, NO_VALIDITY_CHANGE, outcomeOf, retractionHook, unretractionHook, type ValidityOutcome,
+  auditValidity, NO_VALIDITY_CHANGE, outcomeOf, retractionHook, unretractionHook, wroteVersion, type ValidityOutcome,
 } from "../memory/validity";
 import { standingTouched } from "../standing/cache";
 
@@ -80,12 +80,7 @@ export async function forgetEntry(
   const done = hook.read(results, trashHookOffset(plan));
   await auditValidity(env, change, done);
 
-  try {
-    if (vectorIds.length) await deleteEntryVectors(env, [{ entryId: id, vectorIds }]);
-    if (queued) await env.OAUTH_KV.delete(queued);
-  } catch (e) {
-    console.error("Vectorize delete failed (non-fatal):", e);
-  }
+  await deleteOrQueueEntryVectors(env, [{ entryId: id, vectorIds }], { queued });
 
   if (opts.purge !== false) {
     try {
@@ -182,12 +177,16 @@ export async function deprecateWithValidity(
   const casColumns = { workspace_id: pinnedWorkspaceId, vector_ids: row.vector_ids ?? null };
   const guard = (p: Params) => buildCasGuard(p, casColumns) + (opts.onlyIf ? ` AND ${opts.onlyIf(p)}` : "");
   const now = Date.now();
-  // D-RET: lands only once this row reads as deprecated, in the same batch.
-  const hook = retractionHook(env, [{ id, workspaceId: pinnedWorkspaceId }], () => `x.tags LIKE '%"status:deprecated"%'`, change, config, now, { cascade: true });
+  const nonce = crypto.randomUUID();
+  // D-RET: lands only with this write, in the same batch. A row that was deprecated already gets no version, so there the tag counts.
+  const landed = getStatus(tags) === "deprecated"
+    ? (p: Params) => `x.tags LIKE '%"status:deprecated"%'` + (opts.onlyIf ? ` AND ${opts.onlyIf(p)}` : "")
+    : wroteVersion(nonce);
+  const hook = retractionHook(env, [{ id, workspaceId: pinnedWorkspaceId }], landed, change, config, now, { cascade: true });
 
   const results = await env.DB.batch([
     snapshotStatement(env, {
-      entryId: id, reason: "status", change, content: { kind: "unchanged" }, nextTags: deprecatedTags, meta: opts.meta, now, guard,
+      entryId: id, reason: "status", change, content: { kind: "unchanged" }, nextTags: deprecatedTags, meta: { ...opts.meta, nonce }, now, guard,
     }),
     (() => {
       const p = new Params();
@@ -203,11 +202,7 @@ export async function deprecateWithValidity(
   const done = hook.read(results, 3);
   await auditValidity(env, change, done);
 
-  try {
-    if (vectorIds.length) await deleteEntryVectors(env, [{ entryId: id, vectorIds }]);
-  } catch (e) {
-    console.error("Vectorize deleteByIds failed during deprecate (non-fatal):", e);
-  }
+  await deleteOrQueueEntryVectors(env, [{ entryId: id, vectorIds }]);
   if (ctx && touchesStanding(tags, deprecatedTags)) standingTouched(env, ctx, config, [pinnedWorkspaceId]);
   return { ok: true, validity: outcomeOf(done) };
 }
@@ -283,7 +278,10 @@ export async function applyStatus(id: string, status: MemoryStatus, env: Env, ch
     env.DB.prepare(`UPDATE entries AS e SET tags = ${tagsIdx}${vectorIdsSet} WHERE e.id = ${idIdx} AND ${buildCasGuard(p, casColumns)}`).bind(...p.values()),
     pruneStatement(env, id, config.VERSION_KEEP),
     ...(hook?.statements ?? []),
-  ]);
+  ]).catch(async (e) => {
+    if (newVectorIdsJson !== undefined) await discardUpload(env, id, JSON.parse(newVectorIdsJson) as string[], true);
+    throw e;
+  });
   if (changesOf(results[1]) === 0) {
     // This call's own upload never became the row's: delete it (its ids are this upload's alone).
     if (newVectorIdsJson !== undefined) await discardUpload(env, id, JSON.parse(newVectorIdsJson) as string[]);

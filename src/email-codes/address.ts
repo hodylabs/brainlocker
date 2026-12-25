@@ -16,6 +16,11 @@
  *    That the sync matched an account by its address, or that the owner agreed to such a match, is no confirmation here, and a
  *    confirmation here says nothing to the sync: the two never read each other.
  *    By hand only the owner and the admin themselves change an admin's address (signInBySql).
+ *  - Everything else hangs on the account and never on the address: passkeys, the links of Google and single sign-on, a token, and what
+ *    they opened. So another address shuts nobody out, and lets nobody in: not who holds the old one, nor who holds the new one. Whoever
+ *    does not trust a way in that is there has to remove it. Unused invites went to the old address and end with it.
+ *  - Somebody the directory sent stays the same person by the names it gave them, whatever address is typed here. Somebody it never sent
+ *    is found by address: after a change its old address is somebody new, and the new one is this account. The sync signs nobody in either way.
  *  - A child account never uses its address: a parent may read a child's mail, and what the child answers has to be the child's own.
  */
 

@@ -41,7 +41,7 @@ Brain Locker can tell the owner when something unusual happens. Open **Settings 
 What to expect:
 
 - **Only the owner is told**, by a notification on devices where they turned those on, and by email if they chose that. It is also in the activity log.
-- **Nobody is blocked**, signed out or slowed down. A warning is a reason to look, not proof that something is wrong.
+- **Nobody is blocked**, signed out or slowed down by a warning. A warning is a reason to look, not proof that something is wrong.
 - A warning says who, what, how many and when. Never which note, what was searched, or in which locker.
 - Brain Locker looks once an hour, and only at what happened after you turned it on. There is at most one warning a day for each kind and person.
 - It does not notice everything. Somebody whose reading grows slowly is not reported.

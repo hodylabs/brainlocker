@@ -196,7 +196,8 @@ describe("R4-B1 (re-graded MINOR): the whole scheduled() invocation's real cost,
     // MOVED 56 -> 52: a digest's sources are marked in the batch that saves it, one call less for each of the four.
     // MOVED 52 -> 61: the vector ids of ten rows are written one by one, right after each upload.
     // MOVED 61 -> 74: the night's place, read once, written before each of its 11 parts and deleted at the end.
-    expect(L.calls.length).toBe(74);
+    // MOVED 74 -> 75: one read of the vectors that wait for the index to show them (src/vectorize/batch.ts).
+    expect(L.calls.length).toBe(75);
     // MOVED 20 -> 21 (T-0089.1.1 round 5): the vectorize-pending failure-count read.
     // MOVED 21 -> 22 -> 21 (T-0089.4.2, Lane W follow-up, then withdrawn): the quarantine rescan
     // pass's own resolveConfig KV read, added then removed with rescan.ts itself.

@@ -43,6 +43,9 @@ describe.runIf(process.env.EVAL_WORKERD === "1")("validity hooks on workerd D1",
       expect((await row("y"))!.valid_until).toBeNull();
       expect(JSON.parse((await row("ins"))!.tags)).toEqual(expect.arrayContaining(["retracted-source", "status:draft"]));
 
+      // Refused: it is retired already, and what the answer depends on does not hold.
+      expect(await applyStatus("x", "deprecated", env, change, DEFAULTS, "w", undefined, (p) => `EXISTS (SELECT 1 FROM entries o WHERE o.id = ${p.add("nobody")})`)).toEqual({ status: "not_found" });
+
       const back = await applyStatus("x", "canonical", env, change, DEFAULTS, "w");
       expect(back).toMatchObject({ status: "ok", validity: { reclosed: [{ id: "y" }], unflagged: 1 } });
       expect((await row("y"))!.valid_until).toBe(2000);

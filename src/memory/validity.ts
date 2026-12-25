@@ -212,6 +212,10 @@ export function windowClosedSql(p: Params, id: string, at: number): string {
 export interface HookRow { id: string; workspaceId: string }
 /** SQL over the retracted row aliased `x`: true once the entry point's own write has landed. */
 export type LandedGuard = (p: Params) => string;
+/** The version with this nonce in its meta is there. The tags alone do not say who wrote them: the write itself may have been refused. */
+export const wroteVersion = (nonce: string): LandedGuard => (p) =>
+  // scope-exempt: by-id: versions of x, which the enclosing statement already pinned
+  `EXISTS (SELECT 1 FROM entry_versions ov WHERE ov.entry_id = x.id AND json_extract(ov.meta, '$.nonce') = ${p.add(nonce)})`;
 export interface ValidityChange { id: string; preview: string; by: string; until: number | null }
 /** A memory built on a retracted one (T-0089.2.4 cascade), flagged or unflagged by a hook. */
 export interface DependentChange { id: string; by: string; demoted: boolean }

@@ -49,6 +49,12 @@ export function parentIdOfVectorId(vectorId: string): string {
   return m ? m[1] : vectorId;
 }
 
+/** Whether `vectorId` has the form newVectorIds gives this entry's vectors. */
+export function isMintedFor(entryId: string, vectorId: string): boolean {
+  const m = /^(.*):[0-9a-f]{8}:\d+$/.exec(vectorId);
+  return !!m && m[1] === (byteLength(entryId) > MAX_ENTRY_ID_BYTES ? bytePrefix(entryId, MAX_ENTRY_ID_BYTES) : entryId);
+}
+
 /** A sort key for tie-breaks between matches that is the same for every upload of a chunk: the
  * entry id and chunk index, without the random per-upload suffix, so recall ordering stays stable. */
 export function vectorSortKey(vectorId: string): string {

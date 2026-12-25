@@ -1,5 +1,5 @@
 import type { Env } from "../env";
-import type { Identity } from "./identity";
+import { extractToken, type Identity } from "./identity";
 import { readTeamParam } from "./scope";
 
 export const CORS_HEADERS = {
@@ -66,8 +66,12 @@ export function readTeamQueryParam(
   return result.teamId;
 }
 
-/** AUTH_TOKEN, or null when there is none. An empty one is none: it must never match a request, nor count as a changed password. */
-export const ownerSecret = (env: Env): string | null => (env.AUTH_TOKEN?.trim() ? env.AUTH_TOKEN : null);
+/** What upstream's setup form offered as AUTH_TOKEN up to its 4.2.5. Everybody can read it on GitHub, so it is nobody's password. */
+export const EXAMPLE_TOKEN = "your_memorable_token_here";
+export const isExampleToken = (token: string | undefined): boolean => token?.trim() === EXAMPLE_TOKEN;
+
+/** AUTH_TOKEN, or null when there is none. An empty one or the example is none: it must never match a request, nor count as a changed password. */
+export const ownerSecret = (env: Env): string | null => (env.AUTH_TOKEN?.trim() && !isExampleToken(env.AUTH_TOKEN) ? env.AUTH_TOKEN : null);
 
 /**
  * Whether the request carries AUTH_TOKEN: `Authorization: Bearer <token>` and nothing else. That alone
@@ -82,7 +86,7 @@ export const ownerSecret = (env: Env): string | null => (env.AUTH_TOKEN?.trim() 
  */
 export function isAuthorized(request: Request, env: Env): boolean {
   const secret = ownerSecret(env);
-  return secret !== null && request.headers.get("Authorization") === `Bearer ${secret}`;
+  return secret !== null && extractToken(request) === secret;
 }
 
 // Anchored so the whole value has to be an integer. parseInt stops at the first

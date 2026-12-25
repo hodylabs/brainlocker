@@ -1,5 +1,5 @@
 import type { Env } from "../env";
-import { ownerSecret } from "./http";
+import { EXAMPLE_TOKEN, isExampleToken, ownerSecret } from "./http";
 import { hashToken } from "./identity";
 import { endSignInsOf } from "./session";
 import { generateToken } from "./team-admin";
@@ -116,6 +116,8 @@ export const OWNER_BY_SECRET_SQL =
  * instead of assuming it is the current owner's.
  *
  * - None set, or an empty one: nothing to do. It is not a change of password.
+ * - The published example: the same. Only where none is recorded yet it is written down, so that the first real one
+ *   counts as a change and ends what somebody made with the example.
  * - Seen before: nothing to do. If it is not the newest, an instance from before a change is still running,
  *   and it must not bring the old password back.
  * - A new one: the secret was changed, so it is the current owner's. If they already had the one before, it
@@ -128,7 +130,9 @@ export const OWNER_BY_SECRET_SQL =
  *   token, else to the brain's first admin. If that person has left it opens nothing until it is changed.
  */
 async function ownerSecretStatements(env: Env, ownerId: string, ownerIsNew: boolean, now: number): Promise<D1PreparedStatement[]> {
-  const secret = ownerSecret(env);
+  const example = isExampleToken(env.AUTH_TOKEN);
+  if (example) console.error("AUTH_TOKEN counts as not set: it is the example value everybody can read on GitHub. Set a random value of your own with `npx wrangler secret put AUTH_TOKEN`, or on a new install a SETUP_CODE. Nothing is lost.");
+  const secret = example ? EXAMPLE_TOKEN : ownerSecret(env);
   if (!secret) return [];
   const hash = await hashToken(secret);
   const record = env.DB.prepare(`INSERT INTO owner_secrets (hash, user_id, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`).bind(hash, ownerId, now);
@@ -136,6 +140,7 @@ async function ownerSecretStatements(env: Env, ownerId: string, ownerIsNew: bool
   const last = await env.DB.prepare(
     `SELECT user_id AS userId, hash = ?1 AS current, EXISTS (SELECT 1 FROM owner_secrets WHERE hash = ?1) AS seen, NOT ${TOKENS_ON_SQL} AS tokensOff FROM owner_secrets ORDER BY created_at DESC, rowid DESC LIMIT 1`,
   ).bind(hash).first<{ userId: string; current: number; seen: number; tokensOff: number }>();
+  if (last && example) return [];
   if (last?.seen) {
     if (!last.current && !last.tokensOff) console.error("This Worker runs with an AUTH_TOKEN that was replaced earlier, so it opens nothing. Set a value never used here before.");
     return [];

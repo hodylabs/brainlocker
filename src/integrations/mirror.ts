@@ -29,7 +29,7 @@ import { scoreWrite } from "../quarantine/score";
 import { heldTagsFor, holdDecision, holdStatements } from "../quarantine/hold";
 import { isHeld } from "../quarantine/tags";
 import { normalizeTagList } from "../tags/system";
-import { deleteEntryVectors } from "../vectorize/batch";
+import { deleteOrQueueEntryVectors } from "../vectorize/batch";
 import { trashedEventsStatement } from "../memory/trash";
 import { findSecret } from "../secrets/guard";
 import { findSensitive, sensitiveMode } from "../secrets/sensitive";
@@ -348,13 +348,7 @@ export function makeMirrorStore(env: Env, writeCtx: WriteContext = OWNER_WRITE_C
         if (heldTags) {
           // No pre-commit re-embed here (saves a model call): a held update is never vectorized.
           // The row's PRIOR vectors are deleted after commit, same as deprecateEntry (5.3 point 1).
-          if (oldVectorIds.length) {
-            try {
-              await deleteEntryVectors(env, [{ entryId: id, vectorIds: oldVectorIds }]);
-            } catch (e) {
-              console.error("Vectorize delete failed after a held mirror update (non-fatal):", e);
-            }
-          }
+          await deleteOrQueueEntryVectors(env, [{ entryId: id, vectorIds: oldVectorIds }]);
           return "updated";
         }
         if (alreadyHeld) {
@@ -526,6 +520,11 @@ export async function runScheduledIntegrationSync(env: Env, resolved?: Readonly<
     const record = await loadIntegration(env, provider.id);
     // A record being disconnected is mid-purge: syncing it would re-create what the purge just trashed.
     if (record && !record.disconnecting) connected.push({ provider, touchedAt: record.updatedAt ?? 0 });
+    // A plain secret from before moves at the record's next write (app-secret.ts), and a purge that stopped halfway has none.
+    else if (record?.credentials?.token && Date.now() - (record.updatedAt ?? 0) > 3_600_000) {
+      await initializeDatabase(env);
+      await updateIntegration(env, provider.id, () => {}, record).catch((e) => console.error(`The secret of ${provider.id} was not moved yet; the next hour tries again:`, e));
+    }
   }
   if (!connected.length) return;
 

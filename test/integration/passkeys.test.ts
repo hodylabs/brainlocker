@@ -1379,6 +1379,24 @@ describe("the setup code", () => {
     expect([await unused(), await keptCodes()]).toEqual([true, [key]]);
   });
 
+  it("says in the sign-in settings that AUTH_TOKEN can be guessed, to the owner only, and never how long it is", async () => {
+    await restart({ SETUP_CODE: CODE });
+    const { browser } = await setUp(new Authenticator(ORIGIN));
+    const status = async (AUTH_TOKEN: string | undefined) => { env = { ...env, AUTH_TOKEN } as Env; return (await as(browser, "GET", "/sign-in/token-status")).body; };
+    const said: string[] = [];
+    for (const m of ["log", "warn", "error"] as const) vi.spyOn(console, m).mockImplementation((...args) => { said.push(args.join(" ")); });
+    await env.DB.prepare(`UPDATE sign_in_state SET value = 'on' WHERE name = 'TOKEN_SIGN_IN'`).run();
+    const [five, most] = [await status("a1b2c"), await status("s".repeat(31))];
+    expect(five.tokenShort).toBe(true);
+    expect(most).toEqual(five);
+    expect(JSON.stringify(five)).not.toContain("a1b2c");
+    expect(said.join()).not.toMatch(/a1b2c|s{31}/);
+    for (const fine of ["s".repeat(32), undefined]) expect((await status(fine)).tokenShort).toBe(false);
+    await env.DB.prepare(`INSERT INTO sign_in_state (name, value, updated_by, updated_at) VALUES ('TOKEN_SIGN_IN', 'off', '', 0) ON CONFLICT (name) DO UPDATE SET value = 'off'`).run();
+    expect((await status("a1b2c")).tokenShort).toBe(false);
+    vi.restoreAllMocks();
+  });
+
   it("says in the sign-in settings when a used code is still not written down outside the database", async () => {
     await restart({ SETUP_CODE: CODE });
     const { browser } = await setUp(new Authenticator(ORIGIN));

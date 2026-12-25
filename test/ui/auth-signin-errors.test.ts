@@ -148,6 +148,12 @@ describe("an address that is not the page's own", () => {
   });
 });
 
+it.each([["en", "Wait a minute"], ["it", "Aspetta un minuto"]] as const)("says to wait when too many tokens were tried from here (%s)", async (locale, words) => {
+  const { ctx, els } = setup(429, { ok: false, code: "too_many_tries" }, locale);
+  await ctx.connect();
+  expect(errorText(els)).toContain(words);
+});
+
 describe("sign-in 401 messages", () => {
   it("tells a suspended member to ask an admin, not to check their token", async () => {
     const { ctx, els } = setup(401, {

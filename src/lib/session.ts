@@ -1,3 +1,4 @@
+import { REMEMBER_DAYS } from "./guesses";
 import { codeOpensSql } from "../email-codes/address";
 import type { Env } from "../env";
 import { GOOGLE_LINK, oidcSetUp, ssoIssuerNow } from "../oidc/client";
@@ -143,13 +144,15 @@ const ROWS_PER_DELETE = 3;
 
 /** Drops expired sign-in rows within the night's remaining rows-written budget, and returns what it spent. */
 export async function cleanupSignIns(env: Env, rowsLeft: number): Promise<number> {
-  const limit = Math.min(NIGHTLY_LIMIT, Math.floor(rowsLeft / ROWS_PER_DELETE / 3));
+  const limit = Math.min(NIGHTLY_LIMIT, Math.floor(rowsLeft / ROWS_PER_DELETE / 4));
   if (limit < 1) return 0;
   const now = Date.now();
   const deleted = await env.DB.batch([
     `DELETE FROM sessions WHERE id_hash IN (SELECT id_hash FROM sessions WHERE expires_at <= ? LIMIT ?) RETURNING 1`,
     `DELETE FROM sign_in_attempts WHERE state_hash IN (SELECT state_hash FROM sign_in_attempts WHERE expires_at <= ? LIMIT ?) RETURNING 1`,
     `DELETE FROM sign_in_invites WHERE token_hash IN (SELECT token_hash FROM sign_in_invites WHERE expires_at <= ? LIMIT ?) RETURNING 1`,
+    // Where the owner's token was used long ago (guesses.ts).
+    `DELETE FROM sign_in_state WHERE name IN (SELECT name FROM sign_in_state WHERE name GLOB 'OWNER_PLACE:*' AND updated_at <= ? - ${REMEMBER_DAYS * 86_400_000} LIMIT ?) RETURNING 1`,
   ].map((sql) => env.DB.prepare(sql).bind(now, limit)));
   return ROWS_PER_DELETE * deleted.reduce((n, r) => n + (r.results?.length ?? 0), 0);
 }

@@ -5,6 +5,7 @@ import type { Env } from "../../src/env";
 import { initializeDatabase, resetDatabaseInit } from "../../src/db/init";
 import { ensureTenantBootstrap } from "../../src/lib/tenancy";
 import { loadIntegration, updateIntegration } from "../../src/integrations/framework";
+import { runScheduledIntegrationSync } from "../../src/integrations/mirror";
 import { ImapClient } from "../../src/integrations/imap";
 import { tokenOf } from "../../src/integrations/app-secret";
 import { resetSettingsKey, resetSettingsKeyCache, saveAppSecret, saveSetting } from "../../src/settings/secrets";
@@ -134,6 +135,43 @@ describe("a connected app's secret", () => {
     expect(await token()).toBe(TOKEN);
     expect((await sync()).data).toMatchObject({ ok: true, created: 0 });
     expect(await noteCount()).toBe(2);
+  });
+
+  it("saved plain, with a disconnect that stopped halfway: no sync takes it, and the hourly run moves its secret all the same", async () => {
+    await connect();
+    await sync();
+    await asBefore();
+    await env.OAUTH_KV.put(KEY, JSON.stringify({ ...JSON.parse(await kvText()), disconnecting: { purged: 1, skipped: 0 } }));
+    const before = JSON.parse(await kvText());
+    fetched = [];
+    await runScheduledIntegrationSync(env);
+    expect(fetched).toEqual([]);
+    expect(await kvText()).not.toContain(TOKEN);
+    expect(await token()).toBe(TOKEN);
+    const { credentials: _old, ...rest } = before;
+    expect(JSON.parse(await kvText())).toMatchObject(rest);
+    // One that somebody is pressing right now is left alone.
+    await asBefore(TOKEN, Date.now());
+    await runScheduledIntegrationSync(env);
+    expect(await kvText()).toContain(TOKEN);
+  });
+
+  it("moving it for a stopped disconnect fails: the other apps still sync, and the plain one stays", async () => {
+    await connect();
+    await asBefore();
+    await env.OAUTH_KV.put(KEY, JSON.stringify({ ...JSON.parse(await kvText()), disconnecting: { purged: 1, skipped: 0 } }));
+    const calendar = "https://calendar.google.com/calendar/ical/x/private-abc/basic.ics";
+    await env.OAUTH_KV.put("integrations:calendar-google", JSON.stringify({
+      provider: "calendar-google", authKind: "token", credentials: { token: "", secretId: await saveAppSecret(env, "calendar-google", calendar, "u") }, config: {}, status: "connected",
+      workspaceName: "x", lastSyncedAt: null, lastSyncError: null, itemMap: {}, createdAt: 1, updatedAt: 1,
+    }));
+    fetched = [];
+    const put = env.OAUTH_KV.put;
+    env.OAUTH_KV.put = (async (k: string, ...rest: [any]) => { if (k === KEY) throw new Error("KV PUT failed"); return put.call(env.OAUTH_KV, k, ...rest); }) as any;
+    await runScheduledIntegrationSync(env);
+    env.OAUTH_KV.put = put;
+    expect(fetched).toEqual([calendar]);
+    expect(await token()).toBe(TOKEN);
   });
 
   it("cannot be sealed now: the plain one stays, the item map is saved, and the write after moves it", async () => {

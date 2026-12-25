@@ -56,7 +56,7 @@ export async function handleLedgerRoutes(
       env.DB.prepare(count.sql).bind(...count.bindings).first() as Promise<{ total: number } | null>,
     ]);
     const rows = (results as Record<string, unknown>[]).map(parseDecisionListRow);
-    noteRead(auth, rows.length, { covered: scope.bindings });
+    noteRead(auth, results, { covered: scope.bindings });
 
     return json({
       ok: true,

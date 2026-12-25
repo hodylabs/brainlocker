@@ -17,7 +17,8 @@ import { queueWeeklySummaries } from "./family/alerts";
 import { nextInsightTeam, runWeeklyInsights } from "./insight/weekly";
 import { INSIGHT_ACCRUAL_CRON, INSIGHT_TEAM_WEEKLY_CRON, INSIGHT_WEEKLY_CRON } from "./insight/schedule";
 import { resolveConfig } from "./config";
-import { grantOf, resolveIdentityFromToken } from "./lib/identity";
+import { guessedTooOften, rememberPlace, tooManyTries } from "./lib/guesses";
+import { extractToken, grantOf, resolveIdentityFromToken } from "./lib/identity";
 import { noteSign } from "./warnings/signs";
 import { apiHandler } from "./mcp/handler";
 import { registerApp } from "./oauth/register";
@@ -51,8 +52,10 @@ export type { Env } from "./env";
  */
 export async function resolveExternalToken({ token, request, env }: { token: string; request: Request; env: unknown }, resource: string) {
   const e = env as Env;
-  if (await refusedLately(request, token)) return null;
+  // Counted once already where the fetch below read the same key. This is for one that only the library read.
+  if (await guessedTooOften(request, e, token) || await refusedLately(request, token)) return null;
   const identity = await resolveIdentityFromToken(token, e);
+  if (identity) await rememberPlace(request, e, identity);
   if (identity) return { props: { userId: identity.userId, via: "token" as const }, audience: resource };
   // An app's own access token that ran out has three parts, and is no attempt to sign in.
   // Nor is it remembered as refused: a new one can take a moment to reach every Cloudflare location.
@@ -155,6 +158,8 @@ const app = {
     const sendActivity = deliverAfter(env, ctx);
     const flushAiUse = flushAiUseAfter(env, ctx);
     try {
+      // Every way that takes a key in the header, /mcp too, before anything looks at it. The form at /oauth/authorize asks for itself.
+      if (await guessedTooOften(req, env, extractToken(req))) return tooManyTries();
       if (url.pathname === "/oauth/register" && req.method === "POST") {
         return await registerApp(req, env, (checked, to) => providerFor(url).fetch(checked, to as any, ctx));
       }

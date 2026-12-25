@@ -829,7 +829,7 @@ export async function handleAdminRoutes(
     const { results } = await env.DB.prepare(
       `SELECT 'admin' AS kind, ae.id AS event_id, ae.event AS event, ae.actor_id AS actor_id,
               ae.target_user_id AS subject_id, '' AS entry_id, NULL AS title,
-              ae.payload AS payload, ae.created_at AS created_at, ae.workspace_id AS workspace_id
+              ae.payload AS payload, ae.created_at AS created_at, ae.workspace_id AS workspace_id, NULL AS note_locker
          FROM admin_events ae
         WHERE ${auditor
           ? `ae.event IN (SELECT value FROM json_each(?)) AND (COALESCE(ae.workspace_id, '') = '' OR COALESCE((SELECT p.kind FROM workspaces p WHERE p.id = ae.workspace_id), CASE WHEN ae.event IN (SELECT value FROM json_each(?)) THEN 'company' END) = 'company')`
@@ -839,7 +839,7 @@ export async function handleAdminRoutes(
                OR ?)`}
        UNION ALL
        SELECT 'entry', ev.id, ev.event, ev.actor_id, '', ev.entry_id,
-              ${auditor ? "NULL" : "substr(m.content, 1, 160)"}, ev.payload, ev.created_at, ''
+              ${auditor ? "NULL" : "substr(m.content, 1, 160)"}, ev.payload, ev.created_at, '', m.workspace_id
          FROM entry_events ev
          JOIN entries m ON m.id = ev.entry_id AND m.${scope.clause}
         WHERE ev.event IN ('shared', 'unshared', 'insight_confirmed', 'insight_dismissed')
@@ -855,7 +855,7 @@ export async function handleAdminRoutes(
     ).bind(...(auditor ? [JSON.stringify(AUDITOR_EVENTS), JSON.stringify(SHARED_LOCKER_EVENTS)] : [JSON.stringify(auth.companyWorkspaceIds), isOwner ? 1 : 0]), ...scope.bindings, auth.userId, mine, mine, limit, offset).all();
 
     const rows = results as Record<string, unknown>[];
-    noteRead(auth, rows.filter(r => r.title != null).length, { covered: scope.bindings });
+    noteRead(auth, rows.filter(r => r.title != null).map(r => ({ id: r.entry_id, workspace_id: r.note_locker })), { covered: scope.bindings });
     // Resolved once for the page, and through lookupAuditNames rather than
     // listRoster: see that function. `actor` and `subject` are NAMES OR NULL,
     // never ids, the rule Phase 2 established for the roster and Phase 3 for
@@ -1186,7 +1186,7 @@ export async function handleAdminRoutes(
 
     const [rows, totalRow] = await Promise.all([
       env.DB.prepare(
-        `SELECT id, content, source, created_at, recall_count
+        `SELECT id, content, source, created_at, recall_count, workspace_id
          FROM entries WHERE ${scope.clause} AND ${exclusions}
          ORDER BY recall_count DESC, created_at DESC LIMIT ?`,
       ).bind(...scope.bindings, limit).all(),
@@ -1196,7 +1196,7 @@ export async function handleAdminRoutes(
       ).bind(...scope.bindings).first() as Promise<Record<string, any> | null>,
     ]);
 
-    noteRead(auth, rows.results.length, { covered: scope.bindings });
+    noteRead(auth, rows.results, { covered: scope.bindings });
     return json({
       ok: true,
       total_recalls: Number(totalRow?.total ?? 0),
@@ -1341,6 +1341,7 @@ export async function handleAdminRoutes(
     // source deleted after the edge was written still surfaces as a row, the
     // edges table has no foreign keys, so an edge can outlive its target, and
     // the reviewer needs to be told the source is gone rather than shown a gap.
+    const shownSources: Record<string, any>[] = [];
     const sourcesByInsight = new Map<string, ({ id: string; content: string } | { id: string; missing: true })[]>();
     if (pageIds.length) {
       // The scope goes in the JOIN's ON clause, not the WHERE. Only `e.source_id`
@@ -1368,14 +1369,15 @@ export async function handleAdminRoutes(
       const sourceRows: Record<string, any>[] = [];
       for (let i = 0; i < pageIds.length; i += step) {
         const ids = pageIds.slice(i, i + step);
-        // scope-outer-join: the edges alias e is pinned by source_id IN (the scoped insight page above), so every row here already belongs to the caller; the entries alias m is reached by a LEFT JOIN and its clause is in the ON, which nulls a column rather than dropping a row. That is sufficient HERE and only here, because m contributes exactly one column: `content`. The row itself, and the `id` beside it, come from `e.target_id`, an edge of the caller's own insight, so an unreadable source renders as { missing: true }, which is what a source DELETED after the edge was written renders as, and what GET /entry answers for that id. A WHERE predicate would drop those rows and take the "missing" signal with them
+        // scope-outer-join: the edges alias e is pinned by source_id IN (the scoped insight page above), so every row here already belongs to the caller; the entries alias m is reached by a LEFT JOIN and its clause is in the ON, which nulls a column rather than dropping a row. That is sufficient HERE and only here, because m contributes two columns: `content`, and `workspace_id`, which only the access log reads. The row itself, and the `id` beside it, come from `e.target_id`, an edge of the caller's own insight, so an unreadable source renders as { missing: true }, which is what a source DELETED after the edge was written renders as, and what GET /entry answers for that id. A WHERE predicate would drop those rows and take the "missing" signal with them
         sourceRows.push(...(await env.DB.prepare(
-          `SELECT e.source_id AS insight_id, e.target_id AS id, m.content AS content
+          `SELECT e.source_id AS insight_id, e.target_id AS id, m.content AS content, m.workspace_id AS workspace_id
            FROM edges e LEFT JOIN entries m ON m.id = e.target_id AND m.${mScope.clause}
            WHERE e.type = 'drawn_from' AND e.source_id IN (${ids.map(() => "?").join(",")})`,
         ).bind(...mScope.bindings, ...ids).all()).results as Record<string, any>[]);
       }
       for (const r of sourceRows) {
+        if (r.content != null) shownSources.push(r);
         const list = sourcesByInsight.get(r.insight_id as string) ?? [];
         list.push(
           r.content == null
@@ -1386,8 +1388,7 @@ export async function handleAdminRoutes(
       }
     }
 
-    const shownSources = [...sourcesByInsight.values()].flat().filter(source => "content" in source).length;
-    noteRead(auth, pageRows.length + shownSources, { covered: scope.bindings });
+    noteRead(auth, [...pageRows, ...shownSources], { covered: scope.bindings });
 
     // Exactly GET /list's layer rule, because it is literally that function
     // (src/lib/scope.ts). The client cannot infer this itself: it holds no
@@ -1456,7 +1457,7 @@ export async function handleAdminRoutes(
     const now = Date.now();
     const [rows, countRow] = await Promise.all([
       env.DB.prepare(
-        `SELECT id, content, tags, source, created_at, when_at, valid_until, COALESCE(updated_at, created_at) AS last_updated
+        `SELECT id, workspace_id, content, tags, source, created_at, when_at, valid_until, COALESCE(updated_at, created_at) AS last_updated
          FROM entries
          WHERE ${STALE_REVIEW_SQL} AND ${scope.clause}
          ORDER BY COALESCE(updated_at, created_at) ASC LIMIT ? OFFSET ?`,
@@ -1466,7 +1467,7 @@ export async function handleAdminRoutes(
       ).bind(...scope.bindings).first() as Promise<Record<string, any> | null>,
     ]);
 
-    noteRead(auth, rows.results.length, { covered: scope.bindings });
+    noteRead(auth, rows.results, { covered: scope.bindings });
     return json({
       ok: true,
       // Oldest-touched first: the least recently confirmed claim is the one most
@@ -1554,7 +1555,7 @@ export async function handleAdminRoutes(
     // validity: current: a replaced loop is not open (5.5)
     const [rows, countRow] = await Promise.all([
       env.DB.prepare(
-        `SELECT id, content, tags, source, created_at FROM entries
+        `SELECT id, workspace_id, content, tags, source, created_at FROM entries
          WHERE ${directionSql} AND ${scope.clause}
          ORDER BY created_at DESC LIMIT ? OFFSET ?`,
       ).bind(...scope.bindings, limit, offset).all(),
@@ -1564,7 +1565,7 @@ export async function handleAdminRoutes(
       ).bind(...scope.bindings).first() as Promise<Record<string, any> | null>,
     ]);
 
-    noteRead(auth, rows.results.length, { covered: scope.bindings });
+    noteRead(auth, rows.results, { covered: scope.bindings });
     return json({
       ok: true,
       entries: (rows.results as Record<string, any>[]).map(r => {
@@ -1646,7 +1647,7 @@ export async function handleAdminRoutes(
     // validity: current: a replaced "dentist Tuesday" must not appear in GET /due (5.5)
     const [overdueRows, overdueCount, upcomingRows, upcomingCount] = await Promise.all([
       env.DB.prepare(
-        `SELECT id, content, tags, when_at, when_kind, when_source, when_label FROM entries
+        `SELECT id, content, tags, when_at, when_kind, when_source, when_label, workspace_id FROM entries
          WHERE ${dueSql(now)} AND when_at < ? AND ${scope.clause}
          ORDER BY when_at ASC LIMIT ?`,
       ).bind(now, ...scope.bindings, DUE_FEED_LIMIT).all(),
@@ -1656,7 +1657,7 @@ export async function handleAdminRoutes(
       ).bind(now, ...scope.bindings).first() as Promise<Record<string, any> | null>,
       // validity: current: a replaced "dentist Tuesday" must not appear in the upcoming feed either (5.5)
       env.DB.prepare(
-        `SELECT id, content, tags, when_at, when_kind, when_source, when_label FROM entries
+        `SELECT id, content, tags, when_at, when_kind, when_source, when_label, workspace_id FROM entries
          WHERE ${dueSql(now)} AND when_at >= ? AND when_at <= ? AND ${scope.clause}
          ORDER BY when_at ASC LIMIT ?`,
       ).bind(now, upcomingBefore, ...scope.bindings, DUE_FEED_LIMIT).all(),
@@ -1666,7 +1667,7 @@ export async function handleAdminRoutes(
       ).bind(now, upcomingBefore, ...scope.bindings).first() as Promise<Record<string, any> | null>,
     ]);
 
-    noteRead(auth, overdueRows.results.length + upcomingRows.results.length, { covered: scope.bindings });
+    noteRead(auth, [...overdueRows.results, ...upcomingRows.results], { covered: scope.bindings });
     return json({
       ok: true,
       overdue: (overdueRows.results as Record<string, any>[]).map(rowShape),
@@ -1734,11 +1735,11 @@ export async function handleAdminRoutes(
     if (limit instanceof Response) return limit;
 
     // Locker by locker, each from its own position, as the nights do.
-    const candidates: WhenCandidate[] = [];
+    const candidates: (WhenCandidate & { workspace_id: string })[] = [];
     for (const id of new Set(scopeWhere(auth).bindings)) {
       if (candidates.length >= limit) break;
       const own = { clause: "workspace_id = ?", bindings: [id] };
-      candidates.push(...await fetchWhenCandidates(env, await readWhenCursor(env, id), own, limit - candidates.length));
+      candidates.push(...(await fetchWhenCandidates(env, await readWhenCursor(env, id), own, limit - candidates.length)).map(c => ({ ...c, workspace_id: id })));
     }
 
     const cfg = await resolveConfig(env);
@@ -1760,7 +1761,7 @@ export async function handleAdminRoutes(
       // first hiccup.
     }
 
-    noteRead(auth, verdicts.length, { covered: scopeWhere(auth).bindings });
+    noteRead(auth, candidates, { covered: scopeWhere(auth).bindings });
     return json({ ok: true, candidates: verdicts });
   }
 
@@ -2044,7 +2045,7 @@ export async function handleAdminRoutes(
     // draw query — a candidate accrued clean can be held by the time this preview reads it.
     const { results } = await env.DB.prepare(
       `SELECT c.id, c.a_id, c.b_id, c.score, a.content AS a_content, b.content AS b_content,
-              a.tags AS a_tags, b.tags AS b_tags
+              a.tags AS a_tags, b.tags AS b_tags, a.workspace_id AS a_locker, b.workspace_id AS b_locker
        FROM insight_candidates c
        JOIN entries a ON a.id = c.a_id
        JOIN entries b ON b.id = c.b_id
@@ -2080,6 +2081,7 @@ export async function handleAdminRoutes(
     const writtenThisRun: string[] = recentInsightRows.map(r => rawInsightText(r.content));
 
     const candidates = [];
+    const usedForText: { id: unknown; workspace_id: unknown }[] = [];
     // Reasons over every row the query returned, deliberately past the three
     // production would ever write (src/insight/weekly.ts's own
     // MAX_INSIGHTS_PER_RUN cap), seeing candidates four and beyond is how the
@@ -2134,6 +2136,7 @@ export async function handleAdminRoutes(
       // reached only after production's loop would already have broken),
       // then D2's novelty floor, then acceptance. A decline or a failed call
       // is definitive regardless of where it falls in that order.
+      if (result.outcome === "insight") usedForText.push({ id: row.a_id, workspace_id: row.a_locker }, { id: row.b_id, workspace_id: row.b_locker });
       let would_write = false;
       let reason: string | null = null;
       if (result.outcome === "declined") {
@@ -2171,7 +2174,7 @@ export async function handleAdminRoutes(
       });
     }
 
-    noteRead(auth, candidates.filter(c => c.text !== null).length, { covered: scope.bindings });
+    noteRead(auth, usedForText, { covered: scope.bindings });
     return json({ ok: true, candidates });
   }
 

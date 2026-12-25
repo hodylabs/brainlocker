@@ -1,5 +1,4 @@
 import type { Env } from "../env";
-import { noteRead } from "../access-log/log";
 import { approveRequest, countRequests, dismissRequest, listRequests, rejectRequest, withdrawRequest, type DecisionResult } from "../approvals/requests";
 import { json } from "../lib/http";
 import { requireIdentity } from "../lib/identity";
@@ -13,17 +12,8 @@ export async function handleApprovalsRoutes(request: Request, url: URL, env: Env
     const auth = await requireIdentity(request, env);
     if (auth instanceof Response) return auth;
     const view = url.searchParams.get("view") ?? "to_review";
-    // By the locker it would join, without the note's ID: until somebody approves it, the note is in the author's My Locker.
-    if (view === "to_review") {
-      const list = await listRequests(env, auth, view);
-      noteRead(auth, list.requests.map(r => ({ workspace_id: r.team.id })));
-      return json({ ok: true, ...list });
-    }
-    if (view === "mine") {
-      const list = await listRequests(env, auth, view);
-      noteRead(auth, list.requests.length, { covered: [auth.personalWorkspaceId] });
-      return json({ ok: true, ...list });
-    }
+    if (view === "to_review") return json({ ok: true, ...await listRequests(env, auth, view) });
+    if (view === "mine") return json({ ok: true, ...await listRequests(env, auth, view) });
     return json({ ok: false, error: "view must be to_review or mine" }, 400);
   }
 

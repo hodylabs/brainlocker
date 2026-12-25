@@ -1,8 +1,9 @@
 import { APP_RULE, appOf } from "../app-rules/apps";
 import { APP_BLOCKED } from "../app-rules/check";
 import type { Env } from "../env";
-import { ownerSecret } from "../lib/http";
-import { AUTH_TOKEN_OPENS_NOBODY, ensureIdentityReady, hashToken, NO_PASSKEY, resolveIdentityFromToken, TOKENS_ARE_OFF } from "../lib/identity";
+import { guessedTooOften, rememberPlace, TOO_MANY_TRIES, WAIT_MS } from "../lib/guesses";
+import { isExampleToken, ownerSecret } from "../lib/http";
+import { AUTH_TOKEN_OPENS_NOBODY, ensureIdentityReady, EXAMPLE_NO_LONGER_WORKS, hashToken, NO_PASSKEY, resolveIdentityFromToken, TOKENS_ARE_OFF } from "../lib/identity";
 import { networkRefusal } from "../networks/check";
 import { NETWORKS } from "../networks/sql";
 import { tokensOff } from "../lib/token-setting";
@@ -187,15 +188,20 @@ async function authorize(request: Request, env: Env, ways: SignInWay[], query: U
   if (request.method === "POST") {
     const form = await request.formData();
     const password = String(form.get("password") ?? "").trim();
+    if (await guessedTooOften(request, env, password)) {
+      return new Response(loginHtml(tool, TOO_MANY_TRIES, ways, query), { status: 429, headers: { "Content-Type": "text/html", "Retry-After": String(WAIT_MS / 1000) } });
+    }
     // Taken before the token is looked up: a setup code that replaces it meanwhile writes a later moment down, which refuses this.
     const signedInAt = Date.now();
     const identity = await resolveIdentityFromToken(password, env);
     if (!identity) {
       if (password) await noteSign(env, "failed_sign_ins");
-      return new Response(loginHtml(tool, password && password === ownerSecret(env) ? AUTH_TOKEN_OPENS_NOBODY : "Invalid token", ways, query), {
+      const why = isExampleToken(password) ? EXAMPLE_NO_LONGER_WORKS : password && password === ownerSecret(env) ? AUTH_TOKEN_OPENS_NOBODY : "Invalid token";
+      return new Response(loginHtml(tool, why, ways, query), {
         status: 401, headers: { "Content-Type": "text/html" },
       });
     }
+    await rememberPlace(request, env, identity);
     const asOwner = password === ownerSecret(env);
     if (!asOwner) {
       // /mcp refuses such a connection anyway (refuseBySignInPolicy). This is where the person can act on it.

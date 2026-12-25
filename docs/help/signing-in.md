@@ -240,3 +240,10 @@ For an app that is not in Google's own list, such as this one, Google calls it a
 ## Signing in with a token
 
 A Brain Locker that was set up with the secret `AUTH_TOKEN` and no setup code also lets people sign in with a token. Once everyone has a passkey, Google or single sign-on, the owner can turn this off in **Settings > Sign-in > Token sign-in**. The page first shows who would be left without a way in.
+
+**Is your `AUTH_TOKEN` short?** You chose it yourself, so somebody could guess it. If it has fewer than 32 characters, that page tells you, and only you. What to do:
+
+- **Best:** add a passkey, then turn token sign-in off.
+- **To keep tokens:** set `AUTH_TOKEN` in your Cloudflare account to a new random value of at least 32 characters. That ends your passkeys, sign-in links, sessions, script keys and backup tokens. Sign in with the new value and set them up again.
+
+**"Too many different tokens were tried from your network":** after 10 different short tokens in a minute, more short ones from the same internet address have to wait for up to a minute. You see it if you mistyped yours very often, or if somebody who shares your address is guessing. Passkeys, Google, single sign-on, connected AI apps and longer tokens are never held up, and neither is the owner where they used their token in the last 90 days. If that was through a VPN or from a CI service, everybody behind that address can guess without waiting for those 90 days. This slows a guesser down but does not stop one: they can use many addresses, and Cloudflare runs several copies of your Brain Locker that each count by themselves. A long token, or token sign-in turned off, does.

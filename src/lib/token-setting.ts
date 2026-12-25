@@ -33,14 +33,15 @@ export async function methodsOffNow(env: Env): Promise<(method: Method) => boole
 export const methodOff = async (env: Env, method: Method): Promise<boolean> =>
   !!(await env.DB.prepare(`SELECT 1 FROM sign_in_state WHERE name = ? AND value = 'off'`).bind(METHOD_ROWS[method]).first());
 
-const MIN_SETUP_CODE_LENGTH = 32;
+/** From this length on a random value cannot be guessed: for SETUP_CODE the least it takes, for AUTH_TOKEN what the owner is told (src/lib/guesses.ts). */
+export const LONG_ENOUGH = 32;
 
 /** SETUP_CODE while it can be used at all, or null. It is no token: src/passkeys/setup.ts is the only place that accepts it. */
 export function setupCode(env: Env): string | null {
   const code = env.SETUP_CODE?.trim();
   if (!code) return null;
-  if (code.length >= MIN_SETUP_CODE_LENGTH && code !== env.AUTH_TOKEN?.trim()) return code;
-  console.error(`SETUP_CODE counts as not set: it has to be at least ${MIN_SETUP_CODE_LENGTH} characters, and not the same as AUTH_TOKEN.`);
+  if (code.length >= LONG_ENOUGH && code !== env.AUTH_TOKEN?.trim()) return code;
+  console.error(`SETUP_CODE counts as not set: it has to be at least ${LONG_ENOUGH} characters, and not the same as AUTH_TOKEN.`);
   return null;
 }
 

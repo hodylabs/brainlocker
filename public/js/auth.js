@@ -44,6 +44,7 @@ async function connect() {
       // code at all, which falls through to the message it always sent.
       const body = await res.json().catch(() => ({}))
       if (body.code === 'secret_replaced') throw new Error(t('auth.secretReplaced'))
+      if (body.code === 'example_token') throw new Error(t('auth.exampleToken'))
       if (body.code === 'tokens_off') {
         setTokenSignIn(false)
         offerSingleSignOn()
@@ -55,6 +56,7 @@ async function connect() {
         ),
       )
     }
+    if (res.status === 429 && (await res.json().catch(() => ({}))).code === 'too_many_tries') throw new Error(t('auth.tooManyTries'))
     if (!res.ok) throw new Error((typeof networkRefusalOf === 'function' && (await networkRefusalOf(res))) || t('auth.serverError', { status: res.status }))
     const goesOn = !pageOpened || (await isSamePerson(url, tok))
     localStorage.setItem('sb_url', url)

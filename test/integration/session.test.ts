@@ -322,7 +322,7 @@ describe("nightly cleanup", () => {
 
   it("stays inside what the night has left", async () => {
     await expire(50);
-    expect(await cleanupSignIns(env, 90)).toBe(30);
+    expect(await cleanupSignIns(env, 120)).toBe(30);
     expect(await count()).toBe(40);
     const before = sqlite.issued.length;
     expect(await cleanupSignIns(env, 8)).toBe(0);

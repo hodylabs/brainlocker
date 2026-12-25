@@ -94,6 +94,7 @@ const ROLES_ALLOWED = {
     "lib/team-policy.ts": 1, "lib/scope.ts": 1, "lib/entry-access.ts": 1, "brief/changes.ts": 2, "contradictions/pairs.ts": 2, "capture/share.ts": 1, "memory/trash-list.ts": 1, "moves/merge.ts": 2,
     "approvals/requests.ts": 1, "leavers/share.ts": 2, "notify/sources.ts": 2, "people/lockers.ts": 1, "teams/delete.ts": 1,
   },
+  "gives nothing: only spares the database a question for whoever cannot be the owner": { "lib/guesses.ts": 1 },
   "asked again by the statement that writes": { "lib/export-tokens.ts": 1, "lockers/switches.ts": 1, "oidc/flow.ts": 1 },
   "about the account that is changed: only the owner changes whoever is more than a member, and the last admin stays": {
     "lib/team-admin.ts": 22, "people/role.ts": 23, "people/holders.ts": 1, "people/manager.ts": 2, "family/members.ts": 4, "scim/groups.ts": 5, "scim/people.ts": 2, "scim/settle.ts": 4, "routes/scim.ts": 1, "routes/email-codes.ts": 1, "email-codes/address.ts": 1,
@@ -140,7 +141,7 @@ const OWNER_ALLOWED = {
   },
   "never held to the rules of a business, which would shut out the only person who can change them": { "lib/sso-rules.ts": 3 },
   "asked again by the statement that writes, or to leave the owner's account alone": {
-    "backup/run.ts": 2, "email-codes/address.ts": 2, "email-codes/codes.ts": 2, "family/members.ts": 8, "leavers/kept.ts": 2, "leavers/share.ts": 6, "license/used-by.ts": 3, "license/waiting.ts": 1, "lib/export-tokens.ts": 2, "lib/organization-settings.ts": 2, "lib/sign-in-methods.ts": 4,
+    "backup/run.ts": 2, "email-codes/address.ts": 2, "email-codes/codes.ts": 2, "family/members.ts": 8, "leavers/kept.ts": 2, "leavers/share.ts": 6, "license/used-by.ts": 3, "license/waiting.ts": 1, "lib/export-tokens.ts": 2, "lib/guesses.ts": 2, "lib/organization-settings.ts": 2, "lib/sign-in-methods.ts": 4,
     "lib/team-admin.ts": 34, "lockers/switches.ts": 1, "moves/drain.ts": 2, "moves/merge.ts": 9, "notify/sources.ts": 2, "oauth/connected-apps.ts": 2, "oauth/sign-in-settings.ts": 1, "oidc/flow.ts": 11, "passkeys/setup.ts": 3, "passkeys/store.ts": 9,
     "people/erase.ts": 1, "people/lockers.ts": 6, "people/role.ts": 6, "scim/groups.ts": 8, "scim/people.ts": 3, "scim/settle.ts": 3, "scim/token.ts": 2, "siem/events.ts": 2, "teams/delete.ts": 4, "warnings/check.ts": 2,
   },

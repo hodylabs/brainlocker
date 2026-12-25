@@ -47,7 +47,7 @@ describe("shared brief domain", () => {
 
   it("formats an empty brief as the quiet state and omits empty sections", () => {
     expect(formatAgentBrief({})).toBe("Nothing needs attention.");
-    const text = formatAgentBrief({ loops: { total: 1, items: [{ id: "x", content: "Do it" }] } });
+    const text = formatAgentBrief({ loops: { total: 1, items: [{ id: "x", content: "Do it", workspace_id: "" }] } });
     expect(text).toContain("You owe");
     expect(text).not.toContain("Due");
   });

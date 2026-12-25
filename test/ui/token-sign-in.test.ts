@@ -226,6 +226,17 @@ describe("the owner's switch", () => {
     expect((await open({}, undefined, locale)).run("t")("tokenSignIn.setupCodeNotKept")).toContain(words);
   });
 
+  it.each([["en", "can be guessed", "random value"], ["it", "indovinare", "valore casuale"]] as const)("warns the owner of a short AUTH_TOKEN, with what to do, only when the Worker says so (%s)", async (locale, words, cure) => {
+    const line = (d: { el: (id: string) => any }) => d.el("token-sign-in-short");
+    expect(line(await open({}, undefined, locale)).hidden).toBe(true);
+    const d = await open({ tokenShort: true }, undefined, locale);
+    expect(line(d).hidden).toBe(false);
+    for (const said of [words, cure]) expect(d.run("t")("tokenSignIn.short")).toContain(said);
+    // Nothing is taken away from them.
+    expect([d.el("token-sign-in-select").value, d.el("token-sign-in-select").disabled]).toEqual(["on", false]);
+    expect(HTML).toMatch(/<p class="inline-error" id="token-sign-in-short" data-i18n="tokenSignIn.short" hidden>/);
+  });
+
   it("says that a changed AUTH_TOKEN signed nobody out, only when the Worker reports it", async () => {
     // A Worker that does not send the field yet counts as false.
     expect((await open({ tokenSignIn: "off" })).el("token-sign-in-secret").hidden).toBe(true);

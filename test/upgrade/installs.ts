@@ -14,8 +14,8 @@ import { fill, type Filled } from "./fill";
 import { differences, look, openTab, type Seen } from "./use";
 import { as, bearer, connect, enrol, mailedCode, mcp, must, open, ORIGIN, OWNER_TOKEN, refresh, signIn, throughProvider, tool, withCode, WORK, type Install, type Version, type Who } from "./versions";
 
-/** r050 and r051 are 0.5.0 and 0.5.1 as released, and v050 is the code in this folder. The ones before stay, since people skip versions. GO_BACK_TO: those that know nothing of what 0.4.0 added. */
-const EVERY = ["r051", "r050", "v040", "v033", "v032", "v020"];
+/** r050, r051 and r060 are 0.5.0, 0.5.1 and 0.6.0 as released, and v050 is the code in this folder. The ones before stay, since people skip versions. GO_BACK_TO: those that know nothing of what 0.4.0 added. */
+const EVERY = ["r060", "r051", "r050", "v040", "v033", "v032", "v020"];
 const before040 = (from: string) => ["v033", "v032", "v020"].includes(from);
 const VARS: Record<string, Record<string, string>> = { v020: { SETUP_CODE: "" } };
 const CRONS = ["30 * * * *", "0 1 * * *", "45 1 * * *", "15 2 * * SUN", "45 2 * * SUN"];
@@ -62,6 +62,7 @@ export const anInstallOf = (version: string) => describe.runIf(WORK).concurrent(
   const tablesOf = async (at: Install) => (await schema(at)).filter((x) => x.type === "table" && !/_fts|vocab/.test(x.name)).map((x) => x.name as string);
   /** Every row of `tables`. A new column is left out only while it says "off". Between two copies new IDs differ; on one, no ID may change. */
   const data = async (at: Install, tables: string[], twoCopies = false) => Object.fromEntries(await Promise.all(tables.map(async (t) => [t, (await at.rows(`SELECT * FROM ${t}`))
+    .filter((r) => !String(r.name).startsWith("OWNER_PLACE:")) // 0.8.0 writes down where the owner's token was accepted (src/lib/guesses.ts)
     .map((r) => JSON.stringify(r).replace(/,"(by_group|retention_days|retention_from|retention_ran_at)":0(?=[,}])/g, "").replace(/,"trust":""/g, "").replace(/,\\?"text_changed_at\\?":null/g, "").replace(',"email_confirmed":"","email_confirmed_at":0', "").replace(',"never_signed_in":0,"added_by":""', "").replace(/\b1[78]\d{11}\b/g, "T")).map((r) => !twoCopies ? r : r.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{22}|\b[0-9a-f]{32}\b/g, "ID")).sort()])));
   const changesSchema = (sql: string[]) => sql.filter((q) => /^(CREATE|DROP|ALTER)/.test(q));
   const me = async (v: Version, f: Filled) => { await v.bill(); const a = await as(v, f.people.owner, "GET", "/team/me"); return { status: a.status, ...(await v.bill()) }; };
@@ -226,6 +227,10 @@ export const anInstallOf = (version: string) => describe.runIf(WORK).concurrent(
       if (crons.includes(NIGHT)) expect(await at.rows(`SELECT workspace_id FROM maintenance_cursor`), "whose turn it was").toEqual([{ workspace_id: lockerOf[turn] }]);
       const embedded = await at.embedded(since);
       expect((await as(v, f.people.owner, "GET", "/team/me")).status).toBe(200);
+      // New in 0.8.0: vectors the index does not show are written down for the next night. Only of notes that no longer list them.
+      const listed = (await at.rows(`DELETE FROM sign_in_state WHERE name LIKE 'VECTORS_TO_DELETE:%' RETURNING value`)).flatMap((r) => JSON.parse(r.value as string).flatMap((o: { vectorIds: string[] }) => o.vectorIds));
+      if (name !== "v050") expect(listed).toEqual([]);
+      expect((await at.rows(`SELECT vector_ids FROM entries`)).flatMap((r) => JSON.parse(r.vector_ids as string)).filter((id) => listed.includes(id)), "still in use").toEqual([]);
       const search = (await at.rows(`SELECT day, units FROM ai_usage WHERE job = 'search'`));
       await at.rows(`UPDATE ai_usage SET units = 0 WHERE job = 'search'`);
       return {
@@ -558,8 +563,8 @@ export const anInstallOf = (version: string) => describe.runIf(WORK).concurrent(
     });
   });
 
-  // The roles beside admin came after 0.5.0. To every version before, somebody with one is a plain member (docs/help/updating.md).
-  it.each([...NEWEST, ...WITH_PASSKEYS])("back to %s: an Auditor and a People manager", async (from) => {
+  // The roles beside admin came with 0.6.0. To every version before, somebody with one is a plain member (docs/help/updating.md).
+  it.each([...NEWEST, ...WITH_PASSKEYS].filter((v) => v !== "r060"))("back to %s: an Auditor and a People manager", async (from) => {
     await run(from, [from, "v050"], async (at, f) => {
       const { [from]: old, v050: now } = at.on, { owner, ada, bo } = f.people;
       const role = async (id: string) => (await at.rows(`SELECT role FROM users WHERE id = ?`, id))[0].role;

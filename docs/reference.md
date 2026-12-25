@@ -84,7 +84,7 @@ The button copies the code into a repository of your own. Cloudflare deploys eve
 On GitLab, or if you like a terminal better, do the same with commands. You need git and Node.js 22.19 or newer. Download a backup first, in **Settings > Backup > Download everything**. Then, in a folder with your copy (`git clone`), with the number of the [newest release](https://github.com/hodylabs/brainlocker/releases) in the first line:
 
 ```bash
-TAG=v0.7.0
+TAG=v0.8.0
 git fetch --no-tags https://github.com/hodylabs/brainlocker.git "+refs/tags/$TAG:refs/brainlocker/release" +refs/heads/main:refs/brainlocker/main &&
 RELEASE=$(git rev-parse --verify "refs/brainlocker/release^{commit}") &&
 git merge-base --is-ancestor "$RELEASE" refs/brainlocker/main &&
@@ -395,6 +395,7 @@ Tokens are the way in from before passkeys. The owner signs in with `AUTH_TOKEN`
 - Script keys, backup tokens and the account sync token are something else and keep working.
 - **Never change or delete `AUTH_TOKEN` to get back in.** While tokens are on, a changed value counts as a leaked password: the owner's passkeys, sign-in link, sessions, script keys and backup tokens end. Never let two Workers with different values share one database.
 - **Deleting `AUTH_TOKEN` in Cloudflare does not end the old value:** it still signs the owner in while tokens are on. Setting a value never used here before ends it.
+- **The example value `your_memorable_token_here` counts as not set.** A setup form from before Brain Locker could fill it in, and everybody can read it on GitHub. The Worker's log says so. Set a random value of your own: that also ends what was made with the example. If token sign-in is off, a new value ends nothing: use a `SETUP_CODE` and tick "end everything else of mine".
 
 What to do when somebody else may have got in is in [SECURITY.md](../SECURITY.md#if-someone-may-have-got-in).
 
@@ -409,8 +410,14 @@ An AI app registers by itself before anybody signs in, so anybody who knows your
 ## Failed sign-ins
 
 - **An old key or token that keeps trying** does not cost database reads for ever. After 50 refusals in a minute of the same key on the same route, the same `401` comes from memory for a minute, then the database is asked again. Those answers are not counted as failed sign-ins, so the number in a warning about [odd activity](#warnings-about-odd-activity) can be lower than what was tried. The warning itself still comes: it needs 50 in an hour. A key that starts to work again, such as after an admin restores somebody, may have to wait for up to a minute. Each running copy of the Worker counts by itself.
-- **Nobody is refused because of their internet address.** An office, a school or a mobile network shares one, so one old app there, or somebody who fails on purpose, would keep everyone else out.
-- **Guessing:** tokens, script keys and invites that Brain Locker makes are random and too long to guess. Emailed codes have [their own limits](#codes-by-email). `AUTH_TOKEN` is the one value you choose yourself: use at least 32 random characters.
+- **Guessing:** tokens, script keys, sign-in links and setup codes are random, or at least 32 characters, and too long to guess. Emailed codes have [their own limits](#codes-by-email). `AUTH_TOKEN` is the one value you choose yourself, so it can be short. Use at least 32 random characters: if yours is shorter while tokens are on, **Settings > Sign-in > Token sign-in** tells the owner, and nobody else.
+- **Many different short keys from one place are slowed.** After 10 different ones in a minute, every further key of fewer than 32 characters from there gets `429`, code `too_many_tries`, with `Retry-After`, until a minute after the first one. It is the same for the dashboard, scripts, `/mcp` and the page that connects an AI app, and the same whatever your real `AUTH_TOKEN` is. A place is one IPv4 address, or the first 64 bits of an IPv6 one.
+  - **Nobody else there is refused.** A key of 32 characters or more, a passkey, Google, single sign-on, a session and a connected AI app work as always, whatever a neighbour does. `/setup` is not slowed either: it is the owner's last way back in, and its code has at least 32 characters.
+  - **The owner with a short `AUTH_TOKEN`** is never refused at a place where it was accepted in the last 90 days, except for what a page of another website sends from their browser, such as a bookmarklet, what a browser extension sends, and the page that connects an AI app in an old browser that sends no `Sec-Fetch-Site`. That, and everything elsewhere, waits for up to a minute if somebody at the same address is guessing, and again if they go on. Another way in always works.
+  - **It is a brake, not a wall.** Each running copy of the Worker counts by itself, a guesser can have many addresses, and at a place the owner uses nobody is slowed but pages of other websites. If you use a short token through a VPN or from a CI service, everybody behind that address can guess unslowed for 90 days. The one address that the Workers of all Cloudflare customers [share](https://developers.cloudflare.com/fundamentals/reference/http-headers/#cf-connecting-ip-in-worker-subrequests) is never remembered. A long `AUTH_TOKEN`, or token sign-in turned off, is what helps.
+  - **What is kept:** for each place where the owner's token was accepted, a hash made with `AUTH_TOKEN`, in `sign_in_state`, for about 90 days. A new `AUTH_TOKEN` makes them worth nothing. Of anybody else nothing is written down. Somebody who has both the token and the database can work out the owner's addresses from these.
+  - **Somebody who can read the database** can guess a short `AUTH_TOKEN` there, with nothing to slow them. Only a long random one is safe from that.
+  - Cloudflare's [rate limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) is not used for this. Read on 2026-12-25: it counts for each Cloudflare location and not worldwide, only roughly, over 10 or 60 seconds, and Cloudflare does not say whether the free plan has it. It also cannot tell you from a neighbour at the same address.
 - **Floods:** every request counts toward the 100,000 a day of Cloudflare's free plan, also a refused one, and nothing in Brain Locker can change that. With your own domain you can add a [rate limiting rule](https://developers.cloudflare.com/waf/rate-limiting-rules/) at Cloudflare, which stops requests before they get here. It counts by internet address, so set it high enough for everybody who shares one.
 
 ## Email

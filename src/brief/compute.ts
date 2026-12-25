@@ -379,7 +379,7 @@ function actionable(auth: Identity): ScopeClause {
 }
 
 export type BriefPart = "due" | "loops" | "stale" | "insights";
-export interface BriefRow { id: string; content: string; when_at?: number }
+export interface BriefRow { id: string; content: string; workspace_id: string; when_at?: number }
 export interface BriefSection { total: number; items: BriefRow[] }
 export interface AgentBriefData {
   due?: BriefSection;
@@ -409,7 +409,7 @@ export async function readAgentBrief(
   const run = async (sql: string, cap: number, extra: unknown[] = [], withMine = true): Promise<BriefSection> => {
     const { results } = await env.DB.prepare(sql).bind(...extra, ...scope.bindings, ...(withMine ? mine.bindings : [])).all();
     const rows = results as unknown as (BriefRow & { total: number })[];
-    return { total: rows[0]?.total ?? 0, items: rows.slice(0, cap).map(({ id, content, when_at }) => ({ id, content, ...(when_at != null ? { when_at } : {}) })) };
+    return { total: rows[0]?.total ?? 0, items: rows.slice(0, cap).map(({ id, content, workspace_id, when_at }) => ({ id, content, workspace_id, ...(when_at != null ? { when_at } : {}) })) };
   };
 
   /** due (≤5) and decisions_due (≤3), partitioned by whether the row is a logged decision (C10).
@@ -429,14 +429,14 @@ export async function readAgentBrief(
     const [itemsResult, totalsRow] = await Promise.all([
       // validity: current: dueSql carries the predicate (5.5)
       env.DB.prepare(
-        `SELECT id, content, when_at, is_decision FROM (
-           SELECT id, content, when_at, 0 AS is_decision FROM entries
+        `SELECT id, content, workspace_id, when_at, is_decision FROM (
+           SELECT id, content, workspace_id, when_at, 0 AS is_decision FROM entries
               WHERE ${dueSql(now)} AND when_at <= ? AND NOT (${isDecisionSql}) AND ${scope.clause} AND ${mine.clause} AND ${NOT_HELD_SQL}
               ORDER BY when_at ASC, id ASC LIMIT 5
          )
          UNION ALL
-         SELECT id, content, when_at, is_decision FROM (
-           SELECT id, content, when_at, 1 AS is_decision FROM entries
+         SELECT id, content, workspace_id, when_at, is_decision FROM (
+           SELECT id, content, workspace_id, when_at, 1 AS is_decision FROM entries
               WHERE ${dueSql(now)} AND when_at <= ? AND ${isDecisionSql} AND ${scope.clause} AND ${mine.clause} AND ${NOT_HELD_SQL}
               ORDER BY when_at ASC, id ASC LIMIT 3
          )`,
@@ -449,10 +449,10 @@ export async function readAgentBrief(
          FROM entries WHERE ${dueSql(now)} AND when_at <= ? AND ${scope.clause} AND ${mine.clause} AND ${NOT_HELD_SQL}`,
       ).bind(dueAt, ...scope.bindings, ...mine.bindings).first() as Promise<{ due_total: number; decisions_due_total: number } | null>,
     ]);
-    const rows = itemsResult.results as unknown as { id: string; content: string; when_at: number; is_decision: number }[];
+    const rows = itemsResult.results as unknown as { id: string; content: string; workspace_id: string; when_at: number; is_decision: number }[];
     const toSection = (isDecision: number, total: number): BriefSection => {
       const matching = rows.filter(r => r.is_decision === isDecision);
-      return { total, items: matching.map(({ id, content, when_at }) => ({ id, content, when_at })) };
+      return { total, items: matching.map(({ id, content, workspace_id, when_at }) => ({ id, content, workspace_id, when_at })) };
     };
     return { due: toSection(0, totalsRow?.due_total ?? 0), decisions_due: toSection(1, totalsRow?.decisions_due_total ?? 0) };
   };
@@ -467,14 +467,14 @@ export async function readAgentBrief(
     const [itemsResult, totalsRow] = await Promise.all([
       // validity: current: openOutboundSql/openInboundSql carry the predicate (5.5)
       env.DB.prepare(
-        `SELECT id, content, is_inbound FROM (
-           SELECT id, content, 0 AS is_inbound FROM entries
+        `SELECT id, content, workspace_id, is_inbound FROM (
+           SELECT id, content, workspace_id, 0 AS is_inbound FROM entries
               WHERE ${TASK_INDEXED} AND ${openOutboundSql(now)} AND ${scope.clause} AND ${mine.clause} AND ${NOT_HELD_SQL}
               ORDER BY created_at DESC, id DESC LIMIT 5
          )
          UNION ALL
-         SELECT id, content, is_inbound FROM (
-           SELECT id, content, 1 AS is_inbound FROM entries
+         SELECT id, content, workspace_id, is_inbound FROM (
+           SELECT id, content, workspace_id, 1 AS is_inbound FROM entries
               WHERE ${TASK_INDEXED} AND ${openInboundSql(now)} AND ${scope.clause} AND ${mine.clause} AND ${NOT_HELD_SQL}
               ORDER BY created_at DESC, id DESC LIMIT 5
          )`,
@@ -487,18 +487,18 @@ export async function readAgentBrief(
          FROM entries WHERE ${TASK_INDEXED} AND ${openLoopSql(now)} AND ${scope.clause} AND ${mine.clause} AND ${NOT_HELD_SQL}`,
       ).bind(...scope.bindings, ...mine.bindings).first() as Promise<{ loops_total: number; owed_to_you_total: number } | null>,
     ]);
-    const rows = itemsResult.results as unknown as { id: string; content: string; is_inbound: number }[];
+    const rows = itemsResult.results as unknown as { id: string; content: string; workspace_id: string; is_inbound: number }[];
     const toSection = (isInbound: number, total: number): BriefSection => {
       const matching = rows.filter(r => r.is_inbound === isInbound);
-      return { total, items: matching.map(({ id, content }) => ({ id, content })) };
+      return { total, items: matching.map(({ id, content, workspace_id }) => ({ id, content, workspace_id })) };
     };
     return { loops: toSection(0, totalsRow?.loops_total ?? 0), owed_to_you: toSection(1, totalsRow?.owed_to_you_total ?? 0) };
   };
 
-  const stalePart = async (): Promise<BriefSection> => run(`SELECT id, content, COUNT(*) OVER() AS total FROM entries
+  const stalePart = async (): Promise<BriefSection> => run(`SELECT id, content, workspace_id, COUNT(*) OVER() AS total FROM entries
       WHERE ${STALE_INDEXED} AND ${STALE_REVIEW_SQL} AND ${scope.clause} AND ${mine.clause} AND ${NOT_HELD_SQL}
       ORDER BY COALESCE(updated_at, created_at) ASC, id ASC LIMIT 2`, 2);
-  const insightsPart = async (): Promise<BriefSection> => run(`SELECT id, content, COUNT(*) OVER() AS total FROM entries
+  const insightsPart = async (): Promise<BriefSection> => run(`SELECT id, content, workspace_id, COUNT(*) OVER() AS total FROM entries
       WHERE ${INSIGHT_INDEXED} AND ${PENDING_INSIGHT_SQL} AND ${scope.clause} AND ${NOT_HELD_SQL}
       ORDER BY created_at DESC, id DESC LIMIT 1`, 1, [], false);
 
@@ -543,7 +543,7 @@ export function formatAgentBrief(data: AgentBriefData, extraSections: string[] =
 async function standingBriefItems(
   env: Env, ctx: { waitUntil: (p: Promise<unknown>) => void }, auth: Identity,
   projectRows: ProjectRow[] | undefined, layer: "personal" | "company" | undefined, teamId: string | undefined,
-): Promise<{ id: string; content: string }[]> {
+): Promise<BriefRow[]> {
   if (!projectRows?.length) return [];
   const slugs = new Set<string>();
   for (const p of projectRows) { slugs.add(p.id); for (const alias of p.aliases) slugs.add(alias); }
@@ -564,13 +564,13 @@ async function standingBriefItems(
   const scope = briefWorkspaceScope(auth, layer, teamId);
   // validity: any: hydrates ids readStandingCaches already picked with its own currentValidityAt filter
   const { results } = await env.DB.prepare(
-    `SELECT id, content, created_at FROM entries
+    `SELECT id, content, workspace_id, created_at FROM entries
       WHERE id IN (SELECT value FROM json_each(?)) AND ${scope.clause}
         AND tags LIKE '%"standing:active"%' AND tags NOT LIKE '%"status:deprecated"%' AND ${NOT_HELD_SQL}`,
   ).bind(JSON.stringify(ids), ...scope.bindings).all();
-  return (results as { id: string; content: string; created_at: number }[])
+  return (results as unknown as (BriefRow & { created_at: number })[])
     .sort((a, b) => a.created_at - b.created_at)
-    .map(r => ({ id: r.id, content: r.content }));
+    .map(({ id, content, workspace_id }) => ({ id, content, workspace_id }));
 }
 
 /** The full MCP brief's calibration line (C11): always one statement, reading only idx_entries_ledger rows. */
@@ -595,7 +595,7 @@ export async function computeAgentBrief(
     // S2, T-0089.4.3: +1 statement, deliberately (spec Budget note).
     getChanges(env, auth, BRIEF_CHANGES_WINDOW_HOURS, cfg, layer, teamId),
   ]);
-  const shown = Object.values(data as Record<string, BriefSection>).reduce((sum, section) => sum + section.items.length, standingItems.length);
+  const shown = [...Object.values(data as Record<string, BriefSection>).flatMap(section => section.items), ...standingItems];
   noteRead(auth, shown, { covered: readScopeWorkspaces(auth, { layer, teamId }) });
   const extraSections: string[] = [];
   if (standingItems.length) {
@@ -627,7 +627,7 @@ export async function computeLeanBrief(
     getChanges(env, auth, BRIEF_CHANGES_WINDOW_HOURS, undefined, layer, teamId),
   ]);
   const loopItems = (loops?.items ?? []).slice(0, 3), owedItems = (owed_to_you?.items ?? []).slice(0, 2);
-  noteRead(auth, loopItems.length + owedItems.length + standingItems.length, { covered: readScopeWorkspaces(auth, { layer, teamId }) });
+  noteRead(auth, [...loopItems, ...owedItems, ...standingItems], { covered: readScopeWorkspaces(auth, { layer, teamId }) });
   return {
     ok: true,
     lean: true,

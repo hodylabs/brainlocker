@@ -12,7 +12,7 @@ import { deleteStaleVectors, storeEntry } from "../../src/capture/store";
 import { neighborsFromVectorQuery } from "../../src/graph/traverse";
 import { nearestParents } from "../../src/vectorize/parents";
 import { DEFAULTS } from "../../src/config";
-import { VECTORIZE_DELETE_BY_IDS_BATCH, VECTORIZE_UPSERT_BATCH, WRITE_PATH_TOPK } from "../../src/constants";
+import { VECTORIZE_DELETE_BY_IDS_BATCH, VECTORIZE_DELETE_MAX_IDS_PER_CALL, VECTORIZE_UPSERT_BATCH, WRITE_PATH_TOPK } from "../../src/constants";
 import { deleteEntryVectors } from "../../src/vectorize/batch";
 import type { Env } from "../../src/env";
 
@@ -121,8 +121,12 @@ describe("Vectorize call sizes", () => {
     expect(calls.flat()).toEqual(ids);
 
     calls.length = 0;
-    await deleteStaleVectors(env, "e", ids, ids.slice(0, 1_200));
-    expect(calls.flat()).toEqual(ids.slice(1_200));
+    const put = vi.fn(async (_key: string, _value: string, _opts?: unknown) => {});
+    await deleteStaleVectors({ ...env, OAUTH_KV: { put } } as unknown as Env, "e", ids, ids.slice(0, 1_200));
+    // One call deletes a capped number, the night the rest: together exactly those that are not kept.
+    const queued = put.mock.calls.flatMap(([, value]) => (JSON.parse(value) as { vectorIds: string[] }[]).flatMap(o => o.vectorIds));
+    expect(calls.flat()).toHaveLength(VECTORIZE_DELETE_MAX_IDS_PER_CALL);
+    expect([...calls.flat(), ...queued]).toEqual(ids.slice(1_200));
     expect(Math.max(...calls.map(c => c.length))).toBeLessThanOrEqual(VECTORIZE_DELETE_BY_IDS_BATCH);
   });
 });

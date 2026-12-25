@@ -245,7 +245,7 @@ export async function compressTag(
   env: Env,
   ctx: ExecutionContext,
   opts?: CompressTagOptions,
-): Promise<{ synthesizedId: string | null; entriesUsed: number; text: string }> {
+): Promise<{ synthesizedId: string | null; entriesUsed: number; text: string; workspaceId?: string }> {
   // Reject bookkeeping tags before the configuration lookup. A project digest is the one
   // exception, and only when the key really is that project's own tag.
   const projectRows = opts?.project?.length ? opts.project : undefined;
@@ -270,6 +270,7 @@ export async function compressTag(
   }
 
   let synthesizedId: string | null = null;
+  let synthesizedIn: string | undefined;
   let entriesUsed = 0;
   let text = "";
 
@@ -401,10 +402,11 @@ export async function compressTag(
     // workspaces so a caller still learns how much was compressed tonight.
     if (!synthesizedId) {
       synthesizedId = result.id;
+      synthesizedIn = workspaceId;
       text = digestText;
     }
     entriesUsed += rows.length;
   }
 
-  return { synthesizedId, entriesUsed, text };
+  return { synthesizedId, entriesUsed, text, workspaceId: synthesizedIn };
 }

@@ -380,7 +380,8 @@ describe("nightly cron D1 subrequest cost", () => {
     // MOVED 27 -> 40: the night writes its place down before each of its 11 parts, reads it at the start and
     // deletes it at the end (src/runtime/night.ts), so that an ended night goes on in the hourly runs.
     // MOVED 40 -> 41: one KV read, whether the check for notes that may disagree is on (src/runtime/night.ts).
-    expect(statements.length).toBe(41);
+    // MOVED 41 -> 42: one read of the vectors that wait for the index to show them (src/vectorize/batch.ts).
+    expect(statements.length).toBe(42);
   });
 
   it("keeps a sweep night (the weekly dangling-edge sweep runs) inside the free-plan D1 budget", async () => {
@@ -417,7 +418,8 @@ describe("nightly cron D1 subrequest cost", () => {
     // MOVED 28 -> 41: the night writes its place down before each of its 11 parts, reads it at the start and
     // deletes it at the end (src/runtime/night.ts), so that an ended night goes on in the hourly runs.
     // MOVED 41 -> 42: one KV read, whether the check for notes that may disagree is on (src/runtime/night.ts).
-    expect(statements.length).toBe(42);
+    // MOVED 42 -> 43: one read of the vectors that wait for the index to show them (src/vectorize/batch.ts).
+    expect(statements.length).toBe(43);
   });
 
   // The other FTS night shape: ready already latched, so the backfill is
@@ -473,7 +475,8 @@ describe("nightly cron D1 subrequest cost", () => {
     // MOVED 29 -> 42: the night writes its place down before each of its 11 parts, reads it at the start and
     // deletes it at the end (src/runtime/night.ts), so that an ended night goes on in the hourly runs.
     // MOVED 42 -> 43: one KV read, whether the check for notes that may disagree is on (src/runtime/night.ts).
-    expect(statements.length).toBe(43);
+    // MOVED 43 -> 44: one read of the vectors that wait for the index to show them (src/vectorize/batch.ts).
+    expect(statements.length).toBe(44);
   });
 
   it("pins the pending-delete drain's worst night: one list, then at most VECTORIZE_PENDING_DELETE_KEYS_PER_DRAIN keys", async () => {
@@ -494,9 +497,10 @@ describe("nightly cron D1 subrequest cost", () => {
 
     await drainPendingVectorDeletes(env);
 
+    // One D1 read first, of the rows that wait for the index to show them (none here).
     // KV: the list plus one get per key read; one delete per key finished. Vectorize: one getByIds per key, and
     // a deleteByIds only for ids the index still holds (none here). If this number moves, say why.
-    expect(statements).toEqual(["KV LIST vectorize:pending-deletes", ...Array.from({ length: VECTORIZE_PENDING_DELETE_KEYS_PER_DRAIN }, (_, i) => `KV GET vectorize:pending-deletes:${String(i).padStart(2, "0")}`)]);
+    expect(statements).toEqual([expect.stringMatching(/FROM sign_in_state/), "KV LIST vectorize:pending-deletes", ...Array.from({ length: VECTORIZE_PENDING_DELETE_KEYS_PER_DRAIN }, (_, i) => `KV GET vectorize:pending-deletes:${String(i).padStart(2, "0")}`)]);
     expect(deletes).toBe(VECTORIZE_PENDING_DELETE_KEYS_PER_DRAIN);
     expect(vectorize).toBe(VECTORIZE_PENDING_DELETE_KEYS_PER_DRAIN);
     expect((await kv.list({ prefix: "vectorize:pending-deletes" })).keys).toHaveLength(5);

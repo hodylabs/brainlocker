@@ -203,12 +203,13 @@ describe("nightly cleanup", () => {
     void cfgv;
   });
 
-  it("an ordinary night with nothing expired costs three executions: the purge read, the removal probe and the saved-settings read", async () => {
+  it("an ordinary night with nothing expired costs four executions: the waiting vectors, the purge read, the removal probe and the saved-settings read", async () => {
     t = await makeTrashEnv();
     t.sqlite.issued.length = 0;
     await runNightlyCleanup(t.env);
     // The config read is a KV call, not D1. MOVED 2 -> 3: the sign-in cleanup reads the saved settings to learn single sign-on is off (src/settings/secrets.ts).
-    expect(t.sqlite.issued).toHaveLength(3);
+    // MOVED 3 -> 4: one read of the vectors that wait for the index to show them (src/vectorize/batch.ts).
+    expect(t.sqlite.issued).toHaveLength(4);
   });
 
   it("stops the purge at its 10,000-row share", async () => {

@@ -200,6 +200,7 @@ describe("Sign-in", () => {
     expect(await state("tokens", {}, "admin")).toEqual(["On"]);
     expect(await state("tokens", { handle: (r: Sent) => status({ tokenSignIn: "off" }).handle(r) ?? config({ TOKEN_SIGN_IN: "off" })(r) })).toEqual(["Off"]);
     expect(await state("tokens", status({ setupCodeUnused: true }))).toEqual(["Check the setup code", true]);
+    expect(await state("tokens", status({ tokenShort: true }))).toEqual(["Can be guessed", true]);
     expect(await state("tokens", status({ tokenSignIn: "off", secretChangedWhileOff: true }))).toEqual(["Off, secret changed"]);
     expect(await state("tokens", status({ setupCodeNotKept: true }))).toEqual(["Check the setup code", true]);
     expect(await state("tokens", { handle: (r: Sent) => (r.path === "/sign-in/token-status" ? { status: 404, body: "Not found" } : undefined) })).toBeUndefined();

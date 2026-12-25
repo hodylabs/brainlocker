@@ -69,6 +69,7 @@ function renderTokenSignIn() {
   const why = s && s.refused && !byAdmin ? t('signIn.ownerOnly') : owner && !off && !may ? signInRefusal(s.blockedCode, s.blockedReason) || t('tokenSignIn.blocked') : ''
   at('-why').textContent = why
   at('-why').hidden = !why
+  at('-short').hidden = !(owner && s.tokenShort)
   at('-setup-code').hidden = !(owner && s.setupCodeUnused)
   at('-setup-code-not-kept').hidden = !(owner && s.setupCodeNotKept)
   at('-secret').hidden = !(owner && s.secretChangedWhileOff)
@@ -83,6 +84,7 @@ function tokenLineState() {
   if (tokenStatus === undefined) return ['']
   if (!tokenStatus) return [t('organization.stateUnread'), true]
   if (tokenStatus.setupCodeUnused || tokenStatus.setupCodeNotKept) return [t('tokenSignIn.checkCode'), true]
+  if (tokenStatus.tokenShort) return [t('tokenSignIn.canBeGuessed'), true]
   if (tokenStatus.secretChangedWhileOff) return [t('tokenSignIn.offSecretChanged')]
   return [TOKEN_SIGN_IN ? t('organization.stateOn') : t('organization.stateOff')]
 }

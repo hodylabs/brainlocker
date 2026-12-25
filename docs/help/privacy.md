@@ -10,6 +10,7 @@ Your notes are in your own Cloudflare account, or in the account of whoever runs
 - **AI work** such as sorting and chat runs at Cloudflare too (Workers AI).
 - **Cloudflare's own logs** of requests, if they are on, do not keep your notes. Since 0.6.0 they do not keep what you search for in the dashboard either. A few words can still be in the text of an error: see [Cloudflare's own logs](logs.md#cloudflares-own-logs).
 - **Which country:** Cloudflare chooses, unless you asked for [a database in the EU or the US](getting-started.md#keep-the-database-in-the-eu-or-the-us) before the first start. That is about the database only: search and AI have no region to choose.
+- **Where the owner signs in with `AUTH_TOKEN`:** a mark for each internet address where it was accepted, kept for about 90 days, so that somebody who guesses there cannot keep the owner out. It is made with `AUTH_TOKEN`, and the address itself is not in it. Somebody who has both the token and the database can still work the address out. Somebody who can read the database can also guess a short `AUTH_TOKEN` there, with nothing to slow them, so [use a long one](signing-in.md#signing-in-with-a-token).
 - **Keys you save in Settings** for Google sign-in, single sign-on and email, the addresses of webhooks, the keys of your backup storage and security system, the key that signs notifications, and the secrets of connected apps (Notion, calendars, mail) are encrypted, and the key is kept in a different store at Cloudflare. None of them is ever in an export. An app you connected before this was added is encrypted the next time it syncs, and the key for notifications the next time one is sent.
 
 ## Who can read what
@@ -46,3 +47,7 @@ Your notes are in your own Cloudflare account, or in the account of whoever runs
 An admin can [erase the name and email address](teams-and-approvals.md#erase-a-removed-persons-name) of somebody who was removed.
 
 A deleted note first waits in the trash. After that it is gone from Brain Locker, but it can still be in backups you made, and for up to 7 or 30 days in [Cloudflare's history](backup-and-restore.md#go-back-to-an-earlier-moment).
+
+Its text leaves the search index too, as a rule within minutes. If Cloudflare does not take the delete at once, Brain Locker tries again at night. One rare case remains: if Cloudflare stops Brain Locker in the middle of changing a note, or its answer that the change was saved gets lost, text of that note can stay in the index.
+
+**Before 0.8.0** this could happen more often, also with deleted notes. Brain Locker never shows that text, though a changed note can still turn up for its old words. Whoever controls the Cloudflare account could read it there. Brain Locker cannot look for such leftovers, because Cloudflare does not let it list what is in the index. The sure way to have nothing left is a new index: [rebuild search into a new index](updating.md#rebuild-the-search-index) and delete the old one, as the last step there says.

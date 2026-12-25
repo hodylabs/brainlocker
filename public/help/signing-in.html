@@ -210,6 +210,12 @@
 <p><strong>Not tried for real yet:</strong> account sync was built and tested against what Microsoft and Okta describe, but not with a real company directory. Try it with one person and one small group first.</p>
 <h2 id="signing-in-with-a-token">Signing in with a token</h2>
 <p>A Brain Locker that was set up with the secret <code>AUTH_TOKEN</code> and no setup code also lets people sign in with a token. Once everyone has a passkey, Google or single sign-on, the owner can turn this off in <strong>Settings &gt; Sign-in &gt; Token sign-in</strong>. The page first shows who would be left without a way in.</p>
+<p>**Is your <code>AUTH_TOKEN</code> short?** You chose it yourself, so somebody could guess it. If it has fewer than 32 characters, that page tells you, and only you. What to do:</p>
+<ul>
+  <li><strong>Best:</strong> add a passkey, then turn token sign-in off.</li>
+  <li><strong>To keep tokens:</strong> set <code>AUTH_TOKEN</code> in your Cloudflare account to a new random value of at least 32 characters. That ends your passkeys, sign-in links, sessions, script keys and backup tokens. Sign in with the new value and set them up again.</li>
+</ul>
+<p><strong>&quot;Too many different tokens were tried from your network&quot;:</strong> after 10 different short tokens in a minute, more short ones from the same internet address have to wait for up to a minute. You see it if you mistyped yours very often, or if somebody who shares your address is guessing. Passkeys, Google, single sign-on, connected AI apps and longer tokens are never held up, and neither is the owner where they used their token in the last 90 days. If that was through a VPN or from a CI service, everybody behind that address can guess without waiting for those 90 days. This slows a guesser down but does not stop one: they can use many addresses, and Cloudflare runs several copies of your Brain Locker that each count by themselves. A long token, or token sign-in turned off, does.</p>
 </main>
 <nav aria-labelledby="all-help">
 <h2 id="all-help">All help pages</h2>

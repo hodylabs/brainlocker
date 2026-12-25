@@ -485,7 +485,8 @@ export async function captureEntry(
             return changesOf(results[1]) > 0;
           };
 
-          const landed = opts.systemWrite !== undefined ? await commitSystem() : await commitPerson();
+          const landed = await (opts.systemWrite !== undefined ? commitSystem() : commitPerson())
+            .catch(async (e) => { await discardUpload(env, targetId, newVectorIds, true); throw e; });
           if (!landed) {
             console.error("Merge lost the row to a concurrent edit — keeping both");
             // This merge's own upload never became the row's (round 6: ids are per upload): delete it.
