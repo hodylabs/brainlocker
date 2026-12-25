@@ -88,11 +88,15 @@ export async function checkQueuedPairs(env: Env, limit = CONTRADICTIONS_PER_NIGH
       if (verdicts.at(-1) === "paused") break;
     }
     const of = (...which: Verdict[]) => JSON.stringify(group.filter((_, k) => which.includes(verdicts[k])).map((pair) => pair.id));
+    // "none" is only for the texts that were read: a pair that was edited meanwhile is asked about again.
+    // scope-exempt: cron: only whether a note of the pair was edited, by id
+    // validity: any: an ended one is not asked about anyway
+    const editedMeanwhile = `EXISTS (SELECT 1 FROM entries e WHERE e.id IN (note_clashes.older_id, note_clashes.newer_id) AND ${textAtSql("e.")} > ?1)`;
     // Without a verdict a new pair waits on, behind those that were never asked, and an edited one stays as it was: off the list,
     // and asked again. `started`, so that an edit made meanwhile counts as later. Somebody may have said by now that both are fine.
     await env.DB.prepare(
       `UPDATE note_clashes SET
-          verdict = CASE WHEN id IN (SELECT value FROM json_each(?2)) THEN 'clash' WHEN id IN (SELECT value FROM json_each(?3)) THEN 'none' ELSE verdict END,
+          verdict = CASE WHEN id IN (SELECT value FROM json_each(?2)) THEN 'clash' WHEN id IN (SELECT value FROM json_each(?3)) AND NOT ${editedMeanwhile} THEN 'none' ELSE verdict END,
           checked_at = CASE WHEN verdict = 'clash' AND id IN (SELECT value FROM json_each(?5)) THEN checked_at ELSE ?1 END,
           unreadable = CASE WHEN id IN (SELECT value FROM json_each(?4)) THEN unreadable + 1 WHEN id IN (SELECT value FROM json_each(?5)) THEN unreadable ELSE 0 END
         WHERE id IN (SELECT value FROM json_each(?6)) AND verdict <> 'fine'`,
@@ -175,7 +179,11 @@ export async function answerPair(env: Env, ctx: ExecutionContext, identity: Iden
 
   if (answer === "both" || answer === "ask_again") {
     const [from, to] = answer === "both" ? ["clash", "fine"] : ["fine", "clash"];
-    const done = await env.DB.prepare(`UPDATE note_clashes SET verdict = ? WHERE id = ? AND verdict = ?`).bind(to, id, from).run();
+    // For the texts they read: nobody is asked about the pair again, so an edit in between has to count.
+    const done = await env.DB.prepare(
+      // scope-checked: the pair was read above within what this person may decide
+      `UPDATE note_clashes SET verdict = ?1 WHERE id = ?2 AND verdict = ?3 AND (?1 <> 'fine' OR EXISTS (SELECT 1 FROM ${PAIR_FROM} AND p.id = ?2 AND ${VERSION} = ?4))`,
+    ).bind(to, id, from, pair.version).run();
     return changesOf(done) ? { ok: true } : closed;
   }
   const cfg: Readonly<Config> = await resolveConfig(env);

@@ -109,7 +109,12 @@ async function save(env: Env, auth: Identity, body: Record<string, unknown>): Pr
       AND NOT EXISTS (SELECT 1 FROM json_each(?2) j WHERE ${lockerClosedSql("j.value")}) AND (?3 IS NULL OR EXISTS (SELECT 1 FROM app_settings_key WHERE id = ?3))
       AND (?4 IS NULL OR EXISTS (SELECT 1 FROM backup_storage WHERE keys_sealed = ?4))`;
   const who = [auth.userId, JSON.stringify(teamIds), keyId, keeps ? old!.keys_sealed : null];
-  const [written] = await env.DB.batch([
+  const [, written] = await env.DB.batch([
+    // First, while the keys that `may` asks for are still there: the next statement replaces them.
+    env.DB.prepare(
+      `INSERT INTO admin_events (id, actor_id, target_user_id, workspace_id, event, payload, created_at)
+       SELECT ?5, ?1, '', '', 'backup_storage_set', json_object('host', ?6, 'bucket', ?7, 'encrypted', json(?9)), ?8 WHERE ${may}`,
+    ).bind(...who, crypto.randomUUID(), place.host, place.bucket, now, JSON.stringify(encryptedWith(sealed) ?? false)),
     // A run under way ends here, and a new one begins: its lease is gone, so nothing it still does is recorded.
     env.DB.prepare(
       `INSERT INTO backup_storage (id, set_by, team_ids, host, region, bucket, folder, keys_sealed, my_locker, every, saved_at, next_at, room)
@@ -120,10 +125,6 @@ async function save(env: Env, auth: Identity, body: Record<string, unknown>): Pr
          last_backup = CASE WHEN host = excluded.host AND bucket = excluded.bucket AND folder = excluded.folder THEN last_backup ELSE '' END
        RETURNING 1`,
     ).bind(...who, place.host, place.region, place.bucket, place.folder, sealed, body.my_locker ? 1 : 0, body.every, now),
-    env.DB.prepare(
-      `INSERT INTO admin_events (id, actor_id, target_user_id, workspace_id, event, payload, created_at)
-       SELECT ?5, ?1, '', '', 'backup_storage_set', json_object('host', ?6, 'bucket', ?7, 'encrypted', json(?9)), ?8 WHERE ${may}`,
-    ).bind(...who, crypto.randomUUID(), place.host, place.bucket, now, JSON.stringify(encryptedWith(sealed) ?? false)),
   ]);
   if (!written.results?.length) throw new TeamAdminError(409, "Something changed while this was being saved. Load the page again and try once more", "changed_meanwhile");
 }

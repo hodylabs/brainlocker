@@ -251,6 +251,24 @@ describe("the night", () => {
     vi.useRealTimers();
   });
 
+  it("no quarrel was found, but a note was edited meanwhile: the pair is asked about again", async () => {
+    const { a } = await pair();
+    const usual = w.ai.getMockImplementation()!;
+    w.ai.mockImplementationOnce(async (...args: any[]) => {
+      // The database stamps the edit with its own clock: a later millisecond than the one the night began in.
+      await new Promise(done => setTimeout(done, 5));
+      expect((await w.rest(w.sam, "POST", "/update", { id: a, content: `${OLD} Really.` })).status).toBe(200);
+      return (usual as any)(...args);
+    });
+    const fine = says({ both_can_be_true: true });
+    expect(await night(fine)).toBe(1);
+    expect((await pairs()).map(p => p.verdict)).toEqual([""]);
+    later(5000);
+    expect(await night(fine)).toBe(1);
+    expect((await pairs()).map(p => p.verdict)).toEqual(["none"]);
+    vi.useRealTimers();
+  });
+
   it("counts what it uses under its own name", async () => {
     await pair();
     await night();
@@ -581,6 +599,27 @@ describe("the answers", () => {
     await w.run(`UPDATE entries SET updated_at = 0, text_changed_at = 0 WHERE id = ?`, b);
     expect((await answer(w.sam, id, "ask_again")).body).toEqual({ ok: true });
     expect((await list(w.sam)).total).toBe(1);
+  });
+
+  it("both are fine: not when a note changes between reading the pair and writing the answer down", async () => {
+    const { a, id } = await pair();
+    await night();
+    const seen = await version(id);
+    const prepare = w.env.DB.prepare.bind(w.env.DB);
+    let edited = false;
+    vi.spyOn(w.env.DB, "prepare").mockImplementation((sql: string) => {
+      const statement = prepare(sql);
+      if (!sql.startsWith("UPDATE note_clashes SET verdict = ?1")) return statement;
+      const bind = statement.bind.bind(statement);
+      statement.bind = (...values: unknown[]) => {
+        const bound = bind(...values), run = bound.run.bind(bound);
+        bound.run = (async () => { await w.run(`UPDATE entries SET content = 'x', text_changed_at = ?, updated_at = ? WHERE id = ?`, Date.now() + 9, Date.now() + 9, a); edited = true; return run(); }) as typeof bound.run;
+        return bound;
+      };
+      return statement;
+    });
+    expect((await answer(w.sam, id, "both", seen)).status).toBe(409);
+    expect([edited, (await pairs())[0].verdict]).toEqual([true, "clash"]);
   });
 
   it("refuses what is not an answer", async () => {

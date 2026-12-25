@@ -48,6 +48,8 @@ describe("erasing", () => {
     await queue("o2", { type: "approval_waiting", teamId: w.team, requesterName: NAME });
     await queue("o3", { type: "family_alert", childId: lea.id, childName: NAME });
     await queue("o4", { type: "approval_waiting", teamId: w.team, requesterName: "Bob" });
+    // From before a rename.
+    await queue("o5", { type: "approval_waiting", teamId: w.team, requesterName: "Maiden Unusual" });
     await w.run(`INSERT INTO locker_moves (id, from_id, to_id, from_name, to_name, moved_by, moved_at, until, state, leaver) VALUES ('m', 'ws-x', ?, ?, 'Field', 'x', 1, 1, 'final', ?)`, w.team, NAME, lea.id);
     // As 0.6.0 and older wrote it, and one of somebody else.
     const told = (id: string, address: string) => w.run(`INSERT INTO notification_outbox (id, dedupe_key, channel, target, payload, status, next_at, created_at) VALUES (?1, 'email_test:' || ?2, 'email', ?2, '{}', 'dropped', 1, 1)`, `t-${id}`, `address:${id}:${address}`);

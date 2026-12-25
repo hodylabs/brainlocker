@@ -71,8 +71,10 @@ export async function erasePerson(env: Env, actorId: string, userId: string): Pr
     adminEventStatement(env, { actorId, targetUserId: userId, event: "member_erased" }, IF_CHANGED),
     notice("personName", `json_extract(payload, '$.id') IN (SELECT id FROM admin_events WHERE target_user_id = ?1)`),
     notice("childName", `json_extract(payload, '$.childId') = ?1`),
-    // This one has no ID of a person. Somebody else with the same name is then called this in a notice, which is no loss.
-    notice("requesterName", `json_extract(payload, '$.requesterName') = (SELECT name FROM users WHERE id = ?1)`),
+    // This one has no ID of a person, so it also takes names that nobody has any more: theirs from before they were renamed can be one.
+    // Somebody else is then called this in a notice, which is no loss.
+    notice("requesterName", `(json_extract(payload, '$.requesterName') = (SELECT name FROM users WHERE id = ?1)
+        OR NOT EXISTS (SELECT 1 FROM users o WHERE o.name = json_extract(payload, '$.requesterName')))`),
     // That an address of theirs was told of a change: before 0.7.0 the address itself was in it (src/email-codes/notice.ts).
     run(`DELETE FROM notification_outbox WHERE dedupe_key >= 'email_test:address:' || ?1 || ':' AND dedupe_key < 'email_test:address:' || ?1 || ';' AND ${erased}`),
     // A code by email that was asked for holds the address until the night clears it away.

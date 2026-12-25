@@ -694,6 +694,14 @@ describe("encrypted", () => {
     expect((await w.rows(`SELECT payload FROM admin_events WHERE event = 'backup_storage_set'`)).map((e: any) => JSON.parse(e.payload).encrypted)).toEqual([KEY_ID, KEY_ID]);
   });
 
+  it("turned on, given another key and turned off with the storage keys left as they are: each is in the log", async () => {
+    const bodies = [settings(), settings({ key_id: undefined, secret_key: undefined, ...on() }), settings({ key_id: undefined, secret_key: undefined, ...on(OTHER) }), settings({ key_id: undefined, secret_key: undefined, encrypt: false })];
+    for (const body of bodies) expect((await call("PUT", "/backup-storage", body)).status).toBe(200);
+    const logged = (await w.rows(`SELECT payload FROM admin_events WHERE event = 'backup_storage_set' ORDER BY rowid`)).map((e: any) => JSON.parse(e.payload).encrypted);
+    expect(logged).toEqual([false, KEY_ID, expect.stringMatching(/^[0-9a-f]{16}$/), false]);
+    expect(logged[2]).not.toBe(KEY_ID);
+  });
+
   it("an upload that is sent again is encrypted anew, never with the same IV", async () => {
     await note("n1", company);
     await save(on());
