@@ -35,6 +35,14 @@ export const SKIP_FILES = [
   /^scripts\/ci\/commit-identity\.mjs$/, // fetches upstream's repo
   /^test\/unit\/rename-upstream\.test\.ts$/,
   /^docs\/FORK\.md$/,
+  /^(scripts\/build-sbom\.mjs|test\/unit\/sbom\.test\.ts)$/, // the list of parts names Second Brain as one of them
+];
+
+// Our own words that name Second Brain as the project we are built on. Whole phrases, so that nothing in upstream's text matches.
+const CREDITS = [
+  /\[Second Brain\]\(https:\/\/github\.com\/rahilp\/second-brain-cloudflare\), the project Brain Locker is built on/g,
+  /Brain Locker is built on Second Brain, the project by \[Rahil Pirani\]/g,
+  /and also Second Brain, the icons and the fonts/g,
 ];
 
 // Text that keeps the old name on purpose, wherever it appears.
@@ -78,10 +86,12 @@ function replacement(match, sep) {
 export function renameText(text) {
   const kept = [];
   let masked = text;
+  const keep = (patterns) => {
+    for (const re of patterns) masked = masked.replace(re, (m) => `\u0000${kept.push(m) - 1}\u0000`);
+  };
+  keep(CREDITS);
   for (const [re, to] of [...POINTERS, ...COLORS]) masked = masked.replace(re, to);
-  for (const re of KEEP) {
-    masked = masked.replace(re, (m) => `\u0000${kept.push(m) - 1}\u0000`);
-  }
+  keep(KEEP);
   return masked
     .replace(/second-brain-cloudflare/g, REPO.split("/")[1]) // their repo name, wherever it stands alone
     .replace(OLD, replacement)
@@ -89,8 +99,9 @@ export function renameText(text) {
 }
 
 export function leftovers(text) {
-  const pointers = [...POINTERS, ...COLORS].flatMap(([re]) => text.match(re) ?? []); // must be ours by now
   let masked = text;
+  for (const re of CREDITS) masked = masked.replace(re, "");
+  const pointers = [...POINTERS, ...COLORS].flatMap(([re]) => masked.match(re) ?? []); // must be ours by now
   for (const re of KEEP) masked = masked.replace(re, "");
   return [...pointers, ...(masked.match(OLD) ?? [])];
 }

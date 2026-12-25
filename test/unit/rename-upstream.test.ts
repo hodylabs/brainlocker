@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { leftovers, renameText } from "../../scripts/rename-upstream.mjs";
 
@@ -32,5 +33,17 @@ describe("rename-upstream", () => {
     expect(renameText("see guoyingwei6/second-brain-cloudflare")).toBe("see guoyingwei6/second-brain-cloudflare");
     expect(leftovers("https://github.com/rahilp/second-brain-cloudflare/releases")).toHaveLength(1);
     expect(leftovers("https://github.com/rahilp/second-brain-cloudflare/wiki/Setup")).toEqual([]);
+  });
+
+  it("keeps the credit to the project we are built on, and still renames the name beside it", () => {
+    const credit = "[Second Brain](https://github.com/rahilp/second-brain-cloudflare), the project Brain Locker is built on";
+    expect(renameText(credit)).toBe(credit);
+    expect(leftovers(credit)).toEqual([]);
+    expect(leftovers(`${credit}. Second Brain`)).toHaveLength(1);
+    expect(renameText(`${credit}. Second Brain`)).toBe(`${credit}. Brain Locker`);
+  });
+
+  it("finds no leftover in this tree, as CI asks", () => {
+    expect(execFileSync("node", ["scripts/rename-upstream.mjs", "--check"], { encoding: "utf8" })).toContain("No leftovers.");
   });
 });
