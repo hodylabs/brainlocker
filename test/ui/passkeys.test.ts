@@ -210,7 +210,7 @@ describe("Settings > Sign-in", () => {
 
   it("sends a token kept for another address nowhere, and says where to go", async () => {
     const d = await boot(listing(), { stored: { sb_url: "https://alias.example", sb_token: "tok" } });
-    expect(d.sent.filter((r: any) => JSON.stringify(r.headers ?? {}).includes("tok"))).toEqual([]);
+    expect(d.sent.filter((r: any) => [...r.headers.values()].join(" ").includes("tok"))).toEqual([]);
     expect([d.run("AUTH_TOKEN"), d.el("auth-url").value, d.el("auth-error").textContent]).toEqual(["", "https://alias.example", "Open Brain Locker at that address: "]);
   });
 });

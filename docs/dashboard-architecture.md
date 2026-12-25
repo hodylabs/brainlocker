@@ -123,7 +123,7 @@ against the page rather than maintained by hand.
 | About credits | `credits.js` |
 | Self-hosted fonts (Sora, DM Sans) | `public/fonts/` (`@font-face` in `css/main.css`, no `<link>` tag) |
 | Icons (Tabler 2.44.0) | `css/tabler-icons.min.css` and `fonts/tabler-icons.woff2`: the package's own files, with only the woff2 address left |
-| Headers for these files | `public/_headers`. No Content-Security-Policy yet: the pages have inline handlers and styles, which have to go first |
+| Headers for these files | `public/_headers`. With a Content-Security-Policy: scripts only from these files, none in a page (`js/actions.js` runs what `data-onclick` names). Styles may stand in a page |
 
 ## Lockers (`js/teams.js`, `js/lockers.js`)
 

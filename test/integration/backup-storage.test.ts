@@ -785,6 +785,19 @@ describe("encrypted", () => {
     expect(await row()).toBeUndefined();
   });
 
+  it("new storage keys without a word about encryption do not turn off what was turned on meanwhile", async () => {
+    await save();
+    const prepare = w.env.DB.prepare.bind(w.env.DB);
+    const spy = vi.spyOn(w.env.DB, "prepare").mockImplementation((sql: string) => {
+      const statement = prepare(sql);
+      if (!sql.startsWith("SELECT host, set_by, keys_sealed")) return statement;
+      spy.mockRestore();
+      return { first: async () => { const read = await statement.first(); await save(on()); return read; } } as unknown as D1PreparedStatement;
+    });
+    expect(await call("PUT", "/backup-storage", settings({ key_id: "OTHER", secret_key: "OTHERSECRET" }))).toMatchObject({ status: 409, body: { code: "changed_meanwhile" } });
+    expect((await call("GET", "/backup-storage")).body.encrypted).toBe(KEY_ID);
+  });
+
   it("sends nothing at all when the key cannot be opened, and never a plain file", async () => {
     await note("n1", company);
     await save(on());

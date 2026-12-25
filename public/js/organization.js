@@ -270,7 +270,7 @@ async function loadOrganization(section) {
 
 function renderOrganization() {
   renderSiem()
-  renderOrgConfig()
+  renderOrgConfig(true)
   renderErrorReports()
   renderWarnings()
   renderOwnStorage()
@@ -587,14 +587,16 @@ async function loadOrgConfig() {
   if (orgConfig) void syncLoggedNote(orgConfig)
 }
 
-function renderOrgConfig() {
+/** `redraw`: for a reason of another part of the page, so a number that is being typed stays. */
+function renderOrgConfig(redraw = false) {
   const c = orgConfig || {}
   const locked = !settingsIsOwner() || !orgConfig || orgSaving
   const on = c.ACCESS_LOG === 'on'
   orgAt('access-toggle').checked = on
   orgAt('access-toggle').disabled = locked
   orgAt('access-words').checked = c.ACCESS_LOG_WORDS === 'on'
-  orgAt('access-days').value = orgAt('access-days').defaultValue = String(c.ACCESS_LOG_DAYS || 90)
+  const days = orgAt('access-days')
+  if (!redraw || !orgConfig || days.value === days.defaultValue) days.value = days.defaultValue = String(c.ACCESS_LOG_DAYS || 90)
   orgAt('access-words').disabled = orgAt('access-days').disabled = locked
   orgAt('access-options').hidden = !on
   orgAt('siem-words').hidden = !(on && c.ACCESS_LOG_WORDS === 'on')

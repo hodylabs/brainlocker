@@ -217,6 +217,16 @@ describe("the account sync", () => {
   });
 });
 
+it("lists at most 200, and nobody who can be erased is left out for those who cannot", async () => {
+  await gone();
+  await w.run(`UPDATE users SET removed_at = 5 WHERE id = ?`, lea.id);
+  await w.run(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)
+    INSERT INTO users (id, name, role, token_hash, suspended, created_at, removed_at) SELECT 'k' || i, 'K' || i, 'member', 'h' || i, 1, 1, 1000 + i FROM n`);
+  await w.run(`INSERT INTO holds (id, name, reason, scope, target_id, started_at, started_by) SELECT 'h-' || id, 'n', 'r', 'person', id, 1, 'x' FROM users WHERE id LIKE 'k%' AND name LIKE 'K%' AND removed_at > 1000`);
+  const { people } = (await list()).body;
+  expect([people.length, people[0].id, people[0].stops, people[1].id, people[1].stops]).toEqual([200, lea.id, "", "k200", "on_hold"]);
+});
+
 /** Notes have no index on who wrote them, so asking for each removed person apart would read every note once for each. */
 it("reads the notes once for the whole list while a hold is on, not once for each person", async () => {
   await gone();

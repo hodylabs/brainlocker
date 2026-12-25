@@ -11,7 +11,7 @@ Built on Second Brain 4.2.5. From that release come the clickable links and the 
 - Search finds more of what you mean. It now looks for the meaning of your whole question, not of its three rarest words, and meaning counts for more beside exact words. In our test with 128 made-up questions kept aside for the end, the right note came first for 78 instead of 46, and was among the first five for 106 instead of 79.
 - Notes that match equally well no longer change places when you search again.
 - How often a word is in lockers you cannot see no longer plays a part in the order of your notes.
-- An old note that answers your question now comes before a new one that only shares a word with it. Asking for "latest", "status" or "now" still brings the newest note first.
+- An old note that answers your question now comes before a new one that only shares a word with it. Asking for "latest", "status" or "now" still makes newer notes count for more.
 - The same question asked in other words, or by another AI app, finds the same first note more often: 38% of the time instead of 15%.
 - Nothing to set up, and the search index stays as it is. How often the ranking model is asked depends on your questions: in our tests from a tenth less to about half more of the daily AI allowance for each search.
 

@@ -235,6 +235,11 @@ describe("rerankWithTimeDecay", () => {
     it.each(["task", "volatility:volatile", "status:deprecated"])("a note made to fade still fades: %s", tag => {
       expect(ranked("direct", [tag])[0]).toBe("new-and-loose");
     });
+
+    it("a task that is also about how things stand fades as it did", () => {
+      const score = (intent?: "direct") => rerankWithTimeDecay([match("t", 1, NOW - 400 * MS_DAY, ["task", "volatility:state"])], new Map(), new Map(), [], new Map(), new Map(), new Map(), undefined, intent && { intent })[0].score;
+      expect(score("direct")).toBeCloseTo(score(), 6);
+    });
   });
 
   it("canonical old memory barely decays (durable floor) and beats an ordinary old one", () => {

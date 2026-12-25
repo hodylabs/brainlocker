@@ -601,25 +601,50 @@ describe("the answers", () => {
     expect((await list(w.sam)).total).toBe(1);
   });
 
-  it("both are fine: not when a note changes between reading the pair and writing the answer down", async () => {
-    const { a, id } = await pair();
-    await night();
-    const seen = await version(id);
-    const prepare = w.env.DB.prepare.bind(w.env.DB);
-    let edited = false;
+  /** Runs `first` once: after the next answer has read its pair, right before it writes. */
+  function beforeTheWrite(first: () => Promise<unknown>) {
+    const { prepare, batch } = w.env.DB;
+    let once: (() => Promise<unknown>) | null = first;
+    let read = false;
+    const go = async () => { if (!read) return; const f = once; once = null; await f?.(); };
+    vi.spyOn(w.env.DB, "batch").mockImplementation(async (statements: any) => { await go(); return batch.call(w.env.DB, statements) as any; });
     vi.spyOn(w.env.DB, "prepare").mockImplementation((sql: string) => {
-      const statement = prepare(sql);
-      if (!sql.startsWith("UPDATE note_clashes SET verdict = ?1")) return statement;
+      const statement = prepare.call(w.env.DB, sql);
+      if (sql.includes("AS older_from")) read = true;
+      if (!sql.startsWith("UPDATE note_clashes SET verdict = ?")) return statement;
       const bind = statement.bind.bind(statement);
       statement.bind = (...values: unknown[]) => {
         const bound = bind(...values), run = bound.run.bind(bound);
-        bound.run = (async () => { await w.run(`UPDATE entries SET content = 'x', text_changed_at = ?, updated_at = ? WHERE id = ?`, Date.now() + 9, Date.now() + 9, a); edited = true; return run(); }) as typeof bound.run;
+        bound.run = (async () => { await go(); return run(); }) as typeof bound.run;
         return bound;
       };
       return statement;
     });
-    expect((await answer(w.sam, id, "both", seen)).status).toBe(409);
-    expect([edited, (await pairs())[0].verdict]).toEqual([true, "clash"]);
+    return () => once === null;
+  }
+
+  it.each(["newer", "older", "both"].flatMap(what => [[what, "older"], [what, "newer"]]))("%s: does nothing when the %s note is edited just before it is written down", async (what, edited) => {
+    const { a, b, id } = await pair();
+    await night();
+    const seen = await version(id);
+    const [mine, other] = edited === "older" ? [a, b] : [b, a];
+    const kept = await note(other);
+    const happened = beforeTheWrite(() => w.run(`UPDATE entries SET content = 'x', updated_at = ? WHERE id = ?`, Date.now() + 9, mine));
+    expect((await answer(w.sam, id, what, seen)).status).toBe(409);
+    vi.mocked(w.env.DB.prepare).mockRestore(); vi.mocked(w.env.DB.batch).mockRestore();
+    expect([happened(), await note(other), (await pairs())[0].verdict]).toEqual([true, kept, "clash"]);
+    expect(await note(mine)).toMatchObject({ content: "x", valid_until: null, tags: "[]" });
+  });
+
+  it.each([["newer", "older"], ["older", "newer"], ["newer", "both"], ["both", "older"]])("%s: does nothing when somebody else's \"%s\" is written down first", async (what, first) => {
+    const { a, b, id } = await pair();
+    await night();
+    const seen = await version(id);
+    let after: unknown[] = [];
+    const now = async () => [await note(a), await note(b), await pairs()];
+    beforeTheWrite(async () => { expect((await answer(w.sam, id, first, seen)).status).toBe(200); after = await now(); });
+    expect((await answer(w.sam, id, what, seen)).status).toBe(409);
+    expect(await now()).toEqual(after);
   });
 
   it("refuses what is not an answer", async () => {

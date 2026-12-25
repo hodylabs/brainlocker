@@ -29,8 +29,11 @@ function trimAddress(raw) {
     if (raw[i] === '(') open++
     else if (raw[i] === ')') close++
   }
+  // The "]" of an address like https://[::1] is part of it.
+  const host = raw.match(/^https?:\/\/\[[\da-f:.]+\]/i)
+  const least = host ? host[0].length : 0
   let end = raw.length
-  for (; end > 0; end--) {
+  for (; end > least; end--) {
     const last = raw[end - 1]
     if (last === ')' && close > open) close--
     else if (!'.,;:!?]}*'.includes(last)) break
@@ -51,7 +54,7 @@ function openableAddress(raw) {
 /** On a card a long address ends in "…". Never before the end of the site's name, which is the part that counts. */
 function linkHtml(href, short) {
   const text = short && href.length > CARD_LINK_LENGTH ? href.slice(0, Math.max(CARD_LINK_LENGTH, new URL(href).origin.length + 1)) + '…' : href
-  return `<a class="note-link" href="${escAttr(href)}" title="${escAttr(href)}" target="_blank" rel="noopener noreferrer">${escHtml(text)}</a>`
+  return `<a class="note-link" href="${escHtml(href)}" title="${escHtml(href)}" target="_blank" rel="noopener noreferrer">${escHtml(text)}</a>`
 }
 
 /** The text as safe HTML, with its web addresses as links. */

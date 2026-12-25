@@ -486,11 +486,14 @@ describe("what a key writes", () => {
 
     // Close, and not close enough to be called similar.
     score = 0.88;
-    expect(Object.keys((await save("The spare key is with Kim")).body)).toEqual(Object.keys(fresh.body));
-    expect((await save("The spare key is with Tom", reader)).body.close_note).toMatchObject({ id: "known" });
-
+    const kim = await save("The spare key is with Kim");
+    expect(Object.keys(kim.body)).toEqual(Object.keys(fresh.body));
     // The pair waits for the night all the same.
-    expect((await rows(`SELECT older_id FROM note_clashes`)).map(r => r.older_id)).toContain("known");
+    const pairOf = (id: string) => rows(`SELECT older_id FROM note_clashes WHERE newer_id = ?`, id);
+    expect(await pairOf(kim.body.id)).toEqual([{ older_id: "known" }]);
+    const tom = await save("The spare key is with Tom", reader);
+    expect(tom.body.close_note).toMatchObject({ id: "known" });
+    expect(await pairOf(tom.body.id)).toEqual([{ older_id: "known" }]);
 
     // A key that may read is told, as before.
     score = 0.999;

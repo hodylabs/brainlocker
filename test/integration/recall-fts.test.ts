@@ -439,16 +439,19 @@ describe("recall keyword arm: FTS5 with LIKE fallback", () => {
     expect(diagnostics.keywordIds).toEqual(["only"]);
   });
 
-  it("a word in a script without capitals is counted whole, one that starts with a capital lower() does not know without it", async () => {
+  it("a word in a script without capitals is counted whole, and one with a capital lower() does not know in both forms", async () => {
     // פרים is the end of ספרים, and no hit for it.
     sqlite.seed({ id: "part", content: "ספרים פרים פרים פרים", createdAt: 2000 });
     sqlite.seed({ id: "whole", content: "ספרים ספרים", createdAt: 1000 });
     sqlite.seed({ id: "once", content: `Москва ${"и ещё слова ".repeat(20)}`, createdAt: 2000 });
     sqlite.seed({ id: "often", content: "Москва Москва Москва", createdAt: 1000 });
+    // "cole" is in protocole, and no hit for école.
+    sqlite.seed({ id: "inside", content: `école ${"protocole ".repeat(6)}`, createdAt: 2000 });
+    sqlite.seed({ id: "twice", content: `École école ${"x".repeat(54)}`, createdAt: 1000 });
     await env.OAUTH_KV.put(FTS_READY_KV_KEY, "1");
     resetFtsReadyMemo();
     const cfg = { ...DEFAULTS, KEYWORD_CANDIDATE_LIMIT: 1 };
-    for (const [query, id] of [["ספרים", "whole"], ["москва", "often"]]) {
+    for (const [query, id] of [["ספרים", "whole"], ["москва", "often"], ["école", "twice"]]) {
       const diagnostics: RecallDiagnostics = {};
       await recallEntries({ query, topK: 1, synthesize: false }, env, ctx, cfg, { diagnostics });
       expect([query, diagnostics.ftsRoute, diagnostics.keywordIds]).toEqual([query, "fts", [id]]);

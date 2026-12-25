@@ -96,7 +96,7 @@ What it protects, and what not:
 
 - Whoever can read the bucket sees when a backup was made, how many files it has, how big they are and which key they need (a short ID that gives nothing of the key away). No notes and no names.
 - **Whoever controls the Cloudflare account could still get at the key.** It is kept there, encrypted like the other saved keys, so that the backup can run by itself. That person can read the notes in the database anyway.
-- A file that was cut off, changed, or put in the place of another is noticed when you open it. A file without `.enc` at the end of its name is not protected against changes.
+- A file that was cut off or changed does not open, in the browser or with the script. The browser also refuses a part that has the name of another part. The same part from another backup it opens: it shows which backup the file is from, but does not compare. The script below compares every file with the list of the backup. **If somebody else can write to the bucket, check the folder with the script before you restore.** A file without `.enc` at the end of its name is not protected against changes.
 - Files that were in the bucket before you turned this on stay readable.
 
 **To change the key**, press **Change**, then **Use another key**. Older files keep their old key, so keep that one as long as you keep them. Each file says which key it needs, and so does the screen. If another person becomes the owner, they enter a key of their own.
@@ -106,9 +106,9 @@ What it protects, and what not:
 ### How it runs
 
 - It runs with the hourly work, a part at a time. A small Brain Locker is done in one go. A very large one takes many hours, and on Cloudflare's free plan it can take days: with 50,000 notes, about a week. The next one starts after it.
-- Each backup has a folder of its own, named after its date. It holds numbered parts and, written last, `manifest.json`, which lists every part with its size, its counts and its SHA-256. **A folder without a `manifest.json` is not a complete backup.** Encrypted, all their names end in `.enc`.
+- Each backup has a folder of its own, named after its date. It holds numbered parts and, written last, `manifest.json`, which lists every part with its size, its counts and its SHA-256. Encrypted, all their names end in `.enc`, as in `manifest.json.enc`. **A folder without its manifest is not a complete backup.**
 - If the owner leaves a picked locker, or one is closed, the backup waits and says so. It does not go on with less, except when you merge a picked locker into one that you did not pick: then the backup goes on without those notes, and the screen says so before you merge. If it was the only locker in the backup, the whole backup stops until you pick lockers again. Pick the other locker first if you want to keep them in the backup.
-- When you turn it off or save other settings, a backup under way stops. One file that is on its way at that moment can still arrive in the old bucket. If that is `manifest.json`, that folder is a complete backup.
+- When you turn it off or save other settings, a backup under way stops. One file that is on its way at that moment can still arrive in the old bucket. If that is the manifest, that folder is a complete backup.
 - If two backups in a row do not get through, the owner is told once.
 
 ### Old backups
@@ -117,6 +117,6 @@ Brain Locker never replaces or deletes an older backup, so they add up. Use your
 
 ### Restore from it
 
-1. Download all the parts of one folder that has a `manifest.json`.
-2. Bring them back with [Restore from backup](#bring-notes-back-from-a-file), one after another, **beginning with `part-0001.json`**. Each part is a normal backup file. The order matters for links: a link comes back only when both of its notes are already here. For [encrypted files](#encrypt-the-files), Brain Locker asks for the key once. They are opened in your browser, and the key is not sent anywhere.
-3. If you stopped halfway, go on with the first part that did not finish, and then do every part after it in order, also the ones you did before. If you are not sure, begin again with `part-0001.json`. What is already here is skipped.
+1. Download all the parts of one folder that has a `manifest.json`, or `manifest.json.enc` if the files are encrypted.
+2. Bring them back with [Restore from backup](#bring-notes-back-from-a-file), one after another, **beginning with `part-0001.json`** (encrypted: `part-0001.json.enc`). Each part is a normal backup file. The order matters for links: a link comes back only when both of its notes are already here. For [encrypted files](#encrypt-the-files), Brain Locker asks for the key once. They are opened in your browser, and the key is not sent anywhere.
+3. If you stopped halfway, go on with the first part that did not finish, and then do every part after it in order, also the ones you did before. If you are not sure, begin again with the first part. What is already here is skipped.

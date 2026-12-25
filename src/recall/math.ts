@@ -250,7 +250,7 @@ function scoredMultiplier(
   // only shares a word pass the old one that answers. Age counts in full when the question is about now, and for notes made to
   // fade: tasks, volatile ones, and deprecated ones, which would hold a place and then not be shown.
   const plainFloor = getRecencyFloor(tags, imp, config);
-  const recencyFloor = options.intent !== undefined && options.intent !== "current" && plainFloor >= config.RECENCY_FLOOR && getStatus(tags) !== "deprecated"
+  const recencyFloor = options.intent !== undefined && options.intent !== "current" && plainFloor >= config.RECENCY_FLOOR && getStatus(tags) !== "deprecated" && !tags.includes("task")
     ? Math.max(plainFloor, config.RECENCY_FLOOR_DURABLE) : plainFloor;
   const mention = options.mentions?.has(parentId) === true;
   const decay = mention && options.intent !== "current" ? 0 : Math.exp(-ageMs / halfLifeMs);

@@ -507,6 +507,15 @@ describe("what is on, in a frozen company", () => {
     expect(await w.rows(`SELECT 1 FROM admin_events WHERE event = 'networks_on'`)).toEqual([]);
   });
 
+  it.each(["{", "{}", "[]", "null", '{"on":true}', '{"on":"no","list":[]}', '{"on":false,"list":"x"}', '{"on":null,"list":[]}'])("a damaged list counts as on, so repairing it does not wait: %s", async (value) => {
+    w.env.ALLOWED_NETWORKS = "off"; // the way back in
+    await w.run(`INSERT OR REPLACE INTO sign_in_state (name, value, updated_by, updated_at) VALUES ('NETWORKS', ?, '', 0)`, value);
+    const networks = [{ range: "203.0.113.0/24", note: "" }];
+    const res = await w.send("PUT", "/networks", { Authorization: `Bearer ${w.admin.token}`, "CF-Connecting-IP": "203.0.113.7" }, { on: true, networks });
+    expect(res.body).toMatchObject({ ok: true, on: true, networks });
+    expect((await w.rows(`SELECT event FROM admin_events WHERE event LIKE 'networks_%'`)).map((e: any) => e.event)).toEqual(["networks_changed"]);
+  });
+
   it("and so does a time for notes that was turned off or made longer meanwhile", async () => {
     const team = w.roots.companyWorkspaceId, days = async () => (await w.row(`SELECT retention_days AS n FROM workspaces WHERE id = ?`, team)).n;
     for (const meanwhile of [0, 400]) {
@@ -516,6 +525,27 @@ describe("what is on, in a frozen company", () => {
       expect(await days()).toBe(meanwhile);
     }
     expect(await w.rows(`SELECT 1 FROM admin_events WHERE event = 'retention_set'`)).toEqual([]);
+  });
+
+  it("a time that was saved is told as saved, also when others change it and change it back at that moment", async () => {
+    const team = w.roots.companyWorkspaceId, set = (n: number) => w.run(`UPDATE workspaces SET retention_days = ? WHERE id = ?`, n, team);
+    await enter(await text());
+    await set(90);
+    const db = w.env.DB as any, { batch, prepare } = db;
+    let saves = 0, near = false;
+    db.prepare = (sql: string) => { near ||= sql.includes("SET retention_days = ?3"); return prepare.call(db, sql); };
+    db.batch = async (all: unknown[]) => {
+      if (!near) return batch.call(db, all);
+      near = false;
+      if (saves === 1) await set(365); // before the second save, which then finds nothing to change
+      const done = await batch.call(db, all);
+      if (++saves === 1) await set(400); // after the first
+      return done;
+    };
+    const res = await w.signedIn(w.admin, "POST", "/retention", { team, days: 365 });
+    Object.assign(db, { batch, prepare });
+    await w.run(`DELETE FROM sign_in_state WHERE name = ?`, LICENSE_ROW);
+    expect([saves, res.body]).toMatchObject([2, { ok: true, changed: true, locker: { days: 365 } }]);
   });
 
   /** Set up while there was a license, which is gone since. */

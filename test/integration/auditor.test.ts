@@ -563,8 +563,9 @@ describe("the download", () => {
 
   it("is the same shorter file when it is asked for from a place in it", async () => {
     const day = Date.parse(today());
-    const rest = `${FILE()}&after=admin.${day}.0.${Date.now()}`;
-    await w.run(`INSERT INTO admin_events (id, actor_id, target_user_id, workspace_id, event, payload, created_at) VALUES ('one', '', '', '', 'setting_saved', '{"name":"S"}', ?)`, Date.now() - 1);
+    const now = Date.now();
+    const rest = `${FILE()}&after=admin.${day}.0.${now}`;
+    await w.run(`INSERT INTO admin_events (id, actor_id, target_user_id, workspace_id, event, payload, created_at) VALUES ('one', '', '', '', 'setting_saved', '{"name":"S"}', ?)`, now - 1);
     const ids = async (path: string) => String((await get(path)).body).split("\n").filter((l: string) => l && !l.includes("activity_downloaded")).map((l: string) => JSON.parse(l).id);
     expect(await ids(rest)).toContain("admin:one");
     expect(await ids(rest)).toEqual(await ids(FILE()));

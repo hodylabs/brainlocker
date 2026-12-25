@@ -88,7 +88,7 @@ describe("the name of an account", () => {
       expect(status).toBe(409);
       said.add(body.detail);
     }
-    expect([...said]).toEqual(["Someone here already has that userName or email. Ask an admin of this Brain Locker: the People screen shows which account has that address. They can remove the account, or change its address with POST /team/profile"]);
+    expect([...said]).toEqual(["Someone here already has that userName or email. Ask an admin of this Brain Locker: the People screen shows which account has that address. They can change its address with POST /team/profile or, if the account was removed, erase its name and address"]);
   });
 });
 

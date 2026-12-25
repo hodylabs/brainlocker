@@ -381,9 +381,9 @@ async function askPersonRole(id, role) {
 let removedPeople = null
 
 async function loadRemoved() {
-  const same = orgSamePerson()
+  const newest = orgNewest('/team/members/removed')
   const r = await atMost(projectsRequest('GET', '/team/members/removed').catch(() => null))
-  if (!same()) return
+  if (!newest()) return
   removedPeople = !!r && r.ok && Array.isArray(r.data.people) && r.data
   if (personOpen === 'removed') renderRemoved()
 }

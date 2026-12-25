@@ -17,7 +17,7 @@ const SOURCE = FILES.filter((f) => f.endsWith(".js")).map((f) => read(f).replace
 /** Our functions, each with its parameters. */
 const FUNCTIONS = new Map([...SOURCE.matchAll(/^(?:async )?function (\w+)\((.*)\) \{/gm)].map((m) => [m[1], m[2]]));
 /** Every attribute that does something, as it is written. */
-const ATTRIBUTES = FILES.flatMap((file) => [...read(file).matchAll(/data-on([a-z]+)="((?:[^"$]|\$\{(?:[^{}]|\{[^{}]*\}|\$\{[^}]*\})*\}|\$)*)"/g)].map((m) => ({ file, kind: m[1], text: m[2] })));
+const ATTRIBUTES = FILES.flatMap((file) => [...read(file).matchAll(/data-on([a-z]+)="((?:[^"$]|\$\{(?:[^{}]|\{[^{}]*\})*\}|\$(?!\{))*)"/g)].map((m) => ({ file, kind: m[1], text: m[2] })));
 /** A template that puts the whole call in: that call is a text of its own somewhere in our scripts. */
 const isWhole = (text: string) => /^\$\{\w+\}$/.test(text);
 const filled = (text: string) => text.replace(/\$\{projectTeam\(p\) \?[^]*?: ''\}/g, ", 'x'").replace(/'\$\{(?:[^{}]|\{[^{}]*\})*\}'/g, "'x'").replace(/\$\{(?:[^{}]|\{[^{}]*\})*\}/g, "1");

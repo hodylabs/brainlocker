@@ -34,8 +34,11 @@ const WORD_CHAR = `'[A-Za-z0-9_]'`;
 export const ODD_TEXT = "(instr(content, char(8490)) > 0 OR instr(content, char(304)) > 0)";
 const isWide = (t: string) => /[^\x00-\x7f]/.test(t);
 const chars = (t: string) => Array.from(t).length;
-/** Starts with a letter that has a capital lower() does not know. Hebrew and Arabic have none, so their words are counted whole. */
-const startsCased = (t: string) => { const [c = ""] = t; return isWide(c) && c.toLowerCase() !== c.toUpperCase(); };
+/** The capital of its first letter as SQL, if lower() does not know that one. Hebrew and Arabic have none. */
+const wideCapital = (t: string) => {
+  const [c = ""] = t, capital = c.toUpperCase();
+  return isWide(c) && capital !== c && chars(capital) === 1 ? `char(${capital.codePointAt(0)})` : null;
+};
 export const isWideTerm = isWide;
 
 /** `pos` is a SQL expression holding a 1-based match position (never 0 when this is evaluated). */
@@ -51,7 +54,7 @@ const USUAL_CHARS = 400;
 /**
  * How well a row matches, lower is better: bm25's formula, from the row's own text (`lc`) and the weights of the words among the notes
  * this reader may see. FTS5's own bm25() counts in the whole index, so another locker's notes would move the order of these.
- * `at` is the bound place of each term. A term that starts with a letter lower() leaves alone ("Москва") is counted without its first one.
+ * `at` is the bound place of each term, in lowercase. One that starts with a letter lower() leaves alone is counted in both forms: "москва" and "Москва".
  */
 export function rankSql(terms: readonly { term: string; at: string }[], corpus?: { df?: ReadonlyMap<string, number> | null; total?: number | null }): string {
   const known = !!corpus?.df && !!corpus.total && terms.every(({ term }) => corpus.df!.has(term));
@@ -59,8 +62,9 @@ export function rankSql(terms: readonly { term: string; at: string }[], corpus?:
     const held = known ? corpus!.df!.get(term)! : 0;
     // As in FTS5: a word that half of the notes hold says next to nothing.
     const weight = known ? Math.max(1e-6, Math.log((Math.max(corpus!.total!, held) - held + 0.5) / (held + 0.5))) : 1;
-    const wide = startsCased(term) && chars(term) > 1;
-    const count = `(length(lc) - length(replace(lc, ${wide ? `substr(${at}, 2)` : at}, ''))) / ${(chars(term.toLowerCase()) - (wide ? 1 : 0)).toFixed(1)}`;
+    const capital = wideCapital(term.toLowerCase());
+    const without = capital ? `replace(replace(lc, ${at}, ''), ${capital} || substr(${at}, 2), '')` : `replace(lc, ${at}, '')`;
+    const count = `(length(lc) - length(${without})) / ${chars(term.toLowerCase()).toFixed(1)}`;
     return `${weight.toFixed(6)} * (1 - 1 / (1 + ${count} / (0.3 + 0.9 * length(lc) / ${USUAL_CHARS}.0)))`;
   }).join(" + ")})`;
 }

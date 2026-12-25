@@ -49,9 +49,10 @@ function state(request: Request, env: Env, { on, list }: Networks) {
 /** Saves both and records what changed, in one transaction and only while the person is the owner. On only while they are on already or, with `anew`, for whoever is no family. False when nothing was saved. */
 async function save(env: Env, auth: Identity, { on, list }: Networks, anew: boolean): Promise<boolean> {
   const now = Date.now();
-  // A row that is no JSON counts as on, as in networksFrom, and as another list.
+  // As networksFrom reads it: a row without a proper `on` and `list` counts as on, and as another list.
   const saved = (path: string, none: string, damaged: string) =>
-    `COALESCE((SELECT CASE WHEN json_valid(value) THEN json_extract(value, '$.${path}') ELSE ${damaged} END FROM sign_in_state WHERE name = '${NETWORKS}'), ${none})`;
+    `COALESCE((SELECT CASE WHEN json_valid(value) THEN CASE WHEN json_type(value, '$.on') IN ('true', 'false') AND json_type(value, '$.list') = 'array'
+       THEN json_extract(value, '$.${path}') ELSE ${damaged} END ELSE ${damaged} END FROM sign_in_state WHERE name = '${NETWORKS}'), ${none})`;
   const byOwner = `?1 = ${OWNER_ID_SQL}${on ? ` AND ${anew ? `NOT ${FAMILY_SQL}` : `${saved("on", "0", "1")} = 1`}` : ""}`;
   const record = (event: string, payload: string, when: string, value: string | number) => env.DB.prepare(
     `INSERT INTO admin_events (id, actor_id, target_user_id, workspace_id, event, payload, created_at)

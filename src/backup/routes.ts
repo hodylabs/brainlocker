@@ -69,7 +69,7 @@ async function keysFor(env: Env, auth: Identity, host: string, body: Record<stri
   // Another person cannot know the key that is saved, and would have backups nobody here can open.
   const keepsBackupKey = encrypt && !typed;
   if (keepsBackupKey && !(mine && wasOn)) throw needBackupKey();
-  if (!entered && !typed && encrypt === wasOn) return { sealed: old!.keys_sealed, keyId: null, keeps: true };
+  if (!entered && !typed && encrypt === wasOn) return { sealed: old!.keys_sealed, keyId: null };
 
   let saved: SavedKeys | null = null;
   if (!entered || keepsBackupKey) {
@@ -83,7 +83,7 @@ async function keysFor(env: Env, auth: Identity, host: string, body: Record<stri
   const { keyId, secret } = entered ?? saved!;
   const backupKey = encrypt ? typed ?? saved!.backupKey : undefined;
   const box = await sealingKey(env);
-  return { sealed: await sealKeys(env, { keyId, secret, ...(backupKey && { backupKey }) }, box.key), keyId: box.keyId, keeps: !!saved };
+  return { sealed: await sealKeys(env, { keyId, secret, ...(backupKey && { backupKey }) }, box.key), keyId: box.keyId };
 }
 
 async function save(env: Env, auth: Identity, body: Record<string, unknown>): Promise<void> {
@@ -100,15 +100,16 @@ async function save(env: Env, auth: Identity, body: Record<string, unknown>): Pr
   }
 
   const old = await env.DB.prepare(`SELECT host, set_by, keys_sealed FROM backup_storage`).first<{ host: string; set_by: string; keys_sealed: string }>();
-  const { sealed, keyId, keeps } = await keysFor(env, auth, place.host, body, old);
+  const { sealed, keyId } = await keysFor(env, auth, place.host, body, old);
 
   const now = Date.now();
   // Asked in the write itself: the person may have lost the ownership or a locker, or the settings key been replaced, since the checks above.
-  // Saved keys (?4) are kept only while they are still the ones here: no two seals are alike, so a backup turned off or given other keys meanwhile stays so.
+  // ?4: only over the settings read above, or none if there were none. No two seals are alike, so a backup that was turned off, given
+  // other keys or encrypted meanwhile stays so.
   const may = `?1 = ${OWNER_ID_SQL} AND ${creatorActiveAdmin("?1")} AND ${creatorOnEveryTeam("?1", "?2")}
       AND NOT EXISTS (SELECT 1 FROM json_each(?2) j WHERE ${lockerClosedSql("j.value")}) AND (?3 IS NULL OR EXISTS (SELECT 1 FROM app_settings_key WHERE id = ?3))
-      AND (?4 IS NULL OR EXISTS (SELECT 1 FROM backup_storage WHERE keys_sealed = ?4))`;
-  const who = [auth.userId, JSON.stringify(teamIds), keyId, keeps ? old!.keys_sealed : null];
+      AND ?4 IS (SELECT keys_sealed FROM backup_storage)`;
+  const who = [auth.userId, JSON.stringify(teamIds), keyId, old?.keys_sealed ?? null];
   const [, written] = await env.DB.batch([
     // First, while the keys that `may` asks for are still there: the next statement replaces them.
     env.DB.prepare(

@@ -10,7 +10,8 @@
 import { createDecipheriv, createHash, hkdfSync } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { createInterface } from "node:readline/promises";
+import { createInterface } from "node:readline";
+import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 
 const TAG_BYTES = 16;
@@ -78,6 +79,21 @@ export function openBackup(from, to, key) {
   return { opened: [...opened.keys()], problems, backup: manifest?.backup };
 }
 
+/** Readline shows what is typed at a terminal by writing it out again, so here it writes to nowhere. Ctrl+C and Ctrl+D close it, and closing gives the terminal back as it was. */
+export async function askKey(input = process.stdin, output = process.stderr) {
+  const ask = createInterface({ input, output: new Writable({ write: (_text, _encoding, done) => done() }), terminal: input.isTTY === true });
+  output.write(input.isTTY ? "Key (it is not shown): " : "Key: ");
+  try {
+    return await new Promise((resolve, reject) => {
+      ask.once("line", resolve);
+      ask.once("close", () => reject(new Error("No key was given")));
+    });
+  } finally {
+    ask.close();
+    output.write("\n");
+  }
+}
+
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [from, to] = process.argv.slice(2);
   if (!from || !to) {
@@ -85,12 +101,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
     process.exit(2);
   }
   try {
-    let typed = process.env.BACKUP_KEY;
-    if (!typed) {
-      const ask = createInterface({ input: process.stdin, output: process.stderr });
-      typed = await ask.question("Key: ");
-      ask.close();
-    }
+    const typed = process.env.BACKUP_KEY || await askKey();
     const { opened, problems, backup } = openBackup(from, to, readKey(typed));
     console.log(`Opened ${opened.length} ${opened.length === 1 ? "file" : "files"} of the backup ${backup ?? "(not known)"} into ${to}`);
     for (const problem of problems) console.error(`Problem: ${problem}`);

@@ -12,7 +12,7 @@ import { STORED_DATA_NOTICE, storedLine } from "../lib/stored-data";
 import { teamRefusal } from "../lib/team-policy";
 import { textAtSql } from "../memory/entry-columns";
 import { currentValidityAt, EFFECTIVE_FROM, formatValidityDate, SQL_NOW_MS, updateEntryValidity } from "../memory/validity";
-import { changesOf } from "../memory/versions";
+import { changesOf, Params } from "../memory/versions";
 import { notHeldSqlFor } from "../quarantine/tags";
 import { askContradiction, type Verdict } from "./ask";
 
@@ -177,13 +177,14 @@ export async function answerPair(env: Env, ctx: ExecutionContext, identity: Iden
     return { ok: false, status: 409, error: "One of these notes has changed since you read it, so nothing was done. Read both again.", code: "changed", pair: shown(identity, pair, true) };
   }
 
+  // Asked again in each write: the pair is still open and both texts are those that were read. An edit or somebody else's answer in between then counts.
+  // scope-checked: the pair was read above within what this person may decide
+  const asRead = (p: Params) => `EXISTS (SELECT 1 FROM ${PAIR_FROM} AND p.id = ${p.add(id)} AND p.verdict = 'clash' AND ${VERSION} = ${p.add(pair.version)})`;
   if (answer === "both" || answer === "ask_again") {
     const [from, to] = answer === "both" ? ["clash", "fine"] : ["fine", "clash"];
-    // For the texts they read: nobody is asked about the pair again, so an edit in between has to count.
-    const done = await env.DB.prepare(
-      // scope-checked: the pair was read above within what this person may decide
-      `UPDATE note_clashes SET verdict = ?1 WHERE id = ?2 AND verdict = ?3 AND (?1 <> 'fine' OR EXISTS (SELECT 1 FROM ${PAIR_FROM} AND p.id = ?2 AND ${VERSION} = ?4))`,
-    ).bind(to, id, from, pair.version).run();
+    const p = new Params();
+    const sql = `UPDATE note_clashes SET verdict = ${p.add(to)} WHERE id = ${p.add(id)} AND verdict = ${p.add(from)}${answer === "both" ? ` AND ${asRead(p)}` : ""}`;
+    const done = await env.DB.prepare(sql).bind(...p.values()).run();
     return changesOf(done) ? { ok: true } : closed;
   }
   const cfg: Readonly<Config> = await resolveConfig(env);
@@ -191,10 +192,10 @@ export async function answerPair(env: Env, ctx: ExecutionContext, identity: Iden
   if (answer === "newer") {
     const now = Date.now();
     const until = pair.newer_from > pair.older_from && pair.newer_from <= now ? pair.newer_from : now;
-    const done = await updateEntryValidity(env, pair.older_id, { until }, change, cfg, pair.workspace_id, ctx);
+    const done = await updateEntryValidity(env, pair.older_id, { until }, change, cfg, pair.workspace_id, ctx, asRead);
     return done.status === "updated" ? { ok: true, retired: pair.older_id } : closed;
   }
-  const done = await applyStatus(pair.newer_id, "deprecated", env, change, cfg, pair.workspace_id, ctx);
+  const done = await applyStatus(pair.newer_id, "deprecated", env, change, cfg, pair.workspace_id, ctx, asRead);
   if (done.status === "reembed_failed") return { ok: false, status: 502, error: "Could not change the note: re-indexing failed. Nothing changed. Try again.", code: "search_unavailable" };
   if (done.status !== "ok") return closed;
   auditEvent(env, ctx, { id: done.eventId, entryId: pair.newer_id, actorId: identity.userId, event: "status_changed", payload: { status: "deprecated", channel: "rest" } });

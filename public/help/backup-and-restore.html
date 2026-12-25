@@ -99,7 +99,7 @@
 <ul>
   <li>Whoever can read the bucket sees when a backup was made, how many files it has, how big they are and which key they need (a short ID that gives nothing of the key away). No notes and no names.</li>
   <li><strong>Whoever controls the Cloudflare account could still get at the key.</strong> It is kept there, encrypted like the other saved keys, so that the backup can run by itself. That person can read the notes in the database anyway.</li>
-  <li>A file that was cut off, changed, or put in the place of another is noticed when you open it. A file without <code>.enc</code> at the end of its name is not protected against changes.</li>
+  <li>A file that was cut off or changed does not open, in the browser or with the script. The browser also refuses a part that has the name of another part. The same part from another backup it opens: it shows which backup the file is from, but does not compare. The script below compares every file with the list of the backup. <strong>If somebody else can write to the bucket, check the folder with the script before you restore.</strong> A file without <code>.enc</code> at the end of its name is not protected against changes.</li>
   <li>Files that were in the bucket before you turned this on stay readable.</li>
 </ul>
 <p><strong>To change the key</strong>, press <strong>Change</strong>, then <strong>Use another key</strong>. Older files keep their old key, so keep that one as long as you keep them. Each file says which key it needs, and so does the screen. If another person becomes the owner, they enter a key of their own.</p>
@@ -107,18 +107,18 @@
 <h3 id="how-it-runs">How it runs</h3>
 <ul>
   <li>It runs with the hourly work, a part at a time. A small Brain Locker is done in one go. A very large one takes many hours, and on Cloudflare&#39;s free plan it can take days: with 50,000 notes, about a week. The next one starts after it.</li>
-  <li>Each backup has a folder of its own, named after its date. It holds numbered parts and, written last, <code>manifest.json</code>, which lists every part with its size, its counts and its SHA-256. **A folder without a <code>manifest.json</code> is not a complete backup.** Encrypted, all their names end in <code>.enc</code>.</li>
+  <li>Each backup has a folder of its own, named after its date. It holds numbered parts and, written last, <code>manifest.json</code>, which lists every part with its size, its counts and its SHA-256. Encrypted, all their names end in <code>.enc</code>, as in <code>manifest.json.enc</code>. <strong>A folder without its manifest is not a complete backup.</strong></li>
   <li>If the owner leaves a picked locker, or one is closed, the backup waits and says so. It does not go on with less, except when you merge a picked locker into one that you did not pick: then the backup goes on without those notes, and the screen says so before you merge. If it was the only locker in the backup, the whole backup stops until you pick lockers again. Pick the other locker first if you want to keep them in the backup.</li>
-  <li>When you turn it off or save other settings, a backup under way stops. One file that is on its way at that moment can still arrive in the old bucket. If that is <code>manifest.json</code>, that folder is a complete backup.</li>
+  <li>When you turn it off or save other settings, a backup under way stops. One file that is on its way at that moment can still arrive in the old bucket. If that is the manifest, that folder is a complete backup.</li>
   <li>If two backups in a row do not get through, the owner is told once.</li>
 </ul>
 <h3 id="old-backups">Old backups</h3>
 <p>Brain Locker never replaces or deletes an older backup, so they add up. Use your provider&#39;s own lifecycle rule to delete files after, for example, 90 days. <strong>A note you delete in Brain Locker stays in the older backups until then.</strong></p>
 <h3 id="restore-from-it">Restore from it</h3>
 <ol>
-  <li>Download all the parts of one folder that has a <code>manifest.json</code>.</li>
-  <li>Bring them back with <a href="#bring-notes-back-from-a-file">Restore from backup</a>, one after another, **beginning with <code>part-0001.json</code>**. Each part is a normal backup file. The order matters for links: a link comes back only when both of its notes are already here. For <a href="#encrypt-the-files">encrypted files</a>, Brain Locker asks for the key once. They are opened in your browser, and the key is not sent anywhere.</li>
-  <li>If you stopped halfway, go on with the first part that did not finish, and then do every part after it in order, also the ones you did before. If you are not sure, begin again with <code>part-0001.json</code>. What is already here is skipped.</li>
+  <li>Download all the parts of one folder that has a <code>manifest.json</code>, or <code>manifest.json.enc</code> if the files are encrypted.</li>
+  <li>Bring them back with <a href="#bring-notes-back-from-a-file">Restore from backup</a>, one after another, **beginning with <code>part-0001.json</code>** (encrypted: <code>part-0001.json.enc</code>). Each part is a normal backup file. The order matters for links: a link comes back only when both of its notes are already here. For <a href="#encrypt-the-files">encrypted files</a>, Brain Locker asks for the key once. They are opened in your browser, and the key is not sent anywhere.</li>
+  <li>If you stopped halfway, go on with the first part that did not finish, and then do every part after it in order, also the ones you did before. If you are not sure, begin again with the first part. What is already here is skipped.</li>
 </ol>
 </main>
 <nav aria-labelledby="all-help">

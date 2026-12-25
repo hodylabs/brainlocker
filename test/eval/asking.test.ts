@@ -25,7 +25,7 @@ async function answers(withForeign: boolean, viewer: "avery" | "blake" = "avery"
     for (const q of spec.queries) {
       const diagnostics: RecallDiagnostics = {};
       const { matches } = await recallEntries({ query: q.text, topK: 10, synthesize: false, explain: true }, corpus.env, ctx, { ...DEFAULTS, RERANK_MODE: "off" }, { identity: IDENTITIES[viewer], diagnostics });
-      out.push({ q: q.id, shown: matches.map(m => [m.id, m.score.toFixed(9), (m as { why?: { terms?: unknown } }).why?.terms]), pool: [diagnostics.denseIds, diagnostics.keywordIds] });
+      out.push({ q: q.id, shown: matches.map(m => [m.id, m.score.toFixed(9), m.why?.keyword_terms]), pool: [diagnostics.denseIds, diagnostics.keywordIds] });
     }
     return out;
   } finally {
@@ -39,6 +39,10 @@ describe("a better answer in somebody else's locker", () => {
     const alone = await answers(false), beside = await answers(true);
     expect(JSON.stringify(beside)).not.toContain("ask-foreign");
     expect(beside).toEqual(alone);
+    // Each has its explanation, and some of them have words.
+    const terms = alone.flatMap(a => a.shown.map(s => s[2]));
+    expect(terms.every(Array.isArray)).toBe(true);
+    expect(terms.flat().length).toBeGreaterThan(0);
     // The same notes are at the top for the person they belong to, so the test above had something to hide.
     const owner = await answers(true, "blake");
     expect(owner.filter(a => String(a.shown[0]?.[0]).startsWith("ask-foreign")).length).toBeGreaterThan(owner.length / 2);

@@ -95,7 +95,7 @@ export async function handleRetentionRoutes(request: Request, url: URL, env: Env
     if (days && saved && (!saved.retention_days || days < saved.retention_days)) {
       const wait = await mayBegin(request, env, ctx, auth);
       if (wait) return wait;
-      changed = await save(true);
+      changed = (await save(true)) || changed;
       saved = await readLocker(env, locker.id);
     }
     if (changed) sendSoon(env, ctx);

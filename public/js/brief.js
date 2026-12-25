@@ -265,6 +265,15 @@ async function briefResolvePattern(id, action, btn) {
   }
 }
 
+/** What Home is drawn from has to follow the card: the pair as it is now, or without it. */
+function keepClash(id, pair) {
+  const clashes = briefData && briefData.contradictions
+  const i = clashes ? clashes.items.findIndex((p) => p.id === id) : -1
+  if (i < 0) return
+  clashes.items.splice(i, 1, ...(pair ? [pair] : []))
+  if (!pair) clashes.total--
+}
+
 /**
  * One of the three answers about two notes that may disagree. The first two change one note, so their Undo is that note's.
  * It carries the version that is on the card: if a note has changed since, nothing is done and the card shows both as they are now.
@@ -298,6 +307,7 @@ async function answerClash(id, answer, btn) {
       fresh.innerHTML = buildClashStop(data.pair)
       const next = fresh.firstElementChild
       card.replaceWith(next)
+      keepClash(id, data.pair)
       next.querySelector('.clash-text').focus()
       const body = next.closest('.panel-body')
       if (body && typeof refitThread === 'function') refitThread(body)
@@ -310,6 +320,7 @@ async function answerClash(id, answer, btn) {
     btn.focus()
     return
   }
+  keepClash(id, null)
   const done = answer === 'newer' ? t('clash.doneNewer') : answer === 'older' ? t('clash.doneOlder') : t('clash.doneBoth')
   card.innerHTML = `<div class="brief-label" tabindex="-1">${escHtml(done)}</div>`
   card.classList.add('brief-card--quiet', 'stop--settled')

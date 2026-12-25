@@ -186,6 +186,14 @@ it("a time is not saved twice: while the notes are counted it cannot be turned o
   const counting = d.ctx.submitRetention();
   await settle();
   expect([d.el("retention-save").disabled, d.el("retention-off").disabled]).toEqual([true, true]);
+  // Another number, and the form closed and opened again: still on its way.
+  d.el("retention-days").value = "60";
+  d.ctx.changeRetentionDays();
+  expect([d.el("retention-save").disabled, d.el("retention-off").disabled]).toEqual([true, true]);
+  d.ctx.cancelRetentionForm();
+  d.ctx.openRetentionForm(1);
+  await d.ctx.submitRetention();
+  expect([d.el("retention-save").disabled, d.sent.filter((r) => r.path === "/retention/preview")]).toEqual([true, [expect.anything()]]);
   await back();
   await counting;
   expect([d.el("retention-save").disabled, d.el("retention-off").disabled]).toEqual([false, false]);
@@ -532,6 +540,33 @@ describe("a question whose answer comes late does not open", () => {
     await saving;
     expect([open(d), d.said()]).toEqual([false, "A My Locker still waits for a decision. Decide about it first."]);
   });
+});
+
+it("the list of people who were removed: an older answer does not bring back who was erased", async () => {
+  const d = await boot();
+  const shows = (name: string) => ({ body: { ok: true, sync: false, people: [{ id: name, name, email: null, removed_at: 1, stops: "" }] } });
+  d.run("personOpen = 'removed'");
+  const [older, newer] = [d.late("GET", "/team/members/removed"), d.late("GET", "/team/members/removed")];
+  const all = [d.ctx.loadRemoved(), d.ctx.loadRemoved()];
+  await settle();
+  await newer(shows("Bo"));
+  await older(shows("Ada"));
+  await Promise.all(all);
+  expect(d.el("people-gone-body").innerHTML).toMatch(/Bo/);
+  expect(d.el("people-gone-body").innerHTML).not.toMatch(/Ada/);
+});
+
+it("days that are being typed stay when the page is drawn again, and go with a save, a read and the person", async () => {
+  const d = await boot();
+  const days = d.el("access-days");
+  days.value = "30";
+  d.ctx.renderSettingsValues();
+  expect(days.value).toBe("30");
+  await d.ctx.loadOrgConfig();
+  expect(days.value).toBe("90");
+  days.value = "30";
+  d.ctx.forgetOrganization();
+  expect(days.value).toBe("90");
 });
 
 describe("the form of a time, when the list is read again", () => {

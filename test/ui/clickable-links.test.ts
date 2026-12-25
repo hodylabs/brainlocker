@@ -60,7 +60,8 @@ describe("the switch", () => {
     expect(input).toContain('aria-labelledby="clickable-links-label"');
     expect(input).not.toMatch(/\son\w+=/);
     expect(SOURCE).not.toMatch(/\son\w+=["']/);
-    expect(HTML.indexOf("js/clickable-links.js")).toBeLessThan(HTML.indexOf("js/recall.js"));
+    expect(HTML.indexOf("js/clickable-links.js")).toBeGreaterThan(-1);
+    expect(HTML.indexOf("js/recall.js")).toBeGreaterThan(HTML.indexOf("js/clickable-links.js"));
   });
 });
 
@@ -78,6 +79,7 @@ describe("what becomes a link", () => {
     expect(at("(see https://example.com/a).")).toEqual(["https://example.com/a"]);
     expect(at("https://en.wikipedia.org/wiki/Pipe_(shape), https://example.com/b?x[]=1&y=2!")).toEqual(["https://en.wikipedia.org/wiki/Pipe_(shape)", "https://example.com/b?x[]=1&amp;y=2"]);
     expect(at("**https://example.com/a**")).toEqual(["https://example.com/a"]);
+    expect(at("[https://[::1]], https://[2001:db8::1]. https://[::1]:8443/a]")).toEqual(["https://[::1]/", "https://[2001:db8::1]/", "https://[::1]:8443/a"]);
   });
 
   it("keeps every other character of the note as text", () => {
@@ -126,6 +128,10 @@ describe("a long note", () => {
 });
 
 describe("a link never hides where it goes", () => {
+  it("opens an address with a backslash in it as it is written", () => {
+    expect(linksIn("https://example.com/?q=a\\b")).toEqual([["https://example.com/?q=a\\b", "https://example.com/?q=a\\b"]]);
+  });
+
   it("says exactly what it opens, whatever a note calls it", () => {
     for (const text of ["[your bank](https://other.example/a)", "[https://bank.example](https://other.example/a)", "https:\/\/bank.example\\@other.example/a", "HTTPS://Example.COM/A"]) {
       const found = linksIn(text);

@@ -125,6 +125,6 @@ describe("adminAuditEvent", () => {
     expect(offenders).toEqual([resolve(ROOT, "src/people/erase.ts")]);
     const erase = readFileSync(offenders[0], "utf8");
     expect(erase).not.toMatch(/DELETE\s+FROM\s+admin_events/i);
-    expect([...erase.matchAll(/UPDATE\s+admin_events\s+SET\s+(.*?)\s+WHERE/gi)].map((m) => m[1])).toEqual(["payload = json_remove(payload, '$.label')", "payload = json_remove(payload, '$.name')"]);
+    expect([...erase.matchAll(/UPDATE\s+admin_events\s+SET\s+(.*?)\s+WHERE/gis)].map((m) => m[1])).toEqual(["payload = json_remove(payload, '$.label')", "payload = json_remove(payload, '$.name')"]);
   });
 });

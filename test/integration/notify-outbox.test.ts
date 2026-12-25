@@ -81,6 +81,14 @@ describe("a notice from a newer version, after going back or while two versions 
     for (const id of ["later", "later-push"]) expect(await row(id), id).toEqual({ status: "pending", attempts: 1, error: UNKNOWN });
   });
 
+  it("takes nothing from the requests a run may make", async () => {
+    await add("later-push", "push", "ada-laptop");
+    await ask();
+    expect(await drain(1)).toEqual({ sent: 1, failed: 1 });
+    expect(await row("later-push")).toEqual({ status: "pending", attempts: 1, error: UNKNOWN });
+    expect(await drain(50)).toEqual({ sent: 1, failed: 0 }); // tried again in an hour, not before
+  });
+
   it("is given up on after the usual number of tries", async () => {
     await add("later", "fanout", "{}");
     for (let hour = 0; hour < 6; hour++) { at(T0 + hour * HOUR); await drain(); }

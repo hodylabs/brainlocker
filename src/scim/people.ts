@@ -90,7 +90,7 @@ function memberEmail(p: Profile): string | null {
 }
 
 const lastAdmin = () => new ScimError(400, "This is the last active admin, so they cannot be suspended", "mutability");
-const taken = () => new ScimError(409, "Someone here already has that userName or email. Ask an admin of this Brain Locker: the People screen shows which account has that address. They can remove the account, or change its address with POST /team/profile", "uniqueness");
+const taken = () => new ScimError(409, "Someone here already has that userName or email. Ask an admin of this Brain Locker: the People screen shows which account has that address. They can change its address with POST /team/profile or, if the account was removed, erase its name and address", "uniqueness");
 const isTaken = (e: unknown) => (e instanceof TeamAdminError && e.status === 409)
   || /UNIQUE constraint failed/i.test(String((e as { message?: string })?.message ?? e));
 

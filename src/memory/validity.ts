@@ -596,6 +596,8 @@ export async function updateEntryValidity(
   env: Env, id: string, next: ValidityInput, change: ChangeContext, cfg: Readonly<Config>,
   authorizedWorkspaceId: string,
   ctx?: ExecutionContext,
+  /** What else has to be true when it is written, or it is a conflict. */
+  onlyIf?: (p: Params) => string,
 ): Promise<UpdateValidityResult> {
   const ws = authorizedWorkspaceId ?? "";
   const row = await env.DB.prepare(
@@ -634,7 +636,7 @@ export async function updateEntryValidity(
   }
 
   const now = Date.now();
-  const cas = (p: Params) => `e.workspace_id = ${p.add(ws)} AND e.valid_from IS ${p.add(row.valid_from)} AND e.valid_until IS ${p.add(row.valid_until)} AND ${LOCKER_OPEN}`;
+  const cas = (p: Params) => `e.workspace_id = ${p.add(ws)} AND e.valid_from IS ${p.add(row.valid_from)} AND e.valid_until IS ${p.add(row.valid_until)} AND ${LOCKER_OPEN}${onlyIf ? ` AND ${onlyIf(p)}` : ""}`;
   const up = new Params();
   // versioning: snapshot
   // scope-exempt: by-id: the row the caller's scoped read authorized; the CAS re-pins its workspace

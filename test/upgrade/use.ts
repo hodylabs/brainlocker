@@ -132,8 +132,8 @@ export async function openTab(v: Version, f: Filled): Promise<Seen> {
 const VOLATILE = /^(rank|score|similarity|receipt|exported_at)$/;
 /** Every place where two answers differ, as `path: before -> after`. */
 export function differences(a: unknown, b: unknown, at = ""): string[] {
-  // The text for an AI app holds the score too, rounded. Which notes it names, and in which order, still counts.
-  const unscored = (x: unknown) => typeof x === "string" ? x.replace(/\(\d+% match\)/g, "(match)") : x;
+  // The text for an AI app holds the score too, rounded, in the line above each ID. Which notes it names, in which order and with what text, still counts.
+  const unscored = (x: unknown) => typeof x === "string" && / app recall\b/.test(at) ? x.replace(/^(\d+\. \[.*\] )\(\d+% match\)(?=.*\nID: )/gm, "$1(match)") : x;
   if (Object.is(unscored(a), unscored(b))) return [];
   if (a && b && typeof a === "object" && typeof b === "object" && Array.isArray(a) === Array.isArray(b)) {
     return [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((k) => VOLATILE.test(k) ? [] : differences((a as any)[k], (b as any)[k], Array.isArray(a) ? `${at}[${k}]` : `${at}.${k}`));

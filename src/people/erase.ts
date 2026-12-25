@@ -46,9 +46,9 @@ export const namedRemoved = async (env: Env): Promise<number> =>
 /** Those who were removed and still have a name here. `sync`: a company directory is connected, which adds whoever is still in it as somebody new. */
 async function removedPeople(env: Env) {
   const [people, sync] = await env.DB.batch<Record<string, unknown>>([
-    // shortcut: the newest 200; pages when somebody has more to look through at once.
+    // shortcut: 200, those who can be erased first and then the newest; pages when somebody has more to look through at once.
     env.DB.prepare(`SELECT u.id, u.name, u.email, ABS(u.removed_at) AS removed_at, ${stopsSql} AS stops FROM users u
-      WHERE ${isRemoved} AND NOT ${isErased("u.id")} ORDER BY ABS(u.removed_at) DESC, u.id LIMIT 200`),
+      WHERE ${isRemoved} AND NOT ${isErased("u.id")} ORDER BY stops <> '', ABS(u.removed_at) DESC, u.id LIMIT 200`),
     env.DB.prepare(`SELECT 1 FROM scim_token LIMIT 1`),
   ]);
   return { people: people.results, sync: sync.results.length > 0 };

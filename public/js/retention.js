@@ -51,11 +51,16 @@ function noteTimeRow(l, i) {
     : `<div class="org-stream org-pair">${about}</div>`
 }
 
-/** For one more locker, or a shorter time, as the Worker sees it. */
-function holdRetention() {
+/** A count or a save is on its way. Only one runs at a time, so its answer alone gives the buttons back. */
+let noteTimeBusy = false
+
+/** Both buttons wait for that answer. The first also for a license: for one more locker, or a shorter time, as the Worker sees it. */
+function holdRetention(busy = noteTimeBusy) {
+  noteTimeBusy = busy
   const now = noteTimeLocker && noteTimeLocker.days
   const days = Number(orgAt('retention-days').value)
-  orgAt('retention-save').disabled = licenseWaits('POST /retention') && (!now || (days > 0 && days < now))
+  orgAt('retention-off').disabled = busy
+  orgAt('retention-save').disabled = busy || (licenseWaits('POST /retention') && (!now || (days > 0 && days < now)))
 }
 
 function renderRetention() {
@@ -129,11 +134,9 @@ async function submitRetention() {
   orgError('retention-error', '')
   const asked = ++noteTimeAsked
   // Off is a save too, and only one runs at a time.
-  const buttons = ['retention-save', 'retention-off'].map(orgAt)
-  for (const b of buttons) b.disabled = true
+  holdRetention(true)
   const r = await orgRequest('GET', `/retention/preview?${new URLSearchParams({ team: locker.id, days })}`)
-  for (const b of buttons) b.disabled = false
-  holdRetention()
+  holdRetention(false)
   if (asked !== noteTimeAsked) return
   if (!r.ok || !Number.isInteger(r.data.would_go)) return orgError('retention-error', r.ok ? t('retention.noCount') : r.error)
   noteTimeSeen = days
@@ -151,11 +154,11 @@ async function saveRetention(days) {
   const locker = noteTimeLocker
   if (!locker || !settingsIsOwner()) return
   const view = orgView
-  const buttons = ['retention-save', 'retention-off', 'retention-days'].map(orgAt)
-  for (const b of buttons) b.disabled = true
+  holdRetention(true)
+  orgAt('retention-days').disabled = true
   const r = await orgSave('POST', '/retention', { team: locker.id, days })
-  for (const b of buttons) b.disabled = false
-  holdRetention()
+  holdRetention(false)
+  orgAt('retention-days').disabled = false
   if (!r) return
   if (!r.ok) {
     if (view !== orgView) return showToast(r.error)

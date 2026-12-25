@@ -26,7 +26,7 @@ It can be wrong, so read both notes first. No note changes until you answer. In 
 
 Ask a question or type a few words. Search looks at meaning and at exact words, so "when does the lease end" can find "the flat is ours until June". A brand new note may first be found by its words only.
 
-An old note that answers comes before a new one that only shares a word. To see how things stand today, say so: ask for the "latest", the "status" or "right now", and the newest note comes first.
+An old note that answers comes before a new one that only shares a word. To see how things stand today, say so: ask for the "latest", the "status" or "right now", and newer notes count for more. Of two that fit equally well, the newer one comes first. An older note that fits much better can still be above it.
 
 If search says it matched words only, the AI part was not available for a moment. Your notes are still there.
 

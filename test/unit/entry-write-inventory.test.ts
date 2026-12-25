@@ -118,6 +118,7 @@ const REVIEWED_TABLE: { file: string; line: number; kind: string; standing: stri
   // MOVED (pending deletes): admin.ts -14 (member removal's vector delete moved into batch.ts), teams/delete.ts +31
   // (the stuck-deletion record on the claim).
   // MOVED (codes by email): requests.ts +2, lifecycle.ts +2, admin.ts +3.
+  // MOVED (an answer about two notes only for what was read): lifecycle.ts +1, memory/validity.ts +2 (updateEntryValidity).
   // MOVED (the Auditor's answers): admin.ts +34.
   // MOVED (notes that may disagree): admin.ts +16.
   // MOVED (script keys): admin.ts +8 (token reset lists them apart, /vectorize-pending checks one).
@@ -133,8 +134,8 @@ const REVIEWED_TABLE: { file: string; line: number; kind: string; standing: stri
   { file: 'src/capture/entry.ts', line: 694, kind: 'exempt', standing: 'exempt: contradiction_losses counter only, no tags column' },
   { file: 'src/capture/entry.ts', line: 729, kind: 'exempt', standing: 'exempt: a window-closed bump counter, no tags column' },
   { file: 'src/capture/entry.ts', line: 747, kind: 'exempt', standing: 'exempt: the lost-race retry\'s own protective retag; scheduleIndex(keptTags) right below it is this same row\'s own standingKnownVector touch' },
-  { file: 'src/capture/lifecycle.ts', line: 196, kind: 'snapshot', standing: 'touch' },
-  { file: 'src/capture/lifecycle.ts', line: 282, kind: 'snapshot', standing: 'touch' },
+  { file: 'src/capture/lifecycle.ts', line: 197, kind: 'snapshot', standing: 'touch' },
+  { file: 'src/capture/lifecycle.ts', line: 283, kind: 'snapshot', standing: 'touch' },
   { file: 'src/capture/share.ts', line: 75, kind: 'exempt', standing: 'exempt: workspace_id only, no tags column; moveEntry\'s own touch call (both workspaces) reads tags separately after this statement' },
   { file: 'src/capture/store.ts', line: 174, kind: 'exempt', standing: 'exempt: vector_ids only, no tags column' },
   { file: 'src/capture/store.ts', line: 597, kind: 'snapshot', standing: 'touch' },
@@ -172,8 +173,8 @@ const REVIEWED_TABLE: { file: string; line: number; kind: string; standing: stri
   { file: 'src/memory/validity.ts', line: 383, kind: 'snapshot', standing: 'exempt: current validity is re-checked at hydration independent of the cache (2.4/2.6); a missed touch here only delays pruning, never a false fire' },
   { file: 'src/memory/validity.ts', line: 426, kind: 'snapshot', standing: 'exempt: current validity is re-checked at hydration independent of the cache (2.4/2.6); a missed touch here only delays pruning, never a false fire' },
   { file: 'src/memory/validity.ts', line: 470, kind: 'snapshot', standing: 'exempt: current validity is re-checked at hydration independent of the cache (2.4/2.6); a missed touch here only delays pruning, never a false fire' },
-  { file: 'src/memory/validity.ts', line: 641, kind: 'snapshot', standing: 'touch' },
-  { file: 'src/memory/validity.ts', line: 659, kind: 'snapshot', standing: 'exempt: the propagate UPDATE moves a REPLACED row\'s own valid_until; a standing row is never itself in a supersede chain, and if it were, the primary row\'s own touch above plus the 24h revalidation (2.4) covers it' },
+  { file: 'src/memory/validity.ts', line: 643, kind: 'snapshot', standing: 'touch' },
+  { file: 'src/memory/validity.ts', line: 661, kind: 'snapshot', standing: 'exempt: the propagate UPDATE moves a REPLACED row\'s own valid_until; a standing row is never itself in a supersede chain, and if it were, the primary row\'s own touch above plus the 24h revalidation (2.4) covers it' },
   { file: 'src/quarantine/hold.ts', line: 121, kind: 'snapshot', standing: 'exempt: Track 4\'s own quarantine hold/release wiring (spec 15 2.13, Task 16), not lane D' },
   { file: 'src/recall/search.ts', line: 1534, kind: 'exempt', standing: 'exempt: recall_count bookkeeping only, no tags column' },
   { file: 'src/routes/admin.ts', line: 1948, kind: 'exempt', standing: 'exempt: same hygiene classify write as capture/classify.ts:78 (withKind/withStatus only), never touches standing:active' },

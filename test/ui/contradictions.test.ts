@@ -90,6 +90,24 @@ it("a note changed since: the card shows both as they are now, with their versio
   expect(d.toasts.at(-1)!.message).toMatch(/Nothing was done/);
 });
 
+it("Home drawn again after an answer has not the old pair: it is gone, or as it is now", async () => {
+  const now = { ...pair, version: "9-6" };
+  let reply: any = { body: { ok: true, retired: "a" } };
+  const { d } = await boot((r) => (r.path === "/contradictions/answer" ? reply : undefined));
+  const home = () => d.run("JSON.parse(JSON.stringify(briefData.contradictions))");
+  const start = () => { d.ctx.given = { ok: true, contradictions: { total: 4, items: [pair, { ...pair, id: 8 }] } }; d.run("briefData = given"); };
+  start();
+  await d.ctx.answerClash(7, "newer", card().btn);
+  expect(home()).toEqual({ total: 3, items: [{ ...pair, id: 8 }] });
+  start();
+  reply = { status: 409, body: { ok: false, code: "changed", error: "x", pair: now } };
+  const { made, btn } = card();
+  d.run("document").createElement = () => ({ innerHTML: "", firstElementChild: { querySelector: () => ({ focus() {} }), closest: () => null } });
+  made.replaceWith = () => {};
+  await d.ctx.answerClash(7, "newer", btn);
+  expect(home()).toEqual({ total: 4, items: [now, { ...pair, id: 8 }] });
+});
+
 describe("the switch", () => {
   it("shows what is stored, saves one name, and goes back when that fails", async () => {
     let status = 200;

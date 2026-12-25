@@ -602,7 +602,6 @@ async function indexRestored(btn) {
     btn.disabled = false
     btn.innerHTML = `<i class="ti ti-wifi-off"></i> ${escHtml(t('upkeep.restoreIndexFailed'))}`
     btn.style.color = 'var(--danger)'
-    btn.onclick = () => indexRestored(btn)
   }
 }
 
