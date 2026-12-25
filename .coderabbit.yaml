@@ -10,4 +10,9 @@ reviews:
     - "!**/*.webp"
     - "!**/*.png"
     - "!**/*.woff2"
-    - "!package-lock.json"
+    - "!**/package-lock.json"
+    - "!**/Cargo.lock"
+    # Recorded answers and scores of the search tests, and snapshots.
+    - "!test/eval/data/**"
+    - "!test/fixtures/*-golden.json"
+    - "!test/**/__snapshots__/**"
