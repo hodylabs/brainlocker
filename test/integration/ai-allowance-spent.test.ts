@@ -335,7 +335,7 @@ describe("GET /ai-usage", () => {
     await spend("sorting", 700, "2026-12-17"); // 5 days ago
     await spend("insights", 1000, "2026-12-01");
     const u = (await call("GET", "/ai-usage")).json;
-    expect(u.today).toEqual({ total: 12_000, by_job: { search: 100, ranking: 0, sorting: 0, insights: 0, chat: 11_900 }, extra_usd: 0.022 });
+    expect(u.today).toEqual({ total: 12_000, by_job: { search: 100, ranking: 0, sorting: 0, insights: 0, contradictions: 0, chat: 11_900 }, extra_usd: 0.022 });
     expect(u.last_7).toMatchObject({ total: 12_700, per_day: Math.round(12_700 / 7) });
     expect(u.last_30).toMatchObject({ total: 13_700, per_day: Math.round(13_700 / 22) }); // counted for 22 days so far
   });

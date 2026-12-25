@@ -445,7 +445,7 @@ describe("stand-in failures fail closed", () => {
     const timing = { producer: () => producer, run: async (_m: string, input: unknown) => {
       const t = (input as { text: string[] }).text[0];
       if (armed && (t === "gardening" || t === "planning")) { await new Promise(r => setTimeout(r, 80)); throw new Error("tag boom"); } // the stand-in fails later
-      if (armed && t === "advice") throw new Error("embedding boom"); // the first query's main embedding (of its distilled text) fails at once
+      if (armed && t === "tomato advice") throw new Error("embedding boom"); // the first query's main embedding fails at once
       return { data: [hashVector(t, 384)] };
     } };
     const replay = makeReplayAi({ store: new ReplayStore([], join(recorded, ".eval-cache", "t.jsonl"), { root: recorded }), mode: "record", live: timing, budget: new NeuronBudget(1e6) });
@@ -455,7 +455,7 @@ describe("stand-in failures fail closed", () => {
     ];
     const c = await loadCorpus({ spec: { id: "tiny", intent: "tie", entries: tagged, edges: [], queries: two }, backend: "sqlite", replay, embeddingModel: MODEL });
     open.push(c);
-    withLegacyTagCall(replay, t => t === "advice"); // only t1 ran the retired call; t2's hashtag never did
+    withLegacyTagCall(replay, t => t === "tomato advice"); // only t1 ran the retired call; t2's hashtag never did
     armed = true;
     const report = await runVariant({ corpus: c, variant: getVariant("no-rerank"), queries: two, isolate: "cold", embeddingModel: MODEL });
     const [t1, t2] = report.results;

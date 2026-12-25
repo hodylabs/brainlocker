@@ -96,7 +96,10 @@ function orgLeaveForm(button, id) {
 /** The button that was pressed was held down or drawn again, which drops the keyboard's place: give it back. */
 function orgFocus(id) {
   const el = orgAt(id)
-  if (el && !el.disabled && !el.hidden && (!document.activeElement || document.activeElement === document.body)) el.focus()
+  if (!el || el.hidden || (document.activeElement && document.activeElement !== document.body)) return
+  if (!el.disabled) el.focus()
+  // Turned off, it now waits for a license itself.
+  else if (addingWaits()) el.closest('[id^="org-page-"]')?.querySelector('h2')?.focus()
 }
 
 // ── The lists and their pages ─────────────────────────────────────────────
@@ -178,7 +181,7 @@ function orgLine(p) {
   const [state, warn] = p.state()
   const opens = p.go ? `openSettings(${p.go.map((to) => `'${to}'`).join(', ')})` : `openOrgPage('${p.section}', '${p.id}')`
   return `
-    <button type="button" class="integration-category-row" id="org-line-${p.id}" onclick="${opens}">
+    <button type="button" class="integration-category-row" id="org-line-${p.id}" data-onclick="${opens}">
       <i class="ti ti-${p.icon}" aria-hidden="true"></i>
       <span class="integration-category-name">${escHtml(p.name())}</span>
       <span class="integration-category-summary${warn ? ' org-warn' : ''}">${escHtml(state)}</span>
@@ -267,7 +270,7 @@ async function loadOrganization(section) {
 
 function renderOrganization() {
   renderSiem()
-  renderOrgConfig()
+  renderOrgConfig(true)
   renderErrorReports()
   renderWarnings()
   renderOwnStorage()
@@ -368,10 +371,11 @@ function siemStateText(s) {
 function siemRow(s) {
   const id = escAttr(s.id)
   const name = s.name || siemKind(s.kind)
-  const button = (what, label, aria, danger = '') =>
-    `<button type="button" class="digest-btn${danger}" id="siem-${what}-${id}" aria-label="${escAttr(aria)}" onclick="${what}SiemStream('${id}')">${escHtml(label)}</button>`
+  const waits = !s.enabled && licenseWaits('PATCH /siem/streams/:id')
+  const button = (what, call, label, aria, danger = '') =>
+    `<button type="button" class="digest-btn${danger}" id="siem-${what}-${id}" aria-label="${escAttr(aria)}"${what === 'pause' && waits ? ' aria-describedby="license-note-siem" disabled' : ''} data-onclick="${call}">${escHtml(label)}</button>`
   const actions = settingsIsOwner()
-    ? `<div class="team-actions-row">${s.enabled ? button('test', t('organization.siemTest'), t('organization.siemTestOne', { name })) : ''}${button('pause', s.enabled ? t('organization.siemPause') : t('organization.siemResume'), s.enabled ? t('organization.siemPauseOne', { name }) : t('organization.siemResumeOne', { name }))}${button('remove', t('team.remove'), t('organization.siemRemoveOne', { name }), ' danger')}</div>`
+    ? `<div class="team-actions-row">${s.enabled ? button('test', `testSiemStream('${id}')`, t('organization.siemTest'), t('organization.siemTestOne', { name })) : ''}${button('pause', `pauseSiemStream('${id}')`, s.enabled ? t('organization.siemPause') : t('organization.siemResume'), s.enabled ? t('organization.siemPauseOne', { name }) : t('organization.siemResumeOne', { name }))}${button('remove', `removeSiemStream('${id}')`, t('team.remove'), t('organization.siemRemoveOne', { name }), ' danger')}</div>`
     : ''
   return `<div class="org-stream"><div class="org-stream-about"><b>${escHtml(name)}</b><small>${escHtml(s.name ? `${siemKind(s.kind)} · ${s.host}` : s.host)}</small><small class="${s.enabled && s.failing_since ? 'org-warn' : ''}">${escHtml(siemStateText(s))}</small></div>${actions}</div>`
 }
@@ -380,6 +384,8 @@ function renderSiem() {
   const streams = siemStreams || []
   orgAt('siem-list').innerHTML = siemFailed ? `<p class="digest-note">${escHtml(t('organization.siemUnread'))}</p>` : streams.map(siemRow).join('')
   orgAt('siem-new').hidden = !settingsIsOwner() || siemFailed || !siemStreams || streams.length >= SIEM_MAX || !orgAt('siem-form').hidden
+  // With one here it stays: a new key for that one is saved by adding it again.
+  orgAt('siem-new').disabled = !streams.length && licenseWaits('POST /siem/streams')
   orgAt('siem-full').hidden = !settingsIsOwner() || streams.length < SIEM_MAX
   renderOrgLists()
 }
@@ -514,6 +520,13 @@ function removeSiemStream(id) {
 /** A day as a date field writes it, in UTC as the Worker reads it. */
 const orgDay = (at) => new Date(at).toISOString().slice(0, 10)
 
+/** Where the last line of a file says that it stops early, and what to ask for the rest with. Null for a whole file. */
+function downloadStop(text) {
+  const at = text.lastIndexOf('\n', text.length - 2) + 1
+  const found = /^(?:\{"id":)?"incomplete:([\w.]+)"/.exec(text.slice(at, at + 100))
+  return found && { at, after: found[1] }
+}
+
 async function downloadActivity() {
   const [from, to, format] = ['download-from', 'download-to', 'download-format'].map((id) => orgAt(id).value)
   const days = (Date.parse(to) - Date.parse(from)) / ORG_DAY + 1
@@ -524,7 +537,19 @@ async function downloadActivity() {
   const same = orgSamePerson()
   button.disabled = true
   try {
-    const res = await fetch(`${WORKER_URL}/siem/download?${new URLSearchParams({ from, to, format })}`, { headers: { Authorization: `Bearer ${AUTH_TOKEN}` } })
+    const part = (after) => fetch(`${WORKER_URL}/siem/download?${new URLSearchParams({ from, to, format, ...(after && { after }) })}`, { headers: { Authorization: `Bearer ${AUTH_TOKEN}` } })
+    let res = await part('')
+    let text = res.ok ? await res.text() : ''
+    // A long file comes in parts, each asked for with what the last line of the one before says.
+    let stop = downloadStop(text)
+    while (stop && same()) {
+      const next = await part(stop.after).catch(() => null)
+      if (next && next.status === 404) { res = next; break }
+      const more = next && next.ok ? await next.text().catch(() => null) : null
+      if (more === null) break
+      text = text.slice(0, stop.at) + more
+      stop = downloadStop(text)
+    }
     // The role ended while the page was open. Reading Settings again takes them to what they still have.
     if (res.status === 404) {
       if (!same()) return
@@ -537,8 +562,9 @@ async function downloadActivity() {
       const data = await res.json().catch(() => null)
       throw new Error((data && data.error) || t('organization.downloadFailed'))
     }
-    const text = await res.text()
-    if (same()) downloadTextFile(document, text, `brainlocker-activity-${from}-${to}.${format}`, format === 'csv' ? 'text/csv' : 'application/x-ndjson')
+    if (!same()) return
+    if (stop) orgError('download-error', t('organization.downloadIncomplete'))
+    downloadTextFile(document, text, `brainlocker-activity-${from}-${to}.${format}`, format === 'csv' ? 'text/csv' : 'application/x-ndjson')
   } catch (e) {
     if (same()) orgError('download-error', e instanceof TypeError ? t('organization.downloadFailed') : e.message)
   } finally {
@@ -561,14 +587,16 @@ async function loadOrgConfig() {
   if (orgConfig) void syncLoggedNote(orgConfig)
 }
 
-function renderOrgConfig() {
+/** `redraw`: for a reason of another part of the page, so a number that is being typed stays. */
+function renderOrgConfig(redraw = false) {
   const c = orgConfig || {}
   const locked = !settingsIsOwner() || !orgConfig || orgSaving
   const on = c.ACCESS_LOG === 'on'
   orgAt('access-toggle').checked = on
   orgAt('access-toggle').disabled = locked
   orgAt('access-words').checked = c.ACCESS_LOG_WORDS === 'on'
-  orgAt('access-days').value = orgAt('access-days').defaultValue = String(c.ACCESS_LOG_DAYS || 90)
+  const days = orgAt('access-days')
+  if (!redraw || !orgConfig || days.value === days.defaultValue) days.value = days.defaultValue = String(c.ACCESS_LOG_DAYS || 90)
   orgAt('access-words').disabled = orgAt('access-days').disabled = locked
   orgAt('access-options').hidden = !on
   orgAt('siem-words').hidden = !(on && c.ACCESS_LOG_WORDS === 'on')
@@ -599,6 +627,15 @@ async function saveOrgConfig(patch, errorId, controlId) {
   // Turned off, the log may still have rows: asked when the activity is next looked at.
   if ('ACCESS_LOG' in patch) accessKept = null
   void syncLoggedNote(orgConfig)
+}
+
+function saveSensitiveCheck(mode) {
+  return saveOrgConfig({ SENSITIVE_CHECK: mode }, 'sensitive-error', 'sensitive-mode')
+}
+
+function switchOrgConfig(name, on, errorId, controlId) {
+  if (name !== 'ACCESS_LOG' && name !== 'ACCESS_LOG_WORDS') return
+  return saveOrgConfig({ [name]: on ? 'on' : 'off' }, errorId, controlId)
 }
 
 function saveAccessDays(value) {
@@ -689,7 +726,7 @@ function accessRow(row, i) {
   const places = [row.my_locker && t('lockers.mine'), ...(row.lockers || []).map((locker) => placeName(locker) || t('organization.anotherLocker'))]
   // No count: an admin sees a row that also covered a locker they are not in, without that part, and an Auditor never a number of notes in a My Locker.
   const { id, name } = row.person || {}
-  const who = id === 'export-token' ? t('organization.exportToken') : name || t('activity.unknownActor')
+  const who = id === 'export-token' ? t('organization.exportToken') : shownName(name) || t('activity.unknownActor')
   const parts = [who, what, places.filter(Boolean).join(', '), row.count === null ? '' : tPlural('organization.accessCount', row.count), row.words ? `“${row.words}”` : '']
   return `<div class="activity-row" id="access-row-${i}" tabindex="-1"><div class="activity-line">${escHtml(parts.filter(Boolean).join(' · '))}</div><div class="activity-when">${escHtml(`${activityWhen(row.at)} · ${through}`)}</div></div>`
 }

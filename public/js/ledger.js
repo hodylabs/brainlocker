@@ -408,7 +408,7 @@ function openLedgerEntry(id) {
 function decisionRow(item) {
   const editedNote = item.edited_since_recorded ? ` · ${t('ledger.editedSince')}` : ''
   return `
-    <div class="task" id="ledger-row-${escAttr(item.id)}" role="button" tabindex="0" onclick="openLedgerEntry('${escAttr(item.id)}')">
+    <div class="task" id="ledger-row-${escAttr(item.id)}" role="button" tabindex="0" data-onclick="openLedgerEntry('${escAttr(item.id)}')">
       <div class="task-t">${escHtml(titleLine(item.content, 140))}<span>${escHtml(decisionConfidenceLine(item))}${escHtml(editedNote)}</span></div>
       ${decisionStateHtml(item)}
     </div>`
@@ -469,7 +469,7 @@ async function loadLedgerList() {
   } catch {
     if (listEl) {
       listEl.innerHTML = `<p class="digest-note"><i class="ti ti-wifi-off"></i> ${escHtml(t('ledger.loadFailed'))}</p>` +
-        `<button type="button" class="digest-more" onclick="loadLedgerList()">${escHtml(t('ledger.tryAgain'))}</button>`
+        `<button type="button" class="digest-more" data-onclick="loadLedgerList()">${escHtml(t('ledger.tryAgain'))}</button>`
     }
   }
 }

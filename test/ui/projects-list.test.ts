@@ -22,8 +22,8 @@ function listRoutes(extra: Record<string, any> = {}) {
 
 describe("projects nav and markup", () => {
   it("adds a Projects entry to the rail and to the phone navbar", () => {
-    expect(HTML).toMatch(/id="sb-tab-projects"[^>]*onclick="switchTab\('projects'\)"/);
-    expect(HTML).toMatch(/id="tab-projects"[^>]*onclick="switchTab\('projects'\)"/);
+    expect(HTML).toMatch(/id="sb-tab-projects"[^>]*data-onclick="switchTab\('projects'\)"/);
+    expect(HTML).toMatch(/id="tab-projects"[^>]*data-onclick="switchTab\('projects'\)"/);
     expect(HTML).toContain('id="screen-projects"');
     expect(HTML).toContain('<script src="js/projects.js"></script>');
   });

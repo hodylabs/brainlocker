@@ -102,6 +102,21 @@ function renderLicenseHome() {
 /** Whether adding a person is refused now, as the Worker said last. */
 const addingWaits = () => !!license && license.state === 'frozen'
 
+/** Whether something new through this route is refused now. The Worker's own list (src/license/freeze.ts); whether it would be something new, each page knows. */
+const licenseWaits = (route) => !!license && (license.waits || []).includes(route)
+/** Somebody who waited can come in now. Not while the answer is unread, or not for this person: then nobody knows. */
+const mayLetIn = (m) => m.waitsForLicense && !!license && !addingWaits()
+
+/** What the pages were last drawn with. */
+const licenseKey = () => JSON.stringify([!!license, license?.waits])
+let licenseDrawn = licenseKey()
+/** Their own answers may have come before this one, so what waits is drawn again, but only when that changed: a menu may be open. */
+function renderWhatWaits() {
+  if (licenseKey() === licenseDrawn) return
+  licenseDrawn = licenseKey()
+  for (const draw of [renderSettingsValues, renderAccountSync, renderSyncGroups, renderSiem, renderAppRules, renderNetworks, renderRetention, renderLeavers, renderPeople]) draw()
+}
+
 /** Beside the buttons that wait, and on the pages of features for companies. The Worker refuses by itself, so these only explain. */
 function renderLicenseNotes() {
   const { usedBy, state } = license || {}
@@ -115,6 +130,7 @@ function renderLicenseNotes() {
     note.textContent = said
     note.hidden = !said
   }
+  renderWhatWaits()
   renderLicenseWaiting()
 }
 
@@ -221,6 +237,7 @@ function closeLicense() {
 
 function forgetLicense() {
   license = null
+  licenseDrawn = licenseKey() // Nothing of the last person is drawn once more: the pages are emptied by their own files.
   licenseBusy = false
   closeLicense()
   renderLicenseHome()

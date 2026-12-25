@@ -5,6 +5,8 @@
 
 export const WARNING_KINDS = ["reading", "deleting", "export", "new_access", "failed_sign_ins", "new_admin"] as const;
 export type WarningKind = (typeof WARNING_KINDS)[number];
+/** Failed sign-ins in an hour that are worth a warning. A page opened with an old token asks about ten times at once, so a few of those are not many. */
+export const MANY_FAILED = 50;
 /** `on` is 0 while the one switch for all of them is off. A kind that is off is not in `kinds`. */
 export interface WarningSettings { on: number; kinds: Partial<Record<WarningKind, number>> }
 

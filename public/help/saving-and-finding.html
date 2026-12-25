@@ -29,9 +29,25 @@
 </ul>
 <p>A note goes to the locker you pick, or to your usual one: see <a href="/help/lockers">Lockers</a>. One idea a note works best, because search finds whole notes. Saving never changes another note. The same text saved again in the same locker is normally kept only once. A very similar note is saved too, and marked as a possible duplicate.</p>
 <p><strong>Passwords and keys are refused.</strong> If a text holds something that looks like a password or key, nothing is saved and the message says what was found. The check knows common formats only, so do not count on it to catch everything.</p>
+<h3 id="notes-that-may-disagree">Notes that may disagree</h3>
+<p>This check is off until an admin turns it on in <strong>Settings &gt; Data and retention &gt; AI use</strong>. Then:</p>
+<ul>
+  <li>When your AI app saves a note that is very close to an older one, it is told, so it can ask you which one is right.</li>
+  <li>At night, AI reads up to 20 such pairs. The ones that seem to disagree wait on <strong>Home</strong> under <strong>Needs a decision</strong>, both notes side by side.</li>
+  <li>You pick one: the new one is right, the old one is right, or both are fine. The note that is not right stays as history, and you can undo it. After &quot;both are fine&quot; you are not asked again. If a note changed after you opened Home, nothing is done: you see the new text and are asked again.</li>
+</ul>
+<p>It can be wrong, so read both notes first. No note changes until you answer. In our test with 1,423 made-up everyday notes it listed 2 pairs, and neither really disagreed. Of 30 pairs written to disagree, it found 23. It takes about 250 AI units a night, more with long notes. It stops at a tenth of <a href="/help/ai-limit-and-costs#the-daily-limit">the daily limit</a>, so with the usual 8,000 it is never more than 1,200. With a much higher limit, or none, it can be up to 6,400. These numbers are for the usual AI model. In a shared locker, you see a pair only if you may change both notes.</p>
 <h2 id="find">Find</h2>
 <p>Ask a question or type a few words. Search looks at meaning and at exact words, so &quot;when does the lease end&quot; can find &quot;the flat is ours until June&quot;. A brand new note may first be found by its words only.</p>
+<p>An old note that answers comes before a new one that only shares a word. To see how things stand today, say so: ask for the &quot;latest&quot;, the &quot;status&quot; or &quot;right now&quot;, and newer notes count for more. Of two that fit equally well, the newer one comes first. An older note that fits much better can still be above it.</p>
 <p>If search says it matched words only, the AI part was not available for a moment. Your notes are still there.</p>
+<h2 id="links-in-notes">Links in notes</h2>
+<p>In the dashboard a web address in a note is plain text. To open it with a click, turn on <strong>Settings &gt; General &gt; Clickable links</strong>. It counts for this browser only. An address of more than 2,000 characters stays text.</p>
+<ul>
+  <li>The link always shows the address it really opens, whatever name the note gives it. An address with letters that only look like normal ones starts with <code>xn--</code>. Read it before you click: in a shared locker somebody else may have written the note.</li>
+  <li>Cards list the first three addresses of a note. The open note shows all of them.</li>
+  <li>Only addresses that start with <code>http://</code> or <code>https://</code> become links. One with a user name in it, like <code>https://name@example.com</code>, stays text.</li>
+</ul>
 <h2 id="projects-and-tags">Projects and tags</h2>
 <p>A <strong>project</strong> groups the notes of one piece of work. A <strong>tag</strong> is a loose label. You can write tags in the text, like <code>#garden</code>.</p>
 <h2 id="tasks-and-dates">Tasks and dates</h2>

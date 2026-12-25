@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("cloudflare:workers", () => ({ WorkerEntrypoint: class {} }));
 import { parsePlace, put } from "../../src/backup/storage";
-import { SEALED_AS } from "../../src/backup/run";
+import { SEALED_AS } from "../../src/backup/sealed";
 import { open, seal } from "../../src/notify/secret-box";
 import { loadWebhooks, parseWebhookUrl, sealWebhook, sendWebhook } from "../../src/notify/webhooks";
 import { parseDsn } from "../../src/sentry/dsn";

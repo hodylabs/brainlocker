@@ -11,6 +11,8 @@ let teamMembers = []
 let teamYouId = null
 /** The owner's id, from an admin's roster while single sign-on is on. Their sign-in has rules of its own. */
 let teamOwnerId = null
+/** How many removed people still have a name here. */
+let teamRemoved = 0
 /**
  * The probe's answer to "is whoever holds this bearer token an admin?" — true,
  * false, or null while it has not been asked. Nothing on this screen branches
@@ -124,6 +126,7 @@ async function loadTeam() {
     teamMembers = data.members
     teamYouId = data.you ?? null
     teamOwnerId = data.ownerId ?? null
+    teamRemoved = Number(data.removed) || 0
     // Read every time, so that what was cleared in Settings is off here too. An older Worker says it only with signIn.
     SINGLE_SIGN_ON = data.singleSignOn ?? teamMembers.some((m) => m.signIn)
     GOOGLE_SIGN_IN = data.googleSignIn === true
@@ -278,18 +281,18 @@ function signInText(signIn) {
 /** What to do about someone's sign-in, single sign-on, Google or passkeys: a button and whether it takes something away, or ''. */
 function signInAction(m) {
   if (!m.signIn && m.passkeys === undefined) return ''
-  const button = (label, icon, call, danger = false) => ({ html: personButton('sign-in', label, icon, `${call}('${escAttr(m.userId)}')`, danger), danger })
+  const button = (label, icon, call, danger = false) => ({ html: personButton('sign-in', label, icon, call, danger), danger })
   const isOwner = m.userId === teamOwnerId
   const isSelf = m.userId === teamYouId
-  const remove = () => button(t('signIn.unlink'), 'ti-unlink', 'unlinkSignIn', true)
-  const invite = () => (m.suspended ? '' : button(t('signIn.invite'), 'ti-link', 'copySignInInvite'))
+  const remove = () => button(t('signIn.unlink'), 'ti-unlink', `unlinkSignIn('${escAttr(m.userId)}')`, true)
+  const invite = () => (m.suspended ? '' : button(t('signIn.invite'), 'ti-link', `copySignInInvite('${escAttr(m.userId)}')`))
   // Without single sign-on it is passkeys. People see to their own in Settings, and nobody else touches the owner's.
   if (!m.signIn) return isOwner || isSelf ? '' : m.passkeys ? remove() : invite()
   // Only the owner changes the owner's link: with their password while tokens are on, from their session once they are off.
   if (isOwner && (m.userId !== teamYouId || (TOKEN_SIGN_IN && AUTH_TOKEN === SESSION_AUTH))) return ''
   if (m.signIn.linked) return remove()
   // The sign-in comes back to the Worker's own address with a cookie, so it has to start there.
-  if (isOwner) return SINGLE_SIGN_ON && WORKER_URL === window.location.origin ? button(t('signIn.linkOwn'), 'ti-link', 'linkOwnSignIn') : ''
+  if (isOwner) return SINGLE_SIGN_ON && WORKER_URL === window.location.origin ? button(t('signIn.linkOwn'), 'ti-link', 'linkOwnSignIn()') : ''
   // Nobody invites themselves (createInvite in src/oidc/flow.ts).
   return isSelf ? '' : m.passkeys ? remove() : invite()
 }
@@ -628,6 +631,14 @@ async function setSignInSetting(key, value) {
   }
   // Either way: a refused change has to leave the control on what is stored.
   await loadSignInSettings()
+}
+
+function setRequireSso(value) {
+  return setSignInSetting('REQUIRE_SSO', value)
+}
+
+function setSignInAge(days) {
+  return setSignInSetting('MAX_SIGN_IN_AGE_DAYS', Number(days))
 }
 
 /** The invite link on screen. Like a token, the server hands it back exactly once. */

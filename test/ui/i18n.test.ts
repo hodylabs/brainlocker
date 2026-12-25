@@ -592,6 +592,10 @@ describe("dashboard i18n", () => {
    */
   const DYNAMICALLY_REFERENCED: Array<{ prefix?: string; keys?: string[]; by: string }> = [
     {
+      keys: ["peopleGone.name"],
+      by: "shownName() in public/js/i18n.js itself, for every list with names",
+    },
+    {
       keys: ["memories.authorOwner"],
       by: "actorLabel() in public/js/i18n.js itself, which this scan leaves out",
     },
@@ -825,6 +829,8 @@ describe("dashboard i18n", () => {
     // expressions), but a same-file, same-expression duplicate must still force a decision
     // rather than being silently absorbed into a set of one.
     const EXPECTED_DYNAMIC_CALL_SITES = [
+      // The words a data-onclick asks for: t('...') stands in the page itself.
+      "public/js/actions.js t(v.words)",
       // activityEventLabel()'s map, keyed by the audit event name. Deliberately
       // the same shape as memory-crud.js's timelineEventLabel below — one known
       // form for this indirection is what keeps this list readable.

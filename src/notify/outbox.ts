@@ -264,6 +264,18 @@ function parse(rows: OutboxRow[], outcomes: Outcome[]): Parsed[] {
   });
 }
 
+/** Every kind there is: the compiler asks for a new one here. */
+const KINDS: Record<Notice["type"], true> = {
+  approval_waiting: true, approval_reminder: true, approval_result: true, backup_failing: true, odd_activity: true,
+  leavers_on: true, owner_visit: true, retention_set: true, family_alert: true, family_weekly: true,
+};
+/**
+ * A newer version queued this one, and this version was put back after it or is still running beside it. It is tried again
+ * later, by itself: what this version does know must not wait with it.
+ */
+const isUnknown = (notice: { type: string }): boolean => !Object.hasOwn(KINDS, notice.type);
+const UNKNOWN = "This version does not know this kind of notice";
+
 const teamNotices = (all: Parsed[]): TeamNotice[] => all.map(p => p.notice).filter((n): n is TeamNotice => !isFamilyNotice(n));
 
 /**
@@ -306,6 +318,7 @@ async function fanOut(env: Env, rows: OutboxRow[], answers: Answers): Promise<bo
     const outcomes: Outcome[] = [];
     const live: Parsed[] = [];
     for (const { row, notice } of claimed) {
+      if (isUnknown(notice)) { outcomes.push(failed(row, true, UNKNOWN)); continue; }
       if (isFamilyNotice(notice)) {
         const family = families.get(notice.childId);
         if (family) live.push({ row, notice: { ...notice, childName: family.name, url: family.url } });
@@ -426,7 +439,15 @@ async function deliver(env: Env, rows: OutboxRow[], budget: { fetchesLeft: numbe
   // Without an allowance nothing can be sent, so nothing is looked up.
   if (!rows.length || budget.fetchesLeft <= 0) return total;
   const settled: Outcome[] = [];
-  const parsed = parse(rows, settled);
+  const all = parse(rows, settled);
+  const take = (some: OutboxRow[]) => claim(env, some, RETRY_AFTER_MS).catch((e): Set<string> => {
+    console.error("notifications could not be claimed (non-fatal):", e);
+    return new Set();
+  });
+  // They make no request, so they take nothing from the allowance.
+  const later = await take(all.filter(p => isUnknown(p.notice)).map(p => p.row));
+  settled.push(...all.filter(p => later.has(p.row.id)).map(p => failed(p.row, true, UNKNOWN)));
+  const parsed = all.filter(p => !isUnknown(p.notice));
   total.failed += settled.length;
   const sends = parsed.length ? await plan(env, parsed, answers) : [];
   const due: { row: OutboxRow; send: Send }[] = [];
@@ -439,10 +460,7 @@ async function deliver(env: Env, rows: OutboxRow[], budget: { fetchesLeft: numbe
   const ended: string[] = [];
   while (due.length && budget.fetchesLeft > 0) {
     const group = due.splice(0, Math.min(PARALLEL_SENDS, budget.fetchesLeft));
-    const mine = await claim(env, group.map(g => g.row), RETRY_AFTER_MS).catch((e): Set<string> => {
-      console.error("notifications could not be claimed (non-fatal):", e);
-      return new Set();
-    });
+    const mine = await take(group.map(g => g.row));
     const claimed = group.filter(g => mine.has(g.row.id));
     budget.fetchesLeft -= claimed.length;
     await save(env, await Promise.all(claimed.map(async ({ row, send }): Promise<Outcome> => {

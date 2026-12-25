@@ -136,7 +136,7 @@ describe("sheets opened from a page", () => {
     press("Enter"); press(" "); press("a"); press("Enter", {});
     expect(opened).toBe(2);
     for (const f of ["recent", "recall"]) {
-      expect(readFileSync(resolve(ROOT, `public/js/${f}.js`), "utf8")).toContain('<div class="card-content" role="button" tabindex="0" onkeydown="pressOnKey(event)"');
+      expect(readFileSync(resolve(ROOT, `public/js/${f}.js`), "utf8")).toContain('<div class="card-content" role="button" tabindex="0" data-onkeydown="pressOnKey(event)"');
     }
   });
 });

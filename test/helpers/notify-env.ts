@@ -3,6 +3,7 @@ import { openTestD1 } from "./open-test-d1";
 import type { SqliteD1 } from "./sqlite-d1";
 import { makeMemoryKV, makeTestEnv } from "./make-env";
 import { initializeDatabase, resetDatabaseInit } from "../../src/db/init";
+import { forgetRefusals } from "../../src/lib/refused-lately";
 import { ensureTenantBootstrap, type TenantRoots } from "../../src/lib/tenancy";
 import { createMember } from "../../src/lib/team-admin";
 import type { Env } from "../../src/env";
@@ -24,6 +25,7 @@ export interface NotifyWorld {
 
 export async function makeNotifyWorld(overrides: Partial<Env> = {}): Promise<NotifyWorld> {
   resetDatabaseInit();
+  forgetRefusals();
   const sqlite = await openTestD1();
   const env = makeTestEnv(undefined, { DB: sqlite.db as unknown as Env["DB"], OAUTH_KV: makeMemoryKV(), ...overrides });
   await initializeDatabase(env);

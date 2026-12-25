@@ -21,7 +21,7 @@ function load(token: { createdAt: number; lastUsedAt: number | null } | null, ma
   let hold: Promise<void> | undefined;
   const failing = new Set<string>();
   const ctx: any = {
-    WORKER_URL: "https://ms.test", AUTH_TOKEN: "t", orgSamePerson: () => () => true, document: { getElementById: el }, window: { location: { origin: "https://ms.test" } },
+    WORKER_URL: "https://ms.test", AUTH_TOKEN: "t", orgSamePerson: () => () => true, licenseWaits: () => false, document: { getElementById: el }, window: { location: { origin: "https://ms.test" } },
     t: (key: string) => key, formatDateUI: () => "today", showToast() {}, settingsCopy: (text: string) => sent.push(`copy ${text}`),
     settingsOriginOf: (url: string) => url, openDangerConfirm: (options: any) => confirms.push(options),
     fetch: async (_url: string, { method }: { method: string }) => {

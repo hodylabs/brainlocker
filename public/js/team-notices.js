@@ -49,6 +49,10 @@ async function loadTeamNotices(id) {
   drawTeamNotices()
 }
 
+function reloadTeamNotices() {
+  return loadTeamNotices(teamNotices.team)
+}
+
 function drawTeamNotices(loading = false) {
   const { hooks, failures, failed } = teamNotices
   const at = (id) => document.getElementById(id)
@@ -92,8 +96,8 @@ function webhookRow(hook) {
       <td data-label="${escAttr(t('teamNotices.colWhere'))}"><div class="team-name">${escHtml(hook.name)}</div><div class="digest-note">${escHtml(`${webhookApp(hook.format)} · ${hook.host}`)}</div></td>
       <td data-label="${escAttr(t('teamNotices.colLast'))}">${escHtml(last)}</td>
       <td data-label="${escAttr(t('team.colActions'))}">
-        <button type="button" class="digest-btn" id="team-hook-test-${id}" aria-label="${escHtml(t('teamNotices.testOne', { name: hook.name }))}" onclick="testWebhook('${id}')">${escHtml(t('teamNotices.test'))}</button>
-        <button type="button" class="digest-btn danger" id="team-hook-remove-${id}" aria-label="${escHtml(t('teamNotices.removeOne', { name: hook.name }))}" onclick="removeWebhook('${id}')">${escHtml(t('team.remove'))}</button>
+        <button type="button" class="digest-btn" id="team-hook-test-${id}" aria-label="${escHtml(t('teamNotices.testOne', { name: hook.name }))}" data-onclick="testWebhook('${id}')">${escHtml(t('teamNotices.test'))}</button>
+        <button type="button" class="digest-btn danger" id="team-hook-remove-${id}" aria-label="${escHtml(t('teamNotices.removeOne', { name: hook.name }))}" data-onclick="removeWebhook('${id}')">${escHtml(t('team.remove'))}</button>
       </td>
     </tr>`
 }

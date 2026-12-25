@@ -217,6 +217,31 @@ describe("rerankWithTimeDecay", () => {
     expect(old.score).toBeGreaterThan(0.5);
   });
 
+  describe("how much age counts follows the question", () => {
+    // The first and the tenth place of a joined list, one word apart: this is how close real scores lie.
+    const ranked = (intent: "direct" | "causal" | "chronology" | "current", tags: string[] = []) => rerankWithTimeDecay([
+      match("answers", 1 / 60, NOW - 400 * MS_DAY, tags),
+      match("new-and-loose", 1 / 70, NOW - 1 * MS_DAY),
+    ], new Map(), new Map(), [], new Map(), new Map(), new Map(), undefined, { intent }).map(m => m.id);
+
+    it.each(["direct", "causal", "chronology"] as const)("%s: the old note that answers stays above a new one that hardly fits", intent => {
+      expect(ranked(intent)[0]).toBe("answers");
+    });
+
+    it("about now: age counts in full", () => {
+      expect(ranked("current")[0]).toBe("new-and-loose");
+    });
+
+    it.each(["task", "volatility:volatile", "status:deprecated"])("a note made to fade still fades: %s", tag => {
+      expect(ranked("direct", [tag])[0]).toBe("new-and-loose");
+    });
+
+    it("a task that is also about how things stand fades as it did", () => {
+      const score = (intent?: "direct") => rerankWithTimeDecay([match("t", 1, NOW - 400 * MS_DAY, ["task", "volatility:state"])], new Map(), new Map(), [], new Map(), new Map(), new Map(), undefined, intent && { intent })[0].score;
+      expect(score("direct")).toBeCloseTo(score(), 6);
+    });
+  });
+
   it("canonical old memory barely decays (durable floor) and beats an ordinary old one", () => {
     const result = rerankWithTimeDecay([
       match("ordinary", 0.8, NOW - 365 * MS_DAY),

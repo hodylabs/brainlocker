@@ -1,6 +1,6 @@
 {
   "name": "brainlocker",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "scripts": {
@@ -26,7 +26,7 @@
     "test:watch": "vitest",
     "test:coverage": "COVERAGE=1 vitest run --coverage",
     "test:eval:local-models": "EVAL_LOCAL_MODELS=1 vitest run test/eval/local-ai.smoke.test.ts",
-    "test:workerd": "EVAL_WORKERD=1 vitest run --maxWorkers=8 $(grep -rlE 'makeApprovalTeam|makeNotifyWorld|openTestD1|EVAL_WORKERD' test/integration test/budget) test/integration/own-sign-in scripts/ux-harness/local-env.workerd.test.ts",
+    "test:workerd": "EVAL_WORKERD=1 vitest run --maxWorkers=8 $(grep -rlE 'makeApprovalTeam|makeNotifyWorld|openTestD1|EVAL_WORKERD' test/integration test/budget) test/integration/own-sign-in test/integration/owner-keeps-a-way-in scripts/ux-harness/local-env.workerd.test.ts",
     "test:upgrade": "bash test/upgrade/run.sh",
     "test:eval:full": "EVAL_FULL=1 EVAL_WORKERD=1 vitest run test/eval",
     "test:eval:workerd": "EVAL_WORKERD=1 vitest run test/eval/d1.workerd.test.ts test/eval/baseline-lock.workerd.test.ts test/eval/runner.test.ts",

@@ -173,7 +173,7 @@ function renderEditTags() {
   el.innerHTML = pendingEditTags
     .map(
       (tag, i) =>
-        `<button type="button" class="tag-chip tag-chip--removable" onclick="removeEditTag(${i})" aria-label="${escAttr(t('memories.removeTag', { tag }))}">${escHtml(tag)}<i class="ti ti-x"></i></button>`,
+        `<button type="button" class="tag-chip tag-chip--removable" data-onclick="removeEditTag(${i})" aria-label="${escAttr(t('memories.removeTag', { tag }))}">${escHtml(tag)}<i class="ti ti-x"></i></button>`,
     )
     .join('')
 }
@@ -470,7 +470,7 @@ function validityStatusCaptionHtml(entry) {
   let html = null
   if (state === 'replaced' && entry.superseded_by) {
     const label = t('validity.trueFromUntil', { from: shortDate(entry.valid_from), until: shortDate(entry.valid_until) })
-    const link = `<a href="#" onclick="openValidityLink('${escAttr(entry.superseded_by.id)}'); return false;">${escHtml(t('validity.replacedBy', { preview: entry.superseded_by.preview }))}</a>`
+    const link = `<a href="#" data-onclick="openValidityLink('${escAttr(entry.superseded_by.id)}'); return false;">${escHtml(t('validity.replacedBy', { preview: entry.superseded_by.preview }))}</a>`
     html = `${escHtml(label)}<br>${link}`
   } else if (state === 'ended') {
     html = escHtml(t('validity.ended', { until: shortDate(entry.valid_until) }))
@@ -1146,6 +1146,7 @@ function openView(entry, cardElement) {
   // later visit.
   justStoppedStandingId = null
   document.getElementById('view-content-text').textContent = normalizeForDisplay(entry.content)
+  if (typeof showNoteText === 'function') showNoteText(normalizeForDisplay(entry.content))
   renderViewMeta(entry)
   renderViewAutoSaveNote(entry)
   renderViewBrain(entry)

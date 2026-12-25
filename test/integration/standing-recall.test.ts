@@ -102,6 +102,16 @@ async function setup(opts: { ai?: Ai; denseMatches?: { id: string; score: number
 }
 
 describe("standing fires in recall", () => {
+  it("shows equally close ones oldest first, whatever order the database reads them in", async () => {
+    const { ai } = aiFor();
+    const { env, ctx, sqlite, kv } = await setup({ ai });
+    insertEntry(sqlite, { id: "a-newer", createdAt: 2000 });
+    insertEntry(sqlite, { id: "z-older", createdAt: 1000 });
+    await seedStandingCache(kv, "", [{ id: "a-newer", vec: ON_TOPIC, createdAt: 2000 }, { id: "z-older", vec: ON_TOPIC, createdAt: 1000 }]);
+    const result = await recallEntries({ query: "atlas ledger", topK: 5, synthesize: false }, env, ctx, DEFAULTS);
+    expect(result.standing?.map((s) => s.id)).toEqual(["z-older", "a-newer"]);
+  });
+
   it("with no standing key, output carries no standing field", async () => {
     const { ai } = aiFor();
     const { env, ctx } = await setup({ ai });

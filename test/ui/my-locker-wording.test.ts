@@ -27,6 +27,7 @@ const MAY_STAY: Record<string, string> = {
   "skills.switchNote": "a switch that counts for this person's own AI apps",
   "skills.useMineNote": "the same switch",
   "ownStorage.know": "what the backup never holds: the My Locker of anybody but the owner",
+  "ownStorage.knowEncrypted": "the same, while the files are encrypted",
   "settingsPage.backupFiles": "advice to keep a file private",
   "settingsPage.onlyWayIn": "the only way in, about signing in",
   "settingsPage.backupDailyAbout": "a private folder at a git site",

@@ -135,6 +135,23 @@ describe("stripToPlainText / titleLine", () => {
     expect(stripToPlainText("Use `npm ci` first")).toBe("Use npm ci first");
   });
 
+  it("reads a note of brackets, blank lines or spaces once", () => {
+    const ui = load();
+    vm.runInContext(readFileSync(resolve(ROOT, "public/js/ui-chat.js"), "utf8"), ui);
+    // Processor time, so a busy machine does not count. Four times the text took sixteen times as much, which is seconds here.
+    const cost = (fn: (s: string) => unknown, s: string) => Math.min(...Array.from({ length: 3 }, () => { const from = process.threadCpuUsage(); fn(s); const used = process.threadCpuUsage(from); return (used.user + used.system) / 1000; }));
+    const grows = (fn: (s: string) => unknown, unit: string) => cost(fn, `a${unit.repeat(80_000)}b`) < 8 * cost(fn, `a${unit.repeat(20_000)}b`) + 100;
+    for (const unit of ["[", "![", "[](", "\n", "\r", "\u2028", " ", "\n- ", "*", "`", "```a", "http://"])
+      expect([unit, grows(ui.stripToPlainText, unit), grows(ui.normalizeForDisplay, unit), grows(ui.renderAnswerMarkdown, unit)]).toEqual([unit, true, true, true]);
+  }, 120_000);
+
+  it("still takes the marks away and leaves the words", () => {
+    const { normalizeForDisplay } = load();
+    expect(stripToPlainText("a\n\n  ***\n\n \n - b\n-\n* c\n\u00a0+ d")).toBe("a b c d");
+    expect(stripToPlainText(`![a chart](data:image/png;base64,${"A".repeat(9000)}) See [the plan](https://a.example/Pipe_(x) now`)).toBe("See the plan now");
+    expect(normalizeForDisplay("  a  \n\n\n\n\tb\t \n```\n  c  \n```")).toBe("a\n\nb\n```\n  c\n```");
+  });
+
   it("takes the first sentence as the title", () => {
     expect(titleLine("Decided to close the account. The balance was zero.")).toBe("Decided to close the account.");
   });

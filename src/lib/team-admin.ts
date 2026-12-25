@@ -37,12 +37,10 @@ export interface TeamMember {
   /** The directory added them while new people waited for a license (src/license/waiting.ts). */
   waitsForLicense?: true;
   createdAt: number;
-  /**
-   * Last successful identity resolution for this member's token, or null for a
-   * member who has not authenticated since the column shipped. Up to an hour
-   * stale by design — see LAST_USED_THROTTLE_MS in src/lib/identity.ts.
-   */
+  /** When a token, passkey, connected app or sign-in was last seen here (LAST_SEEN_SQL), or null when nothing says so. Up to an hour old: LAST_USED_THROTTLE_MS in src/lib/identity.ts. */
   lastUsedAt: number | null;
+  /** They signed in at least once, also when nobody can say when they last did. */
+  seen: boolean;
   personalWorkspaceId: string;
   /** Entries living in the member's personal workspace. */
   privateEntries: number;
@@ -65,11 +63,23 @@ export async function generateToken(): Promise<{ token: string; tokenHash: strin
   return { token, tokenHash: await hashToken(token) };
 }
 
+/**
+ * When each person was last seen, and whether they ever were. A session is gone some days after it ends, and a link or a confirmed
+ * address says that somebody signed in once, not when they last did: those count for `seen` alone.
+ * One read of each table, since sessions have no index by person. Five parts at most: D1 takes no more.
+ */
+const LAST_SEEN_SQL = `SELECT id, NULLIF(MAX(at), 0) AS at, MAX(seen) AS seen FROM (
+      SELECT id, COALESCE(last_used_at, 0) AS at, last_used_at IS NOT NULL OR email_confirmed_at > 0 AS seen FROM users
+      UNION ALL SELECT user_id, COALESCE(last_used_at, created_at), 1 FROM passkeys
+      UNION ALL SELECT user_id, last_used_at, 1 FROM app_use
+      UNION ALL SELECT user_id, created_at, 1 FROM sessions
+      UNION ALL SELECT user_id, 0, 1 FROM user_identities) GROUP BY id`;
+
 export async function listMembers(env: Env, visibleTeamIds: string[] = []): Promise<TeamMember[]> {
   const { results } = await env.DB.prepare(
     // scope-exempt: admin member list: the subselect counts rows in each member's OWN workspace (e.workspace_id = w.id) and yields a number, never content
-    `SELECT u.id AS userId, u.name, u.email, ${addressConfirmedSql("u")} AS emailConfirmed, ${CHILD_ACCOUNT_SQL("u.id")} AS child, u.role, u.suspended, u.created_at AS createdAt,
-            u.default_share AS defaultShare, NULLIF(MAX(COALESCE(u.last_used_at, 0), COALESCE((SELECT MAX(COALESCE(k.last_used_at, k.created_at)) FROM passkeys k WHERE k.user_id = u.id), 0)), 0) AS lastUsedAt,
+    `WITH used AS (${LAST_SEEN_SQL}) SELECT u.id AS userId, u.name, u.email, ${addressConfirmedSql("u")} AS emailConfirmed, ${CHILD_ACCOUNT_SQL("u.id")} AS child, u.role, u.suspended, u.created_at AS createdAt,
+            u.default_share AS defaultShare, used.at AS lastUsedAt, used.seen,
             w.id AS personalWorkspaceId,
             (SELECT COUNT(*) FROM entries e WHERE e.workspace_id = w.id) AS privateEntries,
             (SELECT b.name FROM users b WHERE b.id = u.added_by AND u.added_by <> '') AS addedBy,
@@ -77,6 +87,7 @@ export async function listMembers(env: Env, visibleTeamIds: string[] = []): Prom
      FROM users u
      JOIN memberships m ON m.user_id = u.id
      JOIN workspaces w ON w.id = m.workspace_id AND w.kind = 'personal'
+     JOIN used ON used.id = u.id
      WHERE u.removed_at IS NULL OR u.removed_at = 0
      ORDER BY u.created_at ASC, u.id ASC`
   ).all<Omit<TeamMember, "teamIds" | "child" | "waitsForLicense"> & { defaultShare: string | null; child: number; waits: number }>();
@@ -105,6 +116,7 @@ export async function listMembers(env: Env, visibleTeamIds: string[] = []): Prom
     // SQLite hands NULL back as null already; the coalesce is for D1's own
     // undefined-for-absent-column behaviour on a brain mid-migration.
     lastUsedAt: r.lastUsedAt ?? null,
+    seen: !!r.seen,
     defaultShare: r.defaultShare === "company" ? "company" : r.defaultShare === "personal" ? "personal" : "",
   }));
 }
@@ -379,6 +391,7 @@ export async function createMember(
     member: {
       userId, name, email, role, suspended: false, createdAt: now,
       lastUsedAt: null,
+      seen: false,
       personalWorkspaceId: workspaceId, privateEntries: 0, defaultShare: "", teamIds: teamId ? [teamId] : [],
     },
     token,

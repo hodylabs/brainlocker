@@ -17,11 +17,6 @@
 <pre><code id="text"></code></pre>
 </main>
 </div>
-<script>
-  fetch('/licenses.txt')
-    .then((r) => (r.ok ? r.text() : Promise.reject()))
-    .catch(() => 'The text could not be loaded. Open the plain text file above.')
-    .then((text) => { document.getElementById('text').textContent = text })
-</script>
+<script src="/js/licenses.js"></script>
 </body>
 </html>

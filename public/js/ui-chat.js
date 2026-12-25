@@ -23,7 +23,7 @@ function renderAnswerMarkdown(src) {
   // Some models stream lists inline ("... tools: * a * b * c") with no newlines.
   // Re-break a run of " * " markers onto their own lines so they parse as a list.
   let text = String(src || '').replace(/\r/g, '')
-  if (!/\n\s*[*\-+]\s/.test(text) && (text.match(/\s\*\s/g) || []).length >= 2) {
+  if (!/\n[^\S\n]*[*\-+]\s/.test(text) && (text.match(/\s\*\s/g) || []).length >= 2) {
     text = text.replace(/\s\*\s+/g, '\n* ')
   }
 

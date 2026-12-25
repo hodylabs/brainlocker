@@ -65,6 +65,37 @@ beforeEach(async () => {
 });
 afterEach(async () => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); await w.sqlite.close(); });
 
+describe("a notice from a newer version, after going back or while two versions run beside each other", () => {
+  const add = (id: string, channel: string, target: string) => w.sqlite.db.prepare(
+    `INSERT INTO notification_outbox (id, dedupe_key, channel, target, payload, status, next_at, created_at) VALUES (?1, ?1, ?2, ?3, ?4, 'pending', 1, 1)`,
+  ).bind(id, channel, target, JSON.stringify({ type: "from_a_later_version", teamId: team, teamName: "Company", url: "" })).run();
+  const row = (id: string) => w.sqlite.db.prepare(`SELECT status, attempts, last_error AS error FROM notification_outbox WHERE id = ?`).bind(id).first();
+  const UNKNOWN = "This version does not know this kind of notice";
+
+  it("does not hold up those this version knows, and is kept for the version that knows it", async () => {
+    await add("later", "fanout", "{}");
+    await add("later-push", "push", "ada-laptop");
+    await ask();
+    expect(await drain()).toEqual({ sent: 2, failed: 1 });
+    expect(pushes().map(p => p.to).sort()).toEqual(["ada-laptop", "owner-phone"]);
+    for (const id of ["later", "later-push"]) expect(await row(id), id).toEqual({ status: "pending", attempts: 1, error: UNKNOWN });
+  });
+
+  it("takes nothing from the requests a run may make", async () => {
+    await add("later-push", "push", "ada-laptop");
+    await ask();
+    expect(await drain(1)).toEqual({ sent: 1, failed: 1 });
+    expect(await row("later-push")).toEqual({ status: "pending", attempts: 1, error: UNKNOWN });
+    expect(await drain(50)).toEqual({ sent: 1, failed: 0 }); // tried again in an hour, not before
+  });
+
+  it("is given up on after the usual number of tries", async () => {
+    await add("later", "fanout", "{}");
+    for (let hour = 0; hour < 6; hour++) { at(T0 + hour * HOUR); await drain(); }
+    expect(await row("later")).toEqual({ status: "failed", attempts: 5, error: UNKNOWN });
+  });
+});
+
 describe("how long a locker keeps its notes", () => {
   const FROM = T0 + 7 * DAY;
   const keep = (days: number) => w.sqlite.db.prepare(`UPDATE workspaces SET retention_days = ?, retention_from = ? WHERE id = ?`).bind(days, FROM, team).run();

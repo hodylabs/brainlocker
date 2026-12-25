@@ -12,7 +12,10 @@ import {
 } from "../constants";
 import { embed, readStreamText } from "../lib/ai";
 import { runLlm } from "../lib/ai-budget";
+import { parseTags } from "../insight/candidates";
+import { MACHINE_TAGS } from "../insight/eligibility";
 import { excludeHeld } from "../quarantine/tags";
+import { isCapsuleTag, PROJECT_TAG_PREFIX } from "../tags/system";
 import { nearestParents } from "../vectorize/parents";
 import { queryVectorizeScoped, singleWorkspaceFilter } from "../vectorize/scope";
 
@@ -43,6 +46,18 @@ export function getDuplicateCheckSample(content: string): string {
   return `${start}\n...\n${middle}\n...\n${end}`;
 }
 
+/** From here a new note is about the same as an older one, so the two may disagree (src/contradictions). */
+export const CLOSE_NOTE_SCORE = 0.85;
+
+/** Two notes that both name a project, and not the same one, do not contradict each other. Nor does a note the machine wrote, or a prompt capsule. */
+const comparable = (tags: readonly string[], other: readonly string[]): boolean => {
+  const projects = (list: readonly string[]) => list.filter(t => t.startsWith(PROJECT_TAG_PREFIX));
+  const [a, b] = [projects(tags), projects(other)];
+  return ![...tags, ...other].some(t => MACHINE_TAGS.has(t) || isCapsuleTag(t) || t === "status:deprecated") && (!a.length || !b.length || a.some(t => b.includes(t)));
+};
+
+export interface CloseNote { id: string; content: string; score: number; created_at: number }
+
 const evenSpaces = (text: string) => text.replace(/\s+/g, " ").trim();
 
 export async function checkDuplicateAndContradiction(
@@ -64,12 +79,16 @@ export async function checkDuplicateAndContradiction(
     skipModelCall?: boolean;
     /** The tags a digest was asked for, without hashtags of its text: a digest that lacks one is of another topic, and is left as it is. */
     digestTags?: readonly string[];
+    /** The new note's tags, to also list the notes it may disagree with. */
+    closeTo?: readonly string[];
   } = {},
 ): Promise<{
   duplicate: DuplicateResult;
   contradiction: ContradictionResult;
   mergeAction: MergeAction | null;
   neighbors: { id: string; score: number }[];
+  /** With `closeTo`: the closest first. */
+  close: CloseNote[];
 }> {
   const sample = getDuplicateCheckSample(content);
 
@@ -128,6 +147,7 @@ export async function checkDuplicateAndContradiction(
   const readIds = [...new Set(matches.filter(m => m.score >= readThreshold).map(m => (m.metadata as any)?.parentId ?? m.id))] as string[];
   let candidateRows: { id: string; content: string }[] = [];
   const superseded = new Set<string>();
+  const close: CloseNote[] = [];
   // Ids of the matches the writer's workspace actually holds, held rows included.
   const readable = new Set<string>();
   if (readIds.length) {
@@ -136,8 +156,8 @@ export async function checkDuplicateAndContradiction(
     // Scoped, not by-id-exempt: see the comment on the candidate prompt below.
     // validity: current: superseded rows are dropped in JS below, from the candidates and from the duplicate verdict
     const { results } = await env.DB.prepare(
-      `SELECT id, content, tags, valid_until FROM entries WHERE id IN (${placeholders}) AND +workspace_id = ?`
-    ).bind(...readIds, writerWorkspaceId).all() as { results: { id: string; content: string; tags: string; valid_until: number | null }[] };
+      `SELECT id, content, tags, valid_until, created_at FROM entries WHERE id IN (${placeholders}) AND +workspace_id = ?`
+    ).bind(...readIds, writerWorkspaceId).all() as { results: { id: string; content: string; tags: string; valid_until: number | null; created_at: number }[] };
     // Codex review class E (T-0089.4.2): Vectorize's stale vector for a row held AFTER it was
     // embedded can still surface here as a "match" — this read is what actually keeps a held
     // neighbor's content out of the merge/contradiction prompt below, not the vector query.
@@ -146,6 +166,8 @@ export async function checkDuplicateAndContradiction(
       if (r.valid_until !== null && r.valid_until !== undefined && r.valid_until <= now) superseded.add(r.id);
       else if (!opts.digestTags || !r.tags.includes('"synthesized"') || opts.digestTags.every(tag => r.tags.includes(JSON.stringify(tag)))) {
         candidateRows.push({ id: r.id, content: r.content });
+        const score = neighborScores.get(r.id) ?? 0;
+        if (opts.closeTo && score >= CLOSE_NOTE_SCORE && comparable(opts.closeTo, parseTags(r.tags))) close.push({ id: r.id, content: r.content, score, created_at: r.created_at });
       }
     }
   }
@@ -301,5 +323,5 @@ Respond with JSON only. No text outside the JSON object.
     }
   }
 
-  return { duplicate, contradiction, mergeAction, neighbors };
+  return { duplicate, contradiction, mergeAction, neighbors, close: close.sort((a, b) => b.score - a.score) };
 }

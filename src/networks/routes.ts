@@ -8,7 +8,7 @@ import type { Identity } from "../lib/identity";
 import { changedRows } from "../lib/team-admin";
 import { OWNER_ID_SQL } from "../lib/tenancy";
 import { plain } from "../notify/text";
-import { allowed, mayChangeSettings } from "../routes/settings";
+import { allowed, mayChangeSettings, notFound } from "../routes/settings";
 import { errorPage, jsonReply } from "../routes/sign-in";
 import { refuseSecrets } from "../secrets/guard";
 import { parseRange, show } from "./address";
@@ -46,13 +46,14 @@ function state(request: Request, env: Env, { on, list }: Networks) {
   };
 }
 
-/** Saves both and records what changed, in one transaction and only while the person is the owner, and never on for a family. False when nothing was saved. */
-async function save(env: Env, auth: Identity, { on, list }: Networks): Promise<boolean> {
+/** Saves both and records what changed, in one transaction and only while the person is the owner. On only while they are on already or, with `anew`, for whoever is no family. False when nothing was saved. */
+async function save(env: Env, auth: Identity, { on, list }: Networks, anew: boolean): Promise<boolean> {
   const now = Date.now();
-  const byOwner = `?1 = ${OWNER_ID_SQL}${on ? ` AND NOT ${FAMILY_SQL}` : ""}`;
-  // A row that is no JSON counts as on, as in networksFrom, and as another list.
+  // As networksFrom reads it: a row without a proper `on` and `list` counts as on, and as another list.
   const saved = (path: string, none: string, damaged: string) =>
-    `COALESCE((SELECT CASE WHEN json_valid(value) THEN json_extract(value, '$.${path}') ELSE ${damaged} END FROM sign_in_state WHERE name = '${NETWORKS}'), ${none})`;
+    `COALESCE((SELECT CASE WHEN json_valid(value) THEN CASE WHEN json_type(value, '$.on') IN ('true', 'false') AND json_type(value, '$.list') = 'array'
+       THEN json_extract(value, '$.${path}') ELSE ${damaged} END ELSE ${damaged} END FROM sign_in_state WHERE name = '${NETWORKS}'), ${none})`;
+  const byOwner = `?1 = ${OWNER_ID_SQL}${on ? ` AND ${anew ? `NOT ${FAMILY_SQL}` : `${saved("on", "0", "1")} = 1`}` : ""}`;
   const record = (event: string, payload: string, when: string, value: string | number) => env.DB.prepare(
     `INSERT INTO admin_events (id, actor_id, target_user_id, workspace_id, event, payload, created_at)
      SELECT ?2, ?1, '', '', ?3, ${payload}, ?4 WHERE ${byOwner} AND ${when}`,
@@ -111,12 +112,17 @@ export async function handleNetworksRoutes(request: Request, url: URL, env: Env,
           : "Brain Locker cannot see the address you have now, so you could lock yourself out.";
         return json({ ok: false, error, code: "own_address_missing", address }, 409);
       }
-      // The list of networks that are on may change: the office can get a new address.
-      const wait = body.on && !networksFrom(auth.networks).on && await mayBegin(request, env, ctx, auth);
-      if (wait) return wait;
-      const refused = !(await save(env, auth, { on: body.on, list })) && await refuseFamily(env);
-      if (refused) return refused;
-      return json({ ok: true, can_change: true, ...state(request, env, { on: body.on, list }) });
+      const wanted = { on: body.on, list };
+      // The list of networks that are on may change: the office can get a new address. Whether they are is asked in the write.
+      let saved = await save(env, auth, wanted, false);
+      if (!saved && body.on) {
+        const wait = await mayBegin(request, env, ctx, auth);
+        if (wait) return wait;
+        saved = await save(env, auth, wanted, true);
+      }
+      // Not saved, and no family: this is not the owner any more.
+      if (!saved) return (body.on && (await refuseFamily(env))) || notFound();
+      return json({ ok: true, can_change: true, ...state(request, env, wanted) });
     }
     default:
       return null;

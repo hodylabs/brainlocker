@@ -26,7 +26,7 @@ async function loadHolds() {
   renderHolds()
 }
 
-const holdPerson = (p) => (p && p.name) || t('legalHold.somebody')
+const holdPerson = (p) => shownName(p && p.name) || t('legalHold.somebody')
 
 function holdScopeText(h) {
   if (h.scope === 'all') return t('legalHold.allLockers')
@@ -44,7 +44,7 @@ function holdRow(h, i) {
     h.ended_at ? t('legalHold.endedBy', { date: holdDate(h.ended_at), name: holdPerson(h.ended_by) }) : h.deleting ? t('legalHold.waits') : '',
   ]
   const end = !h.ended_at && settingsIsOwner()
-    ? `<button type="button" class="digest-btn danger" id="hold-end-${i}" aria-label="${escAttr(t('legalHold.endOne', { name: h.name }))}" onclick="endHold(${i})">${escHtml(t('legalHold.end'))}</button>`
+    ? `<button type="button" class="digest-btn danger" id="hold-end-${i}" aria-label="${escAttr(t('legalHold.endOne', { name: h.name }))}" data-onclick="endHold(${i})">${escHtml(t('legalHold.end'))}</button>`
     : ''
   return `<details class="org-hold"><summary id="hold-row-${i}" class="org-stream org-pair"><span class="org-stream-about"><b>${escHtml(h.name)}</b><small>${escHtml(holdScopeText(h))}</small></span><i class="ti ti-chevron-down" aria-hidden="true"></i></summary><div class="org-hold-about">${lines.filter(Boolean).map((l) => `<p>${escHtml(l)}</p>`).join('')}${end}</div></details>`
 }

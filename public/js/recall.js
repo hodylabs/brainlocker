@@ -110,6 +110,11 @@ function askAgainButton(query) {
   return btn
 }
 
+function toggleSources(btn) {
+  const cards = btn.nextElementSibling
+  cards.style.display = cards.style.display === 'none' ? 'flex' : 'none'
+}
+
 async function sendRecall(retryQuery) {
   const input = document.getElementById('recall-input')
   const query = (retryQuery || input.value).trim()
@@ -226,7 +231,7 @@ async function sendRecall(retryQuery) {
       sourcesToggle.className = 'sources-toggle'
       // "found · N sources" is the phrasing the marketing site uses for exactly
       // this moment; the dashboard should not invent a different one.
-      sourcesToggle.innerHTML = `<button onclick="this.nextElementSibling.style.display = this.nextElementSibling.style.display === 'none' ? 'flex' : 'none'">
+      sourcesToggle.innerHTML = `<button data-onclick="toggleSources(this)">
       <i class="ti ti-files"></i> ${escHtml(tPlural('recall.sourcesFound', entries.length))}
     </button>
     <div class="brain-cards-wrapper" style="display:flex"></div>`
@@ -421,7 +426,7 @@ ${citeIndex ? `<span class="cite-badge" title="${escAttr(t('recall.citedAs', { n
 ${entry.hop > 0 ? `<span class="tag-chip tag-chip--hop">${escHtml(tPlural('recall.relatedHop', entry.hop))}</span>` : ''}
 <div class="match-bar-bg"><div class="match-bar-fill" style="width:${entry.score}%"></div></div>
     </div>
-    <div class="card-content" role="button" tabindex="0" onkeydown="pressOnKey(event)" style="cursor: pointer;">${escHtml(stripToPlainText(entry.content))}</div>
+    <div class="card-content" role="button" tabindex="0" data-onkeydown="pressOnKey(event)" style="cursor: pointer;">${escHtml(stripToPlainText(entry.content))}</div>
     ${(() => {
       const badge = sourceBadge(entry.source)
       const at = Number(entry.created_at) || 0
@@ -446,13 +451,14 @@ ${entry.hop > 0 ? `<span class="tag-chip tag-chip--hop">${escHtml(tPlural('recal
 <div class="card-actions">
   ${
     entry.id
-      ? `<button class="card-action-btn" onclick="openAppend('${escAttr(entry.id)}', '${escAttr(entry.content.slice(0, 80))}')"><i class="ti ti-writing"></i> ${escHtml(t('memories.append'))}</button>
-      ${canMoveEntry(entry) ? `<button class="card-action-btn" onclick="openMove('${escAttr(entry.id)}', '${escAttr(entryLocker(entry))}', ${!!(entry.edit_refusal || entry.edit_review)})"><i class="ti ti-arrow-right"></i> ${escHtml(t('teams.move'))}</button>` : ''}`
-      : `<button class="card-action-btn" onclick="openAppendFromContent('${escAttr(entry.content)}')"><i class="ti ti-writing"></i> ${escHtml(t('memories.append'))}</button>`
+      ? `<button class="card-action-btn" data-onclick="openAppend('${escAttr(entry.id)}', '${escAttr(entry.content.slice(0, 80))}')"><i class="ti ti-writing"></i> ${escHtml(t('memories.append'))}</button>
+      ${canMoveEntry(entry) ? `<button class="card-action-btn" data-onclick="openMove('${escAttr(entry.id)}', '${escAttr(entryLocker(entry))}', ${!!(entry.edit_refusal || entry.edit_review)})"><i class="ti ti-arrow-right"></i> ${escHtml(t('teams.move'))}</button>` : ''}`
+      : `<button class="card-action-btn" data-onclick="openAppendFromContent('${escAttr(entry.content)}')"><i class="ti ti-writing"></i> ${escHtml(t('memories.append'))}</button>`
   }
 </div>
     </div>`
   card.querySelector('.card-content').onclick = () => openView(entry, card)
+  if (typeof showCardLinks === 'function') showCardLinks(card, entry.content)
   // Append is the first of the two.
   if (entry.edit_refusal) lockAuthoredControls(entry, [card.querySelector('.card-action-btn')], 'card-action-btn--locked')
   return card

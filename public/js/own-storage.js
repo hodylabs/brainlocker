@@ -1,13 +1,15 @@
 // Settings > Backup > Backup to your own storage (a page of organization.js): /backup-storage. The owner changes it,
 // admins read it, and members do not see its line. The typed keys go with the form: closeOrganization() closes it.
 
-const STORAGE_FIELDS = ['endpoint', 'region', 'bucket', 'folder', 'key_id', 'secret_key']
+const STORAGE_FIELDS = ['endpoint', 'region', 'bucket', 'folder', 'key_id', 'secret_key', 'encryption_key']
 /** The Worker answers at once and works on: a small backup is over by then. */
 const STORAGE_RUN_WAIT = 4000
 
 /** The last answer, or null: not read, or it failed. */
 let ownStorage = null
 let ownStorageFailed = false
+/** Whether the open form takes a new key for the files, in place of the saved one. */
+let storageKeyNew = false
 /** The shared lockers the open form offers. */
 let storageLockers = []
 
@@ -67,6 +69,7 @@ function storageAbout(s) {
   return [
     [`${s.host} · ${s.every === 'week' ? t('ownStorage.week') : t('ownStorage.day')}`],
     [t('ownStorage.inside', { list: lockers.filter(Boolean).join(', ') })],
+    s.encrypted && [t('ownStorage.encryptedWith', { key: s.encrypted })],
     s.problem && [refusedWords(s.problem.code, s.problem.text), true],
     [!s.last ? t('ownStorage.none') : s.last.notes === undefined ? t('ownStorage.lastAt', { when: relativeTime(s.last.at) }) : t('ownStorage.last', { when: relativeTime(s.last.at), notes: storageNotes(s.last.notes) })],
     run ? [run.notes === undefined ? t('ownStorage.runningSince', { when: relativeTime(run.started_at) }) : t('ownStorage.running', { when: relativeTime(run.started_at), notes: storageNotes(run.notes) })] : s.next_at <= Date.now() && [t('ownStorage.soon')],
@@ -118,8 +121,11 @@ function openStorageForm() {
   const lost = s.other_lockers + picked.filter((id) => !storageLockers.includes(id)).length
   orgAt('storage-lost').hidden = !lost
   orgAt('storage-lost').textContent = lost ? tPlural('ownStorage.lost', lost) : ''
+  orgAt('storage-encrypt').checked = !!s.encrypted
+  storageKeyNew = !s.encrypted
   orgAt('storage-form').hidden = false
   syncStorageKeys()
+  syncStorageKey()
   renderOwnStorage()
   storageField('endpoint').focus()
 }
@@ -135,12 +141,51 @@ function syncStorageKeys() {
   if (orgAt('storage-keys-note').textContent !== text) orgAt('storage-keys-note').textContent = text
 }
 
+/** The key for the files: the saved one, or a field for a new one. */
+function syncStorageKey() {
+  const on = orgAt('storage-encrypt').checked
+  orgAt('storage-key-saved').hidden = !on || storageKeyNew
+  orgAt('storage-key-which').textContent = ownStorage && ownStorage.encrypted ? t('ownStorage.encryptedWith', { key: ownStorage.encrypted }) : ''
+  orgAt('storage-key-new').hidden = !on || !storageKeyNew
+  orgAt('storage-know').hidden = on
+  orgAt('storage-know-encrypted').hidden = !on
+}
+
+function changeStorageKey() {
+  storageKeyNew = true
+  syncStorageKey()
+  storageField('encryption_key').focus()
+}
+
+/** Another key needs its own "I have stored the key". */
+function storageKeyEdited() {
+  orgAt('storage-key-stored').checked = false
+}
+
+function makeStorageKey() {
+  storageField('encryption_key').value = newBackupKey()
+  storageKeyEdited()
+  storageField('encryption_key').focus()
+  storageField('encryption_key').select()
+}
+
+async function copyStorageKey() {
+  const key = (storageField('encryption_key').value || '').trim()
+  if (!key) return storageField('encryption_key').focus()
+  try {
+    await navigator.clipboard.writeText(key)
+    showToast(t('team.copied'))
+  } catch {
+    showToast(t('team.actionFailed'))
+  }
+}
+
 function closeStorageForm() {
   orgView++
   for (const name of STORAGE_FIELDS) storageField(name).value = ''
   storageLockers = []
   orgAt('storage-lockers').innerHTML = orgAt('storage-lost').textContent = ''
-  orgAt('storage-mine').checked = false
+  for (const id of ['mine', 'encrypt', 'key-stored']) orgAt(`storage-${id}`).checked = false
   orgAt('storage-form').hidden = true
   orgError('storage-error', '')
   renderOwnStorage()
@@ -156,6 +201,8 @@ async function saveOwnStorage() {
   const typed = Object.fromEntries(STORAGE_FIELDS.map((name) => [name, (storageField(name).value || '').trim()]))
   const lockers = storageLockers.filter((id) => orgAt(`storage-locker-${id}`).checked)
   const mine = orgAt('storage-mine').checked
+  const encrypt = orgAt('storage-encrypt').checked
+  const newKey = encrypt && storageKeyNew
   const empty = ['endpoint', 'bucket'].find((name) => !typed[name])
   const key = ['key_id', 'secret_key'].find((name) => !typed[name])
   const [wrong, message] = empty
@@ -164,20 +211,27 @@ async function saveOwnStorage() {
       ? [storageField('endpoint'), t('organization.siemHttps')]
       : key && (typed.key_id || typed.secret_key || storageNeedsKeys())
         ? [storageField(key), t('ownStorage.keysBoth')]
-        : !lockers.length && !mine
-          ? [orgAt(storageLockers.length ? `storage-locker-${storageLockers[0]}` : 'storage-mine'), t('ownStorage.pick')]
-          : []
+        : newKey && !readBackupKey(typed.encryption_key)
+          ? [storageField('encryption_key'), t('ownStorage.keyFormat')]
+          : newKey && !orgAt('storage-key-stored').checked
+            ? [orgAt('storage-key-stored'), t('ownStorage.keyStoreFirst')]
+            : !lockers.length && !mine
+              ? [orgAt(storageLockers.length ? `storage-locker-${storageLockers[0]}` : 'storage-mine'), t('ownStorage.pick')]
+              : []
   orgError('storage-error', message)
   if (wrong) return wrong.focus()
   const view = orgView
   if (key) delete typed.key_id
   if (key) delete typed.secret_key
+  if (!newKey) delete typed.encryption_key
   orgAt('storage-save').disabled = true
-  const r = await changeOwnStorage('PUT', { ...typed, every: orgAt('storage-every').value || 'day', lockers, my_locker: mine })
+  const r = await changeOwnStorage('PUT', { ...typed, every: orgAt('storage-every').value || 'day', lockers, my_locker: mine, encrypt })
   orgAt('storage-save').disabled = false
   if (!r) return
   if (!r.ok) {
     const said = r.data.code === 'changed_meanwhile' ? t('ownStorage.changedMeanwhile') : r.error
+    // Somebody else saved the key, or it cannot be read any more.
+    if (view === orgView && r.data.code === 'backup_key_needed') changeStorageKey()
     if (view === orgView) orgError('storage-error', said)
     else showToast(said)
     return
@@ -241,6 +295,7 @@ function turnOffOwnStorage() {
 }
 
 function forgetOwnStorage() {
+  forgetBackupKeys()
   ownStorage = null
   ownStorageFailed = false
 }

@@ -78,7 +78,7 @@ describe("Settings, Lockers", () => {
     expect(at.every((x) => x >= 0)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
     expect([checked(html, "teams"), checked(html, "company")]).toEqual([true, true]);
-    for (const id of ["ws-design", "ws-company"]) expect(rows(d)).toContain(`onclick="openTeamPane('${id}')"`);
+    for (const id of ["ws-design", "ws-company"]) expect(rows(d)).toContain(`data-onclick="openTeamPane('${id}')"`);
     // One switch in the list, for all Team Lockers. The company's is on its page.
     expect(rows(d).match(/type="checkbox"/g)).toHaveLength(1);
     expect(html).toContain('id="locker-switch-company" aria-label="Company Locker"');
@@ -119,7 +119,7 @@ describe("Settings, Lockers", () => {
     expect(rows(d)).toBe("");
     expect(d.el("settings-lockers-failed").hidden).toBe(false);
     expect(d.el("settings-locker-choices").hidden).toBe(true);
-    expect(HTML).toMatch(/id="settings-lockers-failed" role="alert"[\s\S]{0,300}onclick="loadTeams\(\)"/);
+    expect(HTML).toMatch(/id="settings-lockers-failed" role="alert"[\s\S]{0,300}data-onclick="loadTeams\(\)"/);
     d.w.answer = undefined;
     await d.ctx.loadTeams();
     expect(d.el("settings-lockers-failed").hidden).toBe(true);

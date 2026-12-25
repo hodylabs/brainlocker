@@ -32,6 +32,13 @@ describe("rrfFuse()", () => {
     expect(scores.get("hit")!).toBeGreaterThan(scores.get("t2")!);
   });
 
+  it("weighs the list by meaning by its weight, and by 1 without one", () => {
+    const keyword = [{ id: "word", weight: 3 }];
+    expect(rrfFuse(["meaning"], keyword).get("word")!).toBeGreaterThan(rrfFuse(["meaning"], keyword).get("meaning")!);
+    const scores = rrfFuse(["meaning"], keyword, undefined, 4);
+    expect(scores.get("meaning")!).toBeGreaterThan(scores.get("word")!);
+  });
+
   it("returns an empty map when both lists are empty", () => {
     expect(rrfFuse([], []).size).toBe(0);
   });

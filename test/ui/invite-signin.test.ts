@@ -79,6 +79,7 @@ function setup(fetchImpl: (url: string, init?: any) => Promise<any> = async () =
     module: undefined,
     exports: undefined,
   };
+  ctx.URL = URL;
   ctx.window = { location: { origin: "http://localhost" } };
   vm.createContext(ctx);
   vm.runInContext(SRC, ctx);
@@ -142,7 +143,7 @@ describe("regression: connect() 401 handling is untouched", () => {
     ctx.localStorage.setItem = () => {
       setItemCalls++;
     };
-    els.get("auth-url").value = "https://brain.example";
+    els.get("auth-url").value = "http://localhost";
     els.get("auth-token").value = "a-real-looking-token";
     await ctx.connect();
     expect((els.get("auth-error").textContent as string).length).toBeGreaterThan(0);

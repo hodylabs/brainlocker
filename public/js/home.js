@@ -39,7 +39,7 @@ function renderCaptureHint() {
     const text = unread ? t('lockers.unreadSave') : composerHint()
     if (el) {
       el.style.display = text ? '' : 'none'
-      if (unread) el.innerHTML = `${escHtml(text)} <button type="button" class="digest-btn digest-btn--quiet" onclick="loadTeams()">${escHtml(t('signIn.tryAgain'))}</button>`
+      if (unread) el.innerHTML = `${escHtml(text)} <button type="button" class="digest-btn digest-btn--quiet" data-onclick="loadTeams()">${escHtml(t('signIn.tryAgain'))}</button>`
       else if (el.textContent !== text) el.textContent = text
     }
   }
@@ -349,7 +349,7 @@ function renderHome(data) {
       .slice(0, 4)
       .map(
         (t) =>
-          `<button class="topic-chip" onclick="askAbout('${escAttr(t.tag)}')">${escHtml(t.tag)}<span>${t.count}</span></button>`,
+          `<button class="topic-chip" data-onclick="askAbout('${escAttr(t.tag)}')">${escHtml(t.tag)}<span>${t.count}</span></button>`,
       )
       .join('')
   }

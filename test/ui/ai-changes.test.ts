@@ -561,7 +561,7 @@ describe("keyboard reachable, focus trapped in the confirm", () => {
     expect(rowHtml).toMatch(/<button type="button"[^>]*>Undo<\/button>/);
 
     const groupHtml = ctx.aiChangeGroupRowHtml(groupFixture());
-    expect(groupHtml).toMatch(/<button type="button"[^>]*onclick="aiChangeGroupAction/);
+    expect(groupHtml).toMatch(/<button type="button"[^>]*data-onclick="aiChangeGroupAction/);
 
     // Undo all reaches the ONE shared confirm sheet (openDangerConfirm) rather
     // than building a second dialog - confirm-sheet.js's own keydown handler

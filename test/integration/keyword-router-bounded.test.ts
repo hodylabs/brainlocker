@@ -77,7 +77,7 @@ describe("bounded plan: the AND tier", () => {
     const body = statements[0].match(/WITH s AS MATERIALIZED \(([\s\S]*?)\)\s+SELECT/)![1];
     expect(body).toMatch(/ORDER BY entries_fts\.rowid DESC LIMIT \?\s*$/);
     // tier 1 is the OR over the rarest words that fit the candidate limit, ranked as ever
-    expect(statements[1]).toContain("bm25(entries_fts)");
+    expect(statements[1]).toMatch(/AS rk FROM m ORDER BY sh DESC, rk, ord LIMIT/);
     expect(diagnostics.keywordIds!.length).toBeLessThanOrEqual(50);
 
     // the plan is a reverse scan of the index joined by rowid: no temp b-tree over the matches

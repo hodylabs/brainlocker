@@ -51,10 +51,10 @@ const RATES: Record<string, readonly [number, number]> = {
 const UNKNOWN_TEXT_RATE = [127_273, 606_061] as const;
 const UNKNOWN_INPUT_ONLY_RATE = [18_582, 0] as const;
 
-export const AI_JOBS = ["search", "ranking", "sorting", "insights", "chat"] as const;
+export const AI_JOBS = ["search", "ranking", "sorting", "insights", "contradictions", "chat"] as const;
 /**
  * search: turning notes and queries into vectors. ranking: ordering results. sorting: kind, importance
- * and the duplicate check. insights: nightly digests, weekly insights, dates. chat: what a person asked
+ * and the duplicate check. insights: nightly digests, weekly insights, dates. contradictions: two notes that may disagree, at night. chat: what a person asked
  * for and is waiting on (chat, recall summary, a digest on demand).
  */
 export type AiJob = (typeof AI_JOBS)[number];
@@ -63,9 +63,9 @@ export type AiJob = (typeof AI_JOBS)[number];
  * The share of the daily limit at which each job starts to wait, on the total used so far. Search is
  * never paused: it costs almost nothing, and saving and finding notes must keep working.
  */
-const PAUSE_AT: Record<AiJob, number> = { search: Infinity, ranking: 0.8, sorting: 0.9, insights: 0.9, chat: 1 };
-/** The nightly work runs just after the reset, so alone it may take this much and the rest stays for the day. */
-const INSIGHTS_SHARE = 0.5;
+const PAUSE_AT: Record<AiJob, number> = { search: Infinity, ranking: 0.8, sorting: 0.9, insights: 0.9, contradictions: 0.7, chat: 1 };
+/** The nightly work runs just after the reset, so alone each may take this much and the rest stays for the day. */
+const SHARE: Partial<Record<AiJob, number>> = { insights: 0.5, contradictions: 0.1 };
 
 export interface AiPause {
   /** "limit": our own daily limit. "cloudflare": the account's allowance is used up. */
@@ -234,7 +234,7 @@ export async function aiPause(env: Env, config: Readonly<Config>, job: AiJob): P
   const usedBy = (j: AiJob) => [c.pending, ...[...c.writing].map(w => w.units)].reduce((sum, m) => sum + (m.get(`${day}|${j}`) ?? 0), c.read?.byJob.get(j) ?? 0);
   const used = AI_JOBS.reduce((sum, j) => sum + usedBy(j), 0);
   if (used >= limit * PAUSE_AT[job]) return pause;
-  return job === "insights" && usedBy("insights") >= limit * INSIGHTS_SHARE ? pause : null;
+  return usedBy(job) >= limit * (SHARE[job] ?? Infinity) ? pause : null;
 }
 
 /** The pause behind a caught error, or null when it is some other failure. Remembers a refusal by Cloudflare. */

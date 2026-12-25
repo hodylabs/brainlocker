@@ -105,7 +105,7 @@ function digestCandidateRow(c) {
           <span>${escHtml(c.tag)}</span>
           <span class="digest-candidate-count">${escHtml(tPlural('upkeep.digestEntries', c.count))}</span>
         </div>
-        <button class="digest-btn" onclick="runDigest('${escAttr(c.tag)}', this)">${escHtml(t('upkeep.digestAction'))}</button>
+        <button class="digest-btn" data-onclick="runDigest('${escAttr(c.tag)}', this)">${escHtml(t('upkeep.digestAction'))}</button>
       </div>`
 }
 
@@ -128,7 +128,7 @@ function renderDigestSection(candidates) {
     ${
       rest.length
         ? `<div id="digest-rest" hidden>${rest.map(digestCandidateRow).join('')}</div>
-           <button class="digest-more" id="digest-more" onclick="showAllDigestCandidates()">${escHtml(t('upkeep.digestMore', { n: rest.length }))}</button>`
+           <button class="digest-more" id="digest-more" data-onclick="showAllDigestCandidates()">${escHtml(t('upkeep.digestMore', { n: rest.length }))}</button>`
         : ''
     }
   `
@@ -193,7 +193,7 @@ function renderVectorizeSection(count) {
   el.innerHTML = `
     <div class="digest-section-label">${escHtml(t('upkeep.vectorizeLabel'))}</div>
     <p class="digest-note">${escHtml(tPlural('upkeep.vectorizeNote', count))} ${escHtml(t('upkeep.vectorizeFull'))} <a href="/help/ai-limit-and-costs#when-the-search-index-is-full" target="_blank" rel="noopener">${escHtml(t('upkeep.vectorizeFullHelp'))}</a></p>
-    <button class="digest-btn" id="vectorize-btn" onclick="runVectorize(this)">${escHtml(t('upkeep.vectorizeAction'))}</button>
+    <button class="digest-btn" id="vectorize-btn" data-onclick="runVectorize(this)">${escHtml(t('upkeep.vectorizeAction'))}</button>
   `
 }
 
@@ -280,7 +280,7 @@ function rebuildStopHtml() {
   if (!rebuildStop) return ''
   const { reason, id, hidden } = rebuildStop
   const text = reason === 'budget' ? t('upkeep.rebuildPaused') : !id ? t('upkeep.rebuildFailed') : hidden ? t('upkeep.rebuildStoppedHidden', { id }) : t('upkeep.rebuildStoppedAt')
-  const open = id && !hidden ? `<button class="digest-btn" type="button" data-id="${escAttr(id)}" onclick="openRebuildStop(this.dataset.id)">${escHtml(t('upkeep.rebuildOpenMemory'))}</button>` : ''
+  const open = id && !hidden ? `<button class="digest-btn" type="button" data-id="${escAttr(id)}" data-onclick="openRebuildStop(this.dataset.id)">${escHtml(t('upkeep.rebuildOpenMemory'))}</button>` : ''
   return `<p class="digest-note" id="rebuild-stop">${escHtml(text)}</p>${open}`
 }
 
@@ -308,7 +308,7 @@ async function loadRebuild() {
     <p class="digest-note">${escHtml(t('upkeep.rebuildNote'))}</p>
     <p class="digest-note" id="rebuild-progress" role="status">${going ? escHtml(t('upkeep.rebuildProgress', { done: data.state.processed, total: Math.max(data.state.totalAtStart, data.state.processed) })) : ''}</p>
     ${rebuildStopHtml()}
-    <button class="digest-btn" id="rebuild-btn" type="button" onclick="runRebuild(this)">${escHtml(going || rebuildStop ? t('upkeep.rebuildContinue') : t('upkeep.rebuildAction'))}</button>
+    <button class="digest-btn" id="rebuild-btn" type="button" data-onclick="runRebuild(this)">${escHtml(going || rebuildStop ? t('upkeep.rebuildContinue') : t('upkeep.rebuildAction'))}</button>
   `
 }
 
@@ -360,7 +360,7 @@ function renderClassifySection(count) {
   el.innerHTML = `
     <div class="digest-section-label">${escHtml(t('upkeep.classifyLabel'))}</div>
     <p class="digest-note">${escHtml(tPlural('upkeep.classifyNote', count))}</p>
-    <button class="digest-btn" id="classify-btn" onclick="runClassify(this)">${escHtml(t('upkeep.classifyAction'))}</button>
+    <button class="digest-btn" id="classify-btn" data-onclick="runClassify(this)">${escHtml(t('upkeep.classifyAction'))}</button>
   `
 }
 
@@ -506,7 +506,7 @@ function renderRestoreFailure(message) {
   el.innerHTML = `
     <div class="digest-section-label">${escHtml(t('upkeep.restoreLabel'))}</div>
     <p class="digest-note">${message} ${escHtml(t('upkeep.restoreFailureTail'))}</p>
-    <button class="digest-btn" onclick="restoreFromBackup()">${escHtml(t('upkeep.restoreTryAgain'))}</button>
+    <button class="digest-btn" data-onclick="restoreFromBackup()">${escHtml(t('upkeep.restoreTryAgain'))}</button>
   `
 }
 
@@ -550,7 +550,7 @@ function renderRestoreDone(totals) {
     <p class="digest-note"><i class="ti ti-check"></i> ${escHtml(parts.join(' · '))}.${escHtml(failNote)}${escHtml(tooLargeNote)}${escHtml(credentialNote)}${escHtml(sensitiveNote)}${escHtml(redirectedNote)}${escHtml(skillNotes)}${
       needsIndexing ? ` ${escHtml(t('upkeep.restoreNeedsIndex'))}` : ''
     }</p>
-    ${needsIndexing ? `<button class="digest-btn" onclick="indexRestored(this)">${escHtml(t('upkeep.restoreMakeSearchable'))}</button>` : ''}
+    ${needsIndexing ? `<button class="digest-btn" data-onclick="indexRestored(this)">${escHtml(t('upkeep.restoreMakeSearchable'))}</button>` : ''}
   `
 }
 
@@ -602,7 +602,6 @@ async function indexRestored(btn) {
     btn.disabled = false
     btn.innerHTML = `<i class="ti ti-wifi-off"></i> ${escHtml(t('upkeep.restoreIndexFailed'))}`
     btn.style.color = 'var(--danger)'
-    btn.onclick = () => indexRestored(btn)
   }
 }
 
@@ -610,7 +609,7 @@ function pickBackupFile() {
   return new Promise((resolveFile) => {
     const input = document.createElement('input')
     input.type = 'file'
-    input.accept = '.json,application/json'
+    input.accept = '.json,application/json,.enc'
     // A cancelled picker fires no event; the unresolved promise is harmless.
     input.onchange = () => resolveFile(input.files && input.files[0] ? input.files[0] : null)
     input.click()
@@ -686,14 +685,14 @@ function planRestore(payload) {
   return { teamMap: Object.fromEntries(teamMap), body }
 }
 
-/** Shows where everything goes. Resolves to the map to send, or null when they cancel. */
-function askRestore(payload) {
+/** Shows where everything goes, and `from` where it comes from. Resolves to the map to send, or null when they cancel. */
+function askRestore(payload, from) {
   return new Promise((resolve) => {
     const { teamMap, body } = planRestore(payload)
     let agreed = false
     openDangerConfirm({
       title: t('upkeep.restoreAskTitle'),
-      body,
+      body: from ? `${from}\n\n${body}` : body,
       confirmLabel: t('history.restoreConfirm'),
       tone: 'primary',
       onConfirm: (_checked, done) => {
@@ -718,8 +717,17 @@ async function restoreFromBackup() {
   }
 
   let payload
+  let from
   try {
-    payload = JSON.parse(await file.text())
+    const read = await readBackupFile(file)
+    if (!read || !same()) return
+    if (read.problem) {
+      showUpkeep()
+      renderRestoreFailure(escHtml(read.problem))
+      return
+    }
+    from = read.from
+    payload = JSON.parse(read.text)
   } catch {
     showUpkeep()
     renderRestoreFailure(t('upkeep.restoreInvalidJson', { filename: `<strong>${escHtml(file.name)}</strong>` }))
@@ -739,7 +747,7 @@ async function restoreFromBackup() {
     renderRestoreFailure(escHtml(t('upkeep.restoreLockersUnread')))
     return
   }
-  const teamMap = await askRestore(payload)
+  const teamMap = await askRestore(payload, from)
   if (!teamMap || !same()) return
   showUpkeep()
   const body = JSON.stringify({ ...payload, team_map: teamMap })

@@ -118,22 +118,24 @@ const REVIEWED_TABLE: { file: string; line: number; kind: string; standing: stri
   // MOVED (pending deletes): admin.ts -14 (member removal's vector delete moved into batch.ts), teams/delete.ts +31
   // (the stuck-deletion record on the claim).
   // MOVED (codes by email): requests.ts +2, lifecycle.ts +2, admin.ts +3.
+  // MOVED (an answer about two notes only for what was read): lifecycle.ts +1, memory/validity.ts +2 (updateEntryValidity).
   // MOVED (the Auditor's answers): admin.ts +34.
+  // MOVED (notes that may disagree): admin.ts +16.
   // MOVED (script keys): admin.ts +8 (token reset lists them apart, /vectorize-pending checks one).
   { file: 'src/capture/classify.ts', line: 84, kind: 'exempt', standing: 'exempt: importance_score only, no tags column' },
   { file: 'src/capture/classify.ts', line: 92, kind: 'exempt', standing: 'exempt: withKind/withStatus only add or replace the kind/canonical marker; standing:active (if present) survives unchanged either way' },
   // NEW (daily AI limit): the nightly catch-up for notes saved while sorting had to wait.
   { file: 'src/capture/classify.ts', line: 180, kind: 'exempt', standing: 'exempt: same hygiene classify write as applyClassification (withKind/withStatus only), never touches standing:active' },
-  { file: 'src/capture/entry.ts', line: 429, kind: 'snapshot', standing: 'exempt: a system job merges only into what a system job wrote (isSystemRow), which a person\'s standing capture never is' },
-  { file: 'src/capture/entry.ts', line: 478, kind: 'snapshot', standing: 'touch' },
-  { file: 'src/capture/entry.ts', line: 603, kind: 'exempt', standing: 'touch' },
-  { file: 'src/capture/entry.ts', line: 683, kind: 'exempt', standing: 'exempt: keepAsDraft\'s protective self-tag; scheduleIndex(protectedTags) right below it is this same new row\'s own standingKnownVector touch' },
-  { file: 'src/capture/entry.ts', line: 690, kind: 'exempt', standing: 'exempt: contradiction_wins counter only, no tags column' },
-  { file: 'src/capture/entry.ts', line: 692, kind: 'exempt', standing: 'exempt: contradiction_losses counter only, no tags column' },
-  { file: 'src/capture/entry.ts', line: 727, kind: 'exempt', standing: 'exempt: a window-closed bump counter, no tags column' },
-  { file: 'src/capture/entry.ts', line: 745, kind: 'exempt', standing: 'exempt: the lost-race retry\'s own protective retag; scheduleIndex(keptTags) right below it is this same row\'s own standingKnownVector touch' },
-  { file: 'src/capture/lifecycle.ts', line: 196, kind: 'snapshot', standing: 'touch' },
-  { file: 'src/capture/lifecycle.ts', line: 282, kind: 'snapshot', standing: 'touch' },
+  { file: 'src/capture/entry.ts', line: 431, kind: 'snapshot', standing: 'exempt: a system job merges only into what a system job wrote (isSystemRow), which a person\'s standing capture never is' },
+  { file: 'src/capture/entry.ts', line: 480, kind: 'snapshot', standing: 'touch' },
+  { file: 'src/capture/entry.ts', line: 605, kind: 'exempt', standing: 'touch' },
+  { file: 'src/capture/entry.ts', line: 685, kind: 'exempt', standing: 'exempt: keepAsDraft\'s protective self-tag; scheduleIndex(protectedTags) right below it is this same new row\'s own standingKnownVector touch' },
+  { file: 'src/capture/entry.ts', line: 692, kind: 'exempt', standing: 'exempt: contradiction_wins counter only, no tags column' },
+  { file: 'src/capture/entry.ts', line: 694, kind: 'exempt', standing: 'exempt: contradiction_losses counter only, no tags column' },
+  { file: 'src/capture/entry.ts', line: 729, kind: 'exempt', standing: 'exempt: a window-closed bump counter, no tags column' },
+  { file: 'src/capture/entry.ts', line: 747, kind: 'exempt', standing: 'exempt: the lost-race retry\'s own protective retag; scheduleIndex(keptTags) right below it is this same row\'s own standingKnownVector touch' },
+  { file: 'src/capture/lifecycle.ts', line: 197, kind: 'snapshot', standing: 'touch' },
+  { file: 'src/capture/lifecycle.ts', line: 283, kind: 'snapshot', standing: 'touch' },
   { file: 'src/capture/share.ts', line: 75, kind: 'exempt', standing: 'exempt: workspace_id only, no tags column; moveEntry\'s own touch call (both workspaces) reads tags separately after this statement' },
   { file: 'src/capture/store.ts', line: 174, kind: 'exempt', standing: 'exempt: vector_ids only, no tags column' },
   { file: 'src/capture/store.ts', line: 597, kind: 'snapshot', standing: 'touch' },
@@ -145,7 +147,7 @@ const REVIEWED_TABLE: { file: string; line: number; kind: string; standing: stri
   { file: 'src/integrations/mirror.ts', line: 332, kind: 'snapshot', standing: 'exempt: mirrors cannot carry standing:active: 1.3 strips it via stripT7CallerTags before mirror tags are built' },
   // NEW (daily AI limit): a mirror whose new text could not be embedded goes back to the pending-vectors queue.
   { file: 'src/integrations/mirror.ts', line: 386, kind: 'exempt', standing: 'exempt: vector_ids only, no tags column' },
-  { file: 'src/lib/team-admin.ts', line: 762, kind: 'hard-delete', standing: 'touch' },
+  { file: 'src/lib/team-admin.ts', line: 775, kind: 'hard-delete', standing: 'touch' },
   { file: 'src/lib/tenancy.ts', line: 247, kind: 'exempt', standing: 'exempt: one-time pre-v3 tenancy bootstrap moving every legacy "" row to the new owner workspace; a legacy standing row would need a cache rebuild after migration, which the 24h revalidation (P7.4) supplies on its own' },
   { file: 'src/memory/actions.ts', line: 78, kind: 'snapshot', standing: 'exempt: withoutStaleAsOf/RETRACTED_SOURCE_TAG only, never touches standing:active' },
   { file: 'src/memory/actions.ts', line: 137, kind: 'snapshot', standing: 'exempt: withTaskDone/withoutTask only, never touches standing:active' },
@@ -171,11 +173,11 @@ const REVIEWED_TABLE: { file: string; line: number; kind: string; standing: stri
   { file: 'src/memory/validity.ts', line: 383, kind: 'snapshot', standing: 'exempt: current validity is re-checked at hydration independent of the cache (2.4/2.6); a missed touch here only delays pruning, never a false fire' },
   { file: 'src/memory/validity.ts', line: 426, kind: 'snapshot', standing: 'exempt: current validity is re-checked at hydration independent of the cache (2.4/2.6); a missed touch here only delays pruning, never a false fire' },
   { file: 'src/memory/validity.ts', line: 470, kind: 'snapshot', standing: 'exempt: current validity is re-checked at hydration independent of the cache (2.4/2.6); a missed touch here only delays pruning, never a false fire' },
-  { file: 'src/memory/validity.ts', line: 630, kind: 'snapshot', standing: 'touch' },
-  { file: 'src/memory/validity.ts', line: 648, kind: 'snapshot', standing: 'exempt: the propagate UPDATE moves a REPLACED row\'s own valid_until; a standing row is never itself in a supersede chain, and if it were, the primary row\'s own touch above plus the 24h revalidation (2.4) covers it' },
+  { file: 'src/memory/validity.ts', line: 643, kind: 'snapshot', standing: 'touch' },
+  { file: 'src/memory/validity.ts', line: 661, kind: 'snapshot', standing: 'exempt: the propagate UPDATE moves a REPLACED row\'s own valid_until; a standing row is never itself in a supersede chain, and if it were, the primary row\'s own touch above plus the 24h revalidation (2.4) covers it' },
   { file: 'src/quarantine/hold.ts', line: 121, kind: 'snapshot', standing: 'exempt: Track 4\'s own quarantine hold/release wiring (spec 15 2.13, Task 16), not lane D' },
-  { file: 'src/recall/search.ts', line: 1522, kind: 'exempt', standing: 'exempt: recall_count bookkeeping only, no tags column' },
-  { file: 'src/routes/admin.ts', line: 1928, kind: 'exempt', standing: 'exempt: same hygiene classify write as capture/classify.ts:78 (withKind/withStatus only), never touches standing:active' },
+  { file: 'src/recall/search.ts', line: 1534, kind: 'exempt', standing: 'exempt: recall_count bookkeeping only, no tags column' },
+  { file: 'src/routes/admin.ts', line: 1948, kind: 'exempt', standing: 'exempt: same hygiene classify write as capture/classify.ts:78 (withKind/withStatus only), never touches standing:active' },
   { file: 'src/staleness/pass.ts', line: 93, kind: 'exempt', standing: 'exempt: a staleness marker addition, never removes standing:active, and hydration re-checks validity independently (2.4/2.6) regardless' },
   { file: 'src/staleness/pass.ts', line: 103, kind: 'exempt', standing: 'exempt: staleness_checked_at only, no tags column' },
   // NEW (plan 14 Task 2): a team deletion's failed vector restamp empties vector_ids, so vectorize-pending re-embeds the row.
@@ -201,12 +203,12 @@ const HYGIENE_EXEMPT = new Set([
   // MOVED (merge of release/v4 c870e5ac into v4/t34-w, T-0089.4.2): recomputed against the real
   // scanner output on the merged tree.
   "src/when/pass.ts:431",
-  "src/capture/classify.ts:92", "src/routes/admin.ts:1928", "src/capture/classify.ts:180", // /classify-pending, applyClassification and the nightly catch-up (hygiene)
+  "src/capture/classify.ts:92", "src/routes/admin.ts:1948", "src/capture/classify.ts:180", // /classify-pending, applyClassification and the nightly catch-up (hygiene)
   // captureEntry retags its OWN new row before returning, while it has no version chain yet
   // (design row 18): the caller sees the final tags in the same response, nothing to undo.
   // MOVED 540/601 -> 589/650 -> 591/652 -> 598/659 -> 600/661 -> 604/665 (T-0089.4.2 Lane W, then
   // Task 12's merge-gate fix and supersede-close touch above them): same two sites throughout.
-  "src/capture/entry.ts:683", "src/capture/entry.ts:745",
+  "src/capture/entry.ts:685", "src/capture/entry.ts:747",
   // A move may leave behind a date's label that holds a key (writableLabel). Undo must not be able to bring that back.
   "src/capture/share.ts:75",
 ]);

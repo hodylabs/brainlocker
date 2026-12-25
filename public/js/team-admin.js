@@ -186,7 +186,7 @@ function renderTeamOne(team) {
   at('team-one-people').innerHTML = team.people
     ? findAmong('team-one-find', team.people, (p) => p.name || p.userId).map(teamPersonRow).join('') || nothingFound()
     : teamPeopleUnread
-      ? `<p class="digest-note">${escHtml(t('teamAdmin.peopleFailed'))}</p><button type="button" class="digest-btn" id="team-people-retry" onclick="readTeamPeople()">${escHtml(t('signIn.tryAgain'))}</button>`
+      ? `<p class="digest-note">${escHtml(t('teamAdmin.peopleFailed'))}</p><button type="button" class="digest-btn" id="team-people-retry" data-onclick="readTeamPeople()">${escHtml(t('signIn.tryAgain'))}</button>`
       : `<p class="digest-note">${escHtml(t('integrations.loading'))}</p>`
   if (/^team-(role|off|person)-/.test(focused || '')) at(focused)?.focus()
   at('team-one-roles').innerHTML = [
@@ -207,10 +207,10 @@ function teamPersonRow(p) {
   if (p.admin && isSelf) return `<div class="org-stream org-pair">${about}</div>`
   const role = p.admin
     ? ''
-    : `<span class="team-select-wrap"><select class="team-select" id="team-role-${id}" aria-label="${escHtml(t('teamAdmin.roleFor', { name }))}" onchange="setPersonTeamRole('${id}', this)">${TEAM_PERSON_ROLES.map(
+    : `<span class="team-select-wrap"><select class="team-select" id="team-role-${id}" aria-label="${escHtml(t('teamAdmin.roleFor', { name }))}" data-onchange="setPersonTeamRole('${id}', this)">${TEAM_PERSON_ROLES.map(
         (r) => `<option value="${r}"${r === p.role ? ' selected' : ''}>${escHtml(teamRoleText(r).label)}</option>`,
       ).join('')}</select><i class="ti ti-chevron-down"></i></span>`
-  const remove = isSelf ? '' : `<button type="button" class="digest-btn danger" id="team-off-${id}" aria-label="${escHtml(t('teamAdmin.removeFrom', { name }))}" onclick="removeFromTeam('${id}')">${escHtml(t('teamAdmin.takeOut'))}</button>`
+  const remove = isSelf ? '' : `<button type="button" class="digest-btn danger" id="team-off-${id}" aria-label="${escHtml(t('teamAdmin.removeFrom', { name }))}" data-onclick="removeFromTeam('${id}')">${escHtml(t('teamAdmin.takeOut'))}</button>`
   const open = (document.getElementById(`team-person-${p.userId}`) || {}).open === true
   return `<details class="org-hold" id="team-person-${id}"${open ? ' open' : ''}><summary class="org-stream org-pair">${about}<i class="ti ti-chevron-down" aria-hidden="true"></i></summary><div class="org-hold-about"><div class="team-actions-row">${role}${remove}</div></div></details>`
 }
@@ -229,7 +229,7 @@ function renderTeamAdd(team) {
   const before = pick.value
   pick.innerHTML =
     `<option value="">${escHtml(t('teamAdmin.choosePerson'))}</option>` +
-    free.map((m) => `<option value="${escAttr(m.userId)}">${escHtml([m.name && m.email ? `${m.name} (${m.email})` : teamMemberLabel(m), m.addedBy ? t('people.addedBy', { name: m.addedBy }) : ''].filter(Boolean).join(', '))}</option>`).join('')
+    free.map((m) => `<option value="${escAttr(m.userId)}">${escHtml([m.name && m.email ? `${m.name} (${m.email})` : teamMemberLabel(m), m.addedBy ? t('people.addedBy', { name: shownName(m.addedBy) }) : ''].filter(Boolean).join(', '))}</option>`).join('')
   pick.value = free.some((m) => m.userId === before) ? before : ''
 }
 

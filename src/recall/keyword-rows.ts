@@ -34,6 +34,11 @@ const WORD_CHAR = `'[A-Za-z0-9_]'`;
 export const ODD_TEXT = "(instr(content, char(8490)) > 0 OR instr(content, char(304)) > 0)";
 const isWide = (t: string) => /[^\x00-\x7f]/.test(t);
 const chars = (t: string) => Array.from(t).length;
+/** The capital of its first letter as SQL, if lower() does not know that one. Hebrew and Arabic have none. */
+const wideCapital = (t: string) => {
+  const [c = ""] = t, capital = c.toUpperCase();
+  return isWide(c) && capital !== c && chars(capital) === 1 ? `char(${capital.codePointAt(0)})` : null;
+};
 export const isWideTerm = isWide;
 
 /** `pos` is a SQL expression holding a 1-based match position (never 0 when this is evaluated). */
@@ -43,18 +48,38 @@ const standsAlone = (pos: string, len: string) =>
 /** The level of a word standing alone at `pos` (1-based). */
 const standing = (pos: string) => `CASE WHEN ${pos} <= ${LEAD_CHARS} THEN 3 ELSE 2 END`;
 
+/** A note of this many characters is of usual length for `rankSql`. A fixed number: an average would need every note read. */
+const USUAL_CHARS = 400;
+
+/**
+ * How well a row matches, lower is better: bm25's formula, from the row's own text (`lc`) and the weights of the words among the notes
+ * this reader may see. FTS5's own bm25() counts in the whole index, so another locker's notes would move the order of these.
+ * `at` is the bound place of each term, in lowercase. One that starts with a letter lower() leaves alone is counted in both forms: "москва" and "Москва".
+ */
+export function rankSql(terms: readonly { term: string; at: string }[], corpus?: { df?: ReadonlyMap<string, number> | null; total?: number | null }): string {
+  const known = !!corpus?.df && !!corpus.total && terms.every(({ term }) => corpus.df!.has(term));
+  return `-(${terms.map(({ term, at }) => {
+    const held = known ? corpus!.df!.get(term)! : 0;
+    // As in FTS5: a word that half of the notes hold says next to nothing.
+    const weight = known ? Math.max(1e-6, Math.log((Math.max(corpus!.total!, held) - held + 0.5) / (held + 0.5))) : 1;
+    const capital = wideCapital(term.toLowerCase());
+    const without = capital ? `replace(replace(lc, ${at}, ''), ${capital} || substr(${at}, 2), '')` : `replace(lc, ${at}, '')`;
+    const count = `(length(lc) - length(${without})) / ${chars(term.toLowerCase()).toFixed(1)}`;
+    return `${weight.toFixed(6)} * (1 - 1 / (1 + ${count} / (0.3 + 0.9 * length(lc) / ${USUAL_CHARS}.0)))`;
+  }).join(" + ")})`;
+}
+
 /**
  * Wraps `inner` (a SELECT that yields `passthrough` columns plus `lc`, the lowercased note text) in the SQL that turns `lc` into
  * one `l<i>` level column per term. `sql` is a WITH ... SELECT whose rows carry the passthrough columns and `l0..l<n-1>`;
  * `returned` are the passthrough columns the caller gets back (the rest, such as ranking keys, only order the rows).
- * `binds` are the terms to bind after `inner`'s own binds: each once, referenced by number.
+ * `binds` are the terms to bind after `inner`'s own binds: each once, referenced by number. `base` is how many `inner` has, when it holds numbered ones too.
  */
-export function withMatchLevels(inner: string, passthrough: string[], terms: readonly string[], orderBy: string, returned: string[] = passthrough): { sql: string; binds: string[] } {
+export function withMatchLevels(inner: string, passthrough: string[], terms: readonly string[], orderBy: string, returned: string[] = passthrough, base = (inner.match(/\?/g) ?? []).length): { sql: string; binds: string[] } {
   const lowered = terms.map(t => t.toLowerCase());
   const cols = passthrough.join(", ");
   // Each term is bound once and referenced by number wherever it is used, so a query with 16 terms binds 16, not 3 or 4 apiece:
   // D1 allows 100 bound values in a statement. Numbers continue after `inner`'s plain placeholders.
-  const base = (inner.match(/\?/g) ?? []).length;
   const at = (i: number) => `?${base + 1 + i}`;
   const first = terms.map((_, i) => `instr(lc, ${at(i)}) AS p${i}`).join(", ");
   const carried = terms.map((_, i) => `p${i}`).join(", ");

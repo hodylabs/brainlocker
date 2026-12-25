@@ -152,7 +152,7 @@ export async function makeEverything({ on, family = false, db, notes = 60, devic
   const member = (who: { id: string }, team: string, role = "member") => w.run(`INSERT OR IGNORE INTO memberships (user_id, workspace_id, created_at, role) VALUES (?, ?, 0, ?)`, who.id, team, role);
   for (const team of [DESIGN, FIELD, OLD]) { await member(owner, team, "owner"); await member(ada, team, "owner"); await member(bo, team); }
   await w.run(`UPDATE users SET email = 'owner@example.com' WHERE id = ?`, owner.id);
-  await w.env.OAUTH_KV.put("config:overrides", JSON.stringify({ EMAIL_PROVIDER: "resend", EMAIL_FROM: "brain@example.com", TEAM_INSIGHTS: "on" }));
+  await w.env.OAUTH_KV.put("config:overrides", JSON.stringify({ EMAIL_PROVIDER: "resend", EMAIL_FROM: "brain@example.com", TEAM_INSIGHTS: "on", NOTICE_CONTRADICTIONS: "on" }));
 
   /** Many rows at once, as a test on workerd pays for each call. */
   const fill = async (table: string, rows: Record<string, unknown>[]) => {

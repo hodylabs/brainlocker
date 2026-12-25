@@ -184,7 +184,7 @@ function renderCategoryRow(cat) {
   const connected = items.filter((i) => i.connected).length
   const summary = connected > 0 ? tPlural('integrations.summaryConnected', connected) : t('integrations.notConnected')
   return `
-    <button class="integration-category-row" onclick="openCategory('${cat.id}')">
+    <button class="integration-category-row" data-onclick="openCategory('${cat.id}')">
       <i class="ti ${cat.icon}"></i>
       <span class="integration-category-name">${escHtml(integrationCategoryName(cat.id))}</span>
       <span class="integration-category-summary">${escHtml(summary)}</span>
@@ -248,7 +248,7 @@ function renderIntegrationCard(info) {
       ? `<div class="integration-connect-row${isEmail ? ' integration-connect-col' : ''}">
           ${inputs}
           ${mirrorLayer}
-          <button class="digest-btn" onclick="connectIntegration('${p}', this)">${escHtml(t('auth.connect'))}</button>
+          <button class="digest-btn" data-onclick="connectIntegration('${p}', this)">${escHtml(t('auth.connect'))}</button>
         </div>
         <div class="integration-error" id="err-${p}"></div>`
       : `<p class="digest-note">${escHtml(t('integrations.adminsOnly'))}</p>`
@@ -302,7 +302,7 @@ function renderIntegrationCard(info) {
   // Also with every shared locker closed, if this one waits on one of them: that is the way to point it elsewhere.
   const layerControl = (TEAM_MODE || integrationPaused(info)) && integrationsAdmin
     ? `<p class="digest-note">
-        <span class="team-select-wrap"><select class="team-select" id="ws-${p}" title="${escAttr(t('integrations.mirrorLayerTitle'))}" aria-label="${escAttr(t('integrations.mirrorLayerTitle'))}" onchange="changeIntegrationLayer('${p}', this, '${escAttr(valueNow)}')">
+        <span class="team-select-wrap"><select class="team-select" id="ws-${p}" title="${escAttr(t('integrations.mirrorLayerTitle'))}" aria-label="${escAttr(t('integrations.mirrorLayerTitle'))}" data-onchange="changeIntegrationLayer('${p}', this, '${escAttr(valueNow)}')">
           ${integrationTeamOptions(info)}
         </select><i class="ti ti-chevron-down"></i></span>
         ${escHtml(t('integrations.mirrorLayerNewSyncsOnly'))}
@@ -314,7 +314,7 @@ function renderIntegrationCard(info) {
   const againRow = again
     ? `<div class="integration-connect-row${again.isEmail ? ' integration-connect-col' : ''}">
         ${again.inputs}
-        <button class="digest-btn" onclick="connectIntegration('${p}', this)">${escHtml(t('auth.connect'))}</button>
+        <button class="digest-btn" data-onclick="connectIntegration('${p}', this)">${escHtml(t('auth.connect'))}</button>
       </div>${layerControl ? '' : `<div class="integration-error" id="err-${p}" role="alert"></div>`}`
     : ''
   const err = info.connectAgain
@@ -333,7 +333,7 @@ function renderIntegrationCard(info) {
         noun: integrationNoun(p, info.itemCount),
         layer: integrationPlaceName(info),
       }))}</p>
-      <button class="digest-btn" id="move-${p}" onclick="confirmMoveIntegrationMemories('${p}', this)"><i class="ti ti-arrow-right"></i> ${escHtml(t('integrations.moveNow'))}</button>
+      <button class="digest-btn" id="move-${p}" data-onclick="confirmMoveIntegrationMemories('${p}', this)"><i class="ti ti-arrow-right"></i> ${escHtml(t('integrations.moveNow'))}</button>
       <p class="digest-note" id="move-note-${p}" aria-live="polite"></p>`
     : ''
   return `
@@ -349,8 +349,8 @@ function renderIntegrationCard(info) {
       ${sensitiveLine}
       ${integrationsAdmin
         ? `<div class="integration-actions">
-        <button class="digest-btn" onclick="syncIntegration('${p}', this)"><i class="ti ti-refresh"></i> ${escHtml(t('integrations.syncNow'))}</button>
-        <button class="digest-btn danger" onclick="disconnectIntegration('${p}', this)">${escHtml(t('menu.disconnect'))}</button>
+        <button class="digest-btn" data-onclick="syncIntegration('${p}', this)"><i class="ti ti-refresh"></i> ${escHtml(t('integrations.syncNow'))}</button>
+        <button class="digest-btn danger" data-onclick="disconnectIntegration('${p}', this)">${escHtml(t('menu.disconnect'))}</button>
       </div>`
         : `<p class="digest-note">${escHtml(t('integrations.adminsOnly'))}</p>`}
     </div>`
@@ -376,7 +376,7 @@ async function connectIntegration(provider, btn) {
   btn.textContent = t('auth.connectingEllipsis')
   errEl.textContent = ''
   try {
-    const res = await fetch(`${WORKER_URL}/integrations/${provider}/connect`, {
+    const res = await fetch(`${WORKER_URL}/integrations/${encodeURIComponent(provider)}/connect`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH_TOKEN}` },
       body: JSON.stringify({ token, ...target }),
@@ -385,7 +385,7 @@ async function connectIntegration(provider, btn) {
     if (!res.ok || !data.ok) throw new Error(data.error || t('integrations.couldNotConnectShort'))
     await loadIntegrations()
     // Kick off the first sync automatically.
-    const syncBtn = document.querySelector(`[onclick^="syncIntegration('${provider}'"]`)
+    const syncBtn = document.querySelector(`[data-onclick^="syncIntegration('${provider}'"]`)
     if (syncBtn) syncIntegration(provider, syncBtn)
   } catch (e) {
     errEl.textContent = e.message || t('auth.couldNotConnect')
@@ -415,11 +415,11 @@ async function connectIntegration(provider, btn) {
  * shown with the server's words. Re-reading redraws the card, so the message
  * is written to the card that is on screen by then.
  */
-async function changeIntegrationLayer(provider, selectEl, previousValue, confirmed) {
+async function changeIntegrationLayer(provider, selectEl, previousValue) {
   if (selectEl.disabled) return
   const requested = selectEl.value
   const info = integrationsInfo.find((i) => i.provider === provider) || {}
-  if (requested === 'personal' && info.mirrorTeam && !confirmed) {
+  if (requested === 'personal' && info.mirrorTeam) {
     let sent = false
     openDangerConfirm({
       title: t('integrations.toPersonalTitle'),
@@ -429,7 +429,7 @@ async function changeIntegrationLayer(provider, selectEl, previousValue, confirm
       onConfirm: (_checked, done) => {
         sent = true
         done()
-        return changeIntegrationLayer(provider, selectEl, previousValue, true)
+        return sendIntegrationLayer(provider, selectEl, previousValue)
       },
       onClose: () => {
         if (!sent) selectEl.value = previousValue
@@ -437,6 +437,13 @@ async function changeIntegrationLayer(provider, selectEl, previousValue, confirm
     })
     return
   }
+  return sendIntegrationLayer(provider, selectEl, previousValue)
+}
+
+/** Asked already, where it needs that. */
+async function sendIntegrationLayer(provider, selectEl, previousValue) {
+  if (selectEl.disabled) return
+  const requested = selectEl.value
   const say = (message) => {
     const el = document.getElementById(`err-${provider}`)
     if (el) el.textContent = message
@@ -446,7 +453,7 @@ async function changeIntegrationLayer(provider, selectEl, previousValue, confirm
   try {
     let res
     try {
-      res = await fetch(`${WORKER_URL}/integrations/${provider}/layer`, {
+      res = await fetch(`${WORKER_URL}/integrations/${encodeURIComponent(provider)}/layer`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH_TOKEN}` },
         body: JSON.stringify(integrationTarget(requested)),
@@ -496,7 +503,7 @@ async function syncIntegration(provider, btn) {
     let remaining = 1, processed = 0, skipped = 0, guard = 0
     while (remaining > 0 && guard < 40) {
       guard++
-      const res = await fetch(`${WORKER_URL}/integrations/${provider}/sync`, {
+      const res = await fetch(`${WORKER_URL}/integrations/${encodeURIComponent(provider)}/sync`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${AUTH_TOKEN}` },
       })
@@ -710,7 +717,7 @@ async function moveIntegrationMemories(provider, btn, expectedTarget, expectedTe
   const same = orgSamePerson()
   const post = async (cursor) => {
     if (!same()) throw new Error() // Ends the loop; nothing is said below.
-    const res = await fetch(`${WORKER_URL}/integrations/${provider}/move`, {
+    const res = await fetch(`${WORKER_URL}/integrations/${encodeURIComponent(provider)}/move`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH_TOKEN}` },
       body: JSON.stringify({ ...(cursor ? { cursor } : {}), ...(expectedTarget ? { expectedTarget } : {}), ...(expectedTeam ? { expectedTeam } : {}) }),
@@ -865,7 +872,7 @@ async function disconnectIntegration(provider, btn) {
         // A purge runs in pages: 202 with done:false hands back next_cursor to continue from.
         let cursor
         for (;;) {
-          const res = await fetch(`${WORKER_URL}/integrations/${provider}/disconnect`, {
+          const res = await fetch(`${WORKER_URL}/integrations/${encodeURIComponent(provider)}/disconnect`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH_TOKEN}` },
             body: JSON.stringify(cursor === undefined ? { purge } : { purge, cursor }),

@@ -45,7 +45,7 @@ function aiChangesPanelBodyHtml(changes) {
   const lineText = tPlural('aiChanges.line', changes.count) + (changes.held > 0 ? ` · ${tPlural('aiChanges.heldSuffix', changes.held)}` : '')
   return `<div class="ai-changes-summary">
     <span class="ai-changes-line"><i class="ti ti-sparkles"></i>${escHtml(lineText)}</span>
-    <button class="attn" type="button" id="ai-changes-review" aria-expanded="${aiChangesExpanded ? 'true' : 'false'}" onclick="toggleAiChanges()">${escHtml(t('aiChanges.review'))}</button>
+    <button class="attn" type="button" id="ai-changes-review" aria-expanded="${aiChangesExpanded ? 'true' : 'false'}" data-onclick="toggleAiChanges()">${escHtml(t('aiChanges.review'))}</button>
   </div>
   <div class="ai-changes-rows" id="ai-changes-rows"${aiChangesExpanded ? '' : ' hidden'}>${aiChangesExpanded ? aiChangesRowsHtml(aiChangesData) : ''}</div>`
 }
@@ -128,10 +128,10 @@ function aiChangeItemButtonsHtml(item) {
   if (item.family === 'held') {
     if (!item.can_release) return ''
     if (!aiChangeCanActOnHeld()) return `<div class="ai-change-lock-note">${escHtml(t('aiChanges.teammateNote'))}</div>`
-    return `<button type="button" class="ai-change-btn" onclick="aiChangeRelease('${escAttr(item.id)}', this)">${escHtml(t('held.release'))}</button>`
+    return `<button type="button" class="ai-change-btn" data-onclick="aiChangeRelease('${escAttr(item.id)}', this)">${escHtml(t('held.release'))}</button>`
   }
   if (item.can_undo) {
-    return `<button type="button" class="ai-change-btn" onclick="aiChangeUndo('${escAttr(item.id)}', this)">${escHtml(t('history.undo'))}</button>`
+    return `<button type="button" class="ai-change-btn" data-onclick="aiChangeUndo('${escAttr(item.id)}', this)">${escHtml(t('history.undo'))}</button>`
   }
   return ''
 }
@@ -152,10 +152,10 @@ function aiChangeGroupButtonsHtml(group) {
   const until = Number(group.until) || 0
   if (group.can_release_all) {
     if (!aiChangeCanActOnHeld()) return `<div class="ai-change-lock-note">${escHtml(t('aiChanges.teammateNote'))}</div>`
-    return `<button type="button" class="ai-change-btn" onclick="aiChangeGroupAction('${escAttr(group.group)}', 'release', ${Number(group.count) || 0}, ${until})">${escHtml(t('aiChanges.releaseAll'))}</button>`
+    return `<button type="button" class="ai-change-btn" data-onclick="aiChangeGroupAction('${escAttr(group.group)}', 'release', ${Number(group.count) || 0}, ${until})">${escHtml(t('aiChanges.releaseAll'))}</button>`
   }
   if (group.can_undo_all) {
-    return `<button type="button" class="ai-change-btn" onclick="aiChangeGroupAction('${escAttr(group.group)}', 'undo', ${Number(group.count) || 0}, ${until})">${escHtml(t('aiChanges.undoAll'))}</button>`
+    return `<button type="button" class="ai-change-btn" data-onclick="aiChangeGroupAction('${escAttr(group.group)}', 'undo', ${Number(group.count) || 0}, ${until})">${escHtml(t('aiChanges.undoAll'))}</button>`
   }
   return ''
 }

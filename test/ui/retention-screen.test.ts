@@ -40,7 +40,7 @@ describe("keep notes for a set time", () => {
     const d = await boot();
     const html = d.el("retention-list").innerHTML;
     for (const text of ["Quillberry &lt;b&gt;", ">Off<", ">365 days<", ">90 days<", "from "]) expect(html).toContain(text);
-    expect([...html.matchAll(/onclick="([^"]*)"/g)].map((m: string[]) => m[1])).toEqual([0, 1, 2].map((i) => `openRetentionForm(${i})`));
+    expect([...html.matchAll(/data-onclick="([^"]*)"/g)].map((m: string[]) => m[1])).toEqual([0, 1, 2].map((i) => `openRetentionForm(${i})`));
     expect(d.line()).toBe("2 lockers");
   });
 

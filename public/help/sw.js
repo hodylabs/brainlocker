@@ -1,6 +1,6 @@
 // Made by npm run help:build. Keeps the help pages readable offline. Its scope is /help/, so it never touches the app:
 // public/sw.js says why the app itself is not kept. The network always comes first, so a page is never out of date online.
-const CACHE = "brainlocker-help-269ffbd1127b";
+const CACHE = "brainlocker-help-aae182fd341e";
 const PATHS = [
   "/help/ai-limit-and-costs",
   "/help/backup-and-restore",

@@ -183,6 +183,8 @@ describe("while an older version runs on the database", () => {
   });
   it("nor does what somebody does here with their own passkeys, link and role", async () => {
     const id = w.dana.userId, ask = new Request("https://bl.test/");
+    await mailOn();
+    expect((await call("", "PUT", "/sign-in/codes", { on: true, admins: false }, await bossSession())).status).toBe(200); // so that the last passkey may go
     await passkeys("a", "b");
     for (const key of ["a", "b"]) {
       expect(await removePasskey(ask, w.env, id, key)).toMatchObject({ name: "Laptop" });

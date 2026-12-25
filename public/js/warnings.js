@@ -56,6 +56,10 @@ async function saveWarnings(patch, controlId) {
   orgFocus(controlId)
 }
 
+function switchWarnings(on) {
+  return saveWarnings({ on }, 'warnings-toggle')
+}
+
 function saveWarningKind(kind, on) {
   const others = ((warnings && warnings.kinds) || []).filter((k) => k.on && k.kind !== kind).map((k) => k.kind)
   return saveWarnings({ kinds: on ? [...others, kind] : others }, `warn-${kind}`)

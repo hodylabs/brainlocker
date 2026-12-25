@@ -42,13 +42,15 @@ function stripToPlainText(s) {
   return String(s ?? '')
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/`([^`]*)`/g, '$1')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    // Each of these stops where the next one could start, and the two about lines stay in
+    // their line: a note of brackets or blank lines is read once, not again from each of them.
+    .replace(/!\[[^[\]]*\]\((?:(?!\]\()[^)])*\)/g, ' ')
+    .replace(/\[([^[\]]*)\]\((?:(?!\]\()[^)])*\)/g, '$1')
     .replace(/^\s{0,3}#{1,6}\s+/gm, '')
     .replace(/^\s{0,3}>\s?/gm, '')
-    .replace(/^\s*[-*_]{3,}\s*$/gm, ' ')
+    .replace(/^[^\S\r\n\u2028\u2029]*[-*_]{3,}[^\S\r\n\u2028\u2029]*$/gm, ' ')
     .replace(/\*{1,3}([^*]+)\*{1,3}/g, '$1')
-    .replace(/^\s*[-*+]\s+/gm, '')
+    .replace(/^[^\S\r\n\u2028\u2029]*[-*+]\s+/gm, '')
     .replace(/https?:\/\/\S+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
@@ -122,8 +124,8 @@ function normalizeForDisplay(text) {
   const lines = src.split('\n').map((line) => {
     if (/^\s*```/.test(line)) inFence = !inFence
     // Inside a fence the indentation is the content.
-    if (inFence) return line.replace(/\s+$/, '')
-    return line.replace(/^[ \t]+/, '').replace(/\s+$/, '')
+    if (inFence) return line.trimEnd()
+    return line.replace(/^[ \t]+/, '').trimEnd()
   })
   return lines
     .join('\n')

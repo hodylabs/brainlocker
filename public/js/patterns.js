@@ -107,7 +107,7 @@ function patternRow(p) {
     <label class="pattern-row" id="pattern-row-${escAttr(p.id)}">
       <input type="checkbox" class="pattern-check" value="${escAttr(p.id)}"
              ${selectedPatterns.has(p.id) ? 'checked' : ''}${patternLimited(p) ? ` disabled title="${escHtml(t('memories.teamLocked'))}"` : ''}
-             onchange="togglePatternSelection('${escAttr(p.id)}', this.checked)" />
+             data-onchange="togglePatternSelection('${escAttr(p.id)}', this.checked)" />
       <span class="pattern-body">
         <span class="pattern-text">${escHtml(text)}</span>
         ${meta ? `<span class="pattern-when">${escHtml(meta)}</span>` : ''}` +
@@ -272,7 +272,7 @@ function renderPatternsSection(total) {
   el.innerHTML = `
     <div class="digest-section-label">${escHtml(t('patterns.title'))}</div>
     <p class="digest-note">${escHtml(tPlural('patterns.upkeepNote', total))}</p>
-    <button class="digest-btn" onclick="openPatternsSheet()">${escHtml(total === 1 ? t('patterns.reviewOne') : t('patterns.reviewAll'))}</button>
+    <button class="digest-btn" data-onclick="openPatternsSheet()">${escHtml(total === 1 ? t('patterns.reviewOne') : t('patterns.reviewAll'))}</button>
   `
 }
 

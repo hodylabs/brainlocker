@@ -542,14 +542,23 @@ export function validityReplySuffix(v: ValidityOutcome, subject: string, kind: "
 export const VALIDITY_WITH_CONTENT_ERROR = "To record that something changed, remember the new fact; the old one is kept as history.";
 
 /**
+ * `untilLast`: the last moment `until` can mean, never later than now. A day, month or year is kept as its first moment, which is
+ * before the start of a fact that began within it: "it ended today", of a memory saved this morning.
+ */
+export interface ValidityInput { from?: number | null; until?: number | null; untilLast?: number }
+
+/** The end as it was said, or as late as those words allow when they would end the fact before its start. */
+const endAfter = (from: number, until: number, last = until): number => (until < from && last >= from ? last : until);
+
+/**
  * valid_from / valid_until as a surface received them: absent (undefined), a date string, or null
  * (update only: back to "since created_at", or "still true"). Parsed in the brain's TIMEZONE; the
  * first bad field is named so REST can return it.
  */
 export function parseValidityInput(
   raw: { valid_from?: unknown; valid_until?: unknown }, now: number, timezone: string, opts: { allowNull: boolean },
-): { value: { from?: number | null; until?: number | null } } | { error: string; field: "valid_from" | "valid_until" } {
-  const value: { from?: number | null; until?: number | null } = {};
+): { value: ValidityInput } | { error: string; field: "valid_from" | "valid_until" } {
+  const value: ValidityInput = {};
   for (const [field, key] of [["valid_from", "from"], ["valid_until", "until"]] as const) {
     const v = raw[field];
     if (v === undefined) continue;
@@ -558,9 +567,11 @@ export function parseValidityInput(
     const parsed = parseValidityDate(v, now, timezone, "start");
     if (typeof parsed !== "number") return { error: parsed.error, field };
     value[key] = parsed;
+    if (key === "until") value.untilLast = Math.min(parseValidityDate(v, now, timezone, "end") as number, now);
   }
-  if (typeof value.from === "number" && typeof value.until === "number" && value.until < value.from) {
-    return { error: "valid_until is before valid_from.", field: "valid_until" };
+  if (typeof value.from === "number" && typeof value.until === "number") {
+    value.until = endAfter(value.from, value.until, value.untilLast);
+    if (value.until < value.from) return { error: "valid_until is before valid_from.", field: "valid_until" };
   }
   return { value };
 }
@@ -582,9 +593,11 @@ const PROPAGATE_LIMIT = 10;
  * "replaced by" stays true; a move to or before such a row's own start is refused, naming it.
  */
 export async function updateEntryValidity(
-  env: Env, id: string, next: { from?: number | null; until?: number | null }, change: ChangeContext, cfg: Readonly<Config>,
+  env: Env, id: string, next: ValidityInput, change: ChangeContext, cfg: Readonly<Config>,
   authorizedWorkspaceId: string,
   ctx?: ExecutionContext,
+  /** What else has to be true when it is written, or it is a conflict. */
+  onlyIf?: (p: Params) => string,
 ): Promise<UpdateValidityResult> {
   const ws = authorizedWorkspaceId ?? "";
   const row = await env.DB.prepare(
@@ -600,9 +613,9 @@ export async function updateEntryValidity(
   if (!row) return { status: "not_found" };
 
   const validFrom = next.from !== undefined ? next.from : row.valid_from;
-  const validUntil = next.until !== undefined ? next.until : row.valid_until;
   const oldStart = row.valid_from ?? row.created_at;
   const effectiveFrom = validFrom ?? row.created_at;
+  const validUntil = typeof next.until === "number" ? endAfter(effectiveFrom, next.until, next.untilLast) : next.until !== undefined ? next.until : row.valid_until;
   if (validUntil !== null && validUntil < effectiveFrom) {
     return {
       status: "refused", field: "valid_until",
@@ -623,7 +636,7 @@ export async function updateEntryValidity(
   }
 
   const now = Date.now();
-  const cas = (p: Params) => `e.workspace_id = ${p.add(ws)} AND e.valid_from IS ${p.add(row.valid_from)} AND e.valid_until IS ${p.add(row.valid_until)} AND ${LOCKER_OPEN}`;
+  const cas = (p: Params) => `e.workspace_id = ${p.add(ws)} AND e.valid_from IS ${p.add(row.valid_from)} AND e.valid_until IS ${p.add(row.valid_until)} AND ${LOCKER_OPEN}${onlyIf ? ` AND ${onlyIf(p)}` : ""}`;
   const up = new Params();
   // versioning: snapshot
   // scope-exempt: by-id: the row the caller's scoped read authorized; the CAS re-pins its workspace

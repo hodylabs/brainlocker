@@ -23,9 +23,12 @@ function init() {
   document.getElementById('auth-url').value = origin
 
   if (window.SB_DESKTOP) takeFromReload()
-  const url = localStorage.getItem('sb_url') || origin
+  const stored = localStorage.getItem('sb_url')
+  // However it was typed. Another address has its own page: the token stays here unused.
+  const elsewhere = stored && URL.canParse(stored) && new URL(stored).origin !== origin ? new URL(stored).origin : ''
+  const url = elsewhere || origin
   // A token is never sent to a stored address that is not https (auth.js workerAddressAllowed): connect again instead.
-  const tok = workerAddressAllowed(url) ? localStorage.getItem('sb_token') : null
+  const tok = !elsewhere && workerAddressAllowed(url) ? localStorage.getItem('sb_token') : null
   const justSignedIn = window.location.hash === '#signed-in'
   if (justSignedIn) history.replaceState(null, '', window.location.pathname)
   if (tok && justSignedIn && !window.SB_DESKTOP) {
@@ -36,6 +39,10 @@ function init() {
     showApp()
   } else {
     resumeSession()
+    if (elsewhere && workerAddressAllowed(elsewhere)) {
+      document.getElementById('auth-url').value = elsewhere
+      sayOtherAddress(elsewhere)
+    }
   }
 }
 

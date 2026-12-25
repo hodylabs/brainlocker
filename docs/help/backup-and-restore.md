@@ -45,7 +45,7 @@ This is for a disaster, not for one lost note:
 3. Choose a moment just before the problem began, and write it in UTC like this: `2026-01-31T09:00:00Z`. Put that same moment in place of `YOUR-MOMENT` in the next two steps.
 4. Check that Cloudflare still has that moment (this shows its bookmark, not your notes): `npx wrangler d1 time-travel info brainlocker-db --timestamp="YOUR-MOMENT"`
 5. Go back: `npx wrangler d1 time-travel restore brainlocker-db --timestamp="YOUR-MOMENT"`. Write down the bookmark it prints: with it you can undo this.
-6. Right after that, switch off old keys and sign-ins again, if you had done so since that moment. Until you do, they work. If that moment was before you made your passkey, you need a new setup code: see [Signing in](signing-in.md#if-you-lost-every-passkey).
+6. Right after that, switch off old keys and sign-ins again, if you had done so since that moment. Until you do, they work. If that moment was before the update to 0.7.0 or before the first notification after it, turn notifications off and on again on each device. If that moment was before you made your passkey, you need a new setup code: see [Signing in](signing-in.md#if-you-lost-every-passkey).
 7. In the folder with the Brain Locker code, run `npm run deploy`.
 
 If your database has another name, use that one. The search index is separate and is not turned back, so some notes may be found by their words only. A connected app may ask you to connect it again: do that on its card, without disconnecting first. What is already synced stays. The steps to rebuild it are in [Updating](updating.md#rebuild-the-search-index).
@@ -60,7 +60,7 @@ Brain Locker can write a backup to a storage bucket of yours once a day or once 
 
 **What is in it:** the lockers the owner picks, and the owner's own My Locker if they tick it. **Nobody else's My Locker is ever in it**, so everybody else still makes their own backup. Drafts, and skills that nobody approved yet, are left out.
 
-**Whoever can read the bucket can read the notes.** The files are not encrypted by Brain Locker. Keep the bucket private.
+**Whoever can read the bucket can read the notes**, unless you [encrypt the files](#encrypt-the-files). Keep the bucket private either way.
 
 ### Set it up
 
@@ -82,12 +82,33 @@ What to enter, with the region of your own bucket:
 
 Do not use an Amazon bucket with Object Lock switched on by default: Amazon then asks for something Brain Locker does not send. A bucket in the same Cloudflare account as Brain Locker does not help you if you lose that account.
 
+### Encrypt the files
+
+It is off until you turn it on. Then every file is encrypted before it leaves Brain Locker.
+
+1. In **Settings > Backup > Backup to your own storage**, press **Set up** or **Change**, and tick **Encrypt the files before they leave**.
+2. Press **Make a key**. It is made in your browser. If your company makes its own keys, enter one: 256 random bits, as 64 digits and letters from 0 to 9 and a to f, or as base64. A password is refused.
+3. Press **Copy** and store the key somewhere else than in the bucket, for example in a password manager. Then tick **I have stored the key** and press **Save**.
+
+**Without this key nobody can open the backup, us included.** It is shown only that one time.
+
+What it protects, and what not:
+
+- Whoever can read the bucket sees when a backup was made, how many files it has, how big they are and which key they need (a short ID that gives nothing of the key away). No notes and no names.
+- **Whoever controls the Cloudflare account could still get at the key.** It is kept there, encrypted like the other saved keys, so that the backup can run by itself. That person can read the notes in the database anyway.
+- A file that was cut off or changed does not open, in the browser or with the script. The browser also refuses a part that has the name of another part. The same part from another backup it opens: it shows which backup the file is from, but does not compare. The script below compares every file with the list of the backup. **If somebody else can write to the bucket, check the folder with the script before you restore.** A file without `.enc` at the end of its name is not protected against changes.
+- Files that were in the bucket before you turned this on stay readable.
+
+**To change the key**, press **Change**, then **Use another key**. Older files keep their old key, so keep that one as long as you keep them. Each file says which key it needs, and so does the screen. If another person becomes the owner, they enter a key of their own.
+
+**To open the files without Brain Locker**, you need the key, Node.js and [one small script](https://github.com/hodylabs/brainlocker/blob/main/scripts/open-backup.mjs). It asks for the key, writes the opened files to a new folder and says what is missing or damaged: `node open-backup.mjs DOWNLOADED-FOLDER NEW-FOLDER`. How the files are made is written down in the [reference](https://github.com/hodylabs/brainlocker/blob/main/docs/reference.md#an-encrypted-backup-file), so another program can do it too.
+
 ### How it runs
 
 - It runs with the hourly work, a part at a time. A small Brain Locker is done in one go. A very large one takes many hours, and on Cloudflare's free plan it can take days: with 50,000 notes, about a week. The next one starts after it.
-- Each backup has a folder of its own, named after its date. It holds numbered parts and, written last, `manifest.json`, which lists every part with its size, its counts and its SHA-256. **A folder without a `manifest.json` is not a complete backup.**
+- Each backup has a folder of its own, named after its date. It holds numbered parts and, written last, `manifest.json`, which lists every part with its size, its counts and its SHA-256. Encrypted, all their names end in `.enc`, as in `manifest.json.enc`. **A folder without its manifest is not a complete backup.**
 - If the owner leaves a picked locker, or one is closed, the backup waits and says so. It does not go on with less, except when you merge a picked locker into one that you did not pick: then the backup goes on without those notes, and the screen says so before you merge. If it was the only locker in the backup, the whole backup stops until you pick lockers again. Pick the other locker first if you want to keep them in the backup.
-- When you turn it off or save other settings, a backup under way stops. One file that is on its way at that moment can still arrive in the old bucket. If that is `manifest.json`, that folder is a complete backup.
+- When you turn it off or save other settings, a backup under way stops. One file that is on its way at that moment can still arrive in the old bucket. If that is the manifest, that folder is a complete backup.
 - If two backups in a row do not get through, the owner is told once.
 
 ### Old backups
@@ -96,6 +117,6 @@ Brain Locker never replaces or deletes an older backup, so they add up. Use your
 
 ### Restore from it
 
-1. Download all the parts of one folder that has a `manifest.json`.
-2. Bring them back with [Restore from backup](#bring-notes-back-from-a-file), one after another, **beginning with `part-0001.json`**. Each part is a normal backup file. The order matters for links: a link comes back only when both of its notes are already here.
-3. If you stopped halfway, go on with the first part that did not finish, and then do every part after it in order, also the ones you did before. If you are not sure, begin again with `part-0001.json`. What is already here is skipped.
+1. Download all the parts of one folder that has a `manifest.json`, or `manifest.json.enc` if the files are encrypted.
+2. Bring them back with [Restore from backup](#bring-notes-back-from-a-file), one after another, **beginning with `part-0001.json`** (encrypted: `part-0001.json.enc`). Each part is a normal backup file. The order matters for links: a link comes back only when both of its notes are already here. For [encrypted files](#encrypt-the-files), Brain Locker asks for the key once. They are opened in your browser, and the key is not sent anywhere.
+3. If you stopped halfway, go on with the first part that did not finish, and then do every part after it in order, also the ones you did before. If you are not sure, begin again with the first part. What is already here is skipped.

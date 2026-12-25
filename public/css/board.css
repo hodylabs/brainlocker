@@ -456,6 +456,59 @@
   }
 }
 
+/* ── Two notes that may disagree ─────────────────────────────────────────── */
+.clash-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 8px;
+}
+
+.clash-note {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border-card);
+  border-radius: 8px;
+}
+
+.clash-when {
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.clash-text {
+  max-height: 9em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+/* The two notes have their own frames. */
+.stop[data-clash] {
+  border-width: 0;
+  border-radius: 0;
+}
+
+.stop + .stop[data-clash] {
+  border-top-width: 1px;
+}
+
+[data-clash] .brief-label:focus-visible {
+  outline-offset: -2px;
+}
+
+[data-clash] .brief-actions {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 700px) {
+  [data-clash] .digest-btn {
+    min-height: 44px;
+  }
+}
+
 /* ── Bars (topics, and the temporary sources-from-brief panel) ──────────── */
 .bars {
   margin-top: 10px;

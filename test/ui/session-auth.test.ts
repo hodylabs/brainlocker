@@ -271,16 +271,8 @@ describe("the sign-in screen while single sign-on is on", () => {
     await settle();
     // Else a reload would sign them straight back in.
     expect(d.sent.filter((r) => r.path === "/sign-in/out").map((r) => r.headers.get("Authorization"))).toEqual([null]);
-  });
-
-  it("also when the token was used with another of the Worker's addresses, and even if the tab closes", async () => {
-    const alias: Answer = (req) => (req.url.startsWith("https://alias.example/team/members")
-      ? { body: { ok: true, you: "usr-olga", ownerId: "usr-olga", members: [{ userId: "usr-olga", name: "Olga", role: "admin", signIn: { linked: false, label: null, linkedAt: null } }] } } : { body: { ok: true } });
-    const d = await bootDashboard({ answer: alias, stored: { sb_url: "https://alias.example", sb_token: "tok" } });
-    await d.ctx.logout();
-    const at = d.sent.findIndex((r) => r.path === "/sign-in/out");
-    expect(d.sent[at].url).toBe(`${ORIGIN}/sign-in/out`);
-    expect((d.raw[at][1] as { keepalive?: boolean }).keepalive).toBe(true);
+    // Told even if the tab closes right away.
+    expect((d.raw[d.sent.findIndex((r) => r.path === "/sign-in/out")][1] as { keepalive?: boolean }).keepalive).toBe(true);
   });
 
   it("someone who connects with a token while the page looks for a session keeps the token", async () => {

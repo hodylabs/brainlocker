@@ -46,7 +46,7 @@ export async function handlePushRoutes(
     const auth = await requireIdentity(request, env);
     if (auth instanceof Response) return auth;
 
-    const keys = await getOrCreateVapidKeys(env);
+    const keys = await getOrCreateVapidKeys(env, true);
     return json({ ok: true, publicKey: toBase64Url(keys.publicKeyRaw) });
   }
 

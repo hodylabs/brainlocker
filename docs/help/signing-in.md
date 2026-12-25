@@ -9,6 +9,7 @@ A passkey uses your fingerprint, face or screen lock. There is no password to re
 - **Add another:** Settings > Sign-in > Your passkeys > Add a passkey. You can have 10. Two, on two devices, is a good number.
 - **One address each:** a passkey works only on the address it was made on. After a move to another address, the owner makes a new one there with a setup code, and invites everyone else again.
 - **Removing one** signs you out everywhere you used a passkey, and disconnects the AI apps you approved with it.
+- **Your last one** stays if it is your only way in: add another passkey, or link Google or single sign-on first. A code by email also counts, if you can use one. An admin can still remove it for you.
 - **The owner's last one,** while `AUTH_TOKEN` does not let them in, goes only when Google or single sign-on surely lets them in: sign in once with that, then remove the passkey from there.
 
 ## Codes by email
@@ -157,7 +158,7 @@ Which Google accounts are accepted at all is on [the page of Google](#only-accou
 
 None of this applies to the owner, so that a wrong rule cannot shut you out. **Require single sign-on** is stricter: then nobody uses anything else, whatever stands here.
 
-Only a link with the provider that is set up now counts. If you change the provider, or delete it, the rules stop for whoever has only a link with the former one, and they sign in again. If you only turn single sign-on off, the rules still hold. The page says so when they could leave somebody without a way in.
+Only a link with the provider that is set up now counts. If you change the provider, or delete it, the rules stop for whoever has only a link with the former one, and they sign in again. AI apps they connected through the former one stay connected until their sign-in is removed, except while single sign-on is required. If you only turn single sign-on off, the rules still hold. The page says so when they could leave somebody without a way in.
 
 ## Account sync
 
@@ -172,7 +173,8 @@ What it does:
 - **Added in the directory:** the person gets a plain account here. If the directory sends no email address, the dashboard asks the person for one. Somebody who is here already is linked, and not made twice, if their email address here is their user name in the directory (`userName`). If only the email address in the directory is the same, a directory that looks people up by user name gets an error for that person, and nothing changes here. Then change their email address here to that user name, or let the directory send their email address as `userName`, and let it try again. Before a [directory group](#directory-groups) brings such an account into a locker, the owner confirms it.
 - **Switched off or deleted there:** they lose access here at once, on every device and in every AI app. Their notes stay until an admin removes the person.
 - **Switched on again:** they come back, with a new invite if they used a passkey. Someone an admin suspended by hand stays suspended.
-- **Another email address there:** changed here too. Open invites for that person end with the old address, and Activity says so. Make a new one. If the directory sends no address, the one here stays.
+- **Another name there:** changed here too, if account sync made the account or you [confirmed](#confirm-an-account-that-was-here-first) it. You can only confirm people who are in a linked group. Anybody else changes their name themselves in **Settings > General**.
+- **Another email address there:** changed here too. If somebody here has that address already, the directory gets an error for that person: ask an admin, who sees on the People screen which account has it. They can change its address with a [script](https://github.com/hodylabs/brainlocker/blob/main/docs/reference.md) (`POST /team/profile`). For the owner, another admin or anybody else with a role, only the owner can. Do that before you remove an account: a removed one keeps its address until an admin [erases it](teams-and-approvals.md#erase-a-removed-persons-name). Open invites for that person end with the old address, and Activity says so. Make a new one. If the directory sends no address, the one here stays.
 
 **Without a license:** after [the 30 days](license.md#without-a-license), account sync goes on. Whoever leaves is still switched off at once, and whoever was in before can come back. New people get an account here that is switched off, and wait. Once a license is entered, an admin presses **Let them in** on the **People** screen.
 

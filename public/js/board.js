@@ -178,9 +178,25 @@ function buildInsightStop(p) {
     <div class="brief-label" aria-live="polite">${escHtml(label)}</div>
     <div class="brief-body">${escHtml(text)}</div>
     <div class="brief-actions">
-      <button class="digest-btn digest-btn--primary" onclick="briefResolvePattern('${escAttr(p.id)}', 'confirm', this)">${escHtml(t('brief.confirm'))}</button>
-      <button class="digest-btn danger" onclick="briefResolvePattern('${escAttr(p.id)}', 'dismiss', this)">${escHtml(t('brief.dismiss'))}</button>
+      <button class="digest-btn digest-btn--primary" data-onclick="briefResolvePattern('${escAttr(p.id)}', 'confirm', this)">${escHtml(t('brief.confirm'))}</button>
+      <button class="digest-btn danger" data-onclick="briefResolvePattern('${escAttr(p.id)}', 'dismiss', this)">${escHtml(t('brief.dismiss'))}</button>
     </div>
+  </article>`
+}
+
+/** Two notes that may disagree, older first, whole and side by side. Text is the notes' own, never a model's. */
+function buildClashStop(pair) {
+  const day = (n) => formatDateUI(n.created_at, { year: 'numeric', month: 'short', day: 'numeric' })
+  const note = (n, label) => `<div class="clash-note">
+      <div class="clash-when">${escHtml(label)}</div>
+      <div class="clash-text" tabindex="0" role="group" aria-label="${escAttr(label)}">${escHtml(n.content)}</div>
+    </div>`
+  const button = (answer, label, primary) =>
+    `<button class="digest-btn${primary ? ' digest-btn--primary' : ''}" type="button" data-onclick="answerClash(${Number(pair.id)}, '${answer}', this)">${escHtml(label)}</button>`
+  return `<article class="stop brief-card" data-clash="${Number(pair.id)}" data-version="${escAttr(pair.version)}">
+    <div class="brief-label" aria-live="polite">${escHtml(t('clash.title'))}</div>
+    <div class="clash-pair">${note(pair.older, t('clash.older', { date: day(pair.older) }))}${note(pair.newer, t('clash.newer', { date: day(pair.newer) }))}</div>
+    <div class="brief-actions">${button('newer', t('clash.newerRight'), true)}${button('older', t('clash.olderRight'))}${button('both', t('clash.bothFine'))}</div>
   </article>`
 }
 
@@ -191,7 +207,8 @@ function buildInsightStop(p) {
 function renderDecisionPanel(board, brief) {
   const pending = (brief && brief.patterns) || []
   const attention = (brief && brief.attention) || {}
-  if (!pending.length && !(attention.stale > 0) && !(attention.unindexed > 0) && !(attention.due > 0)) return
+  const clashes = (brief && brief.contradictions) || { total: 0, items: [] }
+  if (!pending.length && !clashes.total && !(attention.stale > 0) && !(attention.unindexed > 0) && !(attention.due > 0)) return
 
   const stops = pending.slice(0, 2).map(buildInsightStop)
   if (pending.length > 2) {
@@ -199,26 +216,30 @@ function renderDecisionPanel(board, brief) {
       typeof brief.patternsTotal === 'number' && brief.patternsTotal > 2
         ? tPlural('brief.moreInsights', brief.patternsTotal - 2)
         : t('brief.moreInsightsGeneric')
-    stops.push(`<article class="stop"><button class="more brief-more" type="button" onclick="openPatternsSheet()">${escHtml(moreLabel)}</button></article>`)
+    stops.push(`<article class="stop"><button class="more brief-more" type="button" data-onclick="openPatternsSheet()">${escHtml(moreLabel)}</button></article>`)
+  }
+  stops.push(...clashes.items.map(buildClashStop))
+  if (clashes.total > clashes.items.length) {
+    stops.push(`<article class="stop"><div class="stop-label">${escHtml(tPlural('clash.more', clashes.total - clashes.items.length))}</div></article>`)
   }
   if (attention.stale > 0) {
     stops.push(`<article class="stop">
       <div class="stop-label">${escHtml(t('stale.title'))}</div>
-      <div class="stop-actions"><button class="attn" type="button" onclick="openStaleSheet()"><i class="ti ti-clock-exclamation"></i>${escHtml(t('brief.attentionStale', { n: attention.stale }))}</button></div>
+      <div class="stop-actions"><button class="attn" type="button" data-onclick="openStaleSheet()"><i class="ti ti-clock-exclamation"></i>${escHtml(t('brief.attentionStale', { n: attention.stale }))}</button></div>
     </article>`)
   }
   if (attention.unindexed > 0) {
     stops.push(`<article class="stop">
-      <div class="stop-actions"><button class="attn" type="button" onclick="openSettings('upkeep')"><i class="ti ti-eye-off"></i>${escHtml(t('brief.attentionUnindexed', { n: attention.unindexed }))}</button></div>
+      <div class="stop-actions"><button class="attn" type="button" data-onclick="openSettings('upkeep')"><i class="ti ti-eye-off"></i>${escHtml(t('brief.attentionUnindexed', { n: attention.unindexed }))}</button></div>
     </article>`)
   }
   if (attention.due > 0) {
     stops.push(`<article class="stop">
       <div class="stop-label">${escHtml(t('due.title'))}</div>
-      <div class="stop-actions"><button class="attn" type="button" onclick="openDueSheet()"><i class="ti ti-bell"></i>${escHtml(t('brief.attentionDue', { n: attention.due }))}</button></div>
+      <div class="stop-actions"><button class="attn" type="button" data-onclick="openDueSheet()"><i class="ti ti-bell"></i>${escHtml(t('brief.attentionDue', { n: attention.due }))}</button></div>
     </article>`)
   }
-  const panel = boardPanel('decide', { title: t('board.decideTitle'), sub: t('board.decideSub'), span: 4 })
+  const panel = boardPanel('decide', { title: t('board.decideTitle'), sub: clashes.total ? t('clash.sub') : t('board.decideSub'), span: 4 })
   panel.className += ' decide' // the mockup's 1240px override (full width, not half) keys off this
   panel.body.innerHTML = `<div class="ledger"><div class="thread" aria-hidden="true"></div>${stops.join('')}</div>`
   board.appendChild(panel)
@@ -247,8 +268,8 @@ function loopsPanelRow(item, inbound) {
   return `<div class="task" id="loop-tile-${escAttr(item.id)}">
         <div class="task-t">${escHtml(titleLine(item.content, 80))}${meta}</div>
         <div class="task-actions">
-          <button class="card-action-btn" type="button" onclick="resolveLoop('${escAttr(item.id)}', 'done', this)">${escHtml(doneLabel)}</button>
-          <button class="card-action-btn" type="button" onclick="resolveLoop('${escAttr(item.id)}', 'not-task', this)">${escHtml(notTaskLabel)}</button>
+          <button class="card-action-btn" type="button" data-onclick="resolveLoop('${escAttr(item.id)}', 'done', this)">${escHtml(doneLabel)}</button>
+          <button class="card-action-btn" type="button" data-onclick="resolveLoop('${escAttr(item.id)}', 'not-task', this)">${escHtml(notTaskLabel)}</button>
         </div>
       </div>`
 }
@@ -274,7 +295,7 @@ function renderLoopsPanel(board, brief) {
   const groupsHtml = loopsPanelGroup(t('loops.youOwe'), outbound, false) + loopsPanelGroup(t('loops.owedToYou'), inbound, true)
 
   const panel = boardPanel('loops', { title: t('board.loopsTitle'), sub: t('board.loopsSub'), span: 3 })
-  panel.body.innerHTML = groupsHtml + `<button class="digest-more" type="button" onclick="openLoopsSheet()">${escHtml(t('loops.seeAll'))}</button>`
+  panel.body.innerHTML = groupsHtml + `<button class="digest-more" type="button" data-onclick="openLoopsSheet()">${escHtml(t('loops.seeAll'))}</button>`
   board.appendChild(panel)
 }
 
@@ -294,21 +315,18 @@ function renderLedgerPanel(board, brief) {
   const panel = boardPanel('ledger', { title: t('board.ledgerTitle'), sub: t('board.ledgerSub'), span: 3 })
   panel.body.innerHTML =
     `<p class="digest-note">${escHtml(calibrationSentence(calibration))}</p>` +
-    `<button class="digest-more" type="button" onclick="openLedgerSheet()">${escHtml(t('ledger.openLog'))}</button>`
+    `<button class="digest-more" type="button" data-onclick="openLedgerSheet()">${escHtml(t('ledger.openLog'))}</button>`
   board.appendChild(panel)
 }
 
 /** Bars proportional to their own max, not to each other's panel's max. */
-function boardBars(rows, onClick) {
+function boardBars(rows) {
   const max = Math.max(...rows.map((r) => r.count), 1)
   return `<div class="bars">${rows
     .map((r) => {
       const pct = Math.max(Math.round((r.count / max) * 100), 3)
       const label = escHtml(r.label)
-      const btn = onClick
-        ? `<button type="button" class="bar" onclick="${onClick(r)}"><span>${label}</span><span class="bar-track" style="--w:${pct}%"></span><span class="bar-n num">${escHtml(formatNumberUI(r.count))}</span></button>`
-        : `<div class="bar"><span>${label}</span><span class="bar-track" style="--w:${pct}%"></span><span class="bar-n num">${escHtml(formatNumberUI(r.count))}</span></div>`
-      return btn
+      return `<div class="bar"><span>${label}</span><span class="bar-track" style="--w:${pct}%"></span><span class="bar-n num">${escHtml(formatNumberUI(r.count))}</span></div>`
     })
     .join('')}</div>`
 }
@@ -358,8 +376,8 @@ function renderResurfacePanel(board, brief) {
     <p class="reread-text">${escHtml(titleLine(m.content, 180))}</p>
     <div class="memory-card-foot">
       ${standingBadgeHtml(m.tags)}${tags}
-      <button class="digest-btn" type="button" onclick="openAppend('${escAttr(m.id)}', '${escAttr((m.content || '').slice(0, 80))}')"><i class="ti ti-writing"></i> ${escHtml(t('memories.append'))}</button>
-      <button class="digest-btn" type="button" data-resurface-dismiss onclick="dismissResurface('${escAttr(m.id)}', this)">${escHtml(t('brief.dismiss'))}</button>
+      <button class="digest-btn" type="button" data-onclick="openAppend('${escAttr(m.id)}', '${escAttr((m.content || '').slice(0, 80))}')"><i class="ti ti-writing"></i> ${escHtml(t('memories.append'))}</button>
+      <button class="digest-btn" type="button" data-resurface-dismiss data-onclick="dismissResurface('${escAttr(m.id)}', this)">${escHtml(t('brief.dismiss'))}</button>
     </div>`
   const text = panel.body.querySelector('.reread-text')
   if (text) {
@@ -978,16 +996,16 @@ async function renderUpkeepPanel(board) {
     .slice(0, 4)
     .map(
       (c) =>
-        `<div class="task"><div class="task-t">${escHtml(c.tag)}<span>${escHtml(tPlural('upkeep.digestEntries', c.count))}</span></div><button class="btn btn-secondary btn-sm" type="button" onclick="runDigest('${escAttr(c.tag)}', this)">${escHtml(t('upkeep.digestAction'))}</button></div>`,
+        `<div class="task"><div class="task-t">${escHtml(c.tag)}<span>${escHtml(tPlural('upkeep.digestEntries', c.count))}</span></div><button class="btn btn-secondary btn-sm" type="button" data-onclick="runDigest('${escAttr(c.tag)}', this)">${escHtml(t('upkeep.digestAction'))}</button></div>`,
     )
   if (unvectorized > 0) {
     rows.push(
-      `<div class="task"><div class="task-t">${escHtml(t('upkeep.vectorizeLabel'))}<span>${escHtml(tPlural('upkeep.vectorizeNote', unvectorized))}</span></div><button class="btn btn-secondary btn-sm" type="button" onclick="runVectorize(this)">${escHtml(t('upkeep.vectorizeAction'))}</button></div>`,
+      `<div class="task"><div class="task-t">${escHtml(t('upkeep.vectorizeLabel'))}<span>${escHtml(tPlural('upkeep.vectorizeNote', unvectorized))}</span></div><button class="btn btn-secondary btn-sm" type="button" data-onclick="runVectorize(this)">${escHtml(t('upkeep.vectorizeAction'))}</button></div>`,
     )
   }
   if (unclassified > 0) {
     rows.push(
-      `<div class="task"><div class="task-t">${escHtml(t('upkeep.classifyLabel'))}<span>${escHtml(tPlural('upkeep.classifyNote', unclassified))}</span></div><button class="btn btn-secondary btn-sm" type="button" onclick="runClassify(this)">${escHtml(t('upkeep.classifyAction'))}</button></div>`,
+      `<div class="task"><div class="task-t">${escHtml(t('upkeep.classifyLabel'))}<span>${escHtml(tPlural('upkeep.classifyNote', unclassified))}</span></div><button class="btn btn-secondary btn-sm" type="button" data-onclick="runClassify(this)">${escHtml(t('upkeep.classifyAction'))}</button></div>`,
     )
   }
 
@@ -1020,7 +1038,7 @@ async function renderSourcesStatusPanel(board) {
       const icon = integrationIcon(r.provider)
       const meta = r.connected
         ? `<i class="src-dot" style="background:var(--good)"></i>${escHtml(t('board.synced', { when: relativeTime(r.lastSyncedAt) }))}`
-        : `${escHtml(t('board.notConnected'))} &middot; <a href="#" onclick="openIntegrations(); return false">${escHtml(t('auth.connect'))}</a>`
+        : `${escHtml(t('board.notConnected'))} &middot; <a href="#" data-onclick="openIntegrations(); return false">${escHtml(t('auth.connect'))}</a>`
       return `<div class="src"><i class="ti ${icon}"></i><span class="src-name">${escHtml(r.name)}<span class="src-meta">${meta}</span></span></div>`
     })
     .join('')}</div>`
@@ -1055,8 +1073,8 @@ async function renderCapsulePanel(board) {
     const detail = has ? tPlural('board.slotMemories', countBySlot.get(id) || 1) : t('board.slotEmpty')
     const section = bySlot.get(id)
     const action = has
-      ? `onclick="openCapsuleMemory('${escAttr(section.source_entry_id)}', this)"`
-      : `onclick="openCapsuleComposer('${escAttr(id)}')"`
+      ? `data-onclick="openCapsuleMemory('${escAttr(section.source_entry_id)}', this)"`
+      : `data-onclick="openCapsuleComposer('${escAttr(id)}')"`
     return `<button type="button" class="slot${has ? '' : ' empty'}" ${action}><i class="ti ${icon}"></i><span class="slot-body">${escHtml(slotLabel(id))}<small>${escHtml(detail)}</small></span>${has ? '' : `<span class="slot-add">${escHtml(t('board.capsuleAdd'))}</span>`}</button>`
   })
 

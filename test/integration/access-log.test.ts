@@ -40,12 +40,12 @@ const LOGGED: Record<string, true | string[]> = {
 
 const reason = (why: string, keys: string[]) => Object.fromEntries(keys.map(k => [k, why]));
 const NOT_LOGGED: Record<string, string> = {
-  ...reason("a write: it is in the activity log, and answers with the person's own words or an ID", [
+  ...reason("a write: it is in the activity log, and answers with the person's own words or an ID (remember names a close older note when NOTICE_CONTRADICTIONS is on, and that is logged: contradictions.test.ts)", [
     "remember", "append", "update", "set_status", "share", "forget", "undo", "link", "unlink", "resolve", "save_skill"].map(t => `mcp ${t}`)),
   ...reason("names and descriptions, no note's or skill's text", ["mcp list_teams", "mcp list_projects", "mcp list_skills", "GET /projects", "GET /skills", "GET /tags"]),
   ...reason("numbers only", ["GET /stats", "GET /stats/graph", "GET /stats/activity", "GET /stats/night", "GET /health", "GET /count", "GET /approvals/count",
     "GET /decisions/calibration", "GET /ai-usage", "GET /migration/estimate", "GET /migration/status", "GET /lockers", "GET /lockers/closing"]),
-  ...reason("people, settings and connections, no note", ["GET /team/members", "GET /team/roster", "GET /team/me", "GET /team/workspaces", "GET /team/lockers/all", "GET /team/webhooks", "GET /export-tokens",
+  ...reason("people, settings and connections, no note", ["GET /team/members", "GET /team/members/removed", "GET /team/roster", "GET /team/me", "GET /team/workspaces", "GET /team/lockers/all", "GET /team/webhooks", "GET /export-tokens",
     "GET /script-keys", "GET /notifications/failures", "GET /notifications/me", "GET /notifications/email", "GET /automatic-updates", "GET /automatic-updates/status", "GET /config",
     "GET /integrations", "GET /push/vapid-public-key", "GET /settings/scim", "GET /settings/scim/groups", "GET /app-rules", "GET /license", "GET /networks", "GET /sign-in/code", "GET /sign-in/codes", "GET /moves", "GET /moves/preview", "GET /moves/undo", "GET /leavers", "GET /leavers/preview", "GET /leavers/undo", "GET /settings/secrets", "GET /error-reports", "GET /holds", "GET /retention", "GET /retention/preview", "GET /backup-storage", "GET /setup", "GET /sign-in/passkey", "GET /sign-in/passkey/list", "GET /sign-in/apps",
     "GET /sign-in/methods", "GET /sign-in/token-status", "GET /sign-in/options", "GET /sign-in/start", "GET /sign-in/callback", "GET /sign-in/google/start", "GET /sign-in/google/callback", "GET /scim/v2/Users", "GET /scim/v2/Users/:id", "GET /scim/v2/ServiceProviderConfig",

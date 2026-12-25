@@ -160,7 +160,8 @@ export async function deprecateWithValidity(
   change: ChangeContext,
   config: Readonly<Config>,
   workspaceId: string,
-  opts: { meta?: Record<string, unknown> } = {},
+  /** `onlyIf`: what else has to be true when it is written, or nothing is. */
+  opts: { meta?: Record<string, unknown>; onlyIf?: (p: Params) => string } = {},
   ctx?: ExecutionContext,
 ): Promise<{ ok: boolean; validity: ValidityOutcome }> {
   // A route's own scoped read can carry workspace_id as null/undefined for a legacy row; SQL NULL
@@ -179,21 +180,21 @@ export async function deprecateWithValidity(
   const deprecatedTags = withStatus(tags, "deprecated");
   // vector_ids pinned too (round 6): the ids deleted below are exactly the ones this clear removed.
   const casColumns = { workspace_id: pinnedWorkspaceId, vector_ids: row.vector_ids ?? null };
+  const guard = (p: Params) => buildCasGuard(p, casColumns) + (opts.onlyIf ? ` AND ${opts.onlyIf(p)}` : "");
   const now = Date.now();
   // D-RET: lands only once this row reads as deprecated, in the same batch.
   const hook = retractionHook(env, [{ id, workspaceId: pinnedWorkspaceId }], () => `x.tags LIKE '%"status:deprecated"%'`, change, config, now, { cascade: true });
 
   const results = await env.DB.batch([
     snapshotStatement(env, {
-      entryId: id, reason: "status", change, content: { kind: "unchanged" }, nextTags: deprecatedTags, meta: opts.meta, now,
-      guard: p => buildCasGuard(p, casColumns),
+      entryId: id, reason: "status", change, content: { kind: "unchanged" }, nextTags: deprecatedTags, meta: opts.meta, now, guard,
     }),
     (() => {
       const p = new Params();
       const tagsIdx = p.add(JSON.stringify(deprecatedTags));
       const idIdx = p.add(id);
       // versioning: snapshot
-      return env.DB.prepare(`UPDATE entries AS e SET tags = ${tagsIdx}, vector_ids = '[]' WHERE e.id = ${idIdx} AND ${buildCasGuard(p, casColumns)}`).bind(...p.values());
+      return env.DB.prepare(`UPDATE entries AS e SET tags = ${tagsIdx}, vector_ids = '[]' WHERE e.id = ${idIdx} AND ${guard(p)}`).bind(...p.values());
     })(),
     pruneStatement(env, id, config.VERSION_KEEP),
     ...hook.statements,
@@ -226,10 +227,10 @@ export type ApplyStatusResult =
    * (indexed: false on the "ok" result), the same fallback restoreEntry uses (P8). */
   | { status: "reembed_failed" };
 
-export async function applyStatus(id: string, status: MemoryStatus, env: Env, change: ChangeContext, config: Readonly<Config>, workspaceId: string, ctx?: ExecutionContext): Promise<ApplyStatusResult> {
+export async function applyStatus(id: string, status: MemoryStatus, env: Env, change: ChangeContext, config: Readonly<Config>, workspaceId: string, ctx?: ExecutionContext, /** For "deprecated". */ onlyIf?: (p: Params) => string): Promise<ApplyStatusResult> {
   const eventId = crypto.randomUUID();
   if (status === "deprecated") {
-    const r = await deprecateWithValidity(id, env, change, config, workspaceId, { meta: { status, event_id: eventId } }, ctx);
+    const r = await deprecateWithValidity(id, env, change, config, workspaceId, { meta: { status, event_id: eventId }, onlyIf }, ctx);
     return r.ok ? { status: "ok", indexed: false, validity: r.validity, eventId } : { status: "not_found" };
   }
   // R2-3: pinned to the caller's authorized workspace, same reasoning as deprecateEntry above

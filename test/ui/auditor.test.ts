@@ -11,7 +11,7 @@ const PEOPLE = [account("own", "Olga", "admin"), account("ada", "Ada", "admin"),
 const row = (over: object) => ({ at: DAY, kind: "admin", event: "setting_saved", actor: "Ada", subject: null, entryId: null, title: null, locker: null, detail: {}, ...over });
 const AUDITOR = ["logs", "settings.see", "people.see"];
 
-async function open(can: string[] = AUDITOR, o: { locale?: "it"; events?: object[] } = {}) {
+async function open(can: string[] = AUDITOR, o: { locale?: "it"; events?: object[]; owner?: boolean } = {}) {
   const w: { can: string[]; wait?: Promise<void> } = { can };
   const may = (what: string) => w.can.includes(what);
   const no = { status: 403, body: { ok: false } };
@@ -20,7 +20,7 @@ async function open(can: string[] = AUDITOR, o: { locale?: "it"; events?: object
     answer: (r) => {
       if (r.path === "/health") return { body: { ok: true, vectorize: { ok: true }, team: true, admin: may("run") } };
       if (r.path === "/sign-in/options") return { body: { oidc: true } };
-      if (r.path === "/team/me") return { body: { ok: true, profile: { userId: "aud", name: "Aud", settingsOwner: false, singleSignOn: true, signIn: { linked: true, label: "aud@idp.test", linkedAt: DAY }, can: w.can } } };
+      if (r.path === "/team/me") return { body: { ok: true, profile: { userId: "aud", name: "Aud", settingsOwner: !!o.owner, singleSignOn: true, signIn: { linked: true, label: "aud@idp.test", linkedAt: DAY }, can: w.can } } };
       if (r.path === "/team/members") return may("people.see") ? { body: { ok: true, members: PEOPLE, you: "aud", ownerId: "own", singleSignOn: true, googleSignIn: false } } : no;
       if (r.path === "/team/roster") return { body: { ok: true, you: "aud", admin: may("run"), teams: [{ id: "ws-a", name: "Acme" }], members: PEOPLE.map(({ userId, name, role }) => ({ userId, name, role })) } };
       if (r.path === "/team/workspaces") return { body: { ok: true, admin: may("run"), teams: [COMPANY] } };
@@ -144,7 +144,8 @@ describe("Settings", () => {
     expect(await all(d)).toEqual([0, 0, 0]);
     expect(d.el("settings-backup-tokens").innerHTML).toContain("Only an admin can see the backup tokens.");
     expect([d.el("token-sign-in-select").disabled, lines(d, "sign-in").includes("tokens")]).toEqual([true, true]);
-    expect(await all(await open([...AUDITOR, "people.manage", "run"]))).toEqual([1, 1, 1]);
+    expect(await all(await open([...AUDITOR, "people.manage", "run"]))).toEqual([0, 0, 1]); // An admin has the backup tokens.
+    expect(await all(await open([...AUDITOR, "people.manage", "run"], { owner: true }))).toEqual([1, 1, 1]);
   });
 
   it("does not say that only the owner can change the download, where nothing is changed", async () => {

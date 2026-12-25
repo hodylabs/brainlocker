@@ -143,6 +143,7 @@ function boot(hash: string, dueFixture: any, opts: {
     },
   };
   const windowListeners = new Map<string, Set<(ev: unknown) => void>>();
+  sandbox.URL = URL;
   sandbox.window = {
     location: { origin: "https://example.test", hash, pathname: "/", search: "" },
     matchMedia: () => ({ matches: false, addEventListener() {} }),

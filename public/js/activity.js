@@ -190,6 +190,7 @@ function activityEventLabel(event, detail) {
   const keys = {
     member_created: 'activity.evMemberCreated',
     member_removed: 'activity.evMemberRemoved',
+    member_erased: 'activity.evMemberErased',
     owner_change_refused: 'activity.evOwnerChangeRefused',
     member_suspended: 'activity.evMemberSuspended',
     member_unsuspended: 'activity.evMemberUnsuspended',
@@ -365,13 +366,13 @@ function activityRow(row) {
     `<div class="activity-row">` +
     `<div class="activity-line">${[
       // The account sync has no person behind it, and says so in its payload (src/routes/scim.ts).
-      escHtml(row.actor || (['odd_activity', 'backup_failing'].includes(row.event) ? 'Brain Locker' : row.detail?.via === 'scim' ? t('activity.accountSync') : t('activity.unknownActor'))),
+      escHtml(shownName(row.actor) || (['odd_activity', 'backup_failing'].includes(row.event) ? 'Brain Locker' : row.detail?.via === 'scim' ? t('activity.accountSync') : t('activity.unknownActor'))),
       escHtml(activityEventLabel(row.event, row.detail)),
       escHtml(activityLocker(row)),
       escHtml(activitySetting(row)),
       row.detail?.skill ? escHtml(`“${row.detail.skill}”`) : '',
       /^member_role_/.test(row.event) && row.detail?.role ? escHtml(teamRoleLabel(row.detail.role)) : '',
-      row.subject ? escHtml(row.subject) : '',
+      row.subject ? escHtml(shownName(row.subject)) : '',
       row.detail?.invites ? escHtml(t('activity.invitesEnded')) : '',
       row.event === 'odd_activity' ? escHtml(oddActivityText(row.detail || {})) : '',
       row.kind === 'entry' && (row.title || row.entryId) ? escHtml(row.title ? `“${row.title}”` : t('activity.memoryGone')) : '',

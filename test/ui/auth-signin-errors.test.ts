@@ -82,6 +82,8 @@ function setup(status: number, body: unknown, locale: "en" | "it" = "en") {
     clearTimeout,
   };
   ctx.window = ctx;
+  ctx.URL = URL;
+  ctx.location = { origin: "https://brain.example" };
   vm.createContext(ctx);
   vm.runInContext(SRC, ctx);
   ctx.initI18n(locale);
@@ -100,6 +102,7 @@ describe("the Worker address", () => {
       const answer = ctx.fetch;
       ctx.fetch = (u: string, init: unknown) => { sent.push(u); return answer(u, init); };
       els.get("auth-url").value = url;
+      ctx.location = { origin: new URL(url).origin };
       await ctx.connect();
       expect([url, errorText(els), sent.length]).toEqual(refused ? [url, "The Worker address must start with https://", 0] : [url, "Invalid token", 1]);
     }
@@ -115,6 +118,32 @@ describe("the Worker address", () => {
       els.get("auth-url").value = origin;
       await ctx.connect();
       expect([origin, sent.length]).toEqual([origin, refused ? 0 : 1]);
+    }
+  });
+});
+
+describe("an address that is not the page's own", () => {
+  // The page's policy connects to its own address only (public/_headers), and a token goes nowhere else.
+  it.each([["en", "Open Brain Locker at that address:"], ["it", "Apri Brain Locker a quell’indirizzo:"]] as const)("gets a link there instead of the token (%s)", async (locale, words) => {
+    const { ctx, els, stored } = setup(200, {}, locale);
+    ctx.location = { origin: "https://brain.example" };
+    const sent: string[] = [], added: any[] = [];
+    ctx.fetch = (u: string) => { sent.push(u); return Promise.reject(new Error("no")); };
+    els.get("auth-error").append = (el: any) => added.push(el);
+    els.get("auth-url").value = "https://other.example/some/where";
+    await ctx.connect();
+    expect([sent, stored.has("sb_token"), errorText(els), added.map((a) => [a.href, a.textContent])]).toEqual([[], false, `${words} `, [["https://other.example", "https://other.example"]]]);
+  });
+
+  it("is the same address however it is written, and a wrong one says so", async () => {
+    for (const [url, count] of [["HTTPS://Brain.Example:443/", 1], ["https://bad address", 0]] as const) {
+      const { ctx, els } = setup(401, { ok: false, code: "invalid_token" });
+      ctx.location = { origin: "https://brain.example" };
+      const sent: string[] = [], answer = ctx.fetch;
+      ctx.fetch = (u: string) => { sent.push(u); return answer(u); };
+      els.get("auth-url").value = url;
+      await ctx.connect();
+      expect([sent, errorText(els)]).toEqual(count ? [["https://brain.example/list?n=1"], "Invalid token"] : [[], "The Worker address must start with https://"]);
     }
   });
 });

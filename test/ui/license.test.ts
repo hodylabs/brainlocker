@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { DEPENDS, FROZEN } from "../../src/license/freeze";
 import { bootDashboard, HTML, ORIGIN, settle, type Reply, type Sent } from "./_dashboard-harness";
 
 const HERE = "D-7K3M9Q2XABCDWZ5T";
@@ -9,18 +10,21 @@ const OTHER = "D-0000111122223333";
 const EVIL = `<img src=x onerror="alert(1)">'"`;
 const yearly = { id: "L-1", kind: "yearly", for: HERE, to: "Example Company", from: "2027-03-01", until: "2028-03-01", ended: false, elsewhere: false };
 const company = (more: object = {}) => ({ ok: true, state: "not_needed", usedBy: "company", people: 5, freeBelow: 5, daysLeft: null, clockWrong: false, license: null, deployment: HERE, ...more });
+/** As src/license/routes.ts sends it while frozen, from the same table. */
+const waits = [...FROZEN, ...DEPENDS];
 const FAMILY = { ok: true, state: "not_needed", usedBy: "family" };
 const unsaid = (state: string) => ({ ok: true, state, usedBy: "unsaid", ...(state !== "not_needed" && { people: 5, daysLeft: state === "reminder" ? 12 : null }) });
 
-async function boot(answer: object | Reply, o: { owner?: boolean; locale?: "it"; members?: object[]; put?: (r: Sent) => Reply; patch?: Reply; lockers?: object } = {}) {
+async function boot(answer: object | Reply, o: { owner?: boolean; locale?: "it"; members?: object[]; put?: (r: Sent) => Reply; patch?: Reply; lockers?: object; more?: Record<string, object> } = {}) {
   const owner = o.owner ?? true;
   let now: Reply = "status" in answer ? answer as Reply : { body: answer };
   const d = await bootDashboard({
     locale: o.locale, stored: { sb_url: ORIGIN, sb_token: "tok" },
     answer: (r) => {
       if (r.path === "/license") return r.method === "PUT" ? o.put!(r) : now;
+      if (r.method === "GET" && o.more?.[r.path]) return { body: { ok: true, ...o.more[r.path] } };
       if (r.path === "/team/members" && r.method === "GET") return { body: { ok: true, you: owner ? "u-1" : "u-2", ownerId: "u-1", members: o.members ?? [{ userId: "u-1", name: "Olga", role: "admin", teamIds: [] }] } };
-      if (r.path === "/team/me") return { body: { ok: true, profile: { userId: owner ? "u-1" : "u-2", name: "Olga", settingsOwner: owner, can: ["run"] } } };
+      if (r.path === "/team/me") return { body: { ok: true, profile: { userId: owner ? "u-1" : "u-2", name: "Olga", settingsOwner: owner, can: ["run", ...(o.more ? ["settings.see"] : [])] } } };
       if (r.path === "/settings/secrets") return { body: { ok: true, settings: [] } };
       if (r.path === "/health") return { body: { ok: true, team: true, admin: true } };
       if (r.path === "/config" && r.method === "PATCH") return o.patch ?? { body: { ok: true, config: {} } };
@@ -260,8 +264,142 @@ describe("what waits", () => {
     expect(d.el("people-let-in").hidden).toBe(false);
     expect(page()).toMatch(/id="person-restore"[^]*?Let in/);
     d.ctx.closePerson();
+    // The line of that person says so too, with the button in it.
+    expect(d.el("team-list").innerHTML).toMatch(/id="person-line-u-3"[^]*?An admin can let them in[^]*?<\/button><button[^>]*id="person-let-in-u-3" aria-label="Let in: Ida"/);
+    expect(d.el("team-list").innerHTML).not.toContain("Waits for a license");
+    await d.ctx.setTeamSuspended("u-3", false);
+    expect(d.sent.filter((r) => r.path === "/team/members/suspend").map((r) => r.body)).toEqual([{ id: "u-3", suspended: false }]);
     await d.ctx.letPeopleIn();
     expect(d.sent.filter((r) => r.path === "/team/members/let-in").map((r) => [r.method, r.body])).toEqual([["POST", {}]]);
+  });
+});
+
+describe("the line of somebody who waits", () => {
+  const members = [{ userId: "u-1", name: "Olga", role: "admin", teamIds: [] }, { userId: "u-3", name: EVIL, role: "member", teamIds: [], suspended: true, waitsForLicense: true }];
+  // Not read is not the same as there: nobody may be told that they can let somebody in when that would be refused.
+  it.each([["frozen", company({ state: "frozen", waits })], ["unread", { status: 500, body: { ok: false } }]])("has no button while the license is %s", async (_, answer) => {
+    const list = (await boot(answer, { members })).el("team-list").innerHTML;
+    expect(list).toContain("Waits for a license");
+    expect(list).not.toMatch(/person-let-in|An admin can/);
+  });
+  it("is Italian too, and a name is text", async () => {
+    const list = (await boot(company({ state: "licensed", license: yearly }), { members, locale: "it" })).el("team-list").innerHTML;
+    expect(list).toMatch(/Un admin può farla entrare[^]*?id="person-let-in-u-3" aria-label="Fai entrare: /);
+    // As an attribute it stays inside its quotes.
+    expect(list.replace(/="[^"]*"/g, "")).not.toContain("<img");
+  });
+});
+
+describe("the roles of somebody", () => {
+  const members = [{ userId: "u-1", name: "Olga", role: "admin", teamIds: [] }, { userId: "u-3", name: "Ida", role: "member", teamIds: [] }];
+  const picked = async (answer: object, locale?: "it") => {
+    const d = await boot(answer, { members, locale });
+    let asked: any;
+    d.ctx.openDangerConfirm = (o: any) => { asked = o; };
+    d.ctx.pickPersonRole("u-3");
+    return asked.choices.options.map((o: any) => [o.value, !!o.off, o.note]);
+  };
+  it("say before one is picked that Auditor and People manager wait, and only while they do", async () => {
+    for (const [locale, words, question] of [[undefined, /^Waits for a license\. ./, /^Waits until the owner says on Home/], ["it", /^Aspetta una licenza\. ./, /^Aspetta che il proprietario dica/]] as const) {
+      const frozen = await picked(company({ state: "frozen", waits }), locale);
+      expect(frozen).toEqual([["auditor", true, expect.stringMatching(words)], ["people", true, expect.stringMatching(words)], ["admin", false, expect.not.stringMatching(words)]]);
+      const open = await picked(company({ state: "licensed", license: yearly }), locale);
+      expect(open.map((o: any[]) => o[1])).toEqual([false, false, false]);
+      expect(open.map((o: any[]) => o[2]).join()).not.toMatch(/licen[sz]/i);
+      const unsure = await picked({ ...unsaid("frozen"), waits }, locale);
+      expect(unsure[0]).toEqual(["auditor", true, expect.stringMatching(question)]);
+      expect(JSON.stringify(unsure)).not.toMatch(/licen[sz]/i);
+    }
+  });
+});
+
+describe("the pages of features for companies while a license is missing", () => {
+  const log = (over: object) => ({ id: "s1", kind: "splunk", name: "Logs", host: "logs.example.test", enabled: true, last_ok_at: 1, failing_since: null, error: null, ...over });
+  const app = (name: string, rule: string) => ({ app: name, name, kind: "site", rule, people: 1, last_used_at: 1 });
+  const group = (id: string, locker: object | null) => ({ id, name: id, people: 1, placed: 0, admins: [], locker });
+  const secrets = (source: string, stale = false) => ({ settings: ["OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET"].map((name, i) => ({ name, source, stale: stale && i === 2 })) });
+  const net = (on: boolean) => ({ can_change: true, on, networks: [{ range: "203.0.113.0/24", note: "" }], max: 50, suggested: null, off_by_cloudflare: false });
+  const waitsHere = { id: "u-9", name: "Wanda", address: "w@example.test", seen: "x", groups: ["g"], since: "new", setBy: null };
+  const none = {
+    "/team/workspaces": { admin: true, teams: ["l-1", "l-2"].map((id) => ({ id, name: id, memberCount: 2, role: "owner", mode: "open" })) },
+    "/settings/secrets": secrets("none"), "/settings/scim": { token: null, mayChange: true }, "/siem/streams": { streams: [] }, "/app-rules": { apps: [app("a.example", "allowed"), app("b.example", "allowed")] },
+    "/networks": net(false), "/leavers": { available: true, on: false, can_change: true, kept: [] }, "/settings/scim/groups": { groups: [group("free", null), group("tied", { id: "l-1", name: "Shop" })], waiting: [waitsHere], mayChange: true },
+    "/retention": { can_change: true, min_days: 30, max_days: 3650, wait_days: 7, lockers: [{ id: "l-1", name: "Shop", days: null, starts_at: null }, { id: "l-2", name: "Field", days: 90, starts_at: 1 }] },
+  };
+  const some = {
+    ...none, "/settings/secrets": secrets("saved", true), "/settings/scim": { token: { createdAt: 1, lastUsedAt: 1 }, mayChange: true }, "/siem/streams": { streams: [log({}), log({ id: "s2", enabled: false })] },
+    "/app-rules": { apps: [app("a.example", "allowed"), app("b.example", "blocked")] }, "/networks": net(true), "/leavers": { available: true, on: true, can_change: true, kept: [] },
+  };
+  /** The license is read last, as it can be in a browser: the pages are there before it. */
+  async function pages(more: Record<string, object>, answer: object = company({ state: "frozen", waits })) {
+    const d = await boot(company(), { more });
+    d.run("AUTH_TOKEN = SESSION_AUTH"); // A token may not change "When somebody leaves".
+    for (const section of ["security", "logs", "sign-in"]) { await d.ctx.openSettings(section); for (let i = 0; i < 4; i++) await settle(); }
+    await d.ctx.loadSyncGroups();
+    d.will(answer);
+    await d.ctx.loadLicense();
+    const off = (id: string) => d.el(id).disabled;
+    const tag = (list: string, id: string) => new RegExp(`<(?:button|select)[^>]*id="${id}"[^>]*>`).exec(d.el(list).innerHTML)![0];
+    const drawnOff = (list: string, id: string) => / disabled/.test(tag(list, id));
+    return { ...d, off, tag, drawnOff };
+  }
+  const SWITCHES = ["settings-signin-save", "account-sync-create", "siem-new", "networks-on", "leavers-toggle"];
+
+  it("has the buttons off that would turn something on, also when the license is read last", async () => {
+    const d = await pages(none);
+    expect(SWITCHES.map(d.off)).toEqual([true, true, true, true, true]);
+    expect(["app-rule-0", "app-rule-1"].map((id) => d.drawnOff("app-rules-list", id))).toEqual([true, true]);
+    expect([d.drawnOff("sync-groups-list", "sync-group-0"), d.drawnOff("sync-groups-list", "sync-group-1"), d.drawnOff("sync-waiting-list", "sync-waiting-0")]).toEqual([true, false, true]);
+    // What takes away or changes stays.
+    expect([d.off("network-new"), d.off("settings-google-save")]).toEqual([false, false]);
+    expect(d.drawnOff("networks-list", "network-remove-0")).toBe(false);
+    // Enter in a field saves without the button.
+    for (const [name, value] of [["ISSUER", "https://id.example.test"], ["CLIENT_ID", "id"], ["CLIENT_SECRET", "s"]]) d.el(`settings-field-OIDC_${name}`).value = value;
+    await d.ctx.saveSignInSetup();
+    expect(d.sent.filter((r) => r.method === "PUT")).toEqual([]);
+    // And with a license all of it is back.
+    d.will(company({ state: "licensed", license: yearly }));
+    await d.ctx.loadLicense();
+    expect(SWITCHES.map(d.off)).toEqual([false, false, false, false, false]);
+    await d.ctx.saveSignInSetup();
+    expect(d.sent.filter((r) => r.method === "PUT")).toHaveLength(3);
+    expect(d.el("app-rules-list").innerHTML + d.el("sync-groups-list").innerHTML + d.el("sync-waiting-list").innerHTML).not.toContain(" disabled");
+  });
+
+  it("leaves on what changes, repairs or ends something that is on", async () => {
+    const d = await pages(some);
+    expect(SWITCHES.map(d.off)).toEqual([false, false, false, false, false]);
+    expect(["app-rule-0", "app-rule-1"].map((id) => d.drawnOff("app-rules-list", id))).toEqual([false, false]);
+    expect(["siem-pause-s1", "siem-test-s1", "siem-remove-s1", "siem-pause-s2", "siem-remove-s2"].map((id) => d.drawnOff("siem-list", id))).toEqual([false, false, false, true, false]);
+    // A linked group can only be let go of.
+    const menu = /id="sync-group-1"[^]*?<\/select>/.exec(d.el("sync-groups-list").innerHTML)![0];
+    expect(menu).toMatch(/<option value="">/);
+    expect(menu).toMatch(/<option value="l-1" selected>/);
+    expect(menu).toMatch(/<option value="l-2" disabled>/);
+  });
+
+  it("lets a set time be made longer or ended, and no shorter", async () => {
+    const d = await pages(some);
+    d.ctx.openRetentionForm(0);
+    expect(d.off("retention-save")).toBe(true);
+    d.ctx.openRetentionForm(1);
+    const typed = (days: string) => { d.el("retention-days").value = days; d.ctx.changeRetentionDays(); return d.off("retention-save"); };
+    expect([typed("90"), typed("120"), typed("60"), typed("")]).toEqual([false, false, true, false]);
+    expect(d.off("retention-off")).toBe(false);
+  });
+
+  it("names the words above as the reason", async () => {
+    const d = await pages({ ...none, "/siem/streams": some["/siem/streams"] });
+    const notes = [...HTML.matchAll(/<p class="digest-note license-note" id="([^"]+)"/g)].map((m) => m[1]);
+    expect(notes).toHaveLength(8);
+    const reason = (html: string) => /aria-describedby="([^"]*)"/.exec(html)?.[1].split(" ")[0];
+    const inPage = (id: string) => reason(new RegExp(`<[^>]*id="${id}"[^>]*>`).exec(HTML)![0]);
+    const said = [...SWITCHES, "retention-save"].map(inPage).concat(reason(d.tag("app-rules-list", "app-rule-0")), reason(d.tag("sync-groups-list", "sync-group-0")), reason(d.tag("sync-waiting-list", "sync-waiting-0")), reason(d.tag("siem-list", "siem-pause-s2")));
+    expect(new Set(said)).toEqual(new Set(notes));
+  });
+
+  it("changes nothing for a family or while nothing waits", async () => {
+    for (const answer of [FAMILY, company({ state: "reminder", daysLeft: 3 }), unsaid("reminder")]) expect(SWITCHES.map((await pages(none, answer)).off)).toEqual([false, false, false, false, false]);
   });
 });
 

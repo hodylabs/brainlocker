@@ -62,7 +62,7 @@ function aiAppRow(app) {
   return `<div class="team-open-row passkey-row">
     <i class="ti ti-plug"></i>
     <div class="passkey-about"><div class="team-name">${escHtml(aiAppName(app))}</div><div class="team-sub">${escHtml(about)}</div></div>
-    <button class="digest-btn danger" type="button" aria-label="${escHtml(`${t('aiApps.disconnect')}: ${aiAppName(app)}, ${aiAppLeadsTo(app)}`)}" onclick="askDisconnectAiApp('${escAttr(app.id)}')">${escHtml(t('aiApps.disconnect'))}</button>
+    <button class="digest-btn danger" type="button" aria-label="${escHtml(`${t('aiApps.disconnect')}: ${aiAppName(app)}, ${aiAppLeadsTo(app)}`)}" data-onclick="askDisconnectAiApp('${escAttr(app.id)}')">${escHtml(t('aiApps.disconnect'))}</button>
   </div>`
 }
 

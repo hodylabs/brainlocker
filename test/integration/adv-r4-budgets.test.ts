@@ -172,7 +172,8 @@ describe("R4-B1 (re-graded MINOR): the whole scheduled() invocation's real cost,
     // volatility thresholds (STALE_AFTER_DAYS_VOLATILE/STATE), not only on a deferred-rows night.
     // MOVED 25 -> 26 (FX3 finding 2): runNightlyCleanup's unconditional PENDING_DELETES_KV_KEY read.
     // MOVED 26 -> 27: a locker without its own when-extraction position reads the shared one as well.
-    expect(L.kv.length).toBe(27);
+    // MOVED 27 -> 28: whether the check for notes that may disagree is on (src/runtime/night.ts).
+    expect(L.kv.length).toBe(28);
     // The cron makes no external (non-Cloudflare) fetches at all, so it is nowhere near the
     // separate 50-external-fetch cap either.
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -202,7 +203,8 @@ describe("R4-B1 (re-graded MINOR): the whole scheduled() invocation's real cost,
     // MOVED 21 -> 22 (T-0089.2.3): the staleness pass now resolves config every night.
     // MOVED 22 -> 23 (FX3 finding 2): runNightlyCleanup's unconditional PENDING_DELETES_KV_KEY read.
     // MOVED 23 -> 24: the same read.
-    expect(L.kv.length).toBe(24);
+    // MOVED 24 -> 25: whether the check for notes that may disagree is on.
+    expect(L.kv.length).toBe(25);
   });
 });
 

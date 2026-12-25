@@ -34,6 +34,13 @@ describe.each(["runVectorize", "indexRestored"])("%s", (fn) => {
   });
 });
 
+it("restored notes: after a request that failed the button can be pressed again, and only its own action runs", async () => {
+  const page = await boot((req) => (req.path === "/vectorize-pending" ? { status: 500, body: {} } : undefined));
+  const btn = page.el("batch-btn");
+  await page.ctx.indexRestored(btn);
+  expect([btn.disabled, btn.onclick]).toEqual([false, undefined]);
+});
+
 it("Settings > Upkeep gives the number, the likely reason and the help link", async () => {
   const page = await boot(() => undefined);
   page.ctx.renderVectorizeSection(3);

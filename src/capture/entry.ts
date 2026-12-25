@@ -5,7 +5,8 @@ import { inferEdgesOnWrite } from "../graph/edges";
 import { getStatus, withStatus, type MemoryStatus } from "../memory/status";
 import { extractHashtags } from "../text/hashtags";
 import { classifyThenInfer, scheduleClassifyAndTag } from "./classify";
-import { checkDuplicateAndContradiction } from "./duplicate";
+import { queuePairs } from "../contradictions/pairs";
+import { checkDuplicateAndContradiction, type CloseNote } from "./duplicate";
 import { auditEvent, type AuditChannel, type ChangeContext } from "../lib/audit";
 import { deleteStaleVectors, embedContextForRow, reembedOrThrow, discardUpload, storeEntry } from "./store";
 import { textAtSql } from "../memory/entry-columns";
@@ -92,8 +93,8 @@ export function buildEntryFilterQuery(params: {
 
 export type CaptureResult = (
   | { status: "blocked"; matchId: string; score: number }
-  | { status: "stored"; id: string; tags: string[]; held?: HeldInfo }
-  | { status: "flagged"; id: string; matchId: string; score: number; held?: HeldInfo }
+  | { status: "stored"; id: string; tags: string[]; held?: HeldInfo; close?: CloseNote }
+  | { status: "flagged"; id: string; matchId: string; score: number; held?: HeldInfo; close?: CloseNote }
   | {
     status: "contradiction"; id: string; resolvedConflict: string; reason?: string;
     /** Which window closed (T-0089.2.1): the conflicting row ("older"), or the late-told newcomer ("newer"). */
@@ -311,7 +312,8 @@ export async function captureEntry(
   // lands as a standalone row instead (finding #1 already refuses to commit a merge for one
   // anyway), which is the smaller loss next to sending unscanned text into an AI call.
   const checked = await checkDuplicateAndContradiction(
-    c, env, cfg, writeCtx.workspaceId, ctx, { skipModelCall: decision.hold || opts.standalone || opts.alwaysNew, digestTags: opts.systemWrite === "digest" ? tags.map(tag => tag.trim().toLowerCase()) : undefined },
+    c, env, cfg, writeCtx.workspaceId, ctx, { skipModelCall: decision.hold || opts.standalone || opts.alwaysNew, digestTags: opts.systemWrite === "digest" ? tags.map(tag => tag.trim().toLowerCase()) : undefined,
+      closeTo: cfg.NOTICE_CONTRADICTIONS === "on" && opts.systemWrite === undefined && !decision.hold && !opts.standalone ? t : undefined },
   );
   const { contradiction, mergeAction } = checked;
   const found = opts.alwaysNew && checked.duplicate.status === "blocked" ? { ...checked.duplicate, status: "flagged" as const } : checked.duplicate;
@@ -777,13 +779,18 @@ export async function captureEntry(
   classifyThenInfer(id, c, env, ctx, cfg, kind =>
     inferEdgesOnWrite(id, neighbors, env, { suppressId, newKind: kind }));
 
+  if (checked.close.length) {
+    ctx.waitUntil(queuePairs(env, id, checked.close.map(n => n.id)).catch(e => console.error("Queueing notes that may disagree failed (non-fatal):", e)));
+  }
+  // A key that only saves is not told what is there.
+  const close = checked.close.length && !opts.alwaysNew ? { close: checked.close[0] } : {};
   if (dup.status === "flagged") {
-    return withT7({ status: "flagged", id, matchId: dup.matchId, score: dup.score });
+    return withT7({ status: "flagged", id, matchId: dup.matchId, score: dup.score, ...close });
   }
 
   // finalTags is what actually landed on the row — hashtags pulled out of the
   // content, plus anything the caller passed. The dashboard shows it back as a
   // capture receipt, so a person can see what the brain did with what they
   // wrote rather than trusting it silently.
-  return withT7({ status: "stored", id, tags: finalTags });
+  return withT7({ status: "stored", id, tags: finalTags, ...close });
 }

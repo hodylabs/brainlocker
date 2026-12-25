@@ -44,6 +44,7 @@ import { handleSiemRoutes } from "../siem/routes";
 import { handleAccessLogRoutes } from "../access-log/routes";
 import { handleHoldRoutes } from "../hold/routes";
 import { handleAllLockersRoutes } from "../people/lockers";
+import { handleEraseRoutes } from "../people/erase";
 import { handlePeopleRoutes } from "../people/role";
 import { handleRetentionRoutes } from "../retention/routes";
 import { handleBackupStorageRoutes } from "../backup/routes";
@@ -79,6 +80,7 @@ const routeHandlers: RouteHandler[] = [
   handleIntegrationsRoutes,
   handleAdminRoutes,
   handlePeopleRoutes,
+  handleEraseRoutes,
   handleAllLockersRoutes,
   handlePushRoutes,
   handleBriefRoutes,

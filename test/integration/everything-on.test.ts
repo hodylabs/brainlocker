@@ -19,6 +19,7 @@ vi.mock("agents/mcp", async () => {
 import { alertNewApp } from "../../src/family/alerts";
 import { runBackup } from "../../src/backup/run";
 import { enqueueNotice, readAhead, type DrainBudget } from "../../src/notify/outbox";
+import { runNight } from "../../src/runtime/night";
 import { deliverStreams } from "../../src/siem/deliver";
 import { openD1 } from "../eval/d1";
 import { DAY, DESIGN, FIELD, HOUR, makeEverything, OLD, type Everything } from "../helpers/everything-on";
@@ -50,6 +51,14 @@ const to = (hosts: Record<string, number>, name: string) => Object.entries(hosts
 /** A notice for one person with an address and no device: one email. */
 const notice = (id: string) => enqueueNotice(
   t.w.env, { type: "approval_result", requestId: id, result: "approved", teamId: DESIGN, teamName: "Design", url: "https://brain.example" }, { userIds: [t.ada.id] });
+/** A night, and what the hourly run does of it half an hour later: the part that is only there when its setting is on. */
+async function wholeNight() {
+  await t.cron(NIGHTLY);
+  const place = await one<{ value: string }>(`SELECT value FROM sign_in_state WHERE name = 'NIGHT' AND json_extract(value, '$.part') IS NOT NULL`);
+  const work: Promise<unknown>[] = [];
+  if (place) await runNight(t.w.env, { waitUntil: (p: Promise<unknown>) => { work.push(p); } } as unknown as ExecutionContext, place.value);
+  await Promise.all(work);
+}
 const oldReads = (count: number) => t.fill("access_events", Array.from({ length: count }, (_, i) => (
   { created_at: Date.now() - 40 * DAY + i, actor_id: t.ada.id, action: "search", channel: "api", client: "", workspace_ids: "[]", entry_ids: "[]", words: "", count: 1 })));
 /** What switching everything on left to send is not what these tests are about. */
@@ -121,14 +130,14 @@ describe("many nights in a row", () => {
     await start({ on: true });
     await t.w.run(`UPDATE entries SET tags = '[]' WHERE tags LIKE '%"topic-%'`); // a digest would count as a change
     t.meter.breaks = (sql) => /FROM entries e WHERE e\.workspace_id = \?1 AND \(e\.created_at, e\.id\) > /.test(sql); // the first thing a deletion reads
-    for (let night = 0; night < 4; night++) await t.cron(NIGHTLY);
+    for (let night = 0; night < 4; night++) await wholeNight();
     expect(await n(`workspaces WHERE id = ?`, OLD)).toBe(1);
     expect([await old(t.w.team), await old(DESIGN)]).toEqual([0, 0]);
     // Under a hold: a locker, and what one person wrote.
     expect(await old(FIELD)).toBe(60);
     expect(await n(`entries WHERE id LIKE 'cy-%'`)).toBe(5);
     t.meter.breaks = null;
-    for (let night = 0; night < 8; night++) await t.cron(NIGHTLY);
+    for (let night = 0; night < 8; night++) await wholeNight();
     expect(await n(`workspaces WHERE id = ?`, OLD)).toBe(0);
     expect(await n(`entries WHERE id LIKE 'old-%'`)).toBe(120); // at home with who wrote them
   });
@@ -139,13 +148,13 @@ describe("many nights in a row", () => {
     const summed = () => n(`entries WHERE workspace_id = ? AND tags LIKE '%"rolled-up"%'`, DESIGN);
     await t.w.run(`UPDATE workspaces SET retention_days = 0`);
     await t.w.run(`UPDATE entries SET tags = '[]' WHERE workspace_id <> ? AND tags LIKE '%"topic-%'`, DESIGN);
-    for (let night = 0; night < 16 && !await summed(); night++) await t.cron(NIGHTLY); // until it is this locker's night
+    for (let night = 0; night < 16 && !await summed(); night++) await wholeNight(); // until it is this locker's night
     expect(await summed()).toBe(60);
     await t.w.run(`UPDATE workspaces SET retention_days = 30, retention_from = 1 WHERE id = ?`, DESIGN);
-    for (let night = 0; night < 2; night++) await t.cron(NIGHTLY);
+    for (let night = 0; night < 2; night++) await wholeNight();
     expect(await summed()).toBe(60);
     vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 31 * DAY });
-    await t.cron(NIGHTLY);
+    await wholeNight();
     expect(await summed()).toBe(0);
   });
 
@@ -154,7 +163,7 @@ describe("many nights in a row", () => {
     await t.holdAll();
     const all = () => t.w.rows(`SELECT (SELECT COUNT(*) FROM entries WHERE source = 'api') AS notes, (SELECT COUNT(*) FROM entries_trash) AS trash, (SELECT COUNT(*) FROM workspaces) AS lockers`);
     const before = await all();
-    for (let night = 0; night < 3; night++) await t.cron(NIGHTLY);
+    for (let night = 0; night < 3; night++) await wholeNight();
     expect(await all()).toEqual(before);
   });
 });
@@ -180,12 +189,12 @@ describe("one part of the night fails", () => {
     const all = { trash: 50, "sign-ins": 1, retention: 35 }; // the notes held for review are as old as the rest
     let broken = 0;
     t.meter.breaks = (sql) => PARTS[part].test(sql) && ++broken > 0;
-    await t.cron(NIGHTLY);
+    await wholeNight();
     expect(broken).toBeGreaterThan(0);
     expect(await done()).toEqual({ ...all, ...(part in all && { [part]: 0 }) });
     expect(await n(`workspaces WHERE id = ?`, OLD) && await n(`entries WHERE workspace_id = ?`, OLD)).toBeLessThan(15 * 2); // its deletion went on
     t.meter.breaks = null;
-    for (let night = 0; night < 2; night++) await t.cron(NIGHTLY);
+    for (let night = 0; night < 2; night++) await wholeNight();
     expect(await done()).toEqual(all);
     expect((await one<any>(`SELECT SUM(json_extract(payload, '$.count')) AS told FROM admin_events WHERE event = 'retention_applied'`)).told).toBe(35);
     expect(await n(`entry_events WHERE event = 'deleted'`)).toBe(35);

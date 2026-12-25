@@ -24,7 +24,7 @@ const MAX_STREAMS = 3;
 const MAX_NAME = 60;
 const DAY_MS = 24 * 3600_000;
 const MAX_DAYS = 31;
-// shortcut: a page is one of the 50 database calls a request has on the free plan, two for an Auditor, so past about 45,000 rows, or 20,000, the download breaks off there; let the file go on from a cursor when somebody has that many.
+// A page is one of the 50 database calls a request has on the free plan, two for an Auditor: about 45,000 rows, or 20,000. Then the file says so and where to go on.
 const PAGE_ROWS = 1000;
 const STREAM_PATH = /^\/siem\/streams\/([A-Za-z0-9-]{1,64})(\/test)?$/;
 
@@ -217,6 +217,14 @@ const csvLine = (e: ActivityEvent) => [
   e.id, e.at, e.source, e.event, e.actor.id, e.actor.name, e.subject?.id ?? null, e.subject?.name ?? null, e.locker?.id ?? null, e.locker?.name ?? null, e.app, JSON.stringify(e.detail),
 ].map(cell).join(",") + "\r\n";
 
+/** Where a file goes on: the kind of event, the last row of it that was read, and the end of the period as the first part had it. */
+const CURSOR = /^(admin|note|access)\.(\d{1,15})\.(\d{1,15})\.(\d{1,15})$/;
+/** The last line of a file that stops early. Never the ID of an event, which starts with its source. */
+const stopped = (after: string): ActivityEvent => ({
+  id: `incomplete:${after}`, at: new Date().toISOString(), source: after.split(".")[0] as ActivityEvent["source"], event: "download_incomplete",
+  actor: { id: null, name: null }, subject: null, locker: null, app: null, detail: { after },
+});
+
 /** The file, read and sent a page at a time, for the owner or for `auditor`. First the admin events, then the notes', then who read what; each part by time. */
 async function download(env: Env, actorId: string, query: URLSearchParams, auditor?: Identity): Promise<Response> {
   const format = query.get("format") ?? "jsonl";
@@ -225,28 +233,42 @@ async function download(env: Env, actorId: string, query: URLSearchParams, audit
   const end = readTime(query.get("to"), true);
   if (from === null || end === null || end <= from) return bad("from and to must be dates such as 2026-01-31, with from before to", "bad_period");
   if (end - from > MAX_DAYS * DAY_MS) return bad(`One file covers at most ${MAX_DAYS} days`, "too_long");
-  const until = Math.min(end, Date.now());
+  const resume = query.get("after");
+  const [, kind, at, row, last] = CURSOR.exec(resume ?? "") ?? [];
+  // Inside the period asked for, which is the one the activity log names.
+  if (resume !== null && !(Number(at) >= from && Number(last) <= Math.min(end, Date.now()))) return bad("after must be what the last line of the file before it says", "bad_after");
+  const until = resume === null ? Math.min(end, Date.now()) : Number(last);
   const day = (at: number) => new Date(at).toISOString().slice(0, 10);
   // Before the first byte, so a file nobody finished downloading is on record too.
   await writeAdminEvent(env, { actorId, event: "activity_downloaded", payload: { from: new Date(from).toISOString(), to: new Date(end).toISOString(), format } });
 
   const line = format === "csv" ? csvLine : (e: ActivityEvent) => `${JSON.stringify(e)}\n`;
   const utf8 = new TextEncoder();
-  let part = 0;
+  let part = Math.max(0, SOURCES.findIndex((s) => s === kind));
   const start = { at: from, cursor: 0 }; // no row has rowid 0
-  let after = start;
+  let after = resume === null ? start : { at: Number(at), cursor: Number(row) };
+  let pages = 0;
   const body = new ReadableStream<Uint8Array>({
-    start(controller) { if (format === "csv") controller.enqueue(utf8.encode(CSV_HEAD)); },
-    // An error here breaks the download off, so a short file never looks complete.
+    start(controller) { if (format === "csv" && resume === null) controller.enqueue(utf8.encode(CSV_HEAD)); },
+    // A page that cannot be read ends the file with a line that says so. Without any page, or once the role is gone, the download breaks off.
     async pull(controller) {
       while (part < SOURCES.length) {
         const source = SOURCES[part];
         const read = rowsBetween(env, source, after, until, PAGE_ROWS);
         // With each page, whether they still have the role and which shared lockers they are in now (openTeams): the file can take a while.
-        const [{ results: rows = [] }, still] = auditor
-          ? await env.DB.batch<any>([read, env.DB.prepare(`SELECT (SELECT json_group_array(w.id) FROM memberships m JOIN workspaces w ON w.id = m.workspace_id AND w.kind = 'company' AND w.deleting = ''
+        const answer = await (auditor
+          ? env.DB.batch<any>([read, env.DB.prepare(`SELECT (SELECT json_group_array(w.id) FROM memberships m JOIN workspaces w ON w.id = m.workspace_id AND w.kind = 'company' AND w.deleting = ''
               WHERE m.user_id = users.id AND NOT ${teamClosedSql("w.id")}) AS lockers FROM users WHERE id = ? AND role = ? AND ${ACTIVE("users")} AND NOT ${FAMILY_SQL}`).bind(actorId, auditor.orgRole)])
-          : [await read.all<any>()];
+          : read.all<any>().then((page) => [page])).catch((e) => {
+          if (!pages) throw e;
+          console.error("the activity log file stops early:", e);
+        });
+        if (!answer) {
+          controller.enqueue(utf8.encode(line(stopped([source, after.at, after.cursor, until].join(".")))));
+          break;
+        }
+        pages++;
+        const [{ results: rows = [] }, still] = answer;
         if (still && !still.results?.length) throw new Error("The role ended while the file was being made");
         const lockers: string[] | undefined = still && JSON.parse(still.results[0].lockers);
         const last = rows.at(-1);

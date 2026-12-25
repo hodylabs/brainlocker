@@ -241,6 +241,38 @@ describe("the download", () => {
     expect(d.sent.at(-1)!.url).toBe(`${ORIGIN}/siem/download?from=2026-12-01&to=2026-12-31&format=csv`);
     expect(saved).toEqual([["when,who\n", "brainlocker-activity-2026-12-01-2026-12-31.csv", "text/csv"]]);
   });
+
+  describe("of a long file", () => {
+    const stop = (after: string, format: string) => (format === "csv" ? `"incomplete:${after}","2026-12-01",""\r\n` : `{"id":"incomplete:${after}","detail":{}}\n`);
+    const run = async (format: string, rest: Reply, locale?: "it") => {
+      const d = await boot("owner", { ...(locale && { locale }), handle: (r: any) => {
+        if (r.path !== "/siem/download") return undefined;
+        const after = new URL(r.url).searchParams.get("after");
+        return after === null ? { body: `one\n${stop("admin.1.2.3", format)}` } : after === "admin.1.2.3" ? { body: `two\n${stop("note.4.5.3", format)}` } : rest;
+      } } as any);
+      const saved: string[] = [];
+      d.ctx.downloadTextFile = (_doc: unknown, text: string) => void saved.push(text);
+      d.el("download-from").value = d.el("download-to").value = "2026-12-01"; d.el("download-format").value = format;
+      await d.ctx.downloadActivity();
+      return { saved, error: d.el("download-error").textContent, asked: d.sent.filter((r) => r.path === "/siem/download").length };
+    };
+
+    it.each(["csv", "jsonl"])("puts the parts together, without the lines between them (%s)", async (format) => {
+      expect(await run(format, { body: "three\n" })).toEqual({ saved: ["one\ntwo\nthree\n"], error: "", asked: 3 });
+      // Nothing more was left.
+      expect((await run(format, { body: "" })).saved).toEqual(["one\ntwo\n"]);
+    });
+
+    it("keeps what came when the rest does not, and says so on the screen", async () => {
+      const kept = [`one\ntwo\n${stop("note.4.5.3", "csv")}`];
+      expect(await run("csv", { status: 500, body: {} })).toEqual({ saved: kept, error: "The file is not complete. Its last line says so. Pick fewer days, or try again in a moment.", asked: 3 });
+      expect((await run("csv", { status: 500, body: {} }, "it")).error).toContain("Il file non è completo");
+    });
+
+    it("saves nothing once the role has ended", async () => {
+      expect((await run("csv", { status: 404, body: {} })).saved).toEqual([]);
+    });
+  });
 });
 
 describe("the switches", () => {

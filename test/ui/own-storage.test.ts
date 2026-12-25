@@ -41,6 +41,9 @@ const about = (d: any) => d.el("storage-about").innerHTML;
 const buttons = (d: any) => ["new", "test", "run", "change", "off", "save", "cancel"].filter((id) => !d.el(`storage-${id}`).hidden);
 const FIELDS = ["endpoint", "region", "bucket", "folder", "key_id", "secret_key"];
 const fields = (d: any) => FIELDS.map((name) => d.el(`storage-field-${name}`).value);
+const KEY = "8f1c02d97ab35e6640d8c7f3a1925b0e6dc4381f97ea52b08b6c2dfe03714a95", KEY_ID = "daabdf373bb180a5";
+const parts = (d: any) => ["key-saved", "key-new", "know", "know-encrypted"].filter((id) => !d.el(`storage-${id}`).hidden);
+const tick = (d: any, id: string, on = true) => { d.el(id).checked = on; d.ctx.syncStorageKey(); };
 const type = (d: any, values: Record<string, string>) => { for (const [k, v] of Object.entries(values)) d.el(`storage-field-${k}`).value = v; d.ctx.syncStorageKeys(); };
 const NEW = { endpoint: "https://s3.example", region: "eu-1", bucket: "quill-backup", folder: "", key_id: "AKID", secret_key: "typed-secret" };
 
@@ -114,7 +117,7 @@ describe("the form", () => {
     d.el("storage-every").value = "week";
     d.el("storage-locker-ws-work").checked = true;
     await d.ctx.saveOwnStorage();
-    expect(d.writes()).toEqual([["PUT", "/backup-storage", { ...NEW, every: "week", lockers: ["ws-work"], my_locker: false }]]);
+    expect(d.writes()).toEqual([["PUT", "/backup-storage", { ...NEW, every: "week", lockers: ["ws-work"], my_locker: false, encrypt: false }]]);
     expect([d.el("storage-form").hidden, fields(d), line(d), d.el("storage-test").focused, d.toasts.at(-1)!.message]).toEqual([true, Array(6).fill(""), ["", "On"], 1, "Saved. A backup starts within the hour."]);
   });
 
@@ -148,7 +151,7 @@ describe("the form", () => {
     type(d, { endpoint: "https://S3.example/", folder: "new" });
     expect(d.el("storage-keys-note").textContent).toBe("Leave both keys empty to keep the saved ones.");
     await d.ctx.saveOwnStorage();
-    expect(d.writes()).toEqual([["PUT", "/backup-storage", { endpoint: "https://S3.example/", region: "eu-1", bucket: "quill-backup", folder: "new", every: "week", lockers: ["ws-shop"], my_locker: false }]]);
+    expect(d.writes()).toEqual([["PUT", "/backup-storage", { endpoint: "https://S3.example/", region: "eu-1", bucket: "quill-backup", folder: "new", every: "week", lockers: ["ws-shop"], my_locker: false, encrypt: false }]]);
   });
 
   it("says when saving would leave out a locker that cannot be picked here", async () => {
@@ -244,6 +247,77 @@ it("a member who signs in after the owner, without a new page, sees no line and 
   await settle();
   await settle();
   expect([line(d), d.asked().length - before, d.el("settings-section-backup").hidden, d.el("backup-page").hidden, about(d)]).toEqual([null, 0, false, true, ""]);
+});
+
+describe("encryption", () => {
+  it("is off by itself; a key is made here, copied, and has to be stored before anything is sent", async () => {
+    const copied: string[] = [];
+    const d = await boot("owner");
+    d.ctx.navigator.clipboard = { writeText: async (text: string) => void copied.push(text) };
+    d.ctx.openStorageForm();
+    expect([d.el("storage-encrypt").checked, parts(d)]).toEqual([false, ["know"]]);
+    type(d, NEW);
+    d.el("storage-mine").checked = true;
+    tick(d, "storage-encrypt");
+    expect(parts(d)).toEqual(["key-new", "know-encrypted"]);
+    await d.ctx.saveOwnStorage();
+    expect([d.el("storage-error").textContent, d.el("storage-field-encryption_key").focused]).toEqual([d.ctx.t("ownStorage.keyFormat"), 1]);
+    d.ctx.makeStorageKey();
+    const key = d.el("storage-field-encryption_key").value;
+    expect(key).toMatch(/^[0-9a-f]{64}$/);
+    await d.ctx.copyStorageKey();
+    await d.ctx.saveOwnStorage();
+    expect([copied, d.el("storage-error").textContent, d.writes()]).toEqual([[key], d.ctx.t("ownStorage.keyStoreFirst"), []]);
+    // Another key needs its own yes.
+    d.el("storage-key-stored").checked = true;
+    d.ctx.makeStorageKey();
+    expect([d.el("storage-key-stored").checked, d.el("storage-field-encryption_key").value === key]).toEqual([false, false]);
+    // So does a key that was changed by hand: the field itself says so.
+    d.el("storage-key-stored").checked = true;
+    const typing = /id="storage-field-encryption_key"[^>]* data-oninput="(\w+)\(\)"/.exec(HTML)?.[1];
+    d.el("storage-field-encryption_key").value = KEY;
+    d.ctx[typing!]();
+    expect(d.el("storage-key-stored").checked).toBe(false);
+    await d.ctx.saveOwnStorage();
+    expect([d.el("storage-error").textContent, d.writes()]).toEqual([d.ctx.t("ownStorage.keyStoreFirst"), []]);
+    d.el("storage-key-stored").checked = true;
+    const last = d.el("storage-field-encryption_key").value;
+    await d.ctx.saveOwnStorage();
+    expect(d.writes()).toEqual([["PUT", "/backup-storage", { ...NEW, encryption_key: last, every: "day", lockers: [], my_locker: true, encrypt: true }]]);
+    expect([d.el("storage-field-encryption_key").value, d.el("storage-key-stored").checked]).toEqual(["", false]);
+  });
+
+  it("says which key is in use, keeps it, and sends a key only after Use another key", async () => {
+    const d = await boot("owner", { state: saved({ encrypted: KEY_ID, my_locker: true }) });
+    expect(about(d)).toContain(`Encrypted with the key ${KEY_ID}.`);
+    d.ctx.openStorageForm();
+    expect([d.el("storage-encrypt").checked, parts(d)]).toEqual([true, ["key-saved", "know-encrypted"]]);
+    await d.ctx.saveOwnStorage();
+    expect(d.writes().at(-1)![2]).toMatchObject({ encrypt: true });
+    expect(d.writes().at(-1)![2]).not.toHaveProperty("encryption_key");
+    d.ctx.showOwnStorage(saved({ encrypted: KEY_ID, my_locker: true }));
+    d.ctx.openStorageForm();
+    d.ctx.changeStorageKey();
+    type(d, { encryption_key: KEY });
+    d.el("storage-key-stored").checked = true;
+    // Unticked again: the typed key does not go out.
+    tick(d, "storage-encrypt", false);
+    expect(parts(d)).toEqual(["know"]);
+    await d.ctx.saveOwnStorage();
+    expect(d.writes().at(-1)![2]).toMatchObject({ encrypt: false });
+    expect(d.writes().at(-1)![2]).not.toHaveProperty("encryption_key");
+  });
+
+  it("when the Worker needs the key again, the field for it opens", async () => {
+    const d = await boot("owner", { state: saved({ encrypted: KEY_ID, my_locker: true }), handle: (r) => (r.method === "PUT" ? { status: 400, body: { ok: false, error: "Enter the key that encrypts the backup", code: "backup_key_needed" } } : undefined) });
+    d.ctx.openStorageForm();
+    await d.ctx.saveOwnStorage();
+    expect([parts(d), d.el("storage-error").textContent]).toEqual([["key-new", "know-encrypted"], "Enter the key that encrypts the backup"]);
+  });
+
+  it("the page says that nobody opens it without the key, and who could still get at the key", () => {
+    for (const text of ["Without this key nobody can open the backup, us included.", "whoever controls the Cloudflare account could still get at it"]) expect(HTML).toContain(text);
+  });
 });
 
 it("speaks Italian", async () => {

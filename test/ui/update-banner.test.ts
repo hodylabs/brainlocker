@@ -152,7 +152,7 @@ describe("update banner", () => {
   it("leads whoever can update to the button in Settings, and does not speak of a redeploy", async () => {
     const ctx = load({ latest: "4.1.0", me: { profile: { owner: true, settingsOwner: true } } });
     await ctx.renderUpdateBanner(full("4.0.4"));
-    expect(banner(ctx).innerHTML).toContain('onclick="openUpdateSettings()"');
+    expect(banner(ctx).innerHTML).toContain('data-onclick="openUpdateSettings()"');
     expect(banner(ctx).innerHTML).not.toMatch(/\/help\/updating|[Rr]edeploy/);
   });
 

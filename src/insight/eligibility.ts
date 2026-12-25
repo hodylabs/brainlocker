@@ -26,7 +26,7 @@ export const MIN_INSIGHT_CONTENT_CHARS = 80;
 export const INTEGRATION_SOURCES = MIRRORED_SOURCES;
 
 /** Written by the brain about itself. Reasoning over these compounds drift. */
-const MACHINE_TAGS = new Set(["synthesized", "auto-pattern", "auto-insight"]);
+export const MACHINE_TAGS = new Set(["synthesized", "auto-pattern", "auto-insight"]);
 
 /** Bookkeeping tags that mark an entry's role rather than its subject. */
 const BOOKKEEPING_TAGS = new Set([

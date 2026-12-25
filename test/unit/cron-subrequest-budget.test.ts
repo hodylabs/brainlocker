@@ -379,7 +379,8 @@ describe("nightly cron D1 subrequest cost", () => {
     // SELECT). The whole night with a locker, that pass included, is pinned in adv-r4-budgets.test.ts.
     // MOVED 27 -> 40: the night writes its place down before each of its 11 parts, reads it at the start and
     // deletes it at the end (src/runtime/night.ts), so that an ended night goes on in the hourly runs.
-    expect(statements.length).toBe(40);
+    // MOVED 40 -> 41: one KV read, whether the check for notes that may disagree is on (src/runtime/night.ts).
+    expect(statements.length).toBe(41);
   });
 
   it("keeps a sweep night (the weekly dangling-edge sweep runs) inside the free-plan D1 budget", async () => {
@@ -415,7 +416,8 @@ describe("nightly cron D1 subrequest cost", () => {
     // MOVED 31 -> 28: no when pass on a night without a locker, as above.
     // MOVED 28 -> 41: the night writes its place down before each of its 11 parts, reads it at the start and
     // deletes it at the end (src/runtime/night.ts), so that an ended night goes on in the hourly runs.
-    expect(statements.length).toBe(41);
+    // MOVED 41 -> 42: one KV read, whether the check for notes that may disagree is on (src/runtime/night.ts).
+    expect(statements.length).toBe(42);
   });
 
   // The other FTS night shape: ready already latched, so the backfill is
@@ -470,7 +472,8 @@ describe("nightly cron D1 subrequest cost", () => {
     // MOVED 32 -> 29: no when pass on a night without a locker, as above.
     // MOVED 29 -> 42: the night writes its place down before each of its 11 parts, reads it at the start and
     // deletes it at the end (src/runtime/night.ts), so that an ended night goes on in the hourly runs.
-    expect(statements.length).toBe(42);
+    // MOVED 42 -> 43: one KV read, whether the check for notes that may disagree is on (src/runtime/night.ts).
+    expect(statements.length).toBe(43);
   });
 
   it("pins the pending-delete drain's worst night: one list, then at most VECTORIZE_PENDING_DELETE_KEYS_PER_DRAIN keys", async () => {

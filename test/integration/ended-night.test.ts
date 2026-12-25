@@ -8,7 +8,9 @@ import { makeTrashEnv, seedTrashRows, type TrashEnv } from "../helpers/trash-env
 const NIGHTLY = "0 1 * * *", HOURLY = "30 * * * *", HOUR = 3_600_000, DAY = 24 * HOUR;
 const START = Date.UTC(2026, 6, 6, 1);
 const COUNTS = { digestsWritten: 0, linksInferred: 0, claimsFlagged: 0, insightsProposed: 0, whenExtracted: 0, whenJudged: 0, whenSkipped: 0 };
-const PARTS = 11, CLEANUP = 4, INDEXING = 4, FTS = 5;
+const PARTS = 12, CLEANUP = 4, INDEXING = 4, FTS = 5;
+/** The last part is left out, without a query, while its setting is off. */
+const DONE = PARTS - 1;
 
 let t: TrashEnv;
 beforeEach(async () => {
@@ -45,7 +47,7 @@ const marks = (calls: string[]) => calls.filter(c => c.includes("'NIGHT'") && c.
 describe("a nightly maintenance that is not ended", () => {
   it("does every part in one go and leaves nothing to go on with", async () => {
     const { calls } = await run(NIGHTLY);
-    expect(marks(calls)).toBe(PARTS);
+    expect(marks(calls)).toBe(DONE);
     expect(await place()).toBeNull();
     expect(await count("entries_trash")).toBe(0);
     expect(await count("entries WHERE vector_ids = '[]'")).toBe(0);
@@ -127,7 +129,7 @@ describe("the night's place", () => {
   it("a new night does the clean-up again and then goes on with the passes of one that was never finished", async () => {
     await setPlace({ part: FTS, rows: 9000 });
     const { calls } = await run(NIGHTLY);
-    expect(marks(calls)).toBe(CLEANUP + PARTS - FTS);
+    expect(marks(calls)).toBe(CLEANUP + DONE - FTS);
     expect(await count("entries_trash")).toBe(0);
     expect(calls.some(c => c.startsWith("vectorize.upsert"))).toBe(false);
     expect(await place()).toBeNull();
@@ -240,7 +242,7 @@ describe("a saved place that cannot be used", () => {
     await setPlace({});
     await t.sqlite.db.prepare(`UPDATE sign_in_state SET value = ? WHERE name = 'NIGHT'`).bind(typeof value === "string" ? value : JSON.stringify(value)).run();
     const { calls } = await run(NIGHTLY);
-    expect(marks(calls)).toBe(PARTS);
+    expect(marks(calls)).toBe(DONE);
     expect(await count("entries_trash")).toBe(0);
     expect(await place()).toBeNull();
   });

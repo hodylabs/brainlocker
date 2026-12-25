@@ -2,6 +2,80 @@
 
 What is new in Brain Locker, newest first. A version number has two parts: ours, then the Second Brain release it is built on, as in `0.2.0.4.2.4`. To install a new version, see [Updating](docs/help/updating.md).
 
+## 0.7.0
+
+Built on Second Brain 4.2.5. From that release come the clickable links and the idea of not paying for repeated failed sign-ins, both in our own form. The other parts were already here.
+
+**Search**
+
+- Search finds more of what you mean. It now looks for the meaning of your whole question, not of its three rarest words, and meaning counts for more beside exact words. In our test with 128 made-up questions kept aside for the end, the right note came first for 78 instead of 46, and was among the first five for 106 instead of 79.
+- Notes that match equally well no longer change places when you search again.
+- How often a word is in lockers you cannot see no longer plays a part in the order of your notes.
+- An old note that answers your question now comes before a new one that only shares a word with it. Asking for "latest", "status" or "now" still makes newer notes count for more.
+- The same question asked in other words, or by another AI app, finds the same first note more often: 38% of the time instead of 15%.
+- Nothing to set up, and the search index stays as it is. How often the ranking model is asked depends on your questions: in our tests from a tenth less to about half more of the daily AI allowance for each search.
+
+**Access log**
+
+- A line about Home names the shared notes that were on it, as search and lists do. Until now it had only their number.
+
+**Notes that may disagree**
+
+- A check that finds two notes that say different things, such as an old and a new Wi-Fi name. It is off until an admin turns it on in **Settings > Data and retention > AI use**. It never changes a note by itself.
+- When an AI app saves a note that is very close to an older one in the same locker, the answer names the older one, so the app can ask you.
+- At night, AI looks at up to 20 such pairs. The ones that seem to disagree are on Home under "Needs a decision", with three answers: the new one is right, the old one is right, both are fine. Each can be undone. If a note changed after you opened Home, nothing is done and you are asked again with the new text.
+- It uses about 250 AI units a night, and stops at a tenth of the daily limit.
+- It can be wrong. The settings page says how often it was in our test. See [Saving and finding](docs/help/saving-and-finding.md#save).
+
+**Backup**
+
+- The files of a backup to your own storage can be encrypted before they leave, with a key that you keep. Whoever controls the Cloudflare account could still get at it. It is off until the owner turns it on. **Restore from backup** asks for the key and opens the file in your browser, and a small script opens it without Brain Locker. See [Encrypt the files](docs/help/backup-and-restore.md#encrypt-the-files).
+
+**Security**
+
+- The dashboard runs scripts only from its own files, cannot be shown inside another page, and talks only to its own address and to GitHub for the version check. The browser enforces this.
+- The dashboard no longer connects to a Brain Locker at another address. If you had one saved, the sign-in page gives you a link to open it there.
+
+**People**
+
+- An admin can erase the name and email address of a removed person. The activity log then says "Removed person" and a number. Not while a legal hold covers them or their My Locker waits. See [Erase a removed person's name](docs/help/teams-and-approvals.md#erase-a-removed-persons-name).
+
+**For companies**
+
+- While a company waits for a license, the buttons that would be refused are off, on the pages of features for companies too, and the page says why. Changing, repairing and turning off what is on works as before. When you choose a role, Auditor and People manager say that they wait.
+- Somebody from your directory who waited for a license now has **Let in** in their line under **People** once there is one, and the line says that an admin can let them in.
+
+**Signing in**
+
+- **Changed:** nobody can remove their own last passkey if it is their last way in. An admin can still do it for them.
+- While the settings of single sign-on are incomplete for a moment, an app that somebody connected another way waits and is no longer disconnected.
+- When two People managers invite the same person at the same moment, the later link works.
+- While sign-in with a token is off and only Google is linked, the owner's own page under **People** shows "Remove Google" and no longer "Remove sign-in" as well. Both did the same.
+
+**Help**
+
+- [Privacy](docs/help/privacy.md) now says that the search index holds the full text of notes, and what the third store at Cloudflare holds. [Logs](docs/help/logs.md#download-the-activity-log) says that every admin can export what they see of the activity log.
+
+**Privacy**
+
+- The key that signs notifications is now encrypted like the other saved keys. It moves the next time a notification is sent, and your devices stay subscribed.
+- The help says how to keep the database of a new install in the EU or the US, and what stays outside. See [Getting started](docs/help/getting-started.md#keep-the-database-in-the-eu-or-the-us).
+
+**Everything else**
+
+- **Clickable links:** a new switch in **Settings > General** makes web addresses in notes open in a new tab. It is off, and counts for one browser. A link always shows the address it really opens. The idea and the first version are by [@robertovg](https://github.com/robertovg) in Second Brain. See [Links in notes](docs/help/saving-and-finding.md#links-in-notes).
+- **An old key that keeps trying** no longer costs database reads each time: after 50 refusals in a minute the same answer comes from memory. Nobody is refused because of their internet address. See [Failed sign-ins](docs/reference.md#failed-sign-ins).
+- Cards of very long notes with many brackets or blank lines appear faster.
+- The optional limit on new AI apps per address (`REGISTER_LIMIT`) now counts an IPv6 home or company as one.
+- People no longer says "Never used" about somebody who signs in with a passkey, Google, single sign-on or an AI app. When only their first sign-in is known, it says nothing.
+- An admin's Settings no longer ask for what only the owner gets, such as automatic updates.
+- A page in Settings with something left to do now says "To do". "Set up" there means that it is done.
+- A fact that became true today can also end today.
+- A long download of the activity log on the free plan goes on by itself until it is complete. If it cannot, the page and the last line of the file say so. Scripts: see `after` in the [reference](docs/reference.md).
+- After going back to an older version, a kind of notification that version does not know no longer holds up the others. This counts from this version on.
+- Account sync no longer changes the name of an account that was here first until the owner confirms it. Accounts linked with 0.3.3 or older go on as they were.
+- When account sync is refused because an address is taken, the answer says who can help.
+
 ## 0.6.0
 
 Built on Second Brain 4.2.4.

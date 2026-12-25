@@ -539,7 +539,7 @@ async function loadStandingFilter() {
   } catch {
     list.innerHTML =
       `<div class="empty-state"><i class="ti ti-wifi-off"></i><span>${escHtml(t('standing.filterLoadFailed'))}</span></div>` +
-      `<button type="button" class="digest-more" onclick="loadStandingFilter()">${escHtml(t('standing.tryAgain'))}</button>`
+      `<button type="button" class="digest-more" data-onclick="loadStandingFilter()">${escHtml(t('standing.tryAgain'))}</button>`
   }
 }
 
@@ -772,7 +772,7 @@ function makeRecentCard(entry, { selectable = true } = {}) {
   const selecting = selectable && hasOpenLockers() && selectMode
   const picked = selecting && selectedMemoryIds.has(entry.id)
   const selectBox = selecting
-    ? `<label class="card-select"><input type="checkbox" aria-label="${escAttr(t('memories.selectMemory', { title }))}" ${picked ? 'checked' : ''} onchange="toggleMemorySelection('${escAttr(entry.id)}', this.checked)" /></label>`
+    ? `<label class="card-select"><input type="checkbox" aria-label="${escAttr(t('memories.selectMemory', { title }))}" ${picked ? 'checked' : ''} data-onchange="toggleMemorySelection('${escAttr(entry.id)}', this.checked)" /></label>`
     : ''
   const card = document.createElement('div')
   card.className = 'memory-card' + (isSynthesized ? ' card--synthesized' : '') + (isRolledUp ? ' card--rolled-up' : '') + (isStale ? ' card--stale' : '') + (selecting ? ' memory-card--selecting' : '') + (picked ? ' memory-card--selected' : '')
@@ -780,7 +780,7 @@ function makeRecentCard(entry, { selectable = true } = {}) {
   card.innerHTML =
     selectBox +
     `
-<div class="card-content" role="button" tabindex="0" onkeydown="pressOnKey(event)" style="cursor: pointer;">
+<div class="card-content" role="button" tabindex="0" data-onkeydown="pressOnKey(event)" style="cursor: pointer;">
   <div class="card-title">${escHtml(title)}</div>
   ${preview ? `<div class="card-preview">${escHtml(preview)}</div>` : ''}
 </div>
@@ -791,7 +791,7 @@ function makeRecentCard(entry, { selectable = true } = {}) {
   </div>
   <div class="card-tags">${heldChipHtml(tags)}${standingBadgeHtml(tags)}${projectChipsHtml(tags)}${shown.map((t) => `<span class="tag-chip">${escHtml(t)}</span>`).join('')}${layerChip}${typeof waitingChipHtml === 'function' ? waitingChipHtml(entry) : ''}${vecChip}${validityChip}</div>
   <div class="card-actions">
-    <button class="card-action-btn append-btn" onclick="openAppend('${escAttr(entry.id)}', '${escAttr(entry.content.slice(0, 80))}')"><i class="ti ti-writing"></i> ${escHtml(t('memories.append'))}</button>
+    <button class="card-action-btn append-btn" data-onclick="openAppend('${escAttr(entry.id)}', '${escAttr(entry.content.slice(0, 80))}')"><i class="ti ti-writing"></i> ${escHtml(t('memories.append'))}</button>
     <button class="card-action-btn edit-btn"><i class="ti ti-pencil"></i> ${escHtml(t('memories.edit'))}</button>
     <div class="card-overflow">
       <button class="card-action-btn overflow-btn" aria-label="${escAttr(t('memories.moreActions'))}" aria-haspopup="true" aria-expanded="false"><i class="ti ti-dots"></i></button>
@@ -841,6 +841,7 @@ function makeRecentCard(entry, { selectable = true } = {}) {
   }
   overflow.addEventListener('click', (ev) => ev.stopPropagation())
   card.querySelector('.card-content').onclick = () => openView({ id: entry.id, content: entry.content, tags }, card)
+  if (typeof showCardLinks === 'function') showCardLinks(card, entry.content)
   card.querySelector('.edit-btn').onclick = () => openEdit(entry.id, entry.content, tags)
   // Last, so it runs over the finished markup and after the handlers it
   // disables. GET /list reports `can_edit` per row; without reading it here a

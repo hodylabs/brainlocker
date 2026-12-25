@@ -20,8 +20,8 @@ function renderAccountNote() {
   const el = document.getElementById('account-note')
   el.hidden = !note
   el.innerHTML = !note ? '' : `<div class="coach-mark-title">${escHtml(note.title)}</div><p class="coach-mark-body">${escHtml(note.body)}</p>`
-    + (note.add ? `<button class="coach-mark-dismiss" type="button" onclick="addMyEmail()">${escHtml(t('accountNote.emailAdd'))}</button> ` : '')
-    + `<button class="coach-mark-dismiss" type="button" onclick="closeAccountNote('${escAttr(note.id)}')">${escHtml(note.add ? t('accountNote.later') : t('coach.dismiss'))}</button>`
+    + (note.add ? `<button class="coach-mark-dismiss" type="button" data-onclick="addMyEmail()">${escHtml(t('accountNote.emailAdd'))}</button> ` : '')
+    + `<button class="coach-mark-dismiss" type="button" data-onclick="closeAccountNote('${escAttr(note.id)}')">${escHtml(note.add ? t('accountNote.later') : t('coach.dismiss'))}</button>`
 }
 
 /** Written out one by one, so that a search for a key finds where it is used. */

@@ -128,9 +128,9 @@ async function renderUpdateBanner(health) {
   el.innerHTML = `
     <span class="whats-new-text">${escHtml(text)}</span>
     ${me && me.profile && me.profile.settingsOwner
-      ? `<button type="button" class="whats-new-see" onclick="openUpdateSettings()">${escHtml(t('updateBanner.howTo'))}</button>`
+      ? `<button type="button" class="whats-new-see" data-onclick="openUpdateSettings()">${escHtml(t('updateBanner.howTo'))}</button>`
       : `<a class="whats-new-see" href="${escAttr(UPDATE_BANNER_HELP)}" target="_blank" rel="noopener noreferrer">${escHtml(t('updateBanner.howTo'))}</a>`}` +
     (critical ? '' : `
-    <button type="button" class="whats-new-dismiss" onclick="dismissUpdateBanner('${escAttr(latest)}')" aria-label="${escAttr(t('updateBanner.dismissLabel'))}" title="${escAttr(t('updateBanner.dismissLabel'))}"><i class="ti ti-x"></i></button>`);
+    <button type="button" class="whats-new-dismiss" data-onclick="dismissUpdateBanner('${escAttr(latest)}')" aria-label="${escAttr(t('updateBanner.dismissLabel'))}" title="${escAttr(t('updateBanner.dismissLabel'))}"><i class="ti ti-x"></i></button>`);
   el.hidden = false;
 }

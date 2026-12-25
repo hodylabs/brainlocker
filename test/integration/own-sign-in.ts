@@ -30,6 +30,7 @@ export const NEEDS_NONE: Record<string, string[]> = {
   "ends the session it came with": ["POST /sign-in/out"],
   "refuses oneself, whoever asks": ["POST /team/members/invite", "POST /team/members/remove"],
   "is about somebody new": ["POST /team/members", "POST /team/members/let-in"],
+  "is about somebody who was removed": ["POST /team/members/erase"],
   "is about somebody who left, and takes no token at all": [
     "POST /leavers/continue", "POST /leavers/delete", "POST /leavers/finish", "POST /leavers/return", "POST /leavers/share", "POST /leavers/undo"],
   "is a token for backups, which signs nobody in": ["POST /export-tokens", "POST /export-tokens/revoke"],

@@ -203,7 +203,7 @@ function renderReviewList() {
   const nothing = (text) => (skillsShown ? '' : reviewSkillsComing ? loading : reviewEmpty(text))
   if (!reviewData) {
     list.innerHTML = reviewFailed
-      ? `<p class="digest-note" role="alert">${escHtml(t('approvals.loadFailed'))}</p><button type="button" class="digest-btn" onclick="loadReview()">${escHtml(t('signIn.tryAgain'))}</button>`
+      ? `<p class="digest-note" role="alert">${escHtml(t('approvals.loadFailed'))}</p><button type="button" class="digest-btn" data-onclick="loadReview()">${escHtml(t('signIn.tryAgain'))}</button>`
       : loading
     return
   }
@@ -323,17 +323,17 @@ function reviewCard(r) {
       ? `
       <div class="project-field">
         <label for="review-reason">${escHtml(t('approvals.reasonLabel'))}</label>
-        <textarea class="project-input" id="review-reason" rows="2" maxlength="1000" autocomplete="off" oninput="keepReviewReason(this.value)">${escHtml(reviewReason)}</textarea>
+        <textarea class="project-input" id="review-reason" rows="2" maxlength="1000" autocomplete="off" data-oninput="keepReviewReason(this.value)">${escHtml(reviewReason)}</textarea>
       </div>
       <p class="inline-error" id="review-reason-error" role="alert" hidden></p>
       <div class="project-create-actions">
-        <button type="button" class="btn btn-primary btn-sm" id="review-reject-send" onclick="sendRejection('${id}')">${escHtml(t('approvals.reject'))}</button>
-        <button type="button" class="btn btn-secondary btn-sm" onclick="startRejecting('')">${escHtml(t('memories.cancel'))}</button>
+        <button type="button" class="btn btn-primary btn-sm" id="review-reject-send" data-onclick="sendRejection('${id}')">${escHtml(t('approvals.reject'))}</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-onclick="startRejecting('')">${escHtml(t('memories.cancel'))}</button>
       </div>`
       : `
       <div class="project-create-actions">
-        <button type="button" class="btn btn-primary btn-sm" id="review-approve-${id}" onclick="approveReview('${id}')">${escHtml(t('approvals.approve'))}</button>
-        <button type="button" class="btn btn-secondary btn-sm" id="review-reject-${id}" onclick="startRejecting('${id}')">${escHtml(t('approvals.rejectOpen'))}</button>
+        <button type="button" class="btn btn-primary btn-sm" id="review-approve-${id}" data-onclick="approveReview('${id}')">${escHtml(t('approvals.approve'))}</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="review-reject-${id}" data-onclick="startRejecting('${id}')">${escHtml(t('approvals.rejectOpen'))}</button>
       </div>`
   return `
     <article class="panel project-create" id="review-item-${id}" tabindex="-1" aria-label="${escHtml(title)}">
@@ -366,8 +366,8 @@ function ownRequestCard(r) {
       ${reviewText(r.text === null ? t('activity.memoryGone') : r.text)}
       <p class="digest-note"><strong>${escHtml(requestStatusText(r))}</strong></p>
       ${r.reason ? reviewNote(t('approvals.reason', { reason: r.reason })) : ''}
-      ${r.kept ? `${reviewNote(t('approvals.kept', { date: reviewDate(r.decided_at + 30 * 86400000) }))}<div class="project-create-actions"><button type="button" class="btn btn-secondary btn-sm" id="review-copy-${escAttr(r.id)}" onclick="copyReviewText('${escAttr(r.id)}')">${escHtml(t('approvals.copyText'))}</button><button type="button" class="btn btn-secondary btn-sm" onclick="dismissReview('${escAttr(r.id)}')">${escHtml(t('approvals.dismiss'))}</button></div>` : ''}
-      ${r.status === 'pending' ? `<div class="project-create-actions"><button type="button" class="btn btn-secondary btn-sm" onclick="withdrawReview('${escAttr(r.id)}')">${escHtml(t('approvals.withdraw'))}</button></div>` : ''}
+      ${r.kept ? `${reviewNote(t('approvals.kept', { date: reviewDate(r.decided_at + 30 * 86400000) }))}<div class="project-create-actions"><button type="button" class="btn btn-secondary btn-sm" id="review-copy-${escAttr(r.id)}" data-onclick="copyReviewText('${escAttr(r.id)}')">${escHtml(t('approvals.copyText'))}</button><button type="button" class="btn btn-secondary btn-sm" data-onclick="dismissReview('${escAttr(r.id)}')">${escHtml(t('approvals.dismiss'))}</button></div>` : ''}
+      ${r.status === 'pending' ? `<div class="project-create-actions"><button type="button" class="btn btn-secondary btn-sm" data-onclick="withdrawReview('${escAttr(r.id)}')">${escHtml(t('approvals.withdraw'))}</button></div>` : ''}
     </article>`
 }
 

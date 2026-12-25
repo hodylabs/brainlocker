@@ -6,19 +6,30 @@ function workerAddressAllowed(url) {
   return /^https:\/\/[^/]/i.test(url) || /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(url)
 }
 
+/** The page talks to its own address only (public/_headers), so somebody who typed another one is sent there. */
+function sayOtherAddress(origin) {
+  const err = document.getElementById('auth-error')
+  const link = document.createElement('a')
+  link.href = link.textContent = origin
+  err.textContent = `${t('auth.otherAddress')} `
+  err.append(link)
+}
+
 async function connect() {
-  const url = document.getElementById('auth-url').value.trim().replace(/\/$/, '')
+  const typed = document.getElementById('auth-url').value.trim()
   const tok = document.getElementById('auth-token').value.trim()
   const err = document.getElementById('auth-error')
   const btn = document.getElementById('auth-connect')
-  if (!url || !tok) {
+  if (!typed || !tok) {
     err.textContent = t('auth.fillBoth')
     return
   }
-  if (!workerAddressAllowed(url)) {
+  if (!workerAddressAllowed(typed) || !URL.canParse(typed)) {
     err.textContent = t('auth.httpsOnly')
     return
   }
+  const url = new URL(typed).origin
+  if (url !== window.location.origin) return sayOtherAddress(url)
   btn.textContent = t('auth.connecting')
   btn.disabled = true
   err.textContent = ''
@@ -34,11 +45,8 @@ async function connect() {
       const body = await res.json().catch(() => ({}))
       if (body.code === 'secret_replaced') throw new Error(t('auth.secretReplaced'))
       if (body.code === 'tokens_off') {
-        // Another address of a Worker says nothing about this one's screen.
-        if (url === window.location.origin) {
-          setTokenSignIn(false)
-          offerSingleSignOn()
-        }
+        setTokenSignIn(false)
+        offerSingleSignOn()
         throw new Error(t('auth.tokensOff'))
       }
       throw new Error(

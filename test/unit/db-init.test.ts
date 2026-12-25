@@ -140,6 +140,8 @@ const ALL_OBJECTS = ["entries", "idx_entries_created_at", "idx_entries_source", 
   "backup_storage",
   // Family Controls.
   "family_members",
+  // Two notes that may disagree.
+  "note_clashes",
   // Merging lockers.
   "locker_moves", "locker_move_twins",
   // Web Push subscriptions.
@@ -317,7 +319,7 @@ describe("initializeDatabase updated_at migration", () => {
 
     await initializeDatabase(env);
 
-    expect(prepared.filter(s => !PROBE.test(s) && !s.startsWith("CREATE TRIGGER") && !s.startsWith("CREATE VIRTUAL TABLE") && !s.includes("idx_user_identities_user")
+    expect(prepared.filter(s => !PROBE.test(s) && !s.startsWith("CREATE TRIGGER") && !s.startsWith("CREATE VIRTUAL TABLE") && !s.includes("idx_user_identities_user") && !s.includes("note_clashes")
       && !s.startsWith("CREATE TABLE entry_counts") && !s.startsWith("INSERT INTO entry_counts"))).toEqual([]);
     expect(touchesEntries(execd)).toEqual([]);
     // The rows are left NULL on purpose — readers coalesce updated_at to created_at.
@@ -427,7 +429,8 @@ describe("initializeDatabase updated_at migration", () => {
       // MOVED 159 -> 158: no ALTER for skill_versions.client where this pass made the table.
       // MOVED 158 -> 162 by the four address_confirmation triggers.
       // MOVED 162 -> 166 by the users ALTERs never_signed_in and added_by and the two first_sign_in triggers.
-      expect(migrated).toBe(166); // measured on the merged tree (T5 recall_log objects + Track 2 validity ALTERs + T7 ledger/standing indexes + entry_events actor/held/life_end indexes)
+      // MOVED 166 -> 167 by the note_clashes table.
+      expect(migrated).toBe(167); // measured on the merged tree (T5 recall_log objects + Track 2 validity ALTERs + T7 ledger/standing indexes + entry_events actor/held/life_end indexes)
       expect(execd.length + prepared.length).toBe(migrated + 3); // three probes total
       // MOVED 16 -> 17 by the team_webhooks_workspace_delete trigger.
       // MOVED 17 -> 22 by the five share_requests triggers.
@@ -437,7 +440,8 @@ describe("initializeDatabase updated_at migration", () => {
       // MOVED 26 -> 30 by the four address_confirmation triggers.
       // MOVED 30 -> 32 by the two first_sign_in triggers.
       // MOVED 32 -> 33 by idx_user_identities_user, which goes with the triggers.
-      expect(prepared).toHaveLength(33); // three probes plus twenty-two prepared DDLs (four capsule triggers, entries_fts + its three triggers, entry_counts + its three triggers + its seed)
+      // MOVED 33 -> 34 by note_clashes, which does too.
+      expect(prepared).toHaveLength(34); // three probes plus twenty-two prepared DDLs (four capsule triggers, entries_fts + its three triggers, entry_counts + its three triggers + its seed)
       expect(touchesEntries(execd)).toEqual([]);
     });
 
@@ -482,7 +486,8 @@ describe("initializeDatabase updated_at migration", () => {
       // MOVED 24 -> 28 by the four address_confirmation triggers.
       // MOVED 28 -> 30 by the two first_sign_in triggers.
       // MOVED 30 -> 31 by idx_user_identities_user, which goes with the triggers.
-      expect(prepared).toHaveLength(31); // one probe + twenty-two prepared DDLs (four capsule triggers, entries_fts + its three triggers, entry_counts + its three triggers + its seed); no repeat work
+      // MOVED 31 -> 32 by note_clashes, which does too.
+      expect(prepared).toHaveLength(32); // one probe + twenty-two prepared DDLs (four capsule triggers, entries_fts + its three triggers, entry_counts + its three triggers + its seed); no repeat work
     });
 
     it("shares one in-flight promise across concurrent callers", async () => {
@@ -511,7 +516,8 @@ describe("initializeDatabase updated_at migration", () => {
       // MOVED 25 -> 29 by the four address_confirmation triggers.
       // MOVED 29 -> 31 by the two first_sign_in triggers.
       // MOVED 31 -> 32 by idx_user_identities_user, which goes with the triggers.
-      expect(prepared).toHaveLength(32); // first probe + twenty-two prepared DDLs (four capsule triggers, entries_fts + its three triggers, entry_counts + its three triggers + its seed) + second probe
+      // MOVED 32 -> 33 by note_clashes, which does too.
+      expect(prepared).toHaveLength(33); // first probe + twenty-two prepared DDLs (four capsule triggers, entries_fts + its three triggers, entry_counts + its three triggers + its seed) + second probe
     });
   });
 
@@ -861,7 +867,7 @@ describe("initializeDatabase against real SQLite", () => {
     // MOVED 152 -> 156 by the four address_confirmation triggers.
     // MOVED 156 -> 139: the 18 triggers after the columns go in one call.
     // MOVED 139 -> 141 by the users ALTERs never_signed_in and added_by.
-    // MOVED 141 -> 140: idx_user_identities_user goes with the triggers.
+    // MOVED 141 -> 140: idx_user_identities_user goes with the triggers, and so does note_clashes.
     expect(cold).toBe(140); // one probe, then the calls a new brain needs
     expect(d1.issued).toHaveLength(1);
     expect(d1.issued[0]).toMatch(PROBE);

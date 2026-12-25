@@ -69,11 +69,11 @@ async function boot(who: Who, o: Partial<World> & { hash?: string; first?: strin
   await settle();
   const body = () => d.el("family-body").innerHTML as string;
   const line = async (id: string | number) => {
-    const call = new RegExp(`id="family-line-${id}" onclick="([^"]+)"`).exec(body())![1];
+    const call = new RegExp(`id="family-line-${id}" data-onclick="([^"]+)"`).exec(body())![1];
     d.run(call);
     await settle();
   };
-  const press = async (id: string) => { d.run(new RegExp(`id="family-${id}"[^>]*? onclick="([^"]+)"`).exec(body())![1]); await settle(); };
+  const press = async (id: string) => { d.run(new RegExp(`id="family-${id}"[^>]*? data-onclick="([^"]+)"`).exec(body())![1]); await settle(); };
   // The fake element keeps the rows of an earlier question, so the last one of a name is this one's.
   const rows = () => d.el("confirm-choices").children as any[];
   const notes = () => rows().map((r) => r.children[2].textContent).join(" ");
@@ -133,7 +133,7 @@ describe("who has it", () => {
   it("with a token it says how to sign in", async () => {
     const d = await boot("token");
     expect(d.body()).toContain("You are signed in with a token.");
-    expect(d.body()).toMatch(/onclick="logout\(\)"[^]*onclick="showSettingsSection\('sign-in'\)"/);
+    expect(d.body()).toMatch(/data-onclick="logout\(\)"[^]*data-onclick="showSettingsSection\('sign-in'\)"/);
     expect(d.family().map((r) => r.path)).toEqual(["/family/me"]);
   });
 });
@@ -267,7 +267,7 @@ describe("one child", () => {
       if (list === "notes") { await d.press("edit"); safe(); d.ctx.cancelFamilyEdit(); }
       if (list === "notes" || list === "skills") d.ctx.backFamily();
       // Only a place in the list is ever in a handler.
-      for (const [, call] of d.body().matchAll(/onclick="([^"]*)"/g)) expect(call).toMatch(/^[a-zA-Z]+\((\d+|'[a-z-]+')?\)$/);
+      for (const [, call] of d.body().matchAll(/data-onclick="([^"]*)"/g)) expect(call).toMatch(/^[a-zA-Z]+\((\d+|'[a-z-]+')?\)$/);
       d.ctx.backFamily();
     }
   });

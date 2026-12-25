@@ -116,7 +116,7 @@ function briefAttention(a) {
   if (!a) return ''
   const items = []
   if (a.unindexed > 0) {
-    items.push(`<button class="attn" onclick="openSettings('upkeep')"><i class="ti ti-eye-off"></i>${escHtml(t('brief.attentionUnindexed', { n: a.unindexed }))}</button>`)
+    items.push(`<button class="attn" data-onclick="openSettings('upkeep')"><i class="ti ti-eye-off"></i>${escHtml(t('brief.attentionUnindexed', { n: a.unindexed }))}</button>`)
   }
   if (a.stale > 0) {
     // Opens the queue, not a search. The count is computed from an exact tag
@@ -124,10 +124,10 @@ function briefAttention(a) {
     // for the phrase "what might be out of date" instead returned whichever
     // memories happened to contain those words, which is never reliably the ones
     // the number refers to.
-    items.push(`<button class="attn" onclick="openStaleSheet()"><i class="ti ti-clock-exclamation"></i>${escHtml(t('brief.attentionStale', { n: a.stale }))}</button>`)
+    items.push(`<button class="attn" data-onclick="openStaleSheet()"><i class="ti ti-clock-exclamation"></i>${escHtml(t('brief.attentionStale', { n: a.stale }))}</button>`)
   }
   if (a.due > 0) {
-    items.push(`<button class="attn" onclick="openDueSheet()"><i class="ti ti-bell"></i>${escHtml(t('brief.attentionDue', { n: a.due }))}</button>`)
+    items.push(`<button class="attn" data-onclick="openDueSheet()"><i class="ti ti-bell"></i>${escHtml(t('brief.attentionDue', { n: a.due }))}</button>`)
   }
   if (!items.length) return ''
   return `<div class="brief-attention">${items.join('')}</div>`
@@ -173,8 +173,8 @@ function renderBrief(data) {
         <div class="brief-label">${escHtml(label)}</div>
         <div class="brief-body">${escHtml(text)}</div>
         <div class="brief-actions">
-          <button class="digest-btn digest-btn--primary" onclick="briefResolvePattern('${escAttr(p.id)}', 'confirm', this)">${escHtml(t('brief.confirm'))}</button>
-          <button class="digest-btn danger" onclick="briefResolvePattern('${escAttr(p.id)}', 'dismiss', this)">${escHtml(t('brief.dismiss'))}</button>
+          <button class="digest-btn digest-btn--primary" data-onclick="briefResolvePattern('${escAttr(p.id)}', 'confirm', this)">${escHtml(t('brief.confirm'))}</button>
+          <button class="digest-btn danger" data-onclick="briefResolvePattern('${escAttr(p.id)}', 'dismiss', this)">${escHtml(t('brief.dismiss'))}</button>
         </div>
       </div>`)
   }
@@ -190,7 +190,7 @@ function renderBrief(data) {
       typeof data.patternsTotal === 'number' && data.patternsTotal > 2
         ? tPlural('brief.moreInsights', data.patternsTotal - 2)
         : t('brief.moreInsightsGeneric')
-    cards.push(`<button class="digest-more brief-more" onclick="openPatternsSheet()">${escHtml(moreLabel)}</button>`)
+    cards.push(`<button class="digest-more brief-more" data-onclick="openPatternsSheet()">${escHtml(moreLabel)}</button>`)
   }
   if (data.resurface) {
     const when = data.resurface.created_at
@@ -263,4 +263,80 @@ async function briefResolvePattern(id, action, btn) {
     btn.classList.remove('digest-btn--loading')
     btn.innerHTML = escHtml(t('brief.failedRetry'))
   }
+}
+
+/** What Home is drawn from has to follow the card: the pair as it is now, or without it. */
+function keepClash(id, pair) {
+  const clashes = briefData && briefData.contradictions
+  const i = clashes ? clashes.items.findIndex((p) => p.id === id) : -1
+  if (i < 0) return
+  clashes.items.splice(i, 1, ...(pair ? [pair] : []))
+  if (!pair) clashes.total--
+}
+
+/**
+ * One of the three answers about two notes that may disagree. The first two change one note, so their Undo is that note's.
+ * It carries the version that is on the card: if a note has changed since, nothing is done and the card shows both as they are now.
+ */
+async function answerClash(id, answer, btn) {
+  const card = btn.closest('.brief-card')
+  const label = btn.textContent
+  const ask = (what) =>
+    fetch(`${WORKER_URL}/contradictions/answer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH_TOKEN}` },
+      body: JSON.stringify({ id, answer: what, version: card.dataset.version }),
+    }).then((r) => r.json())
+  const again = () => {
+    loadBrief()
+    if (typeof refreshAll === 'function') refreshAll()
+  }
+  const same = orgSamePerson()
+  const drawn = briefData
+  card.querySelectorAll('button').forEach((b) => (b.disabled = true))
+  btn.classList.add('digest-btn--loading')
+  btn.innerHTML = `<i class="ti ti-loader-2"></i> ${escHtml(t('upkeep.working'))}`
+  let data = null
+  try {
+    data = await ask(answer)
+  } catch {}
+  if (!same()) return
+  if (!data?.ok) {
+    if (data?.pair) {
+      showToast(t('clash.changed'))
+      const fresh = document.createElement('div')
+      fresh.innerHTML = buildClashStop(data.pair)
+      const next = fresh.firstElementChild
+      card.replaceWith(next)
+      // Loaded again meanwhile: that one may be newer than this answer.
+      if (briefData === drawn) keepClash(id, data.pair)
+      next.querySelector('.clash-text').focus()
+      const body = next.closest('.panel-body')
+      if (body && typeof refitThread === 'function') refitThread(body)
+      return
+    }
+    showToast(data?.code === 'changed' ? t('clash.closed') : data?.error || t('team.actionFailed'))
+    card.querySelectorAll('button').forEach((b) => (b.disabled = false))
+    btn.classList.remove('digest-btn--loading')
+    btn.textContent = label
+    btn.focus()
+    return
+  }
+  keepClash(id, null)
+  const done = answer === 'newer' ? t('clash.doneNewer') : answer === 'older' ? t('clash.doneOlder') : t('clash.doneBoth')
+  card.innerHTML = `<div class="brief-label" tabindex="-1">${escHtml(done)}</div>`
+  card.classList.add('brief-card--quiet', 'stop--settled')
+  card.firstElementChild.focus()
+  const panelBody = card.closest('.panel-body')
+  if (panelBody && typeof refitThread === 'function') refitThread(panelBody)
+  if (data.retired) return undoToast(done, data.retired, { onUndone: again })
+  showToast(done, {
+    action: t('history.undo'),
+    onAction: async () => {
+      const back = await ask('ask_again').catch(() => null)
+      if (!same()) return
+      showToast(back?.ok ? t('undo.undone') : t('team.actionFailed'))
+      if (back?.ok) again()
+    },
+  })
 }

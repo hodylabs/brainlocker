@@ -58,6 +58,15 @@ const words = (el: any): string => (el.children.length ? el.children.map(words).
 const ask = async (d: Dashboard, id: string, role = "admin") => { d.ctx.openPerson(id); await d.ctx.askPersonRole(id, role); return [d.el("confirm-body").textContent, ...d.el("confirm-facts").children.map(words)].join("\n"); };
 /** As after a passkey or single sign-on: the role route takes no token. */
 const session = (d: Dashboard) => d.run("AUTH_TOKEN = SESSION_AUTH");
+
+it("says Never used only of somebody who never signed in, in the list and on their page", async () => {
+  for (const [admin, can] of [[true, ALL], [true, ["people.see"]]] as [boolean, string[]][]) {
+    const d = await open({ admin, can, people: [member("own", "Olga", { role: "admin" }), member("di", "Di", { lastUsedAt: null, seen: false }), member("eve", "Eve", { lastUsedAt: null, seen: true })] });
+    const list = d.el("team-list").innerHTML;
+    expect(list.split("Never used").length - 1, String(can)).toBe(1);
+    expect([at(d, "di").includes("Never used"), at(d, "eve").includes("Never used"), at(d, "eve").includes("Last used")]).toEqual([true, false, false]);
+  }
+});
 const asked = (d: Dashboard) => d.el("confirm-dialog").classList.contains("open");
 
 describe("the list", () => {

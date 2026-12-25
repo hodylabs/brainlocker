@@ -19,6 +19,7 @@ export const KEPT_UNDONE = {
   locker: "The locker and everything in it stay. Nothing was moved or deleted.",
   rest: "What is left in the locker stays. Deleting goes on when that has ended.",
   person: "The person was not removed. You can suspend them instead.",
+  name: "The name and address stay.",
   draft: "The draft stays.",
 };
 

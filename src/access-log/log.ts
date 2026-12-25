@@ -10,7 +10,7 @@
  *   workspace_ids  ["team-1", "personal"]: the lockers it covered. MY_LOCKER stands for anybody's My Locker, never its ID.
  *   entry_ids      ["a", "b", null, "c"]: the notes of each of those lockers in the same order, a null between two lockers,
  *                  and always none for My Locker. [] with a count when only the number is known or kept: an export, skills,
- *                  the brief, a digest of many, more than MAX_IDS.
+ *                  the brief of an AI app, a digest of many, more than MAX_IDS.
  *   count          every note in the answer, those in My Locker too.
  *   words          the search words, or "": only when the owner asked for them and My Locker was not searched.
  * The locker is the one the note was in when it was read. A note shared later stays out of the rows from before.
@@ -39,6 +39,8 @@ interface Reading {
   /** Notes with no ID to keep. */
   unnamed: number;
   words: string;
+  /** Said by the one refusal that shows notes, so that it is logged too. */
+  refused?: boolean;
 }
 const current = new AsyncLocalStorage<{ reading?: Reading }>();
 
@@ -61,17 +63,19 @@ export function sharedCount(row: { workspace_ids: string; entry_ids: string; cou
 
 /**
  * Says that these rows are in the answer. `covered` names the lockers that were looked in, for a search, or for rows that
- * do not say where they are from (then give a number). A row without `id` is counted and not named. Never fails the read.
+ * do not say where they are from (then give a number). A row without `id` is counted and not named. `refused`: the answer is a
+ * refusal that shows these rows. Never fails the read.
  */
 export function noteRead(
   identity: Identity | undefined,
   rows: readonly { id?: unknown; workspace_id?: unknown }[] | number,
-  { action = "read", covered = [], words = "" }: { action?: AccessAction; covered?: readonly unknown[]; words?: string } = {},
+  { action = "read", covered = [], words = "", refused = false }: { action?: AccessAction; covered?: readonly unknown[]; words?: string; refused?: boolean } = {},
 ): void {
   const call = current.getStore();
   if (!call || !identity) return;
   try {
-    const reading = call.reading ??= { identity, action, lockers: new Map(), unnamed: 0, words };
+    const reading: Reading = call.reading ??= { identity, action, lockers: new Map(), unnamed: 0, words };
+    if (refused) reading.refused = true;
     const notesOf = (workspaceId: unknown) => {
       // Anything that is not one of the person's shared lockers counts as My Locker: nothing is said about it.
       const locker = isCompanyWorkspace(identity, workspaceId) ? workspaceId as string : MY_LOCKER;
@@ -118,7 +122,7 @@ export async function withAccessLog<T>(
   const call: { reading?: Reading } = {};
   const answer = await current.run(call, run);
   const { reading } = call;
-  if (!reading || !answered(answer)) return answer;
+  if (!reading || !(reading.refused || answered(answer))) return answer;
   // A search that found nothing is still a search. Anything else that returned no note is nothing to log.
   if (reading.action !== "searched" && !reading.unnamed && ![...reading.lockers.values()].some((notes) => notes.size)) return answer;
   const { via } = reading.identity.auth;

@@ -40,6 +40,7 @@ const ROUTES: Record<string, () => Call> = {
   "POST /automatic-updates/copy": () => ["owner", "/automatic-updates/copy", { copy: "someone/brainlocker", added: true }],
   "GET /team/lockers/all": () => ["owner", "/team/lockers/all"], "POST /team/lockers/join": () => ["owner", "/team/lockers/join", { id: TEAM }],
   "POST /team/members/role": () => ["owner", "/team/members/role", { id: bo.id, role: "admin" }],
+  "GET /team/members/removed": () => ["admin", "/team/members/removed"], "POST /team/members/erase": () => ["admin", "/team/members/erase", { id: ids.gone }],
   "GET /leavers": () => ["admin", "/leavers"], "POST /leavers/settings": () => ["owner", "/leavers/settings", { on: true }],
   ...Object.fromEntries(["GET /leavers/preview", "GET /leavers/undo", ...["share", "continue", "undo", "finish", "return", "delete"].map((a) => `POST /leavers/${a}`)]
     .map((r) => [r, () => ["admin", `${r.split(" ")[1]}?id=${ids.gone}&to=${TEAM}`, { id: ids.gone, to: TEAM, seen: "x" }] as Call])),

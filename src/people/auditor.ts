@@ -13,7 +13,7 @@ import type { Identity } from "../lib/identity";
  * A hold is only a number on its page, so not even when one started is told here.
  */
 const SHOWN = {
-  member_created: "role via", member_removed: "via", member_suspended: "via", member_unsuspended: "via", member_made_admin: "", member_admin_ended: "",
+  member_created: "role via", member_removed: "via", member_erased: "", member_suspended: "via", member_unsuspended: "via", member_made_admin: "", member_admin_ended: "",
   member_role_given: "role", member_role_ended: "", member_token_rotated: "", member_default_share_set: "", member_default_team_set: "", member_profile_updated: "via",
   sign_in_invited: "", sign_in_linked: "google", sign_in_unlinked: "google", passkey_added: "", passkey_removed: "", app_disconnected: "",
   team_renamed: "name", team_created: "teamId name", team_member_added: "teamId via", team_member_removed: "teamId via",
@@ -35,7 +35,7 @@ const SHOWN = {
   sensitive_check_set: "mode", sensitive_saved_anyway: "teamId kind", hold_started: null, hold_ended: null, retention_set: "teamId days", retention_applied: "teamId count",
   app_rule_set: "app rule", networks_on: "", networks_off: "", networks_changed: "count",
   email_codes_on: "admins", email_codes_off: "admins", address_confirmed: "", app_connected_by_code: "",
-  backup_storage_set: "host bucket", backup_storage_off: "host bucket", backup_failing: "host bucket", backup_locker_left: "name intoName ends",
+  backup_storage_set: "host bucket encrypted", backup_storage_off: "host bucket", backup_failing: "host bucket", backup_locker_left: "name intoName ends",
   odd_activity: "kind count role", warnings_set: "", used_by_set: "by", license_entered: "license kind until",
   family_marked: null, family_answered: null, family_own_locker_set: null, family_locker_opened: null, family_note_changed: null, family_app_disconnected: null,
 } as const satisfies Record<AdminEventName, string | null>;

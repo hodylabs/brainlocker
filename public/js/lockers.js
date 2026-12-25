@@ -27,7 +27,7 @@ function lockerRow(name, note, control, { on = true, sub = false } = {}) {
 
 function lockerSwitchHtml(which) {
   const { on, canChange } = lockers.switches[which]
-  return `<label class="sb-switch"><input type="checkbox" class="sb-switch-input" id="locker-switch-${which}" aria-label="${escHtml(switchedLockerName(which))}"${on ? ' checked' : ''}${canChange && !lockerSwitchBusy ? '' : ' disabled'} onchange="switchLocker('${which}', this.checked)" /><span class="sb-switch-track"><span class="sb-switch-knob"></span></span></label>`
+  return `<label class="sb-switch"><input type="checkbox" class="sb-switch-input" id="locker-switch-${which}" aria-label="${escHtml(switchedLockerName(which))}"${on ? ' checked' : ''}${canChange && !lockerSwitchBusy ? '' : ' disabled'} data-onchange="switchLocker('${which}', this.checked)" /><span class="sb-switch-track"><span class="sb-switch-knob"></span></span></label>`
 }
 
 const lockerLine = (id, name, state, on) => pageLine({ id: `locker-open-${id}`, mark: on ? LOCKER_ICON : LOCKER_ICON.replace('locker-icon', 'locker-icon locker-icon--off'), name, state, run: `openTeamPane('${escAttr(id)}')` })
@@ -60,9 +60,9 @@ function teamLockerLines() {
   const lines = (whole ? found : found.slice(0, LOCKERS_SHOWN)).map((x) => lockerLine(x.id, teamLabel(x.id), lockerIsOff(x.id) ? t('lockers.offNote', { people: teamPeople(x.id) }) : teamPeople(x.id), !lockerIsOff(x.id)))
   if (all.length && !found.length) lines.push(nothingFound())
   const buttons = [
-    whole ? '' : `<button type="button" class="digest-btn" id="locker-all" onclick="showAllLockers()">${escHtml(tPlural('lockers.showAll', all.length))}</button>`,
+    whole ? '' : `<button type="button" class="digest-btn" id="locker-all" data-onclick="showAllLockers()">${escHtml(tPlural('lockers.showAll', all.length))}</button>`,
     // An admin makes new ones. With these lockers off it asks about turning them on first.
-    teamView === 'admin' ? `<button type="button" class="digest-btn" id="locker-new" onclick="startNewLocker()"><i class="ti ti-plus" aria-hidden="true"></i> ${escHtml(t(`lockers.new${familyWords() ? 'Family' : 'Work'}`))}</button>` : '',
+    teamView === 'admin' ? `<button type="button" class="digest-btn" id="locker-new" data-onclick="startNewLocker()"><i class="ti ti-plus" aria-hidden="true"></i> ${escHtml(t(`lockers.new${familyWords() ? 'Family' : 'Work'}`))}</button>` : '',
   ].filter(Boolean)
   return `<div class="locker-lines">${lines.join('')}</div>${buttons.length ? `<div class="team-actions-row locker-more">${buttons.join('')}</div>` : ''}`
 }
@@ -186,11 +186,11 @@ function sharedLockerLine(x, i) {
   const name = sharedLockerName(x)
   const about = [tPlural('teams.people', x.people), x.owners.length ? t('lockers.runBy', { names: x.owners.join(', ') }) : t('lockers.runByNobody')].join(' · ')
   const said = `<span class="integration-category-name">${escHtml(name)}<small>${escHtml(about)}</small></span>`
-  if (teamById(x.id)) return `<button type="button" class="integration-category-row page-line" id="all-locker-${i}" onclick="openFromAllLockers('${escAttr(x.id)}')">${said}<i class="ti ti-chevron-right integration-category-chevron" aria-hidden="true"></i></button>`
+  if (teamById(x.id)) return `<button type="button" class="integration-category-row page-line" id="all-locker-${i}" data-onclick="openFromAllLockers('${escAttr(x.id)}')">${said}<i class="ti ti-chevron-right integration-category-chevron" aria-hidden="true"></i></button>`
   const why = x.busy === 'merging' ? t('lockers.busyMerging') : x.busy ? t('lockers.busyDeleting') : x.closed ? t('lockers.off') : ''
   return `<div class="integration-category-row page-line page-line--still">${said}${why
     ? `<span class="integration-category-summary">${escHtml(why)}</span>`
-    : `<button type="button" class="digest-btn" id="all-locker-${i}" aria-label="${escHtml(t('lockers.joinNamed', { locker: name }))}" onclick="askJoinLocker(${i})">${escHtml(t('lockers.join'))}</button>`}</div>`
+    : `<button type="button" class="digest-btn" id="all-locker-${i}" aria-label="${escHtml(t('lockers.joinNamed', { locker: name }))}" data-onclick="askJoinLocker(${i})">${escHtml(t('lockers.join'))}</button>`}</div>`
 }
 
 function renderAllLockers() {
@@ -306,7 +306,7 @@ async function switchLocker(which, on) {
 async function readClosing(which) {
   const same = orgSamePerson()
   try {
-    const res = await fetch(`${WORKER_URL}/lockers/closing?which=${which}`, { headers: { Authorization: `Bearer ${AUTH_TOKEN}` } })
+    const res = await fetch(`${WORKER_URL}/lockers/closing?which=${encodeURIComponent(which)}`, { headers: { Authorization: `Bearer ${AUTH_TOKEN}` } })
     const data = await res.json()
     if (!res.ok || !data.ok) throw new Error(data.error)
     return data

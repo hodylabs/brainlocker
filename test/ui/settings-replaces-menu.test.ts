@@ -71,8 +71,8 @@ describe("Settings replaces the Your brain menu", () => {
   });
 
   it("the gear and the phone's topbar button open Settings directly", () => {
-    expect(HTML).toMatch(/id="sb-settings-btn" onclick="openSettings\(\)"/);
-    expect(HTML).toMatch(/id="topbar-settings-btn" onclick="openSettings\(\)"/);
+    expect(HTML).toMatch(/id="sb-settings-btn" data-onclick="openSettings\(\)"/);
+    expect(HTML).toMatch(/id="topbar-settings-btn" data-onclick="openSettings\(\)"/);
   });
 
   it("every id the menu held is in the popup, in its section, once", () => {
@@ -103,7 +103,7 @@ describe("Settings replaces the Your brain menu", () => {
     const data = section("data");
     expect(data.indexOf('id="menu-trash-btn"')).toBeLessThan(data.indexOf('id="setting-trash-retention"'));
     const general = section("general").split('id="general-page"')[0];
-    expect(general.slice(general.lastIndexOf("<button"))).toContain('onclick="logout()"');
+    expect(general.slice(general.lastIndexOf("<button"))).toContain('data-onclick="logout()"');
   });
 
   it("the old Settings and Notification settings entries, which only opened this popup, are gone", () => {

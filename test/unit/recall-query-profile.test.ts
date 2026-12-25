@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildQueryProfile,
   edgeIntentCompatibility,
+  DEFAULT_EMBEDDING_QUERY_MODE,
   embeddingInput,
   subjectMentions,
   withoutNowWords,
@@ -70,6 +71,15 @@ describe("recall query profile", () => {
     expect(embeddingInput(profile, "hybrid")).toBe(
       "why did we change the quartz ledger direction quartz ledger",
     );
+  });
+
+  it.each([
+    ["who fixes the boiler at the lake house", "boiler lake", "who fixes the boiler at the lake house"],
+    ["what is my blood type right now", "blood type", "what is my blood type"],
+    // How things stand: the rarest words name the subject, the rest is closer to notes that talk about status.
+    ["what is the latest on the boiler repair", "boiler repair", "boiler repair"],
+  ])("searches by meaning with the question itself, unless it asks how things stand: %s", (query, rare, expected) => {
+    expect(embeddingInput(buildQueryProfile(query, { query: rare, df: null, total: null, distillSource: "shortcut" }), DEFAULT_EMBEDDING_QUERY_MODE)).toBe(expected);
   });
 
   it("bounds full cleaned-query evidence tokens deterministically", () => {

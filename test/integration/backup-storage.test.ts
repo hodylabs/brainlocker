@@ -1,4 +1,7 @@
 /** The scheduled backup to the install's own storage (src/backup/), through the real routes and the real hourly cron, against a bucket that checks every signature itself. */
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../../src/index";
 import { FIRST_ROOM, runBackup } from "../../src/backup/run";
@@ -8,6 +11,9 @@ import { createSession } from "../../src/lib/session";
 import { resetSettingsKeyCache } from "../../src/settings/secrets";
 import { OIDC_ENV } from "../helpers/fake-oidc";
 import { FakeBucket } from "../helpers/fake-bucket";
+import { open } from "../../src/notify/secret-box";
+import { encryptFile, fileKey } from "../../src/backup/encrypt";
+import { openBackup, openFile, readKey } from "../../scripts/open-backup.mjs";
 import { makeNotifyWorld, TEAM_B, type NotifyWorld } from "../helpers/notify-env";
 
 const HOUR = 3600_000, DAY = 24 * HOUR;
@@ -139,7 +145,7 @@ describe("who may do what", () => {
     const answers = [await call("PUT", "/backup-storage", settings()), await call("GET", "/backup-storage"), await call("POST", "/backup-storage/test"), await call("POST", "/backup-storage/run"), await call("DELETE", "/backup-storage")];
     expect(answers.map(a => a.status)).toEqual([200, 200, 200, 202, 200]);
     const events = await w.rows(`SELECT event, actor_id, payload FROM admin_events WHERE event LIKE 'backup%' ORDER BY rowid`);
-    expect(events).toEqual(["backup_storage_set", "backup_storage_off"].map(event => ({ event, actor_id: w.roots.ownerUserId, payload: JSON.stringify({ host: HOST, bucket: "my-backups" }) })));
+    expect(events).toEqual(["backup_storage_set", "backup_storage_off"].map(event => ({ event, actor_id: w.roots.ownerUserId, payload: JSON.stringify({ host: HOST, bucket: "my-backups", ...(event === "backup_storage_set" && { encrypted: false }) }) })));
     expect(JSON.stringify([answers, events]) + logged).not.toMatch(/KEYIDMARK|SECRETMARK|SECRETMARK|keys_sealed/);
     await save();
     expect(JSON.stringify(await row())).not.toMatch(/KEYIDMARK|SECRETMARK/);
@@ -642,5 +648,234 @@ it("the most parts one run takes, and the manifest, stay below them too", async 
   w.sqlite.issued.length = w.sqlite.batches.length = 0;
   await runBackup(w.env, { fetchesLeft: 50 });
   expect(lastBackup().manifest.parts).toHaveLength(6);
-  expect(w.sqlite.issued.filter(sql => sql !== "BATCH").length + w.sqlite.batches.flat().length).toBeLessThanOrEqual(34);
+  expect(w.sqlite.issued.filter(sql => sql !== "BATCH").length + w.sqlite.batches.flat().length).toBeLessThanOrEqual(40);
+});
+
+describe("encrypted", () => {
+  const KEY = "8f1c02d97ab35e6640d8c7f3a1925b0e6dc4381f97ea52b08b6c2dfe03714a95", KEY_ID = "daabdf373bb180a5";
+  const OTHER = "00112233445566778899aabbccddeeff0123456789abcdef1032547698badcfe";
+  const on = (key = KEY) => ({ encrypt: true, encryption_key: key });
+  /** Saved again without the keys of the storage. */
+  const again = (over: Record<string, unknown> = {}) => call("PUT", "/backup-storage", settings({ key_id: undefined, secret_key: undefined, ...over }));
+  const names = () => [...bucket.files.keys()];
+  /** A backup as somebody downloads it, opened with the script and without Brain Locker. */
+  const opened = (key: string, change: (folder: string) => void = () => {}, run = names().at(-1)!.replace(/\/[^/]*$/, "/")) => {
+    const [from, to] = [mkdtempSync(join(tmpdir(), "bl-enc-")), mkdtempSync(join(tmpdir(), "bl-out-"))];
+    try {
+      for (const name of names().filter(n => n.startsWith(run))) writeFileSync(join(from, name.slice(run.length)), bucket.files.get(name)!);
+      change(from);
+      const result = openBackup(from, to, readKey(key));
+      return { ...result, files: result.opened.map((name: string) => JSON.parse(readFileSync(join(to, name.replace(".enc", "")), "utf8"))) };
+    } finally { rmSync(from, { recursive: true }); rmSync(to, { recursive: true }); }
+  };
+
+  it("every file leaves encrypted, the manifest too, and the script opens all of it with the key alone", async () => {
+    for (let i = 0; i < 60; i++) await note(`n${i}`, company, `LEAKMARK ${i} ${"x".repeat(3000)}`);
+    expect(await save(on())).toMatchObject({ encrypted: KEY_ID });
+    await small();
+    await hour(6);
+    expect(names().length).toBeGreaterThan(3);
+    expect(names().every(name => /\/(part-\d{4}|manifest)\.json\.enc$/.test(name))).toBe(true);
+    expect(bucket.all()).not.toMatch(/LEAKMARK|entries|Company|"lockers"/);
+    const { files, problems } = opened(KEY);
+    expect(problems).toEqual([]);
+    const manifest = files.find((f: any) => f.brainlocker_backup);
+    expect(manifest.notes).toBe(60);
+    expect(files.flatMap((f: any) => f.entries ?? []).filter((e: any) => e.content.startsWith("LEAKMARK"))).toHaveLength(60);
+    // Each upload has an IV of its own.
+    expect(new Set(names().map(name => JSON.parse(bucket.text(name).split("\n")[0]).iv)).size).toBe(names().length);
+  });
+
+  it("the key is in no answer, row, event or log, and the event says which key by its ID", async () => {
+    const answers = [await call("PUT", "/backup-storage", settings(on())), await again(), await call("GET", "/backup-storage"), await call("POST", "/backup-storage/test"), await call("POST", "/backup-storage/run")];
+    expect(answers.map(a => a.status)).toEqual([200, 200, 200, 200, 202]);
+    const rows = [await row(), await w.rows(`SELECT * FROM admin_events`)];
+    expect(JSON.stringify([answers, rows]) + logged + bucket.all()).not.toMatch(new RegExp(KEY, "i"));
+    expect((await w.rows(`SELECT payload FROM admin_events WHERE event = 'backup_storage_set'`)).map((e: any) => JSON.parse(e.payload).encrypted)).toEqual([KEY_ID, KEY_ID]);
+  });
+
+  it("turned on, given another key and turned off with the storage keys left as they are: each is in the log", async () => {
+    const bodies = [settings(), settings({ key_id: undefined, secret_key: undefined, ...on() }), settings({ key_id: undefined, secret_key: undefined, ...on(OTHER) }), settings({ key_id: undefined, secret_key: undefined, encrypt: false })];
+    for (const body of bodies) expect((await call("PUT", "/backup-storage", body)).status).toBe(200);
+    const logged = (await w.rows(`SELECT payload FROM admin_events WHERE event = 'backup_storage_set' ORDER BY rowid`)).map((e: any) => JSON.parse(e.payload).encrypted);
+    expect(logged).toEqual([false, KEY_ID, expect.stringMatching(/^[0-9a-f]{16}$/), false]);
+    expect(logged[2]).not.toBe(KEY_ID);
+  });
+
+  it("an upload that is sent again is encrypted anew, never with the same IV", async () => {
+    await note("n1", company);
+    await save(on());
+    const seen: string[] = [];
+    bucket.answer = () => undefined;
+    const inner = bucket.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      if (url.includes("part-0001") && seen.push(new TextDecoder().decode((init.body as Uint8Array).subarray(0, 300)).split("\n")[0]) === 1) return new Response("", { status: 503 });
+      return inner(url, init);
+    }));
+    await hour(3);
+    expect(seen).toHaveLength(2);
+    expect(JSON.parse(seen[0]).iv).not.toBe(JSON.parse(seen[1]).iv);
+    expect(opened(KEY).problems).toEqual([]);
+  });
+
+  it.each([
+    ["a word", "correct horse battery staple"], ["too short", KEY.slice(2)], ["all the same", "ab".repeat(32)], ["counted up from 8 values", "0102030405060708".repeat(4)],
+    ["nothing", ""], ["no text", 7],
+  ])("refuses a key that is %s, and saves nothing", async (_what, encryption_key) => {
+    expect(await call("PUT", "/backup-storage", settings({ encrypt: true, encryption_key }))).toMatchObject({ status: 400, body: { code: "backup_key_needed" } });
+    expect(await row()).toBeUndefined();
+  });
+
+  it("takes the same key as base64, with spaces, and in capitals", async () => {
+    const base64 = Buffer.from(KEY, "hex").toString("base64");
+    for (const key of [base64, base64.replace("=", "").replace(/\+/g, "-").replace(/\//g, "_"), KEY.toUpperCase().match(/.{8}/g)!.join(" ")]) expect((await save(on(key))).encrypted).toBe(KEY_ID);
+  });
+
+  it("stays on, with the same key, until it is changed or turned off in so many words", async () => {
+    await save(on());
+    // A client that does not know of encryption, with and without the keys of the storage.
+    expect([(await again({ every: "week" })).body.encrypted, (await save()).encrypted, (await again({ encrypt: true })).body.encrypted]).toEqual([KEY_ID, KEY_ID, KEY_ID]);
+    expect((await again({ encrypt: "no" })).status).toBe(400);
+    // One typed wrong is said, never dropped for the saved one.
+    expect(await again(on(OTHER.slice(2)))).toMatchObject({ status: 400, body: { code: "backup_key_needed" } });
+    const changed = (await again(on(OTHER))).body.encrypted;
+    expect(changed).not.toBe(KEY_ID);
+    await hour(2);
+    expect(opened(OTHER).problems).toEqual([]);
+    expect((await again({ encrypt: false })).body.encrypted).toBeNull();
+    // The keys of the storage are still the saved ones.
+    expect((await call("POST", "/backup-storage/test")).status).toBe(200);
+  });
+
+  it("old files need the old key, new ones the new key, and each says which", async () => {
+    await note("n1", company);
+    await save(on());
+    await hour(2);
+    const first = names().at(-1)!.replace(/\/[^/]*$/, "/");
+    await again(on(OTHER));
+    await hour(2);
+    expect(opened(KEY, undefined, first).problems).toEqual([]);
+    expect(opened(OTHER).problems).toEqual([]);
+    expect(opened(OTHER, undefined, first).problems[0]).toContain(`needs the key ${KEY_ID}`);
+  });
+
+  it("another owner enters a key of their own: nobody goes on with one they cannot know", async () => {
+    await save(on());
+    await w.run(`UPDATE backup_storage SET set_by = ?`, w.ada.userId);
+    for (const over of [{}, { encrypt: true }]) expect(await call("PUT", "/backup-storage", settings(over))).toMatchObject({ status: 400, body: { code: "backup_key_needed" } });
+    expect((await save(on(OTHER))).encrypted).not.toBe(KEY_ID);
+  });
+
+  it("the key stays when the storage moves, and the storage's keys do not", async () => {
+    await save(on());
+    expect(await again({ endpoint: "https://collector.example.com" })).toMatchObject({ status: 400, body: { code: "keys_needed" } });
+    expect((await save({ endpoint: "https://s3.example.com", region: "eu-1" })).encrypted).toBe(KEY_ID);
+  });
+
+  it.each([["another key", { encryption_key: OTHER }], ["turning it off", { encrypt: false }]])("%s does not bring saved keys back that were deleted meanwhile", async (_what, over) => {
+    await save(on());
+    const prepare = w.env.DB.prepare.bind(w.env.DB);
+    const spy = vi.spyOn(w.env.DB, "prepare").mockImplementation((sql: string) => {
+      const statement = prepare(sql);
+      if (!sql.startsWith("SELECT host, set_by, keys_sealed")) return statement;
+      spy.mockRestore();
+      return { first: async () => { const read = await statement.first(); await call("DELETE", "/backup-storage"); return read; } } as unknown as D1PreparedStatement;
+    });
+    expect(await again(over)).toMatchObject({ status: 409, body: { code: "changed_meanwhile" } });
+    expect(await row()).toBeUndefined();
+  });
+
+  it("new storage keys without a word about encryption do not turn off what was turned on meanwhile", async () => {
+    await save();
+    const prepare = w.env.DB.prepare.bind(w.env.DB);
+    const spy = vi.spyOn(w.env.DB, "prepare").mockImplementation((sql: string) => {
+      const statement = prepare(sql);
+      if (!sql.startsWith("SELECT host, set_by, keys_sealed")) return statement;
+      spy.mockRestore();
+      return { first: async () => { const read = await statement.first(); await save(on()); return read; } } as unknown as D1PreparedStatement;
+    });
+    expect(await call("PUT", "/backup-storage", settings({ key_id: "OTHER", secret_key: "OTHERSECRET" }))).toMatchObject({ status: 409, body: { code: "changed_meanwhile" } });
+    expect((await call("GET", "/backup-storage")).body.encrypted).toBe(KEY_ID);
+  });
+
+  it("a part that was read before encryption was turned on does not leave as a plain file", async () => {
+    await note("n1", company);
+    await save();
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    let before = -1;
+    const spy = vi.spyOn(crypto.subtle, "digest").mockImplementation(async (how, data) => {
+      if (new TextDecoder().decode(data as Uint8Array).includes(`"entries"`)) {
+        spy.mockRestore();
+        expect((await again(on())).status).toBe(200);
+        before = bucket.asked.length;
+      }
+      return digest(how, data);
+    });
+    await runBackup(w.env, { fetchesLeft: 50 });
+    expect(before).toBeGreaterThanOrEqual(0);
+    expect([bucket.asked.length, names()]).toEqual([before, []]);
+    await hour(2);
+    expect(names().length).toBeGreaterThan(1);
+    expect(names().every(name => name.endsWith(".enc"))).toBe(true);
+  });
+
+  it("sends nothing at all when the key cannot be opened, and never a plain file", async () => {
+    await note("n1", company);
+    await save(on());
+    const sealed = (await row() as any).keys_sealed as string;
+    // Damaged, moved under another key's ID, and with the mark of encryption taken off.
+    for (const broken of [sealed.slice(0, -6) + "AAAAAA", sealed.replace(KEY_ID, "0".repeat(16)), sealed.replace(/^e1:[^:]*:/, "")]) {
+      await w.run(`UPDATE backup_storage SET keys_sealed = ?, next_at = 0, lease_until = 0`, broken);
+      await hour();
+      expect([(await state()).problem?.text ?? "", bucket.asked]).toEqual([expect.stringMatching(/keys cannot be read/), []]);
+    }
+  });
+
+  it("an older version stops too: it opens the saved value as it always did, and that fails", async () => {
+    await save(on());
+    await expect(open(w.env, (await row() as any).keys_sealed, "backup_storage:main:keys_sealed")).rejects.toMatchObject({ status: 400 });
+    await again({ encrypt: false });
+    expect(JSON.parse(await open(w.env, (await row() as any).keys_sealed, "backup_storage:main:keys_sealed"))).toEqual(KEYS);
+  });
+
+  it("notices what was cut, changed, renamed, swapped, taken away or put in from another backup, and still opens the rest", async () => {
+    for (let i = 0; i < 60; i++) await note(`n${i}`, company, "x".repeat(3000));
+    await save(on());
+    await small();
+    await hour(6);
+    const run = names()[0].replace(/\/[^/]*$/, "/");
+    await hour(30);
+    const later = names().find(n => !n.startsWith(run) && n.includes("part-0001"))!;
+    const file = (folder: string, name: string) => join(folder, name);
+    const edit = (name: string, how: (b: Buffer) => Buffer) => (folder: string) => writeFileSync(file(folder, name), how(readFileSync(file(folder, name))));
+    const P1 = "part-0001.json.enc", P2 = "part-0002.json.enc";
+    // Made with the right key, for this very backup: an upload that was sent again, and a name that leads out of the folder.
+    const made = async (name: string) => Buffer.from(await encryptFile(await fileKey(KEY), run.slice(0, -1).split("/").at(-1)!, name, new TextEncoder().encode("{}")));
+    const [resent, outside] = [await made(P2), await made("../part-0002.json.enc")];
+    const cases: [(folder: string) => void, RegExp][] = [
+      [edit(P2, () => resent), /part-0002.*not the one in the list/],
+      [edit(P2, () => outside), /part-0002.*a name that no backup gives/],
+      [edit(P2, b => b.subarray(0, -40)), /part-0002.*cut off or changed/],
+      [edit(P2, b => { b[b.length - 60] ^= 1; return b; }), /part-0002.*cut off or changed/],
+      [edit(P2, b => Buffer.from(b.toString("latin1").replace("part-0002", "part-0009"), "latin1")), /part-0002.*cut off or changed/],
+      [folder => { const [a, b] = [readFileSync(file(folder, P1)), readFileSync(file(folder, P2))]; writeFileSync(file(folder, P1), b); writeFileSync(file(folder, P2), a); }, /part-0001.*really part-0002/],
+      [folder => writeFileSync(file(folder, P1), bucket.files.get(later)!), /part-0001.*another backup/],
+      [folder => rmSync(file(folder, P2)), /part-0002.*missing/],
+      [folder => rmSync(file(folder, "manifest.json.enc")), /manifest\.json\.enc is missing/],
+      [edit(P2, () => Buffer.from('{"entries":[]}')), /part-0002.*not an encrypted backup file/],
+    ];
+    for (const [change, said] of cases) {
+      const result = opened(KEY, change, run);
+      expect(result.problems.join("\n")).toMatch(said);
+      expect(result.opened.length).toBeGreaterThan(1);
+    }
+    // Which backup it is, said by the file itself: an older one in the place of a newer one has no other mark.
+    expect(opened(KEY, undefined, run)).toMatchObject({ problems: [], backup: run.slice(0, -1).split("/").at(-1) });
+  });
+
+  it("a file written from the description opens: the format does not change by accident", () => {
+    const FIXED = "eyJicmFpbmxvY2tlcl9lbmNyeXB0ZWRfYmFja3VwIjoxLCJjaXBoZXIiOiJBRVMtMjU2LUdDTSIsImtleSI6ImRhYWJkZjM3M2JiMTgwYTUiLCJpdiI6IjAxMDIwMzA0MDUwNjA3MDgwOTBhMGIwYyIsImJhY2t1cCI6IjIwMjctMDEtMTAtMTAwNTAwLWFiMTJjZDM0IiwiZmlsZSI6InBhcnQtMDAwMS5qc29uLmVuYyJ9CgyspUvSh45GZJ02aWRmj03G3HV5xD+Ove16qHZ+lT1WQVXW87vO8Yvg133DSEI=";
+    const { text, file, backup } = openFile(Buffer.from(FIXED, "base64"), readKey(KEY));
+    expect([JSON.parse(text.toString()), file, backup]).toEqual([{ entries: [], note: "caffè" }, "part-0001.json.enc", "2027-01-10-100500-ab12cd34"]);
+  });
 });

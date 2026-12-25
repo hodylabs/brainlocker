@@ -202,8 +202,8 @@ describe("integrations sheet: connection provenance", () => {
       '<div class="integration-head"><i class="ti ti-brand-notion"></i><span>Notion</span><span class="integration-state connected">Acme Notion</span></div>',
       `<p class="digest-note" id="note-notion">5 items synced &middot; Last sync: ${ctx.formatDateUI(BASE.lastSyncedAt, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</p>`,
       '<div class="integration-actions">',
-      '<button class="digest-btn" onclick="syncIntegration(\'notion\', this)"><i class="ti ti-refresh"></i> Sync now</button>',
-      '<button class="digest-btn danger" onclick="disconnectIntegration(\'notion\', this)">Disconnect</button>',
+      '<button class="digest-btn" data-onclick="syncIntegration(\'notion\', this)"><i class="ti ti-refresh"></i> Sync now</button>',
+      '<button class="digest-btn danger" data-onclick="disconnectIntegration(\'notion\', this)">Disconnect</button>',
       "</div>",
       "</div>",
     ]);
@@ -237,8 +237,8 @@ describe("integrations sheet: connection provenance", () => {
       '<div class="integration-head"><i class="ti ti-brand-notion"></i><span>Notion</span><span class="integration-state connected">Acme Notion</span></div>',
       `<p class="digest-note" id="note-notion">5 items synced &middot; Last sync: ${ctx.formatDateUI(BASE.lastSyncedAt, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</p>`,
       '<div class="integration-actions">',
-      '<button class="digest-btn" onclick="syncIntegration(\'notion\', this)"><i class="ti ti-refresh"></i> Sync now</button>',
-      '<button class="digest-btn danger" onclick="disconnectIntegration(\'notion\', this)">Disconnect</button>',
+      '<button class="digest-btn" data-onclick="syncIntegration(\'notion\', this)"><i class="ti ti-refresh"></i> Sync now</button>',
+      '<button class="digest-btn danger" data-onclick="disconnectIntegration(\'notion\', this)">Disconnect</button>',
       "</div>",
       "</div>",
     ]);

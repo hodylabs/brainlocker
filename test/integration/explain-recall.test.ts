@@ -3,7 +3,8 @@
  *
  * The golden file was captured from the source as it stood before the feature (git archive of the
  * parent commit, same fixture), so "explain off is byte-identical" is checked against real old output.
- * Its e2 and e3 scores were updated once, when a word in a note's opening began to count more (LEAD_MATCH_WEIGHT).
+ * Its e2 and e3 scores were updated twice: when a word in a note's opening began to count more (LEAD_MATCH_WEIGHT), and when
+ * age began to count less in a question that is not about now. Notes, order and texts stayed.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import golden from "../fixtures/explain-off-golden.json";

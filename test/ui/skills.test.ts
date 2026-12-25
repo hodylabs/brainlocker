@@ -33,7 +33,7 @@ const rows = (d: any) => d.$("skills-body").all().filter((el: any) => el.id.star
 
 describe("the list", () => {
   it("has a tab in both menus and shows each skill with its locker, author and state", async () => {
-    for (const id of ["sb-tab-skills", "tab-skills"]) expect(HTML).toContain(`id="${id}" onclick="switchTab('skills')"`);
+    for (const id of ["sb-tab-skills", "tab-skills"]) expect(HTML).toContain(`id="${id}" data-onclick="switchTab('skills')"`);
     const d = await page();
     await d.go("skills");
     expect(rows(d)).toEqual(["repair", "oil", "boats", "week", "drop-test", "page", "offer", "note"]);

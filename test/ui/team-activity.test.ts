@@ -614,7 +614,7 @@ describe("the activity feed's event vocabulary", () => {
     // script_key_created and script_key_revoked; lockers_opened and lockers_closed; the token sign-in switch, its tools and the setup code, five; owner_change_refused; automatic_updates_on, automatic_updates_off and update_copy_saved; the seven skill_ names, and skill_from_backup; the ten of the SIEM, the access log and the sensitive data check; group_linked and group_unlinked; app_rule_set and the three networks_ names; the four of the backup to own storage; odd_activity and warnings_set; used_by_set and the six family_ names; locker_merged and locker_merge_undone; the six of leavers; member_made_admin and member_admin_ended; member_role_given and member_role_ended; owner_joined_locker, owner_left_locker and owner_got_notes; email_codes_on, email_codes_off, address_confirmed and app_connected_by_code; setting_changed and group_person_confirmed; all_apps_disconnected; logs_opened; license_entered; log_stream_key). Deliberately pinned: a name
     // arriving in src/ has to be a decision taken here, in the same commit
     // that gives it a sentence in both catalogs.
-    expect(admitted()).toHaveLength(123);
+    expect(admitted()).toHaveLength(124);
   });
 
   it("keeps the entry-arm names it lists anchored to EntryEventName", () => {

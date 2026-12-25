@@ -67,6 +67,7 @@ function callersOf(name: string): string[] {
   const wordRe = new RegExp(`\\b${name}\\b`);
   const defRe = new RegExp(`function\\s+${name}\\s*\\(`);
   for (const rel of FILES) {
+    if (rel === "public/js/actions.js") continue; // the list of what a button may name, no caller
     const raw = readFileSync(resolve(ROOT, rel), "utf8");
     const code = rel.endsWith(".html") ? raw : stripComments(raw);
     for (const line of code.split("\n")) {
@@ -117,7 +118,7 @@ describe("destructive-action sheet caller counts match the architecture doc", ()
   });
 
   /** Doc count, kept next to the code it counts so both move together. */
-  const EXPECTED_OPEN = 59;
+  const EXPECTED_OPEN = 61;
 
   // The companion guard, and the reason both live in one file: twelve tests
   // exercise the sheet's behaviour and not one of them counts who opens it, so

@@ -18,6 +18,7 @@ import { ROOT_TEAM_SQL, teamClosedSql, type ClosedLocker } from "./lockers";
 import { canAsk, hangsOnPermission, isOrgRole, type OrgRole } from "./permissions";
 import { SCRIPT_KEY_PREFIX, scriptKeyScopeFor } from "./script-key-routes";
 import { noteSign } from "../warnings/signs";
+import { noteRefusal, refusedLately, type Refusal } from "./refused-lately";
 import { cappedForKey, teamRoleOf, toShareMode, toTeamRole, type ShareMode, type TeamRole } from "./team-policy";
 
 /** Request identity resolved at the edge and passed into domain code. */
@@ -59,7 +60,7 @@ export interface Identity {
    * How this request signed in: a token, a dashboard session, a connection approved through OAuth, or a script key.
    * `method` is for a session, and "email" also for a connection approved with an emailed code. For those two and a key `role` is always member; `ownerIsAdmin` is for POST /vectorize-pending alone.
    */
-  auth: { via: "token" | "session" | "grant" | "key"; method?: SessionMethod; /** For a connection approved by signing in: the provider of that link, or GOOGLE_LINK. */ issuer?: string; /** For a connection approved in a way that is switched off now. */ off?: true; /** For one approved through Google: only some domains are allowed, and which this account has is not known yet. */ domainUnknown?: true; ownerIsAdmin?: boolean; saveOnly?: boolean };
+  auth: { via: "token" | "session" | "grant" | "key"; method?: SessionMethod; /** For a connection approved by signing in: the provider of that link, or GOOGLE_LINK. */ issuer?: string; /** For a connection approved in a way that is switched off now. */ off?: true; /** For one approved through Google: only some domains are allowed, and which this account has is not known yet. */ domainUnknown?: true; /** Whether its way is off for them cannot be told now. */ offUnknown?: true; ownerIsAdmin?: boolean; saveOnly?: boolean };
   /** The owner's rules for AI apps and when this person used each (src/app-rules/). Only the reads that serve /mcp have it. */
   apps?: Apps;
   /** The networks the owner allows, as stored, when there is a list (src/networks/). resolveIdentity has already checked it. */
@@ -352,18 +353,18 @@ export async function resolveIdentityByUserId(env: Env, userId: string, linkedAt
   const domain = by === "google" ? row.googleDomain : by === "oidc" ? row.ssoDomain : null;
   const off = by && by !== "email" && (ended || domain === "refused" || (await isOff(env, row, by)));
   return rowToIdentity(row, {
-    via: "grant", ...(linkedAt !== undefined && { issuer: google ? GOOGLE_LINK : row.ssoIssuer! }), ...(off && { off: true as const }),
+    via: "grant", ...(linkedAt !== undefined && { issuer: google ? GOOGLE_LINK : row.ssoIssuer! }), ...(off && (off === "unknown" ? { offUnknown: true as const } : { off: true as const })),
     ...(domain === "unknown" && { domainUnknown: true as const }),
   });
 }
-/** Whether a way is off for this person: for everybody, or beside their single sign-on (src/lib/sso-rules.ts). */
-async function isOff(env: Env, row: IdentityRow, method: Method): Promise<boolean> {
+/** Whether a way is off for this person: for everybody, or beside their single sign-on (src/lib/sso-rules.ts). "unknown" while its settings are incomplete: that lets nobody in, and is no reason to end something. */
+async function isOff(env: Env, row: IdentityRow, method: Method): Promise<boolean | "unknown"> {
   const off = row.methodsOff?.split(",") ?? [];
   if (off.includes(METHOD_ROWS[method])) return true;
   if (method === "oidc" || !off.includes(BESIDE_SSO_ROWS[method])) return false;
   // Only for whoever has a link and such a rule against them: nobody else pays for reading which provider is set up.
   const sso = await ssoIssuerNow(env);
-  return sso === null || sso === row.ssoIssuer;
+  return sso === null ? "unknown" : sso === row.ssoIssuer;
 }
 
 /** The ways in with which a role of the owner's counts: a person at the dashboard, by a passkey or single sign-on. Nothing else fills in `orgRole`. */
@@ -449,6 +450,7 @@ async function resolveIdentityFromKey(token: string, request: Request, env: Env)
  */
 export async function resolveIdentity(request: Request, env: Env): Promise<Identity | null> {
   const token = extractToken(request);
+  if (await refusedLately(request, token)) return null;
   const identity = await (token?.startsWith(SCRIPT_KEY_PREFIX) ? resolveIdentityFromKey(token, request, env)
     : token ? resolveIdentityFromToken(token, env) : resolveIdentityFromSession(request, env));
   if (identity) requireNetwork(request, env, identity.networks);
@@ -601,15 +603,24 @@ function unknownToken(token: string | null | undefined, env: Env): Response {
     : authFailureResponse("invalid_token");
 }
 
+async function whyRefused(token: string, env: Env): Promise<Response> {
+  await noteSign(env, "failed_sign_ins");
+  const off = await refuseWhileOff(token, env);
+  if (off) return off;
+  const code = await classifyAuthFailure(token, env);
+  return code === "invalid_token" ? unknownToken(token, env) : authFailureResponse(code);
+}
+
 /** Classify the request's bearer token or session, skipping the query when there is neither. */
 async function unauthorized(request: Request, env: Env): Promise<Response> {
   const token = extractToken(request);
   if (token) {
-    await noteSign(env, "failed_sign_ins");
-    const off = await refuseWhileOff(token, env);
-    if (off) return off;
-    const code = await classifyAuthFailure(token, env);
-    return code === "invalid_token" ? unknownToken(token, env) : authFailureResponse(code);
+    const again = (await refusedLately(request, token))?.answer;
+    if (again) return json({ ok: false, ...again }, 401);
+    const res = await whyRefused(token, env);
+    const { error, code } = await res.clone().json<Refusal>();
+    await noteRefusal(request, token, { error, code });
+    return res;
   }
   const session = await sessionHash(request, env);
   if (!session) return authFailureResponse("invalid_token");

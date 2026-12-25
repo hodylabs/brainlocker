@@ -33,7 +33,7 @@
 <p>To stay on the safe side, Brain Locker holds back at <strong>8,000 units a day</strong>. An admin can change the number or switch the limit off in <strong>Settings &gt; Data and retention &gt; AI use</strong>. Everyone can see the use there.</p>
 <ul>
   <li><strong>Saving and searching never wait.</strong></li>
-  <li>Near the limit, ranking waits first, then sorting and insights. Results still come, in a simpler order.</li>
+  <li>Near the limit, the check for <a href="/help/saving-and-finding#notes-that-may-disagree">notes that may disagree</a> waits first, then ranking, then sorting and insights. Results still come, in a simpler order.</li>
   <li>At the limit, chat waits too, and says when it can go on.</li>
 </ul>
 <p>The count is an estimate, and only of Brain Locker&#39;s own use. A few requests at the same moment can go slightly past the limit.</p>
@@ -52,6 +52,7 @@
   <li><strong>On the Workers Paid plan</strong> all of it runs in one go. If you change to it later, install an update or deploy once more: Cloudflare gives the higher limit only to a version that is deployed after the change.</li>
 </ul>
 <p>We tried it with 5,000 notes on a paid account with the 10 ms limit switched on, not on a free account. Everyday use, an update and the nightly work finished. Under heavy use Cloudflare can end a search or a save: see <a href="/help/troubleshooting#cloudflare-ended-a-request">Cloudflare ended this request</a>. Automatic digests and insights may then not get done. For a busy team we recommend Workers Paid.</p>
+<p><strong>Search and the 10 ms.</strong> The first search after a quiet time needs more than 10 ms: about 16 ms with 2,500 notes, about 20 ms with 6,500. The searches after it need about 6 ms and 9 ms, so with 6,500 notes or more they are close to the limit too. We measured this on our own server on 2026-12-24, not at Cloudflare. Cloudflare <a href="https://developers.cloudflare.com/workers/platform/limits/#cpu-time" rel="noopener noreferrer">allows a run over the limit now and then</a>, but ends them when it happens all the time.</p>
 <h2 id="when-the-search-index-is-full">When the search index is full</h2>
 <p>Search by meaning keeps its own copy of your text, cut into pieces. The free plan has room for <strong>about 9,700 pieces</strong> in the whole Cloudflare account: Cloudflare stores 5 million numbers (<a href="https://developers.cloudflare.com/vectorize/platform/pricing/" rel="noopener noreferrer">Vectorize pricing</a>), and each piece takes 512. A note of up to 1,600 characters is one piece, a longer one is several. An old search index counts too until you delete it, and so does anything else in the account that uses Vectorize.</p>
 <p>Brain Locker does not warn you before that. When Cloudflare takes no more, <strong>nothing you write is lost</strong>: a new, changed or restored note is saved and found by its words, but not by meaning. Its old text is taken out of the index, so search does not answer with it. An admin sees how many notes wait in <strong>Settings &gt; Upkeep</strong> under <strong>Not indexed</strong>. Brain Locker tries them again every night.</p>

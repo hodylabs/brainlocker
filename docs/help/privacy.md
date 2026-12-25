@@ -5,10 +5,12 @@ Your notes are in your own Cloudflare account, or in the account of whoever runs
 ## Where things are
 
 - **Notes, people and history** are in a database at Cloudflare (D1).
-- **Search by meaning** uses a second store at Cloudflare (Vectorize), with the notes turned into numbers and some of their text.
+- **Search by meaning** uses a second store at Cloudflare (Vectorize), with the notes turned into numbers. It also holds the full text and the tags of those notes, My Locker included. Of a note from a connected app it holds the beginning.
+- **A third store at Cloudflare** (KV) holds settings, sign-ins and connections: for an app such as Notion or a calendar, the name of the account and the IDs of what was fetched. For speed it also has copies of a few things from the database: your list of tags, the standing instructions as numbers, and the text of your [Prompt Capsules](saving-and-finding.md). An outdated copy of a Capsule is gone after an hour.
 - **AI work** such as sorting and chat runs at Cloudflare too (Workers AI).
 - **Cloudflare's own logs** of requests, if they are on, do not keep your notes. Since 0.6.0 they do not keep what you search for in the dashboard either. A few words can still be in the text of an error: see [Cloudflare's own logs](logs.md#cloudflares-own-logs).
-- **Keys you save in Settings** for Google sign-in, single sign-on and email, the addresses of webhooks, the keys of your backup storage and security system, and the secrets of connected apps (Notion, calendars, mail) are encrypted, and the key is kept in a different store at Cloudflare. None of them is ever in an export. An app you connected before this was added is encrypted the next time it syncs.
+- **Which country:** Cloudflare chooses, unless you asked for [a database in the EU or the US](getting-started.md#keep-the-database-in-the-eu-or-the-us) before the first start. That is about the database only: search and AI have no region to choose.
+- **Keys you save in Settings** for Google sign-in, single sign-on and email, the addresses of webhooks, the keys of your backup storage and security system, the key that signs notifications, and the secrets of connected apps (Notion, calendars, mail) are encrypted, and the key is kept in a different store at Cloudflare. None of them is ever in an export. An app you connected before this was added is encrypted the next time it syncs, and the key for notifications the next time one is sent.
 
 ## Who can read what
 
@@ -34,11 +36,13 @@ Your notes are in your own Cloudflare account, or in the account of whoever runs
 - **Notifications** on your device travel through the maker of your browser. You can hide the text of notes in them, in **Settings > Notifications**.
 - **Emails** go through the email service the owner chose, if any. They never hold a note.
 - **Webhooks**, if a locker has one, post in a channel (Teams, Google Chat, Discord or your own address) that a note waits for approval: who sent it, which locker and how many. The note itself is never in it.
-- **Your own storage**, if the owner set up [a scheduled backup](backup-and-restore.md#a-scheduled-backup-to-your-own-storage), gets copies of the lockers the owner picked, and of the owner's own My Locker if they ticked it. Never of anybody else's My Locker. Whoever can read that storage can read them.
+- **Your own storage**, if the owner set up [a scheduled backup](backup-and-restore.md#a-scheduled-backup-to-your-own-storage), gets copies of the lockers the owner picked, and of the owner's own My Locker if they ticked it. Never of anybody else's My Locker. Whoever can read that storage can read them, unless the owner [encrypts the files](backup-and-restore.md#encrypt-the-files).
 - **Your own security system**, if the owner set one up, gets [the activity log](logs.md#what-is-sent-and-what-is-not): who did what, when and where. Never the text of a note. If [reads and searches are logged](logs.md#log-who-reads-and-searches), it also gets who read or searched in My Locker, when, with which app and how many notes. Never which note, or what was searched.
 - **Your own Sentry project**, if the owner set one up, gets [error reports](logs.md#error-reports): the kind of error and its place in our code. Never a note or a search.
 - **Your company's directory**, if the owner set up [account sync](signing-in.md#account-sync), sends names, email addresses and groups here. It can also read the names and email addresses of the people here, but no notes.
 
 ## Delete for good
+
+An admin can [erase the name and email address](teams-and-approvals.md#erase-a-removed-persons-name) of somebody who was removed.
 
 A deleted note first waits in the trash. After that it is gone from Brain Locker, but it can still be in backups you made, and for up to 7 or 30 days in [Cloudflare's history](backup-and-restore.md#go-back-to-an-earlier-moment).

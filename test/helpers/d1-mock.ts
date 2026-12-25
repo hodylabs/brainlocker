@@ -50,7 +50,7 @@ const INDEX_DDL = new Map([...readFileSync(resolve(import.meta.dirname, "../../d
 const SCHEMA_PROBE_RESULTS = [
   ...["entries", "edges", "insight_candidates", "workspaces", "users", "memberships",
     "entry_events", "admin_events", "maintenance_cursor", "prompt_capsule_revisions", "projects",
-    "push_subscriptions", "recall_log", "entry_versions", "entries_trash", "entries_fts", "entries_fts_vocab", "entry_counts", "export_tokens", "scim_token", "scim_users", "owner_secrets", "app_secrets", "app_settings_key", "sign_in_state", "setup_codes_used", "notification_outbox", "team_webhooks", "share_requests", "sessions", "passkeys", "user_identities", "sign_in_invites", "sign_in_attempts", "ai_usage", "skills", "skill_versions", "skills_off", "log_streams", "access_events", "holds", "warning_signs", "app_use", "locker_moves", "locker_move_twins", "backup_storage", "scim_groups", "scim_group_members", "family_members"]
+    "push_subscriptions", "recall_log", "entry_versions", "entries_trash", "entries_fts", "entries_fts_vocab", "entry_counts", "export_tokens", "scim_token", "scim_users", "owner_secrets", "app_secrets", "app_settings_key", "sign_in_state", "setup_codes_used", "notification_outbox", "team_webhooks", "share_requests", "sessions", "passkeys", "user_identities", "sign_in_invites", "sign_in_attempts", "ai_usage", "skills", "skill_versions", "skills_off", "log_streams", "access_events", "holds", "warning_signs", "app_use", "locker_moves", "locker_move_twins", "backup_storage", "scim_groups", "scim_group_members", "family_members", "note_clashes"]
     .map(name => ({ kind: "table", name })),
   ...["idx_entries_created_at", "idx_entries_source", "idx_entries_workspace_created", "idx_entries_capsule",
     "idx_edges_source", "idx_edges_target", "idx_edges_weight", "idx_insight_candidates_queue",
@@ -1385,10 +1385,10 @@ export class D1Mock {
             .map((e: any) => ({ id: e.id, content: e.content, tags: e.tags, row_version: e.updated_at ?? e.created_at }));
           return { results };
         }
-        if (s.includes("SELECT id, content FROM entries WHERE id IN") || s.includes("SELECT id, content, tags, valid_until FROM entries WHERE id IN")) {
+        if (s.includes("SELECT id, content FROM entries WHERE id IN") || s.includes("SELECT id, content, tags, valid_until, created_at FROM entries WHERE id IN")) {
           const results = db.entries
             .filter((e: any) => args.includes(e.id))
-            .map((e: any) => ({ id: e.id, content: e.content, tags: e.tags, valid_until: e.valid_until ?? null }));
+            .map((e: any) => ({ id: e.id, content: e.content, tags: e.tags, valid_until: e.valid_until ?? null, created_at: e.created_at }));
           return { results };
         }
         if (s.includes("json_each(entries.tags)") && s.includes("HAVING count > 10")) {

@@ -73,6 +73,18 @@ CREATE TABLE IF NOT EXISTS insight_candidates (
 CREATE INDEX IF NOT EXISTS idx_insight_candidates_queue
   ON insight_candidates(status, score DESC);
 
+-- Two notes that may disagree (src/contradictions/pairs.ts). Must stay in step with src/db/init.ts.
+CREATE TABLE IF NOT EXISTS note_clashes (
+  id          INTEGER PRIMARY KEY,
+  older_id    TEXT NOT NULL,
+  newer_id    TEXT NOT NULL,
+  queued_at   INTEGER NOT NULL,
+  checked_at  INTEGER NOT NULL DEFAULT 0,
+  verdict     TEXT NOT NULL DEFAULT '',            -- '' waiting | none | clash | fine
+  unreadable  INTEGER NOT NULL DEFAULT 0,          -- answers in a row that could not be read
+  UNIQUE(older_id, newer_id)
+);
+
 -- Team edition tenancy (v3). Additive like edges/insight_candidates: a single-user
 -- brain never reads these tables and rollback is a no-op.
 --

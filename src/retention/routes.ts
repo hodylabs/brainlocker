@@ -65,32 +65,40 @@ export async function handleRetentionRoutes(request: Request, url: URL, env: Env
     const days = body.days ?? 0;
     const locker = await readLocker(env, typeof body.team === "string" ? body.team : "");
     if (!locker) return noLocker();
-    const wait = days > 0 && (!locker.retention_days || days < locker.retention_days) && await mayBegin(request, env, ctx, auth);
-    if (wait) return wait;
     const now = Date.now();
     const from = now + WAIT_DAYS * DAY_MS;
     const shorter = (n: string) => `(w.retention_days = 0 OR w.retention_days > ${n})`;
-    // The line in the log and the notice come first, because they ask what was set until now.
-    const results = await env.DB.batch<{ id: string }>([
-      env.DB.prepare(
-        `INSERT INTO admin_events (id, actor_id, target_user_id, workspace_id, event, payload, created_at)
-         SELECT ?4, ?1, '', w.id, 'retention_set', json_object('teamId', w.id, 'days', CAST(?3 AS INTEGER)), ?5 FROM workspaces w
-          WHERE w.id = ?2 AND ${LIVE} AND w.retention_days <> ?3 AND ?1 = ${OWNER_ID_SQL}`,
-      ).bind(auth.userId, locker.id, days, crypto.randomUUID(), now),
-      ...(days ? noticeStatements(env, { type: "retention_set", teamId: locker.id, teamName: locker.name, days, from, url: await dashboardLink(env) }, { teamId: locker.id }, {
-        onlyIf: {
-          sql: `EXISTS (SELECT 1 FROM workspaces w WHERE w.id = ? AND ${LIVE} AND ${shorter("?")} AND ? = ${OWNER_ID_SQL})`,
-          bindings: [locker.id, days, auth.userId],
-        },
-      }) : []),
-      env.DB.prepare(
-        `UPDATE workspaces AS w SET retention_days = ?3, retention_from = CASE WHEN ?3 = 0 THEN 0 WHEN ${shorter("?3")} THEN ?4 ELSE w.retention_from END
-          WHERE w.id = ?2 AND ${LIVE} AND w.retention_days <> ?3 AND ?1 = ${OWNER_ID_SQL} RETURNING id`,
-      ).bind(auth.userId, locker.id, days, from),
-    ]);
-    const changed = !!results[results.length - 1].results?.length;
+    /** Without `anew` only what is no new start: off, or a time that is no shorter than the one there. Asked in the write. */
+    const save = async (anew: boolean) => {
+      const goesOn = (n: string) => anew || !days ? "" : ` AND NOT ${shorter(n)}`;
+      // The line in the log and the notice come first, because they ask what was set until now.
+      const results = await env.DB.batch<{ id: string }>([
+        env.DB.prepare(
+          `INSERT INTO admin_events (id, actor_id, target_user_id, workspace_id, event, payload, created_at)
+           SELECT ?4, ?1, '', w.id, 'retention_set', json_object('teamId', w.id, 'days', CAST(?3 AS INTEGER)), ?5 FROM workspaces w
+            WHERE w.id = ?2 AND ${LIVE} AND w.retention_days <> ?3 AND ?1 = ${OWNER_ID_SQL}${goesOn("?3")}`,
+        ).bind(auth.userId, locker.id, days, crypto.randomUUID(), now),
+        ...(days && anew ? noticeStatements(env, { type: "retention_set", teamId: locker.id, teamName: locker.name, days, from, url: await dashboardLink(env) }, { teamId: locker.id }, {
+          onlyIf: {
+            sql: `EXISTS (SELECT 1 FROM workspaces w WHERE w.id = ? AND ${LIVE} AND ${shorter("?")} AND ? = ${OWNER_ID_SQL})`,
+            bindings: [locker.id, days, auth.userId],
+          },
+        }) : []),
+        env.DB.prepare(
+          `UPDATE workspaces AS w SET retention_days = ?3, retention_from = CASE WHEN ?3 = 0 THEN 0 WHEN ${shorter("?3")} THEN ?4 ELSE w.retention_from END
+            WHERE w.id = ?2 AND ${LIVE} AND w.retention_days <> ?3 AND ?1 = ${OWNER_ID_SQL}${goesOn("?3")} RETURNING id`,
+        ).bind(auth.userId, locker.id, days, from),
+      ]);
+      return !!results[results.length - 1].results?.length;
+    };
+    let changed = await save(false), saved = await readLocker(env, locker.id);
+    if (days && saved && (!saved.retention_days || days < saved.retention_days)) {
+      const wait = await mayBegin(request, env, ctx, auth);
+      if (wait) return wait;
+      changed = (await save(true)) || changed;
+      saved = await readLocker(env, locker.id);
+    }
     if (changed) sendSoon(env, ctx);
-    const saved = await readLocker(env, locker.id);
     // Not changed and not what was asked for: the locker is going, or this is not the owner any more.
     if (!saved || saved.retention_days !== days) return noLocker();
     return json({ ok: true, changed, locker: shown(saved) });

@@ -47,7 +47,7 @@ A **yearly** license is for one year. A **lifetime** license has no end date and
 2. Press **Check**. You see for which company it is, which kind it is and when it ends. Nothing is changed yet.
 3. Press **Use this license**. It counts at once, and the activity log has a line about it.
 
-Did your directory send new people while the license was missing? They are switched off until an admin opens **People** and presses **Let them in**, or until your directory switches them on again.
+Did your directory send new people while the license was missing? They are switched off until an admin opens **People** and presses **Let them in**, or **Let in** beside one of them, or until your directory switches them on again.
 
 When you renew a yearly license, enter the new text in the same way.
 
@@ -73,6 +73,8 @@ When a company comes to 5 people, or its license ends, nothing stops that day. F
 - **Auditor and People manager:** giving one of these roles to somebody.
 
 That the app goes on working does not replace the license: a company where 5 or more people can sign in still needs one.
+
+While that is so, the buttons for these are off, and the page says why. Whatever changes, repairs or turns off stays on.
 
 The 30 days come once for each Brain Locker. They do not start again when people leave and others come. After the end of a license you get 30 days more. With fewer than 5 people again, nothing waits any more.
 

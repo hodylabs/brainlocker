@@ -8,6 +8,7 @@
  */
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { pushDueItems, pushDueItemsAllWorkspaces, sendTestNotification } from "../../src/push/send";
+import { getOrCreateVapidKeys } from "../../src/push/vapid";
 import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
 import { makeTestEnv, makeMemoryKV } from "../helpers/make-env";
 import { initializeDatabase, resetDatabaseInit } from "../../src/db/init";
@@ -399,6 +400,7 @@ describe("pushDueItemsAllWorkspaces — D1 budget", () => {
     seedSubscription(sq, "sub-1", "", "https://push.example.com/s1");
     const env = makeTestEnv(dbOf(sq) as any, { OAUTH_KV: makeMemoryKV() });
     mockFetchAlways(201);
+    await getOrCreateVapidKeys(env); // its own cost: test/unit/push-vapid.test.ts
     const before = sq.issued.length;
 
     const result = await pushDueItemsAllWorkspaces(env);

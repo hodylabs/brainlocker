@@ -247,7 +247,7 @@ describe("a replaced memory shows True from … until …, Replaced by with a li
     const ctx = load();
     ctx.renderViewStatus({ ...REPLACED_ENTRY, tags: [] });
     const html = el(ctx, "view-status-caption").innerHTML as string;
-    expect(html).toMatch(/onclick="openValidityLink\('austin-id'\)/);
+    expect(html).toMatch(/data-onclick="openValidityLink\('austin-id'\)/);
     ctx.openValidityLink("austin-id");
     return new Promise((r) => setTimeout(r, 0)).then(() => {
       expect(ctx.__requests.some((req: any) => req.url.includes("austin-id"))).toBe(true);

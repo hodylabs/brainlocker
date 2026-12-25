@@ -65,13 +65,14 @@ describe("automatic updates in Settings", () => {
   it("saves the choice, and goes back to what is stored when that fails", async () => {
     const d = await open({ on: false, lastAsked: null });
     d.ctx.document.activeElement = at(d, "-select");
-    await d.ctx.changeAutomaticUpdates("on");
+    at(d, "-select").value = "on";
+    await d.ctx.changeAutomaticUpdates();
     expect(at(d, "-select").focused).toBe(1);
     expect(d.sent.filter((r) => r.method === "POST" && r.path === "/automatic-updates/switch").map((r) => r.body)).toEqual([{ on: true }]);
     expect([at(d, "-select").value, at(d, "-select").disabled, d.toasts.at(-1)!.message]).toEqual(["on", false, "Automatic updates are on"]);
     const broken = await open({ on: false, lastAsked: null }, (r) => (r.method === "POST" ? { status: 500, body: { ok: false, error: "No." } } : undefined));
     at(broken, "-select").value = "on";
-    await broken.ctx.changeAutomaticUpdates("on");
+    await broken.ctx.changeAutomaticUpdates();
     expect([at(broken, "-select").value, at(broken, "-select").disabled, broken.toasts.at(-1)!.message]).toEqual(["off", false, "No."]);
   });
 
@@ -82,10 +83,12 @@ describe("automatic updates in Settings", () => {
       if (r.method === "POST") { state.on = r.body.on; return { status: 502, body: null }; }
       return r.path === "/automatic-updates/status" && !reachable ? { status: 502, body: null } : undefined;
     });
-    await d.ctx.changeAutomaticUpdates("on");
+    at(d, "-select").value = "on";
+    await d.ctx.changeAutomaticUpdates();
     expect([at(d, "-select").value, at(d, "-select").disabled]).toEqual(["on", false]);
     reachable = false;
-    await d.ctx.changeAutomaticUpdates("off");
+    at(d, "-select").value = "off";
+    await d.ctx.changeAutomaticUpdates();
     expect(at(d, "-select").disabled).toBe(true);
   });
 
@@ -99,7 +102,8 @@ describe("automatic updates in Settings", () => {
     hold = true;
     const loading = d.ctx.loadAutomaticUpdates();
     await settle();
-    await d.ctx.changeAutomaticUpdates("on");
+    at(d, "-select").value = "on";
+    await d.ctx.changeAutomaticUpdates();
     late!();
     await loading;
     expect(at(d, "-select").value).toBe("on");

@@ -96,7 +96,8 @@ describe("Settings > Sign-in > Google", () => {
 
   it("names the Worker's own address too when the dashboard is on another one", async () => {
     const copied: string[] = [];
-    const d = await googlePage("owner", { url: "https://worker.example", clipboard: (t) => void copied.push(t) });
+    const d = await googlePage("owner", { clipboard: (t) => void copied.push(t) });
+    d.run('WORKER_URL = "https://worker.example"; renderSettingsValues()');
     expect([d.el("settings-google-also").hidden, d.el("settings-google-callback-other").textContent]).toEqual([false, "https://worker.example/sign-in/google/callback"]);
     await d.ctx.copyGoogleCallback(true);
     expect(copied).toEqual(["https://worker.example/sign-in/google/callback"]);

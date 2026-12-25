@@ -254,7 +254,7 @@ describe("the composer menu", () => {
     it("lockers that cannot be read: it says so, offers to ask again, and saves to My Locker", async () => {
       const h = await ready({ routes: { "GET /lockers": { status: 500, body: {} } } });
       expect(el(h, "home-layer-hint").innerHTML).toContain("Saving to My Locker. Your other lockers could not be read just now.");
-      expect(el(h, "home-layer-hint").innerHTML).toContain('onclick="loadTeams()"');
+      expect(el(h, "home-layer-hint").innerHTML).toContain('data-onclick="loadTeams()"');
       await save(h);
       expect(bodies(h, "/capture")[0].workspace).toBe("personal");
       expect(h.toastHtml()).toContain("Saved to My Locker");

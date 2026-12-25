@@ -35,9 +35,11 @@ function appRuleRow(app, i) {
     app.people ? tPlural('appRules.people', app.people) : t('appRules.unused'),
     app.last_used_at && t('appRules.lastUsed', { date: formatDateUI(app.last_used_at, { year: 'numeric', month: 'short', day: 'numeric' }) }),
   ]
+  // Only the first rule of all waits.
+  const waits = licenseWaits('PUT /app-rules') && appRules.every((a) => a.rule === 'allowed')
   const option = (value, label) => `<option value="${value}"${app.rule === value ? ' selected' : ''}>${escHtml(label)}</option>`
   return `<div class="org-stream org-pair"><div class="org-stream-about"><b>${escHtml(name)}</b><small>${escHtml(about.filter(Boolean).join(' · '))}</small></div>
-    <span class="team-select-wrap"><select class="team-select" id="app-rule-${i}" aria-label="${escAttr(t('appRules.ruleFor', { name }))}"${settingsIsOwner() && !appRuleSaving ? '' : ' disabled'} onchange="saveAppRule(${i}, this.value)">${option('allowed', t('appRules.allowed'))}${option('read-only', t('appRules.readOnly'))}${option('blocked', t('appRules.blocked'))}</select><i class="ti ti-chevron-down"></i></span></div>`
+    <span class="team-select-wrap"><select class="team-select" id="app-rule-${i}" aria-label="${escAttr(t('appRules.ruleFor', { name }))}" aria-describedby="license-note-apps"${settingsIsOwner() && !appRuleSaving && !waits ? '' : ' disabled'} data-onchange="saveAppRule(${i}, this.value)">${option('allowed', t('appRules.allowed'))}${option('read-only', t('appRules.readOnly'))}${option('blocked', t('appRules.blocked'))}</select><i class="ti ti-chevron-down"></i></span></div>`
 }
 
 function renderAppRules() {

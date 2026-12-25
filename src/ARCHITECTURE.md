@@ -55,7 +55,7 @@ Incremental split of the former monolithic `index.ts`. Entry point remains `src/
 ## Recall keyword arm (FTS5)
 
 Keyword recall serves its candidates from an FTS5 trigram index ranked by
-`bm25(entries_fts)`, so the best matches become candidates instead of the
+bm25's formula (`rankSql` in `recall/keyword-rows.ts`), so the best matches become candidates instead of the
 newest 500. Measured on local D1 through the real recall path: a search for
 specific words reads about 66-193 rows whether the brain holds 5,700 or 20,700
 memories, while the scan it replaced read the whole brain (20,766-41,541 rows
@@ -71,7 +71,7 @@ counted before.
 in `internal.diagnostics.ftsUsed` and `ftsRoute`:
 
 - **FTS arm** (`keywordSearchFts`): queries the `entries_fts` virtual table.
-  A full plan is ordered by `bm25(entries_fts)`; a bounded plan's AND tier is
+  A full plan is ordered by `rankSql`; a bounded plan's AND tier is
   ordered newest-first by rowid instead (below). `planFtsMatch`
   (`recall/fts.ts`) builds the MATCH strings: it double-quotes each token
   (internal quotes doubled, so user text cannot inject FTS syntax) and joins
@@ -407,6 +407,25 @@ authority-rank regression where the frozen gate says zero) runs only when
 `EVAL_AI_URL` points at the recorder Worker. The hosted model does not answer the same way twice: of six runs, three gave
 14 authoritative answers and three gave 13 (13 is the count without the graph), so that pin fails about half the time.
 `prepare` is the only other path that runs the model (docs/FORK.md, "Recording the search benchmark").
+
+## Recall: meaning, words and age
+
+- **What is searched by meaning** (`embeddingInput`, mode `subject`): the question itself, without its words for "now". Until
+  0.5.0 it was the three rarest words, which lost most questions in other words than their note. A question how things stand
+  (`newest`) keeps the three: the rest of it is closer to notes that talk about status than to its subject.
+- **What a place in the list by meaning weighs** (`fuseDenseAndKeyword`): half the weight of a word that only one note has,
+  `ln(1 + notes / 2) / 2`, at least 1. That is 1 up to about a dozen notes, 3.3 at 1,500 and 5 at 50,000: word weights grow
+  the same way, so an exact name stays first in a small brain too. In a question how things stand it is 1.
+- **What age takes off** (`scoredMultiplier`): at most `1 - RECENCY_FLOOR_DURABLE` (a tenth) unless the question is about now.
+  Joined ranks lie close together, first and fifteenth are about a fifth apart, so the plain floor (`RECENCY_FLOOR`, up to
+  four tenths off) let new notes that share a word pass the old one that answers. Tasks, volatile and deprecated notes fade as before.
+- **What orders equal matches, and picks the best when there are more than the limit** (`rankSql`): bm25's formula over the note's own
+  text, with the weight of each word from the notes this person may see. Not `bm25(entries_fts)`: that one counts in the whole index, other
+  lockers included, so somebody else's notes would move the order. The usual length of a note is a fixed 400 characters, as an average
+  would need every note read. Counting is SQLite's work: with 2,000 matches of 2,000 characters and 16 words 86 ms, not 22. Known limit:
+  `lower()` knows only a to z, so a word in accented or other letters counts where it is written as in the question or with a capital first letter.
+
+The measurements are in `test/eval/SYNTHETIC-CORPORA.md` ("asking").
 
 ## Recall: the closest note's seat
 

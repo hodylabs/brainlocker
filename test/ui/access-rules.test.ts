@@ -48,7 +48,7 @@ describe("AI app rules", () => {
     const d = await boot("security");
     const html = d.el("app-rules-list").innerHTML;
     for (const text of ["Claude (Anthropic)", "claude.ai · 3 people · last used Dec 20, 2026", "Apps on a computer, and apps connected with a token", "1 person", "Nobody uses it now"]) expect(html).toContain(text);
-    expect([...html.matchAll(/onchange="([^"]*)"/g)].map((m: string[]) => m[1])).toEqual([0, 1, 2].map((i) => `saveAppRule(${i}, this.value)`));
+    expect([...html.matchAll(/data-onchange="([^"]*)"/g)].map((m: string[]) => m[1])).toEqual([0, 1, 2].map((i) => `saveAppRule(${i}, this.value)`));
     expect([...html.matchAll(/value="([a-z-]+)" selected/g)].map((m: string[]) => m[1])).toEqual(["allowed", "read-only", "blocked"]);
     expect(line(d, "security", "apps")).toEqual(["", "2 limited"]);
   });
@@ -153,7 +153,7 @@ describe("directory groups", () => {
     const html = d.el("sync-waiting-list").innerHTML;
     for (const text of ["Cora &lt;b&gt;", "cora@x.test", "Was here before the directory", "They set this address themselves, Dec 20, 2026", "Groups: Sales &lt;b&gt;", "No address", "In the directory: ned@x.test", "has changed since", "It is not known who set this address", "Somebody who is no longer here set this address"]) expect(html).toContain(text);
     expect([html.includes("<b>Cora <b>"), html.includes("In the directory: cora")]).toEqual([false, false]);
-    expect([...html.matchAll(/onclick="([^"]*)"/g)].map((m: string[]) => m[1])).toEqual([0, 1, 2].map((i) => `askConfirmPerson(${i})`));
+    expect([...html.matchAll(/data-onclick="([^"]*)"/g)].map((m: string[]) => m[1])).toEqual([0, 1, 2].map((i) => `askConfirmPerson(${i})`));
     d.ctx.askConfirmPerson(0);
     expect(d.writes("/settings/scim")).toEqual([]);
     expect(question(d)).toEqual(["Does this account belong to Cora <b>?", expect.stringContaining("cora@x.test")]);

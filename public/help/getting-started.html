@@ -47,6 +47,30 @@ openssl rand -base64 32
 npx wrangler secret put SETUP_CODE
 npm run deploy</code></pre>
 <p>The third line prints your <strong>setup code</strong>. Keep it for a moment, and paste it when the fourth line asks for a value. If that line asks whether to create a new Worker, answer yes. The last line prints the address of your Brain Locker.</p>
+<h3 id="keep-the-database-in-the-eu-or-the-us">Keep the database in the EU or the US</h3>
+<p>Cloudflare puts a new database near you, but it promises no region unless you ask for one. You can ask **only before the first <code>npm run deploy</code>**, and only from your own computer: Cloudflare&#39;s button makes the database at once and cannot ask. After that a database cannot be moved. You would need a new Brain Locker, and would restore a backup there.</p>
+<ol>
+  <li>After <code>npm install</code>, make the store for keys and sign-ins. Use <code>us</code> in place of <code>eu</code> for the United States: <code>npx wrangler kv namespace create brainlocker-keys --jurisdiction=eu</code>. It prints an <code>id</code>. If it asks whether to add this to your configuration, answer no.</li>
+  <li>Open <code>wrangler.jsonc</code> in the folder with the code. Add <code>&quot;jurisdiction&quot;</code> to the database and that <code>id</code> to the store, so that the two parts look like this:</li>
+</ol>
+<pre tabindex="0"><code>&quot;d1_databases&quot;: [
+	{ &quot;binding&quot;: &quot;DB&quot;, &quot;database_name&quot;: &quot;brainlocker-db&quot;, &quot;jurisdiction&quot;: &quot;eu&quot; }
+],
+&quot;kv_namespaces&quot;: [
+	{ &quot;binding&quot;: &quot;OAUTH_KV&quot;, &quot;id&quot;: &quot;THE-ID-FROM-STEP-1&quot; }
+],</code></pre>
+<ol start="3">
+  <li>Go on with <code>npm run vectors:create</code> and the lines after it.</li>
+  <li>See what Cloudflare says: <code>npx wrangler d1 info brainlocker-db --json</code> names the <code>jurisdiction</code>. Brain Locker cannot ask Cloudflare for it, so Settings does not show it.</li>
+</ol>
+<p><strong>This is about the database, not about everything.</strong> Outside that region there can still be:</p>
+<ul>
+  <li><strong>the search index</strong>, which holds the notes as numbers and their full text. Cloudflare has no region to choose for it</li>
+  <li><strong>AI work</strong>, such as sorting, search by meaning and chat, which gets the text it works on</li>
+  <li><strong>Brain Locker itself</strong>, which runs in the Cloudflare data center near whoever uses it, wherever that is</li>
+  <li><strong>Cloudflare&#39;s logs</strong>, and short-lived copies of what is in the store for keys and sign-ins</li>
+</ul>
+<p><strong>Not tried for real yet:</strong> this was built from Cloudflare&#39;s description (read on 2026-12-24) and from its command line tool, but no Brain Locker was set up this way. Look at step 4 before you save notes.</p>
 <h2 id="2-create-your-passkey">2. Create your passkey</h2>
 <ol>
   <li>Open your address with <code>/setup</code> at the end.</li>

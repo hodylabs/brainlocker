@@ -221,7 +221,7 @@ describe("recall root selection", () => {
       topK: 5,
       hops: 1,
       synthesize: false,
-    }, env, ctx, undefined, { diagnostics });
+    }, env, ctx, { ...DEFAULTS, RECENCY_FLOOR_DURABLE: DEFAULTS.RECENCY_FLOOR }, { diagnostics }); // age sets no note apart here
 
     expect(diagnostics.rootSelections).toHaveLength(15);
     expect(diagnostics.rootSelections?.map(selection => selection.id)).not.toContain("candidate-16");
@@ -448,6 +448,7 @@ describe("recall root selection", () => {
     const expectedInput = {
       distilled: "ledger",
       semantic: "why ledger",
+      subject: "why ledger",
       hybrid: "why ledger ledger",
     } as const;
 

@@ -35,7 +35,7 @@ const moveDate = (at) => formatDateUI(at, { year: 'numeric', month: 'short', day
 const moveUnfinished = (m) => m.state === 'moving' || m.state === 'undoing'
 /** Finished ones stay in the activity log, not in a list here. */
 const moveList = (base) => (moveLists[base] || []).filter((m) => moveUnfinished(m) || m.can_undo)
-const personName = (p) => (p && p.name) || t('legalHold.somebody')
+const personName = (p) => shownName(p && p.name) || t('legalHold.somebody')
 
 /**
  * A token may read all of this and change none of it, and neither may a passkey where approvals ask for single sign-on.
@@ -91,9 +91,9 @@ function moveRow(base, m, i) {
     return `<div class="org-stream org-pair">${about(why || `${going} ${t('merge.goesOn')}`)}</div>`
   }
   const button = (run, label, danger = '') =>
-    `<button type="button" class="digest-btn${danger}" aria-label="${escAttr(`${label}: ${moveName(m)}`)}" onclick="${run}('${base}', ${i})">${escHtml(label)}</button>`
-  const back = m.person ? `<button type="button" class="digest-btn" onclick="returnSharedLeaver(${i})">${escHtml(t('leavers.bringBack', { name: personName(m.person) }))}</button>` : ''
-  return `<details class="org-hold"><summary class="org-stream org-pair">${about(t('merge.until', { date: moveDate(m.until) }))}<i class="ti ti-chevron-down" aria-hidden="true"></i></summary><div class="org-hold-about">${moveFacts(m).map((l) => `<p>${escHtml(l)}</p>`).join('')}${mayNotMove(base) ? moveSignIn() : `<div class="team-actions-row">${button('askUndoMove', t('merge.undo'))}${back}${button('askFinalMove', t('merge.final'), ' danger')}</div>`}</div></details>`
+    `<button type="button" class="digest-btn${danger}" aria-label="${escAttr(`${label}: ${moveName(m)}`)}" data-onclick="${run}">${escHtml(label)}</button>`
+  const back = m.person ? `<button type="button" class="digest-btn" data-onclick="returnSharedLeaver(${i})">${escHtml(t('leavers.bringBack', { name: personName(m.person) }))}</button>` : ''
+  return `<details class="org-hold"><summary class="org-stream org-pair">${about(t('merge.until', { date: moveDate(m.until) }))}<i class="ti ti-chevron-down" aria-hidden="true"></i></summary><div class="org-hold-about">${moveFacts(m).map((l) => `<p>${escHtml(l)}</p>`).join('')}${mayNotMove(base) ? moveSignIn() : `<div class="team-actions-row">${button(`askUndoMove('${base}', ${i})`, t('merge.undo'))}${back}${button(`askFinalMove('${base}', ${i})`, t('merge.final'), ' danger')}</div>`}</div></details>`
 }
 
 function renderMoves() {

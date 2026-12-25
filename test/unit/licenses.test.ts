@@ -21,7 +21,8 @@ describe("licenses", () => {
     const page = read("public/licenses.html");
     expect(page).toContain('<meta name="viewport" content="width=device-width, initial-scale=1" />');
     expect(page).toContain('href="/licenses.txt"');
-    const code = page.match(/<script>([\s\S]*?)<\/script\b[^>]*>/i)![1];
+    expect(page).toContain('<script src="/js/licenses.js"');
+    const code = read("public/js/licenses.js");
     const shown = async (answer: Response) => {
       const text = { textContent: "" };
       const asked: string[] = [];

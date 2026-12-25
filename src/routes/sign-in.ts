@@ -4,7 +4,7 @@ import { adminAuditEvent } from "../lib/admin-audit";
 import { isAuthorized, json, ownerSecret } from "../lib/http";
 import { codePerson, codesOffered } from "../email-codes/codes";
 import { ensureIdentityReady, hashToken, OWNER_ONLY, ownerByPassword, requireAdmin, requireIdentity, requireOwner } from "../lib/identity";
-import { keepsAWayIn, noNewRule, signInMethods } from "../lib/sign-in-methods";
+import { keepsAWayIn, noNewRule, signInMethods, yourLastWayIn } from "../lib/sign-in-methods";
 import { createSession, endSession, isFromDashboard, sessionHash } from "../lib/session";
 import { ownerProtected, refuseIfAdmin, signInBySql, TeamAdminError } from "../lib/team-admin";
 import { isOwnerNow, OWNER_ID_SQL } from "../lib/tenancy";
@@ -399,14 +399,12 @@ async function removeOne(request: Request, env: Env, ctx: ExecutionContext): Pro
   const isOwner = await isOwnerNow(env, auth.userId), gone: Change = { ways: [way === "google" ? "google" : "oidc"] };
   if (way === "sso" && !isOwner) return jsonReply({ ok: false, error: "Only an admin can remove your single sign-on.", code: "sso_by_admin" }, 403);
   // The owner keeps another way in that is sure to work, as with the switches. Anybody else one that is on and allowed for them.
-  const left = isOwner ? null : await keepsAWayIn(request, env, auth.userId);
-  const keep = left ? { sql: `user_id <> ${OWNER_ID_SQL} AND ${left.sql}`, args: left.args } : await ownerSurelyKeeps(request, env, gone, auth.userId);
+  const keep = await (isOwner ? ownerSurelyKeeps(request, env, gone, auth.userId) : keepsAWayIn(request, env, auth.userId, gone));
   // Requiring single sign-on at the same moment counts on the link that goes, and refuses what stays.
   const rule = way === "sso" ? noNewRule() : { sql: "1", args: [] };
   const removed = await unlinkOne(env, auth.userId, way, { sql: `${keep.sql} AND ${rule.sql}`, args: [...keep.args, ...rule.args] });
   if (!removed && (await env.DB.prepare(`SELECT 1 FROM user_identities WHERE user_id = ? AND (issuer = '${GOOGLE_LINK}') = ?`).bind(auth.userId, way === "google" ? 1 : 0).first())) {
-    if (!isOwner) return jsonReply({ ok: false, error: "This is your last way in. Make a passkey or connect single sign-on first.", code: "your_last_way_in" }, 409);
-    const { message, code, status } = await whyKept(request, env, gone, auth.userId);
+    const { message, code, status } = isOwner ? await whyKept(request, env, gone, auth.userId) : yourLastWayIn();
     return jsonReply({ ok: false, error: message, code }, status);
   }
   return jsonReply({ ok: true, ...(await finishUnlink(env, ctx, auth.userId, auth.userId, removed && { label: removed.label, passkeys: 0, ...(way === "google" && { google: true as const }) }, way)) });

@@ -9,6 +9,7 @@ const AI_USAGE_JOBS = {
   ranking: () => t('aiUsage.jobRanking'),
   sorting: () => t('aiUsage.jobSorting'),
   insights: () => t('aiUsage.jobInsights'),
+  contradictions: () => t('clash.job'),
   chat: () => t('aiUsage.jobChat'),
 }
 
@@ -61,6 +62,8 @@ function renderAiUsage(report) {
   const row = (label, ...cells) => `<tr><th scope="row">${escHtml(label)}</th>${cells.map((n) => `<td>${n === null ? '' : escHtml(aiUnits(n))}</td>`).join('')}</tr>`
   document.getElementById('ai-usage-rows').innerHTML =
     Object.entries(AI_USAGE_JOBS)
+      // Off by default, so it has a line only once it has used something.
+      .filter(([job]) => job !== 'contradictions' || month.by_job[job])
       .map(([job, label]) => row(label(), today.by_job[job], week.by_job[job], month.by_job[job]))
       .join('') +
     row(t('aiUsage.total'), today.total, week.total, month.total) +
@@ -109,8 +112,13 @@ async function loadAiUsage(config) {
     aiLimitSaved.units = config.AI_DAILY_LIMIT_NEURONS || AI_LIMIT_DEFAULT
     aiLimitSaved.known = true
   }
+  if (config && !clashSaving) {
+    clashOn = config.NOTICE_CONTRADICTIONS === 'on'
+    clashKnown = true
+  }
   showAiLimitError('')
   renderAiLimit()
+  renderClashSwitch()
   await readAiUsage()
 }
 
@@ -153,6 +161,44 @@ async function saveAiLimit(on, units) {
   if (!same()) return
   showToast(t('settingsPanel.saved'))
   await readAiUsage()
+}
+
+/** "Notes that may disagree" (NOTICE_CONTRADICTIONS). */
+let clashOn = false
+let clashKnown = false
+let clashSaving = false
+
+function renderClashSwitch(error = '') {
+  const toggle = document.getElementById('clash-toggle')
+  toggle.checked = clashOn
+  toggle.disabled = teamIsAdmin === false || !clashKnown || clashSaving
+  const el = document.getElementById('clash-error')
+  el.textContent = error
+  el.hidden = !error
+}
+
+async function onClashToggle(on) {
+  if (clashSaving) return
+  const same = orgSamePerson()
+  const hadFocus = document.activeElement?.id === 'clash-toggle'
+  let error = ''
+  clashSaving = true
+  document.getElementById('clash-toggle').disabled = true
+  try {
+    await requestConfig(`${WORKER_URL}/config`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH_TOKEN}` },
+      body: JSON.stringify({ NOTICE_CONTRADICTIONS: on ? 'on' : 'off' }),
+    })
+    clashOn = on
+  } catch (e) {
+    error = e.message
+  }
+  clashSaving = false
+  if (!same()) return
+  renderClashSwitch(error)
+  if (hadFocus && document.activeElement === document.body) document.getElementById('clash-toggle').focus()
+  if (!error) showToast(t('settingsPanel.saved'))
 }
 
 function onAiLimitToggle(on) {

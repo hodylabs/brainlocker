@@ -88,8 +88,8 @@ function confirmFocusables() {
   const more = document.getElementById('confirm-more')
   if (more && more.style.display === '') out.push(more)
   // Fields an opener shows between the pick and the buttons (.confirm-extra), in the page's own order.
-  const extra = document.querySelector('#confirm-dialog .confirm-extra')
-  if (extra && extra.style.display !== 'none') {
+  for (const extra of document.querySelectorAll('#confirm-dialog .confirm-extra')) {
+    if (extra.style.display === 'none') continue
     for (const field of extra.querySelectorAll('select, input')) if (!field.disabled) out.push(field)
   }
   const cancel = document.getElementById('confirm-cancel-btn')
@@ -160,6 +160,7 @@ function renderConfirmChoices(choices, accept) {
     radio.name = 'confirm-choice'
     radio.value = option.value
     radio.checked = option.value === choices.selected
+    radio.disabled = !!option.off
     radio.onchange = () => choose(option.value)
     const label = document.createElement('span')
     label.textContent = option.label
@@ -217,7 +218,7 @@ function renderConfirmFacts(facts) {
  *   one.
  * @param {() => void} [opts.onClose]  run on dismiss, for the caller's state
  * @param {string} [opts.checkboxLabel] shows a modifier tick when non-empty
- * @param {{ options: { value: string, label: string, note: string }[], selected: string, confirmLabel: (value: string) => string }} [opts.choices]
+ * @param {{ options: { value: string, label: string, note: string, off?: boolean }[], selected: string, confirmLabel: (value: string) => string }} [opts.choices]
  *   a pick-one list, each note under its label. The accept button waits for a pick and then says
  *   `choices.confirmLabel(value)`; the value is `onConfirm`'s fourth argument.
  * @param {{ title?: string, rows?: [string, string][], text?: string }[]} [opts.facts] short lists under the body

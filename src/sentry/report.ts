@@ -90,7 +90,7 @@ export function reportError(env: Env, ctx: ExecutionContext, e: unknown, where: 
 export type JobName =
   | "integration sync" | "push due items" | "notification retry" | "activity log delivery" | "access log cleanup" | "storage backup" | "odd activity warnings"
   | "insight accrual" | "weekly insights" | "team insights" | "family summary" | "nightly maintenance" | "nightly compression" | "graph pass"
-  | "staleness pass" | "when-extraction pass" | "FTS maintenance" | "nightly cleanup" | "nightly vectorize-pending" | "sorting recent notes" | "license day";
+  | "staleness pass" | "when-extraction pass" | "FTS maintenance" | "nightly cleanup" | "nightly vectorize-pending" | "sorting recent notes" | "notes that may disagree" | "license day";
 
 /** A job, or a whole step of one, failed and the run goes on: logged, and reported by the job's name. `line` is what the log says before the error. */
 export function jobFailed(env: Env, ctx: ExecutionContext | undefined, job: JobName, e: unknown, ...line: unknown[]): void {

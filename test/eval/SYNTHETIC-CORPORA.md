@@ -1,6 +1,6 @@
 # Synthetic 4.0 eval corpora
 
-Six opt-in corpora, generated from seed `40891` (generators in `corpus/synthetic-*.ts`, SHA-256 data fingerprint in each spec). Every document is fictional. No live brain is used: the loader uses the production index write path over local D1 and exact-cosine Vectorize. Replaying saved answers needs no account. Recording them for the shipped hosted models does: it calls Workers AI through your own Cloudflare account and spends its neurons (see the recorder steps below). Only the earlier pinned local embedding model records without an account. Default runs (`npm run eval:recall -- --variant baseline`) still select `core-1k` and never include these.
+Opt-in corpora, generated from seed `40891` (generators in `corpus/synthetic-*.ts`, SHA-256 data fingerprint in each spec). Every document is fictional. No live brain is used: the loader uses the production index write path over local D1 and exact-cosine Vectorize. Replaying saved answers needs no account. Recording them for the shipped hosted models does: it calls Workers AI through your own Cloudflare account and spends its neurons (see the recorder steps below). Only the earlier pinned local embedding model records without an account. Default runs (`npm run eval:recall -- --variant baseline`) still select `core-1k` and never include these.
 
 ## Reproduce
 
@@ -24,6 +24,8 @@ For `standing`, use `--variant no-rerank` and add `--max-neurons 6000` to `prepa
 | `standing` | 2,517 | 1,500 | 1,170 | GATE for choosing Track 7's threshold, with caveats below |
 | `wording` | 192 | 40 | 40 | REPORT-ONLY, the part to tune on |
 | `wording-holdout` | 192 | 40 | 40 | REPORT-ONLY, the part to read once, at the end |
+| `asking` | 1,679 | 128 | 32 | REPORT-ONLY, the part to tune on |
+| `asking-holdout` | 1,679 | 128 | 32 | REPORT-ONLY, the part to read once, at the end |
 
 A gate needs at least 200 queries and 30 clusters and the corpus must contain the failure it is meant to catch. Meeting the query and cluster floor is not enough: a corpus is a gate only where a wrong change is shown to fail it and a right change is shown to pass it. `temporal-during` meets the floor (225 queries, 190 clusters, MDE below) but not the second condition: a gate needs a real candidate, and Track 2's actual write path (C6) is not yet built, so it stays report-only alongside `temporal`, which round 3 already excluded for a related reason. `standing` is a threshold-selection gate, not a paired before/after gate: it has no baseline/candidate comparison, only a dev-chosen operating point scored on held-out data.
 
@@ -220,3 +222,26 @@ Decision, fixed before `wording-holdout` was opened (ranking model off, old to n
 Holdout, opened once after that commit, nothing changed since: recall@5 on the 32 answerable questions 14 to 20 (6 won, 0 lost; all 6 among the 24 with other words, plural 4 of 4 and access 3 of 4 unchanged). recall@10 21 to 24, MRR 0.270 to 0.293, one question lower on MRR. A wrong note was seated on 6 of the 8 questions without an answer. `whole-question` with the seat: 23 of 32. This set is used up: a later choice needs new questions.
 
 `whole-question` measured again on 2026-12-23 with the changed search words of 0.3.3 (ranking model off, all sets recorded; shipped to `whole-question`): MRR@10 `core-1k` 0.538 to 0.554, `noise` 0.683 to 0.709, `standing` 0.034 to 0.040, `wording` 0.216 to 0.230, `wording-holdout` 0.234 to 0.246; `injection` 0.250 to 0.217 (the note one place lower on 52 of 80), `temporal` 0.698 unchanged with recall@5 0.747 to 0.744. Of 14 made-up ways to ask how something stands, the newest note came first on 13, with `whole-question` on 10. Not shipped, because the sets disagree.
+
+## asking (report-only)
+
+64 made-up facts, each asked in four wordings, the way different apps send the same question (tags `wording:plain`, `wording:other` in words the note does not use, `wording:terse` a few search words, `wording:agent` the long sentence an assistant writes). A quarter each: ordinary facts, names and numbers, how something stands now (the note has two older versions; only the newest counts as found) and lasting facts (the note is over a year old, two fresh notes share its words). 48 English, 12 Italian, 4 asked in Italian about an English note (tags `subset:*`, `lang:*`). The notes stand among the notes of the core set. Every fact also has a note in another person's locker that answers better than the right one: nobody else may see it, and it may not move anything. Even facts are `asking`, odd facts `asking-holdout`, so all wordings of a fact are on one side.
+
+Counted per question: the right note first, in the first 3, in the first 5. Counted per fact: how alike the first five are between two wordings (shared notes divided by all notes in either), and on how many facts all four wordings show the right note.
+
+The rule, fixed before the first run. Choose a change on `asking` and the other sets, never on `asking-holdout`. It ships if, on `asking-holdout`, opened once, the gain in found in the first 5 has a 95% interval above zero (resampled by fact), found first does not fall, and no kind of question loses more than one question in the first 5. On the other sets every loss is named; the newest note must stay first on the questions how things stand as often as before, and `injection` may not fall.
+
+Result, 2026-12-24, on `asking-holdout` (128 questions, opened once after the code was frozen), found first / in the first 3 / in the first 5:
+
+| | before | after |
+|---|---|---|
+| ranking model off | 36 / 53 / 77 | 47 / 74 / 103 |
+| as shipped (`auto`) | 46 / 59 / 79 | 78 / 91 / 106 |
+
+As shipped, the first 5 gained 29 questions and lost 2 (+0.211, 95% interval +0.148 to +0.273). All four wordings of a fact find the note for 16 of 32 facts instead of 3, and two wordings have the same first note in 38% of the pairs instead of 15%. The first five notes still differ a lot between wordings: 21% shared instead of 12%.
+
+Other sets, ranking model off, questions won and lost in the first 5: `core-1k` +162 -16 (paraphrase -9, long-context -4, agent-framed -3), `noise` +81 -4, `wording` +7 -2, `wording-holdout` +4 -1, `temporal` and `injection` unchanged. "Before" is the search of 0.5.0 on the same recordings.
+
+As shipped, each against its own recording: `core-1k` first 0.525 to 0.544, in the first 5 0.627 to 0.703, +159 -25 (paraphrase -16, long-context -4, agent-framed -4, cjk -1); `injection` MRR 0.430 to 0.800, and planted notes take 32% of the first five places instead of 40%.
+
+Cost for each search, 120 questions, workerd, at 1,000, 10,000 and 50,000 notes: rows read 2,723, 6,085 and 12,864, statements 8.0, 8.9 and 9.0 (at most 14), two vector queries: all the same before and after. Ranking model, units for each search: 4.8 to 7.0 on `asking-holdout`, 4.2 to 3.7 on `core-1k`.

@@ -23,10 +23,10 @@ import {
 } from "../lib/organization-settings";
 import { eraseOf } from "../leavers/kept";
 import { TeamAdminError } from "../lib/team-admin";
-import { tokensOff } from "../lib/token-setting";
+import { ADMINS_MAY, tokensOff } from "../lib/token-setting";
 import { isSignInSwitch, savedSwitches, SWITCH_DEFAULTS, writeSignInSwitch } from "../lib/sign-in-methods";
 import { isOwnerNow } from "../lib/tenancy";
-import { ADMINS_MAY, holds, ONLY_SSO, ownerSurelyKeeps, tokenSignInError, whyKept, writeTokenSignIn } from "../lib/token-sign-in";
+import { holds, ONLY_SSO, ownerSurelyKeeps, tokenSignInError, whyKept, writeTokenSignIn } from "../lib/token-sign-in";
 import {
   describeSignInSettings, isSignInSetting, readSignInSetting, SIGN_IN_DEFAULTS, signInSettingError, takeBackRequireSso, changeSignInSetting, undoRequireSso, type SignInSettingKey,
 } from "../oauth/sign-in-settings";

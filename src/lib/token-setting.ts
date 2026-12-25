@@ -18,6 +18,8 @@ export const tokensOff = async (env: Env): Promise<boolean> =>
  */
 export const METHOD_ROWS = { passkey: "PASSKEY_SIGN_IN", google: "GOOGLE_SIGN_IN", oidc: "SSO_SIGN_IN" } as const;
 export type Method = keyof typeof METHOD_ROWS;
+/** The owner's switch that lets admins change these. Only 'on' counts. Here and not with its readers: sign-in-methods.ts reads it while it loads. */
+export const ADMINS_MAY = "ADMINS_CHANGE_SIGN_IN";
 /** Whether the one whose row is named `row`, an SQL expression, is on. */
 export const rowOnSql = (row: string) => `NOT EXISTS (SELECT 1 FROM sign_in_state sm WHERE sm.name = ${row} AND sm.value = 'off')`;
 export const methodOnSql = (method: Method) => rowOnSql(`'${METHOD_ROWS[method]}'`);

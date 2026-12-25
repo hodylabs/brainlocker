@@ -1,5 +1,8 @@
 # For the files in this folder. Pages the Worker makes itself (sign-in, setup, consent) set their own.
+# Scripts: only the files here, none in a page (js/actions.js). Styles may stand in a page: a width or a colour is set there.
+# Connections: this address, and the two at GitHub that say whether there is something new (js/update-banner.js, js/download-app.js).
 /*
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://raw.githubusercontent.com/hodylabs/brainlocker/main/src/env.ts https://api.github.com/repos/hodylabs/brainlocker/releases/latest; worker-src 'self'; manifest-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'
   X-Frame-Options: DENY
   X-Content-Type-Options: nosniff
   Referrer-Policy: same-origin

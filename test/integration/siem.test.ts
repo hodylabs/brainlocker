@@ -507,6 +507,58 @@ describe("the file", () => {
       .toEqual({ from: "2026-01-01T00:00:00.000Z", to: "2026-02-01T00:00:00.000Z", format: "jsonl" });
   });
 
+  describe("a file that stops early", () => {
+    const PERIOD = "from=2026-01-01&to=2026-01-31";
+    const failing: any = { bind: () => ({ all: async () => { throw new Error("Too many API requests by single worker invocation."); } }) };
+    /** The third page and all after it cannot be read, as past the calls the free plan allows. */
+    const breaks = () => {
+      const prepare = w.env.DB.prepare.bind(w.env.DB);
+      let pages = 0;
+      return vi.spyOn(w.env.DB, "prepare").mockImplementation((sql: string) => {
+        if (/^WITH x AS/.test(sql) && ++pages > 2) return failing;
+        return prepare(sql);
+      });
+    };
+    const many = () => w.run(`INSERT INTO admin_events (id, actor_id, event, created_at)
+      WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c WHERE i < 3500) SELECT 'm' || i, '', 'team_created', ${JAN} + i % 3 FROM c`);
+
+    it.each(["jsonl", "csv"])("says so in its last line, and goes on from there without a gap or a double (%s)", async (format) => {
+      await many();
+      const ids: string[] = [];
+      let after = "", parts = 0;
+      do {
+        const spy = breaks();
+        const text = await (await get(`${PERIOD}&format=${format}${after && `&after=${after}`}`)).text();
+        spy.mockRestore();
+        const rows = text.split(/\r?\n/).filter(Boolean);
+        if (format === "csv") expect(!!rows[0]?.startsWith("id,at,")).toBe(parts === 0);
+        const found = rows.map((l) => (format === "csv" ? /^"([^"]*)"/.exec(l)?.[1] : JSON.parse(l).id)).filter(Boolean) as string[];
+        const stop = found.at(-1)?.startsWith("incomplete:") ? found.pop()! : "";
+        ids.push(...found);
+        after = stop.slice("incomplete:".length);
+        parts++;
+      } while (after && parts < 9);
+      expect([parts, ids.length, new Set(ids).size]).toEqual([3, 3500, 3500]);
+      expect(await w.rows(`SELECT 1 FROM admin_events WHERE event = 'activity_downloaded'`)).toHaveLength(3);
+    });
+
+    it("breaks off when not even one page can be read", async () => {
+      const prepare = w.env.DB.prepare.bind(w.env.DB);
+      vi.spyOn(w.env.DB, "prepare").mockImplementation((sql: string) => { return /^WITH x AS/.test(sql) ? failing : prepare(sql); });
+      await expect((await get(PERIOD)).text()).rejects.toThrow();
+    });
+
+    it("goes on only inside the period asked for, and writes nothing otherwise", async () => {
+      const from = Date.UTC(2026, 0, 1), to = Date.UTC(2026, 1, 1);
+      for (const after of ["", "admin", `admin.${from - 1}.0.${to}`, `admin.${from}.0.${to + 1}`, `other.${from}.0.${to}`, `admin.${from}.-1.${to}`, `admin.${from}.0 OR 1=1.${to}`, `admin.${from}.0.${to}.1`]) {
+        const res = await get(`${PERIOD}&after=${encodeURIComponent(after)}`);
+        expect([res.status, ((await res.json()) as any).code], after).toEqual([400, "bad_after"]);
+      }
+      expect(await w.rows(`SELECT 1 FROM admin_events WHERE event = 'activity_downloaded'`)).toEqual([]);
+      expect((await get(`${PERIOD}&after=admin.${from}.0.${to}`)).status).toBe(200);
+    });
+  });
+
   it("CSV: no cell a spreadsheet would run", async () => {
     const names = ["=1+1", "+1", "-1", "@x", "\t=1", " =1", "\r=1", "＝1", 'a"b,c'];
     for (const [i, name] of names.entries()) {
