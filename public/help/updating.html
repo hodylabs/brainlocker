@@ -99,6 +99,13 @@ npm run deploy</code></pre>
 <p>If something is wrong after an update, see <a href="/help/troubleshooting">Troubleshooting</a>. It is safer to wait for a repair than to go back.</p>
 <h2 id="before-you-go-back-to-an-older-version">Before you go back to an older version</h2>
 <p>An older version starts on the same database, and your notes are still there. But it does not know the rules that came after it. When you update again, those rules apply again, but what happened in between stays.</p>
+<p><strong>From 0.7.0 to 0.6.0:</strong></p>
+<ul>
+  <li><strong>An <a href="/help/backup-and-restore#encrypt-the-files">encrypted backup</a> stops there.</strong> The older version cannot open the saved keys, says so, and sends nothing: never a file that is not encrypted. It goes on after you update again. If you enter the keys of your storage there, the older version writes files that are not encrypted. Turn encryption on again after the update.</li>
+  <li><strong>Notifications on your devices do not arrive there.</strong> They come again after you update, but a device that missed five in a row is taken off the list, and turns them on again. No device can turn them on there.</li>
+  <li><strong>Encrypted files cannot be restored there</strong> with the button. Open them with <a href="/help/backup-and-restore#encrypt-the-files">the script</a> first.</li>
+</ul>
+<p>If you go back further, what follows comes on top.</p>
 <p><strong>From 0.6.0 to 0.5.1 or 0.5.0:</strong></p>
 <ul>
   <li><strong>The <a href="/help/license">license</a> of a company</strong> is not asked for there. It stays in the database, and counts again when you update. The 30 days are not given again.</li>
@@ -148,10 +155,10 @@ npm run deploy</code></pre>
 <h2 id="check-that-a-release-is-really-ours">Check that a release is really ours</h2>
 <p>You do not need this to update. It is for people who have to check software before they use it. You need the <a href="https://cli.github.com" rel="noopener noreferrer">GitHub command line</a>, signed in with any GitHub account.</p>
 <p><strong>The version.</strong> GitHub signs each release: this version number belongs to exactly this commit, and nobody can move it later. This prints the commit:</p>
-<pre tabindex="0"><code>gh release verify v0.6.0 -R hodylabs/brainlocker</code></pre>
-<p>If you work with a copy made by <code>git clone</code>, <code>git rev-parse v0.6.0^{commit}</code> must show the same commit.</p>
+<pre tabindex="0"><code>gh release verify v0.7.0 -R hodylabs/brainlocker</code></pre>
+<p>If you work with a copy made by <code>git clone</code>, <code>git rev-parse v0.7.0^{commit}</code> must show the same commit.</p>
 <p><strong>The files.</strong> Releases from 0.6.0 on come with two files: the code as an archive (<code>.tar.gz</code>), and a list of the parts it runs (<code>.cdx.json</code>). Download them from the <a href="https://github.com/hodylabs/brainlocker/releases" rel="noopener noreferrer">releases</a> and check each one. In place of COMMIT, put the commit that the first command printed:</p>
-<pre tabindex="0"><code>gh attestation verify brainlocker-0.6.0.tar.gz -R hodylabs/brainlocker --signer-workflow hodylabs/brainlocker/.github/workflows/release-files.yml --source-ref refs/heads/main --source-digest COMMIT</code></pre>
+<pre tabindex="0"><code>gh attestation verify brainlocker-0.7.0.tar.gz -R hodylabs/brainlocker --signer-workflow hodylabs/brainlocker/.github/workflows/release-files.yml --source-ref refs/heads/main --source-digest COMMIT</code></pre>
 <p>It says that the check succeeded, or it ends with an error. Then do not use the file. &quot;Source code&quot; on the same page is an archive that GitHub makes itself, and this check does not work for it.</p>
 <p><strong>What it proves:</strong> the file was made on GitHub&#39;s computers, by our public workflow, from exactly the commit of that release, and nobody changed it since. <strong>What it does not prove:</strong> that the code is good or safe. You trust GitHub for the check, and us for what is in the code.</p>
 <p><strong>The list of parts</strong> is an SBOM in the CycloneDX format, which most security scanners read. It names every npm package that runs in Brain Locker, with version, license and hash, and also Second Brain, the icons and the fonts. It leaves out what only builds and tests it, such as <code>wrangler</code>, and what Cloudflare runs underneath.</p>

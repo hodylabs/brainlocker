@@ -31,7 +31,7 @@ function ownNetwork(list) {
 
 function networkRow(n, i) {
   const remove = settingsIsOwner()
-    ? `<button type="button" class="digest-btn danger" id="network-remove-${i}" aria-label="${escAttr(t('networks.removeOne', { range: n.range }))}"${networksSaving ? ' disabled' : ''} onclick="removeNetwork(${i})">${escHtml(t('team.remove'))}</button>`
+    ? `<button type="button" class="digest-btn danger" id="network-remove-${i}" aria-label="${escAttr(t('networks.removeOne', { range: n.range }))}"${networksSaving ? ' disabled' : ''} data-onclick="removeNetwork(${i})">${escHtml(t('team.remove'))}</button>`
     : ''
   return `<div class="org-stream org-pair"><div class="org-stream-about"><b>${escHtml(n.range)}</b>${n.note ? `<small>${escHtml(n.note)}</small>` : ''}</div>${remove}</div>`
 }
@@ -40,7 +40,7 @@ function renderNetworks() {
   const { on = false, networks: list = [], max = 50, off_by_cloudflare: stopped = false } = networks || {}
   const locked = !settingsIsOwner() || !networks || networksSaving
   orgAt('networks-on').checked = on
-  orgAt('networks-on').disabled = locked
+  orgAt('networks-on').disabled = locked || (!on && licenseWaits('PUT /networks'))
   orgAt('networks-list').innerHTML = list.map(networkRow).join('')
   const room = settingsIsOwner() && networks && list.length < max && orgAt('network-form').hidden
   const own = networksRefused ? ownNetwork(networksRefused.networks) : ''

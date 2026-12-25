@@ -49,7 +49,7 @@ describe("legal hold", () => {
     expect(open).not.toContain("Old one");
     expect([d.line(), d.el("holds-ended-title").textContent, d.el("holds-ended").hidden]).toEqual(["2 open", "1 ended", false]);
     expect(ended).toContain("Ended on Dec 5, 2026 by Olga.");
-    expect([...(open + ended).matchAll(/onclick="([^"]*)"/g)].map((m: string[]) => m[1])).toEqual(["endHold(0)", "endHold(1)"]);
+    expect([...(open + ended).matchAll(/data-onclick="([^"]*)"/g)].map((m: string[]) => m[1])).toEqual(["endHold(0)", "endHold(1)"]);
   });
 
   it("says that a locker which was being deleted waits for the hold", async () => {
@@ -122,11 +122,11 @@ describe("legal hold", () => {
 
 describe("what a hold refused", () => {
   const refuse = (path: string, undone: string): Handle => (r) => (r.path === path && r.method !== "GET" ? { status: 409, body: { ok: false, code: "on_hold", error: keptMessage(undone) } } : undefined);
-  const STAYS = { forever: "keptForever", forget: "keptForget", move: "keptMove", unlink: "keptUnlink", locker: "keptLocker", rest: "keptRest", person: "keptPerson", draft: "keptDraft" } as const;
+  const STAYS = { forever: "keptForever", forget: "keptForget", move: "keptMove", unlink: "keptUnlink", locker: "keptLocker", rest: "keptRest", person: "keptPerson", name: "keptName", draft: "keptDraft" } as const;
 
   it("has the Worker's own words in English, and every one of them in Italian and at its place", async () => {
     const [en, it] = [await boot(), await boot({ locale: "it" })];
-    const code = ["api", "home", "memory-crud", "skills", "team", "team-admin"].map((f) => readFileSync(`public/js/${f}.js`, "utf8")).join("\n");
+    const code = ["api", "home", "memory-crud", "skills", "team", "team-admin", "people"].map((f) => readFileSync(`public/js/${f}.js`, "utf8")).join("\n");
     expect(Object.keys(STAYS)).toEqual(Object.keys(KEPT_UNDONE));
     for (const [undone, key] of Object.entries(STAYS)) {
       expect(`${en.ctx.t("legalHold.kept")} ${en.ctx.t(`legalHold.${key}`)}`).toBe(keptMessage(KEPT_UNDONE[undone as keyof typeof KEPT_UNDONE]));

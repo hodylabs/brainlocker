@@ -28,6 +28,7 @@ import { classifyD1DailyLimitError, dailyLimitMcpResponse, dailyLimitRestRespons
 import { flushAiUseAfter } from "./lib/ai-budget";
 import { DatabaseNotReadyError } from "./db/init";
 import { json } from "./lib/http";
+import { noteRefusal, refusedLately } from "./lib/refused-lately";
 import { ScopeWriteError, ScopeReadError } from "./lib/scope";
 import { SecretRefusedError } from "./secrets/detect";
 import { SensitiveBlockedError, SensitiveWarningError, warnedLocker } from "./secrets/sensitive";
@@ -48,12 +49,17 @@ export type { Env } from "./env";
  * only ever calls this through its own `fetch`, which needs a live KV-backed
  * provider this codebase's tests do not stand up.
  */
-export async function resolveExternalToken({ token, env }: { token: string; request: Request; env: unknown }, resource: string) {
+export async function resolveExternalToken({ token, request, env }: { token: string; request: Request; env: unknown }, resource: string) {
   const e = env as Env;
+  if (await refusedLately(request, token)) return null;
   const identity = await resolveIdentityFromToken(token, e);
   if (identity) return { props: { userId: identity.userId, via: "token" as const }, audience: resource };
   // An app's own access token that ran out has three parts, and is no attempt to sign in.
-  if (!grantOf(token)) await noteSign(e, "failed_sign_ins");
+  // Nor is it remembered as refused: a new one can take a moment to reach every Cloudflare location.
+  if (!grantOf(token)) {
+    await noteSign(e, "failed_sign_ins");
+    await noteRefusal(request, token);
+  }
   return null;
 }
 

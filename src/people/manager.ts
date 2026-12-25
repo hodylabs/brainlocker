@@ -132,9 +132,9 @@ export async function inviteByEmail(
     console.error("A People manager's invite was not emailed:", e);
     return false;
   });
-  // Not if this one ended meanwhile, with the role or by another invite.
+  // Only the ones made before it, so of two sent at the same moment the later stays. None if this one ended meanwhile.
   await (sent
-    ? env.DB.prepare(`DELETE FROM sign_in_invites WHERE user_id = ?1 AND token_hash <> ?2 AND used_at IS NULL AND EXISTS (SELECT 1 FROM sign_in_invites n WHERE n.token_hash = ?2)`).bind(userId, hash)
+    ? env.DB.prepare(`DELETE FROM sign_in_invites WHERE user_id = ?1 AND used_at IS NULL AND rowid < (SELECT n.rowid FROM sign_in_invites n WHERE n.token_hash = ?2)`).bind(userId, hash)
     : env.DB.prepare(`DELETE FROM sign_in_invites WHERE token_hash = ? AND used_at IS NULL`).bind(hash)).run();
   if (!sent) throw new TeamAdminError(502, "The email could not be sent. Try again later, or ask an admin to invite them.", "not_sent");
 }
@@ -155,6 +155,6 @@ export async function actionsFor(env: Env, managerId: string): Promise<Map<strin
  * nothing private is counted, and no locker is named.
  */
 export const personForRole = (m: TeamMember & { passkeys: number; signIn?: unknown }, actions: Actions | null) => ({
-  userId: m.userId, name: m.name, email: m.email, emailConfirmed: m.emailConfirmed, ...(m.child && { child: m.child }), role: m.role, suspended: m.suspended, lastUsedAt: m.lastUsedAt, passkeys: m.passkeys,
+  userId: m.userId, name: m.name, email: m.email, emailConfirmed: m.emailConfirmed, ...(m.child && { child: m.child }), role: m.role, suspended: m.suspended, lastUsedAt: m.lastUsedAt, seen: m.seen, passkeys: m.passkeys,
   ...(m.signIn !== undefined && { signIn: m.signIn }), ...actions,
 });

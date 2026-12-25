@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { mergeConfig, parseJsonc } from "../../scripts/update-copy.mjs";
 
 const ROOT = resolve(import.meta.dirname, "../..");
@@ -308,6 +308,27 @@ describe("mergeConfig", () => {
     const real = parseJsonc(readFileSync(join(ROOT, "wrangler.jsonc"), "utf8"));
     expect(real.main).toBe("src/index.ts");
     expect(mergeConfig({ ...real, name: "x" }, real, [real])).toMatchObject({ changed: false, notes: [] });
+  });
+
+  it("a database kept in the EU as the help says: wrangler reads it without a word, and an update keeps it", async () => {
+    const snippet = /```jsonc\n([^]*?)```/.exec(readFileSync(join(ROOT, "docs/help/getting-started.md"), "utf8"))![1];
+    const real = parseJsonc(readFileSync(join(ROOT, "wrangler.jsonc"), "utf8"));
+    const theirs = { ...real, ...parseJsonc(`{${snippet}}`) };
+    expect(theirs.d1_databases).toEqual([{ ...real.d1_databases[0], jurisdiction: "eu" }]);
+    const said = vi.spyOn(console, "warn");
+    const { unstable_readConfig } = await import("wrangler");
+    const dir = mkdtempSync(join(tmpdir(), "bl-region-"));
+    try {
+      writeFileSync(join(dir, "wrangler.jsonc"), JSON.stringify(theirs));
+      const read = unstable_readConfig({ config: join(dir, "wrangler.jsonc") });
+      expect([read.d1_databases[0], read.kv_namespaces[0]]).toMatchObject([{ jurisdiction: "eu" }, { binding: "OAUTH_KV", id: "THE-ID-FROM-STEP-1" }]);
+      expect(said).not.toHaveBeenCalled();
+    } finally { rmSync(dir, { recursive: true }); }
+    expect(mergeConfig(theirs, real, [real]).config).toMatchObject({ d1_databases: theirs.d1_databases, kv_namespaces: theirs.kv_namespaces });
+  });
+
+  it("our own config names no region, or every install that is there could not deploy", () => {
+    expect(readFileSync(join(ROOT, "wrangler.jsonc"), "utf8")).not.toContain("jurisdiction");
   });
 
   it("reads comments and trailing commas, and leaves strings alone", () => {

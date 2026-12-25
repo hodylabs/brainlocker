@@ -53,7 +53,8 @@ export async function refuseBySignInPolicy(
   if (isAuthorized(request, env)) return null;
   // No setting to read for this one, so nothing that cannot be read lets it through.
   if (identity.auth.off) return endConnection(request, env, grant, WAY_IS_OFF);
-  // Not a 401: nobody knows yet that this one is refused.
+  // Not a 401: nobody knows yet that these are refused.
+  if (identity.auth.offUnknown) return json({ ok: false, error: POLICY_UNREADABLE }, 503);
   if (identity.auth.domainUnknown) return json({ ok: false, error: GOOGLE_DOMAIN_UNKNOWN }, 503);
   const cfg = await readSignInPolicy(env);
   // Not a 401: the connection may be fine, and the tool must not drop it.

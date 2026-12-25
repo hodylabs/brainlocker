@@ -240,7 +240,7 @@ export async function runVariant(o: {
       o.onProgress?.(results.length, o.queries.length);
     }
     const producers = corpus.replay.producers(), neuronSource = corpus.replay.neuronSource();
-    // The distilled vectors are what recall embedded; the raw ones embed each query's text as written (Track 7 decides which input it uses).
+    // "distilled" is what recall embedded (its three rarest words when the committed standing report was made, the question without its words for now since); the raw ones embed each query's text as written (Track 7 decides which input it uses).
     const rawVectors = new Map<string, number[]>();
     if (corpus.standingIds.length) {
       for (const q of o.queries) {

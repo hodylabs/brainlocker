@@ -1,4 +1,4 @@
-/** Every route in src/routes, src/skills/routes.ts, src/sentry/routes.ts, src/siem/routes.ts, src/access-log/routes.ts, src/hold/routes.ts, src/retention/routes.ts, src/moves/routes.ts, src/leavers/routes.ts, src/app-rules/routes.ts, src/networks/routes.ts, src/backup/routes.ts, src/warnings/routes.ts, src/license/routes.ts, src/family/routes.ts, src/people/role.ts and src/people/lockers.ts, read from the source. For write-route-inventory.test.ts and the walk in script-keys.test.ts. */
+/** Every route in src/routes, src/skills/routes.ts, src/sentry/routes.ts, src/siem/routes.ts, src/access-log/routes.ts, src/hold/routes.ts, src/retention/routes.ts, src/moves/routes.ts, src/leavers/routes.ts, src/app-rules/routes.ts, src/networks/routes.ts, src/backup/routes.ts, src/warnings/routes.ts, src/license/routes.ts, src/family/routes.ts, src/people/role.ts, src/people/lockers.ts and src/people/erase.ts, read from the source. For write-route-inventory.test.ts and the walk in script-keys.test.ts. */
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -84,7 +84,7 @@ export function scanRoutes(source: string): { routes: string[]; unexplained: str
 }
 
 export function scanAllRoutes() {
-  const scans = [...readdirSync(ROUTES).filter(f => f.endsWith(".ts")), "../skills/routes.ts", "../sentry/routes.ts", "../siem/routes.ts", "../access-log/routes.ts", "../hold/routes.ts", "../retention/routes.ts", "../moves/routes.ts", "../leavers/routes.ts", "../app-rules/routes.ts", "../networks/routes.ts", "../backup/routes.ts", "../warnings/routes.ts", "../license/routes.ts", "../family/routes.ts", "../people/role.ts", "../people/lockers.ts"]
+  const scans = [...readdirSync(ROUTES).filter(f => f.endsWith(".ts")), "../skills/routes.ts", "../sentry/routes.ts", "../siem/routes.ts", "../access-log/routes.ts", "../hold/routes.ts", "../retention/routes.ts", "../moves/routes.ts", "../leavers/routes.ts", "../app-rules/routes.ts", "../networks/routes.ts", "../backup/routes.ts", "../warnings/routes.ts", "../license/routes.ts", "../family/routes.ts", "../people/role.ts", "../people/lockers.ts", "../people/erase.ts"]
     .map(f => ({ file: f, ...scanRoutes(readFileSync(join(ROUTES, f), "utf8")) }));
   return { scans, found: [...scans.flatMap(s => s.routes), ...ELSEWHERE] };
 }

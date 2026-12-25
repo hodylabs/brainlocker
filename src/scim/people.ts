@@ -8,7 +8,7 @@ import { findSecret } from "../secrets/guard";
 import { changedRows, createMember, EMAIL_SHAPE, MAX_MEMBER_EMAIL_LENGTH, MAX_MEMBER_NAME_LENGTH, TeamAdminError } from "../lib/team-admin";
 import { OFF_BY_SYNC, WAITS } from "../license/waiting";
 import { ScimError, type Change, type Filter, type Profile } from "./request";
-import { endConfirmation, settleStatements } from "./settle";
+import { endConfirmation, mayNameSql, settleStatements } from "./settle";
 
 /**
  * People, as an identity provider's account sync sees and changes them.
@@ -90,7 +90,7 @@ function memberEmail(p: Profile): string | null {
 }
 
 const lastAdmin = () => new ScimError(400, "This is the last active admin, so they cannot be suspended", "mutability");
-const taken = () => new ScimError(409, "Someone here already has that userName or email", "uniqueness");
+const taken = () => new ScimError(409, "Someone here already has that userName or email. Ask an admin of this Brain Locker: the People screen shows which account has that address. They can remove the account, or change its address with POST /team/profile", "uniqueness");
 const isTaken = (e: unknown) => (e instanceof TeamAdminError && e.status === 409)
   || /UNIQUE constraint failed/i.test(String((e as { message?: string })?.message ?? e));
 
@@ -228,12 +228,13 @@ async function writeProfile(
   // Without an externalId only the name says that somebody who comes back is the same person, so a group waits for the owner again.
   const row = before.stored
     ? env.DB.prepare(
-      `UPDATE scim_users SET user_name = ?2, external_id = ?3, profile = ?4, synced_at = ?5${restore ? `, deleted_at = NULL, trust = CASE WHEN ?3 IS NULL THEN '' ELSE trust END${restoreMark(restore)}` : ""}
+      `UPDATE scim_users SET user_name = ?2, external_id = ?3, profile = ?4, synced_at = ?5${restore ? `, deleted_at = NULL, trust = CASE WHEN ?3 IS NULL AND trust NOT IN ('here', 'ended') THEN '' ELSE trust END${restoreMark(restore)}` : ""}
         WHERE user_id = ?1 AND user_name = ?6 AND external_id IS ?7 AND profile = ?8 AND deleted_at IS ${restore ? "NOT " : ""}NULL`,
     ).bind(before.id, ...columnsOf(profile), Date.now(), before.stored.userName, before.stored.externalId, before.stored.profile)
     : newRow(env, ownerId, before.id, profile);
   // Lands only with the row above: what it wrote is there to be seen.
   const landed = `EXISTS (SELECT 1 FROM scim_users s WHERE s.user_id = u.id AND s.user_name = ?6 AND s.external_id IS ?7 AND s.profile = ?8 AND s.deleted_at IS NULL)`;
+  const named = `(?3 IS NOT NULL AND ${mayNameSql("u.id")})`;
   try {
     const access = !restore ? [] : restore.active ? restoreStatements(env, ownerId, before.id, restore.newWait, true) : suspendStatements(env, ownerId, before.id, true);
     // `other`: against the address here, which can be one the person typed: the same in other letters is not one the directory gave them.
@@ -250,8 +251,8 @@ async function writeProfile(
       ...had,
       ...invites,
       env.DB.prepare(
-        `UPDATE users AS u SET name = COALESCE(?3, u.name), ${setAddressSql("CASE WHEN ?4 = 1 THEN ?5 ELSE u.email END", "u")}
-          WHERE u.id = ?2 AND ${REACHABLE} AND (?3 IS NOT NULL OR ?4 = 1) AND ${landed}`,
+        `UPDATE users AS u SET name = CASE WHEN ${named} THEN ?3 ELSE u.name END, ${setAddressSql("CASE WHEN ?4 = 1 THEN ?5 ELSE u.email END", "u")}
+          WHERE u.id = ?2 AND ${REACHABLE} AND (${named} OR ?4 = 1) AND ${landed}`,
       ).bind(ownerId, before.id, name, emailChanged ? 1 : 0, email, ...columnsOf(profile)),
       // The person in the directory or the address is another one now: that ends what the owner confirmed about them.
       ...(restore || emailChanged || profile.userName !== before.profile.userName || profile.externalId !== before.profile.externalId ? [endConfirmation(env, before.id), ...settleStatements(env, { people: [before.id] })] : []),

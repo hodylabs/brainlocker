@@ -50,7 +50,7 @@ export async function put(place: Place, keys: Keys, name: string, body: Uint8Arr
   // No If-None-Match, which Backblaze B2 refuses with a 501: what keeps an older backup is that every run has a folder of its own.
   const { url, headers } = await signed({
     method: "PUT", host: place.host, path: ["", place.bucket, ...(place.folder ? [place.folder] : []), name].join("/"),
-    headers: { "Content-Type": name.endsWith(".json") ? "application/json" : "text/plain" }, bodyHash,
+    headers: { "Content-Type": name.endsWith(".json") ? "application/json" : name.endsWith(".enc") ? "application/octet-stream" : "text/plain" }, bodyHash,
   }, place.region, keys, new Date());
   try {
     const response = await fetch(url, { method: "PUT", headers, body, redirect: "manual", signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS) });

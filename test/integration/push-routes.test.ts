@@ -6,7 +6,8 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import worker from "../../src/index";
 import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
-import { makeTestEnv, makeMemoryKV } from "../helpers/make-env";
+import { makeTestEnv, makeMemoryKV, dropSettingsKey } from "../helpers/make-env";
+import { resetSettingsKey, resetSettingsKeyCache } from "../../src/settings/secrets";
 import { req } from "../helpers/make-request";
 import { makeNotifyWorld } from "../helpers/notify-env";
 import { initializeDatabase, resetDatabaseInit } from "../../src/db/init";
@@ -45,6 +46,20 @@ describe("GET /push/vapid-public-key", () => {
     sq = await migrated();
     const res = await worker.fetch(req("GET", "/push/vapid-public-key", { token: null }), envOf(sq), ctx);
     expect(res.status).toBe(401);
+  });
+
+  it("right after the saved keys were reset it is the new pair's, though this isolate kept the old one", async () => {
+    sq = await migrated();
+    const env = envOf(sq);
+    const ask = async () => (await (await worker.fetch(req("GET", "/push/vapid-public-key"), env, ctx)).json() as any).publicKey;
+    const before = await ask();
+    await sq.db.prepare(`UPDATE app_settings_key SET created_at = 0`).run();
+    await dropSettingsKey(env.OAUTH_KV);
+    resetSettingsKeyCache();
+    await resetSettingsKey(env, "owner");
+    const after = await ask();
+    expect(after).toMatch(/^[A-Za-z0-9_-]{87}$/);
+    expect(after).not.toBe(before);
   });
 
   it("returns a base64url public key", async () => {

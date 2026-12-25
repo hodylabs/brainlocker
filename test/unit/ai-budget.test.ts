@@ -161,16 +161,20 @@ describe("what waits, and in which order", () => {
   const use = (job: string, n: number) => sqlite.db.prepare(`INSERT INTO ai_usage (day, job, units) VALUES ('2026-12-22', ?, ?)`).bind(job, n).run();
   const waiting = async (config: Readonly<Config> = DEFAULTS) => {
     const out: string[] = [];
-    for (const job of ["search", "ranking", "sorting", "insights", "chat"] as const) if (await aiPause(env, config, job)) out.push(job);
+    for (const job of ["search", "ranking", "sorting", "insights", "contradictions", "chat"] as const) if (await aiPause(env, config, job)) out.push(job);
     return out;
   };
   it.each([
-    ["chat", 6300, []],
-    ["chat", 6400, ["ranking"]],
-    ["chat", 7200, ["ranking", "sorting", "insights"]],
-    ["chat", 8000, ["ranking", "sorting", "insights", "chat"]],
+    ["chat", 5500, []],
+    // Nobody asked for this check that night, so it waits first.
+    ["chat", 5600, ["contradictions"]],
+    ["chat", 6400, ["ranking", "contradictions"]],
+    ["chat", 7200, ["ranking", "sorting", "insights", "contradictions"]],
+    ["chat", 8000, ["ranking", "sorting", "insights", "contradictions", "chat"]],
     // Background work alone stops at half, so the day keeps the rest.
     ["insights", 4000, ["insights"]],
+    ["contradictions", 799, []],
+    ["contradictions", 800, ["contradictions"]],
   ] as const)("%s used %i", async (job, n, expected) => {
     await use(job, n);
     expect(await waiting()).toEqual(expected);

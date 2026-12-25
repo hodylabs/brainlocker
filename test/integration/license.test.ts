@@ -175,6 +175,9 @@ describe("while nobody has said who uses this", () => {
     await createMember(w.env, { name: "Fifth" });
     expect((await w.rest(w.admin, "GET", "/license")).body).toEqual({ ok: true, state: "reminder", usedBy: "unsaid", people: 5, daysLeft: 30 });
     at(30);
+    const { body } = await w.rest(w.admin, "GET", "/license");
+    expect(body).toEqual({ ok: true, state: "frozen", usedBy: "unsaid", people: 5, daysLeft: null, waits: [...FROZEN, ...DEPENDS] });
+    expect(JSON.stringify(body)).not.toMatch(/licen[sc]e/i);
     // An admin cannot answer it, so whoever is refused reads that the owner does, that this is all, and that a family pays nothing.
     const ann = await w.person("Ann");
     await w.run(`UPDATE users SET role = 'admin', created_at = created_at + 1 WHERE id = ?`, ann.id);
@@ -189,6 +192,7 @@ describe("while nobody has said who uses this", () => {
     await usedBy("family");
     for (const who of [w.admin, ann]) expect((await w.signedIn(who, "POST", "/team/members", { name: "Next", email: `${who.id}@example.com` })).status).toBe(201);
     expect([(await licenseState(w.env)).state, await saved(LICENSE_ROW)]).toEqual(["not_needed", undefined]);
+    expect((await w.rest(w.admin, "GET", "/license")).body).not.toHaveProperty("waits");
   });
 
   it.each([
@@ -224,11 +228,13 @@ describe("entering a license", () => {
 
   it("ends the freeze at once, with a line in the activity log, and looking first saves nothing", async () => {
     const good = await text();
+    expect((await w.rest(w.admin, "GET", "/license")).body).toMatchObject({ usedBy: "company", waits: [...FROZEN, ...DEPENDS] });
     const looked = await enter(good, true);
     expect(looked.body).toMatchObject({ ok: true, license: { to: "Example Company Ltd.", until: date(100) }, deployment: await deploymentId(w.env) });
     expect([await saved(LICENSE_ROW), await state()]).toEqual([undefined, ["frozen", null]]);
     expect((await enter(` ${good.slice(0, 80)}\n${good.slice(80)} `)).body).toMatchObject({ ok: true, state: "licensed", freeBelow: 5, license: { ended: false, elsewhere: false } });
     expect(await saved(LICENSE_ROW)).toBe(good);
+    expect((await w.rest(w.admin, "GET", "/license")).body).not.toHaveProperty("waits");
     expect((await add("Sixth")).status).toBe(201);
     expect(await w.rows(`SELECT actor_id, payload FROM admin_events WHERE event = 'license_entered'`))
       .toEqual([{ actor_id: w.admin.id, payload: JSON.stringify({ license: "L-7K3M9Q2X", kind: "yearly", until: date(100) }) }]);
@@ -477,6 +483,39 @@ describe("what is on, in a frozen company", () => {
     await waits("POST", "/retention", { team, days: 90 });
     await did("POST", "/retention", { team, days: null });
     await waits("POST", "/retention", { team, days: 365 });
+  });
+
+  /** `change` happens just before the batch that has `sql` in it. */
+  const justBefore = (sql: string, change: () => Promise<unknown>) => {
+    const db = w.env.DB as any, { batch, prepare } = db;
+    let near = false;
+    db.prepare = (text: string) => { near ||= text.includes(sql); return prepare.call(db, text); };
+    db.batch = async (all: unknown[]) => { if (near) { Object.assign(db, { batch, prepare }); await change(); } return batch.call(db, all); };
+  };
+
+  it("waits like anything new when it was turned off while the request was under way", async () => {
+    const networks = [{ range: "203.0.113.0/24", note: "" }], put = (on: boolean, list = networks) => w.send("PUT", "/networks", { Authorization: `Bearer ${w.admin.token}`, "CF-Connecting-IP": "203.0.113.7" }, { on, networks: list });
+    const saved = async () => JSON.parse((await w.row(`SELECT value FROM sign_in_state WHERE name = 'NETWORKS'`)).value);
+    const save = (on: boolean) => w.run(`INSERT OR REPLACE INTO sign_in_state (name, value, updated_by, updated_at) VALUES ('NETWORKS', ?, '', 0)`, JSON.stringify({ on, list: networks }));
+    await save(true);
+    const other = [...networks, { range: "198.51.100.0/24", note: "" }];
+    expect((await put(true, other)).body.ok).toBe(true);
+    expect((await saved()).list).toHaveLength(2);
+    justBefore("'NETWORKS', ?2", () => save(false));
+    expect((await put(true, other)).body.code).toBe("license_needed");
+    expect(await saved()).toEqual({ on: false, list: networks });
+    expect(await w.rows(`SELECT 1 FROM admin_events WHERE event = 'networks_on'`)).toEqual([]);
+  });
+
+  it("and so does a time for notes that was turned off or made longer meanwhile", async () => {
+    const team = w.roots.companyWorkspaceId, days = async () => (await w.row(`SELECT retention_days AS n FROM workspaces WHERE id = ?`, team)).n;
+    for (const meanwhile of [0, 400]) {
+      await w.run(`UPDATE workspaces SET retention_days = 90 WHERE id = ?`, team);
+      justBefore("SET retention_days", () => w.run(`UPDATE workspaces SET retention_days = ? WHERE id = ?`, meanwhile, team));
+      await waits("POST", "/retention", { team, days: 365 });
+      expect(await days()).toBe(meanwhile);
+    }
+    expect(await w.rows(`SELECT 1 FROM admin_events WHERE event = 'retention_set'`)).toEqual([]);
   });
 
   /** Set up while there was a license, which is gone since. */

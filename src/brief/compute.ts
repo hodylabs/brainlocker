@@ -12,6 +12,7 @@ import { openLoopSql } from "../memory/loops";
 import { openOutboundSql, openInboundSql, OWED_TO_ME_SQL } from "../commitments/direction";
 import { LEDGER_TAG } from "../tags/t7";
 import { resolveConfig } from "../config";
+import { openPairs } from "../contradictions/pairs";
 import { calibrationQuery, decisionsActionable, parseDecisionOutcomeRow } from "../decisions/queries";
 import { calibrate, type CalibrationResult } from "../decisions/calibration";
 import { readStandingCaches } from "../standing/cache";
@@ -131,7 +132,7 @@ export async function computeBrief(env: Env, auth: Identity, preview = false, pr
     // excluded from recall until confirmed, so leaving them unseen in a menu
     // is the same as throwing them away.
     env.DB.prepare(
-      `SELECT id, content FROM entries
+      `SELECT id, content, workspace_id FROM entries
        WHERE ${PENDING_INSIGHT_SQL} AND ${scope.clause}
        ORDER BY created_at DESC LIMIT 3`,
     ).bind(...scope.bindings).all(),
@@ -211,8 +212,8 @@ export async function computeBrief(env: Env, auth: Identity, preview = false, pr
     // outer filter keeps only each partition's newest 3.
     // validity: current: a replaced loop is not open (5.5)
     env.DB.prepare(
-      `SELECT id, content, source, tags, created_at, direction FROM (
-         SELECT id, content, source, tags, created_at,
+      `SELECT id, content, source, tags, created_at, workspace_id, direction FROM (
+         SELECT id, content, source, tags, created_at, workspace_id,
            (CASE WHEN ${OWED_TO_ME_SQL} THEN 'in' ELSE 'out' END) AS direction,
            ROW_NUMBER() OVER (PARTITION BY (CASE WHEN ${OWED_TO_ME_SQL} THEN 1 ELSE 0 END) ORDER BY created_at DESC, id DESC) AS rn
          FROM entries WHERE ${TASK_INDEXED} AND ${openLoopSql(now)} AND ${scope.clause} AND ${NOT_HELD_SQL}
@@ -270,7 +271,7 @@ export async function computeBrief(env: Env, auth: Identity, preview = false, pr
     // replaced since it was shown — a superseded fact is not worth re-reading).
     // validity: current: a row replaced since it was shown falls through to a fresh pick (5.5)
     ? await env.DB.prepare(
-        `SELECT id, content, source, tags, created_at FROM entries WHERE id = ? AND (valid_until IS NULL OR valid_until > ?) AND ${scope.clause} AND ${NOT_HELD_SQL}`,
+        `SELECT id, content, source, tags, created_at, workspace_id FROM entries WHERE id = ? AND (valid_until IS NULL OR valid_until > ?) AND ${scope.clause} AND ${NOT_HELD_SQL}`,
       ).bind(priorState.shownId, now, ...scope.bindings).first() as ResurfaceRow | null
     : null;
 
@@ -313,9 +314,13 @@ export async function computeBrief(env: Env, auth: Identity, preview = false, pr
     calibration = { ready: result.ready, line: result.line, n: result.n };
   }
 
+  // A pair has two notes and maybe two projects, so a brief for one project leaves them out.
+  const contradictions = cfg.NOTICE_CONTRADICTIONS === "on" && !projectRows?.length ? await openPairs(env, auth) : undefined;
+
   const changes = changesToRestJson(changesResult, revealHeld);
-  const previews = (changes.items as { preview?: unknown }[]).filter(item => item.preview).length;
-  noteRead(auth, patterns.length + loopItems.length + (resurfaceRow ? 1 : 0) + previews, { covered: readScopeWorkspaces(auth) });
+  // One without an ID would leave only the number of all of them in the log. openPairs notes its own.
+  const previews = changesResult.items.flatMap(item => item.kind === "item" && item.preview && (revealHeld || !item.heldNow) ? [{ id: item.id, workspace_id: item.workspaceId }] : []);
+  noteRead(auth, [...patternRows.results, ...loopItemRows.results, ...(resurfaceRow ? [resurfaceRow] : []), ...previews], { covered: readScopeWorkspaces(auth) });
 
   return {
     ok: true,
@@ -353,6 +358,7 @@ export async function computeBrief(env: Env, auth: Identity, preview = false, pr
     owed_to_me: (attentionRow?.owed_to_me as number) ?? 0,
     changes,
     ...(calibration ? { calibration } : {}),
+    ...(contradictions?.total ? { contradictions } : {}),
   };
 }
 
@@ -639,7 +645,7 @@ function dayNumber(now: number): number {
 }
 
 interface ResurfaceRow {
-  id: string; content: string; source: string; tags: string; created_at: number;
+  id: string; content: string; source: string; tags: string; created_at: number; workspace_id: string;
 }
 
 /**
@@ -729,7 +735,7 @@ async function pickResurface(
   const filterBindings = [resurfaceBefore, RESURFACE_MIN_IMPORTANCE, ...extraFilterBindings];
   // validity: current: resurfaceFilter (in activeFilter) carries the predicate (5.5)
   const { results } = await env.DB.prepare(
-    `SELECT id, content, source, tags, created_at FROM entries
+    `SELECT id, content, source, tags, created_at, workspace_id FROM entries
      WHERE (${activeFilter}) ${exclusionClause} AND ${scope.clause}
      ORDER BY id
      LIMIT 1

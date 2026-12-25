@@ -4,6 +4,7 @@ Find what you see, then try the steps in order.
 
 ## Signing in
 
+- **"Open Brain Locker at that address."** The page signs in only to the Brain Locker it came from. Follow the link in the message to open the other one, and sign in there.
 - **My passkey is not offered.** A passkey works only on the address it was made on. Check that you opened the same address, in a browser that has the passkey.
 - **"Not ready yet" after making the first passkey.** Wait two minutes and try again.
 - **The setup code is refused.** A new code can take two minutes to arrive. Each code works once.
@@ -54,6 +55,7 @@ Find what you see, then try the steps in order.
 
 - **On an iPhone:** add Brain Locker to the home screen first, open it from there, and turn notifications on.
 - **Blocked:** allow notifications for this site in the browser's own settings.
+- **They stopped after the owner pressed Reset saved keys:** turn notifications off and on again on each device.
 
 ## Scripts
 

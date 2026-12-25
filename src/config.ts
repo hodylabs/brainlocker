@@ -188,6 +188,11 @@ export const DEFAULTS = {
   // default model rewrote 7 of 8 pairs of different notes (two servers, two appointments).
   AUTO_REWRITE_SIMILAR: "off",
 
+  // ── Notes that may disagree (src/contradictions/*) ──
+  // "on": the answer to a save names an older note that is very close, and at night a model looks at up to 20 such pairs
+  // and lists the ones that disagree on Home. It changes no note. Off, it does and costs nothing.
+  NOTICE_CONTRADICTIONS: "off",
+
   // ── Daily AI limit (src/lib/ai-budget.ts) ──
   // "on" makes ranking, then sorting and nightly work, then chat wait once Brain Locker's own use nears
   // the number below. Saving and searching never wait. Use is counted either way.
@@ -308,6 +313,7 @@ export const RULES: Record<ConfigKey, Rule> = {
   RECALL_LOG: { kind: "string" },
   SECRET_CHECK: { kind: "string" },
   AUTO_REWRITE_SIMILAR: { kind: "string" },
+  NOTICE_CONTRADICTIONS: { kind: "string" },
   AI_DAILY_LIMIT: { kind: "string" },
   AI_DAILY_LIMIT_NEURONS: { kind: "number", min: 0, max: 100_000_000, integer: true },
   VERSION_KEEP: { kind: "number", min: 5, max: 500, integer: true },
@@ -468,6 +474,10 @@ export function coerce(key: ConfigKey, value: unknown): { value: Config[ConfigKe
     if (key === "AUTO_REWRITE_SIMILAR" && !isAutoRewriteMode(value)) {
       return { value: "off" as Config[ConfigKey], note: `${key}: expected off or on, got ${JSON.stringify(value)}; a save changes no other memory` };
     }
+    // A closed enum: an unknown stored value reads as "off".
+    if (key === "NOTICE_CONTRADICTIONS" && !isRecallLogMode(value)) {
+      return { value: "off" as Config[ConfigKey], note: `${key}: expected off or on, got ${JSON.stringify(value)}; the check stays off` };
+    }
     // An unknown stored value keeps the limit on, so a typo never turns into a bill.
     if (key === "AI_DAILY_LIMIT" && !isAiDailyLimitMode(value)) {
       return { value: "on" as Config[ConfigKey], note: `${key}: expected on or off, got ${JSON.stringify(value)}; the limit stays on` };
@@ -599,7 +609,7 @@ function duplicateModelOf(raw: string | null): string | undefined {
 /** Strings the activity log may show: a choice from a list, the name of a model, a time zone. Any other is named there without its value. */
 export const LOGGED_STRINGS: readonly ConfigKey[] = [
   "RERANK_MODE", "NOTICE_COLLAPSE", "LLM_MODEL", "EMBEDDING_MODEL", "INSIGHT_LLM_MODEL", "WHEN_LLM_MODEL", "TEAM_DEFAULT_WORKSPACE", "TEAM_INSIGHTS",
-  "LOCKER_WORDS", "TIMEZONE", "EMAIL_PROVIDER", "RECALL_LOG", "SECRET_CHECK", "AUTO_REWRITE_SIMILAR", "AI_DAILY_LIMIT",
+  "LOCKER_WORDS", "TIMEZONE", "EMAIL_PROVIDER", "RECALL_LOG", "SECRET_CHECK", "AUTO_REWRITE_SIMILAR", "NOTICE_CONTRADICTIONS", "AI_DAILY_LIMIT",
 ];
 
 /**
@@ -679,7 +689,7 @@ function validateStrict(key: string, value: unknown): string | null {
     if (key === "AUTO_REWRITE_SIMILAR") return isAutoRewriteMode(value) ? null : `${key} must be one of ${AUTO_REWRITE_MODES.join(", ")}`;
     if (key === "AI_DAILY_LIMIT") return isAiDailyLimitMode(value) ? null : `${key} must be one of ${AI_DAILY_LIMIT_MODES.join(", ")}`;
     if (key === "LOCKER_WORDS") return isLockerWords(value) ? null : `${key} must be one of ${LOCKER_WORDS.join(", ")}`;
-    if (key === "RECALL_LOG" || key === "TEAM_INSIGHTS") return isRecallLogMode(value) ? null : `${key} must be one of ${RECALL_LOG_MODES.join(", ")}`;
+    if (key === "RECALL_LOG" || key === "TEAM_INSIGHTS" || key === "NOTICE_CONTRADICTIONS") return isRecallLogMode(value) ? null : `${key} must be one of ${RECALL_LOG_MODES.join(", ")}`;
     // A kind of locker, never the ID of one: the readers know "company" and take everything else for "personal".
     if (key === "TEAM_DEFAULT_WORKSPACE") return value === "personal" || value === "company" ? null : `${key} must be one of personal, company`;
     if (typeof value !== "string" || value.trim() === "") return `${key} must be a non-empty string`;

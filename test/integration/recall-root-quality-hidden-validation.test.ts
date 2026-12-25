@@ -342,10 +342,9 @@ describe("sealed hidden recall validation regression", () => {
     expect(metrics.seedHits, JSON.stringify(report, null, 2)).toBeGreaterThanOrEqual(7);
     expect(metrics.usefulGraphPrecision, JSON.stringify(report, null, 2)).toBeGreaterThanOrEqual(0.7);
     expect(metrics.improvement, JSON.stringify(report, null, 2)).toBeGreaterThanOrEqual(2);
-    // "Regression" here is any change of order in the first four against the pre-plan scoring. Two are intended since a word in a
+    // "Regression" here is any change of order in the first four against the pre-plan scoring. One is intended since a word in a
     // note's opening counts more (LEAD_MATCH_WEIGHT): the same four notes, reordered, with the same answers found.
     expect(observations.filter(row => row.directTopFourRegression).map(row => row.id).sort(), JSON.stringify(report, null, 2)).toEqual([
-      "architecture/long-parent-pollution/pinion snapshot shard ledger seal recovery",
       "product/weak-generic-neighbor/canter beta rollout review evidence register summary trace",
     ]);
     expect(observations.filter(row => row.directTopFourSetChanged).map(row => row.id)).toEqual([]);

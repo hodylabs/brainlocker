@@ -1,4 +1,5 @@
 import { classifyD1DailyLimitError } from "../lib/daily-limit";
+import { closeNoteText } from "../contradictions/pairs";
 import { noteRead, withAccessLog } from "../access-log/log";
 import type { ClosedLocker } from "../lib/lockers";
 import { MAX_INPUT_TAGS, MAX_INPUT_TAG_CHARS, projectSlugError, projectTagError, withProjectTag, PROJECT_SLUG_RE, reservedTagsNote, stripNewReservedTags } from "../tags/system";
@@ -61,7 +62,7 @@ import { resolveClientLabel, type McpClientExtra, type McpClientProps } from "./
 import { heldReason, holdReasonPhrase, isHeld, tooLongReplyText } from "../quarantine/tags";
 import { contentByteLength, isOverContentLimit, tooLargeMcpMessage, MAX_CONTENT_BYTES } from "../lib/content-size";
 import {
-  currentValidityAt, parseValidityDate, parseValidityInput, supersededBySql, supersedeReply, updateEntryValidity, updateValidityReply, validityReplySuffix, VALIDITY_WITH_CONTENT_ERROR,
+  currentValidityAt, parseValidityDate, parseValidityInput, supersededBySql, supersedeReply, updateEntryValidity, updateValidityReply, validityReplySuffix, VALIDITY_WITH_CONTENT_ERROR, type ValidityInput,
 } from "../memory/validity";
 
 // Asking the calling model for this is the whole point: it has already read the content
@@ -998,6 +999,10 @@ export function buildMcpServer(
           : "Stored without a status pending classification";
         return { content: [{ type: "text", text: `${disposition} (ID: ${result.id}). It disagrees with trusted memory ${result.canonicalId}, which was kept${result.reason ? `: ${result.reason}` : ""}.${t7Note}${noteSuffix}` }] };
       }
+      if ("close" in result && result.close) {
+        noteSuffix += closeNoteText(result.close, (await resolveConfig(env)).TIMEZONE);
+        noteRead(identity, [{ id: result.close.id, workspace_id: targetCtx.workspaceId }]);
+      }
       // A standing capture that merged into an existing row (Design 2.1 point 4a) still notes
       // it, but keeps the merge/replace message: the row is not new, so the "Saved as a
       // standing instruction" opening would misdescribe what happened.
@@ -1156,7 +1161,7 @@ export function buildMcpServer(
       const validity = hasValidity ? parseValidityInput({ valid_from, valid_until }, Date.now(), (validityCfg as Config).TIMEZONE, { allowNull: true }) : null;
       if (validity && "error" in validity) return { content: [{ type: "text", text: validity.error }] };
       const setValidity = async (workspaceId: string): Promise<string> => {
-        const r = await updateEntryValidity(env, id, validity!.value as { from?: number | null; until?: number | null }, mcpChange, validityCfg as Config, workspaceId, ctx);
+        const r = await updateEntryValidity(env, id, validity!.value as ValidityInput, mcpChange, validityCfg as Config, workspaceId, ctx);
         if (r.status === "updated") return updateValidityReply(id, r, (validityCfg as Config).TIMEZONE);
         if (r.status === "refused") return r.error;
         if (r.status === "no_change") return `Memory ${id} already has those dates; nothing changed.`;

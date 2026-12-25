@@ -155,8 +155,8 @@ describe("connected-row mirror-layer control", () => {
   it("the onchange handler is a real function, not a typo'd name", () => {
     const ctx = load(true, true);
     const html = ctx.renderIntegrationCard({ ...BASE, mirrorWorkspace: "personal" });
-    const m = html.match(/id="ws-notion"[^>]*onchange="([a-zA-Z_$][\w$]*)\(/);
-    expect(m, "expected an onchange=\"someHandler(...)\" attribute on the connected-row select").not.toBeNull();
+    const m = html.match(/id="ws-notion"[^>]*data-onchange="([a-zA-Z_$][\w$]*)\(/);
+    expect(m, "expected an data-onchange=\"someHandler(...)\" attribute on the connected-row select").not.toBeNull();
     const handlerName = (m as RegExpMatchArray)[1];
     expect(typeof ctx[handlerName]).toBe("function");
   });

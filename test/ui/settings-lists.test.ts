@@ -94,7 +94,7 @@ describe("Backup", () => {
     expect([openPages(d, "backup"), d.el("org-title-export").focused, d.el("backup-list").hidden]).toEqual([["export"], 1, true]);
     expect(openPages(await boot("backup", "member", { hash: "#settings/backup/storage" }), "backup")).toEqual([]);
     expect(openPages(await boot("backup", "owner", { page: "keys" }), "backup")).toEqual(["keys"]);
-    expect(HTML).toContain(`onclick="openSettings('backup', 'export')" data-i18n="automaticUpdates.backupFirst"`);
+    expect(HTML).toContain(`data-onclick="openSettings('backup', 'export')" data-i18n="automaticUpdates.backupFirst"`);
   });
 
   it("a link that needs to know who this is does not take over a page opened meanwhile", async () => {
@@ -178,8 +178,8 @@ describe("Sign-in", () => {
 
   it("everybody has their passkeys and AI apps, the owner and admins the rest; one request for each part and no more", async () => {
     const asks = ["GET /patterns", "GET /settings/secrets", "GET /sign-in/apps", "GET /sign-in/codes", "GET /sign-in/passkey/list", "GET /stats"];
-    const setup = ["GET /config", "GET /settings/scim", "GET /sign-in/methods", "GET /sign-in/token-status", "GET /team/me"];
-    for (const [who, ids, more] of [["owner", ["tokens", "sso", "google", "sync"], [...setup, "GET /migration/status"]], ["admin", ["tokens", "sso", "google", "sync"], setup], ["member", [], []]] as [Who, string[], string[]][]) {
+    const setup = ["GET /config", "GET /settings/scim", "GET /sign-in/methods", "GET /team/me"];
+    for (const [who, ids, more] of [["owner", ["tokens", "sso", "google", "sync"], [...setup, "GET /migration/status", "GET /sign-in/token-status"]], ["admin", ["tokens", "sso", "google", "sync"], setup], ["member", [], []]] as [Who, string[], string[]][]) {
       const d = await boot("sign-in", who);
       expect([who, lines(d, "sign-in").map((l) => l[0])]).toEqual([who, ["passkeys", "ai-apps", ...ids]]);
       expect([who, d.asked()]).toEqual([who, [...asks, ...more].sort()]);
@@ -239,12 +239,12 @@ describe("Sign-in", () => {
       const own = page === "passkeys" || page === "ai-apps";
       expect([page, openPages(await boot("sign-in", "member", { page }), "sign-in")]).toEqual([page, own ? [page] : []]);
     }
-    expect(HTML).toContain(`onclick="openSettings('sign-in', 'passkeys')" data-i18n="family.addPasskey"`);
+    expect(HTML).toContain(`data-onclick="openSettings('sign-in', 'passkeys')" data-i18n="family.addPasskey"`);
   });
 
   it("Reset saved keys stands above the list, for the owner, and only while the key is known to be gone", async () => {
     const list = HTML.slice(HTML.indexOf('id="sign-in-list"'), HTML.indexOf('id="sign-in-page"'));
-    expect([list.includes('onclick="resetSettingsKeys()"'), list.includes('data-i18n="settingsPage.keyMissing"')]).toEqual([true, true]);
+    expect([list.includes('data-onclick="resetSettingsKeys()"'), list.includes('data-i18n="settingsPage.keyMissing"')]).toEqual([true, true]);
     const d = await boot("sign-in", "owner", { keyMissing: true });
     expect(d.el("settings-key-reset").hidden).toBe(false);
     expect((await boot("sign-in", "admin", { keyMissing: true })).el("settings-key-reset").hidden).toBe(true);
@@ -380,7 +380,7 @@ describe("Data and retention", () => {
 
   it("the lines for the set time and for backups lead to the page that has it", async () => {
     const d = await boot("data", "owner", { handle: answers() });
-    const click = (id: string) => d.run(d.el("data-lines").innerHTML.match(new RegExp(`id="org-line-${id}" onclick="([^"]+)"`))![1]);
+    const click = (id: string) => d.run(d.el("data-lines").innerHTML.match(new RegExp(`id="org-line-${id}" data-onclick="([^"]+)"`))![1]);
     void click("data-retention");
     await settle();
     await settle();

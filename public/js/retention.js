@@ -47,8 +47,15 @@ function noteTimeRow(l, i) {
   const from = l.days && l.starts_at > Date.now() ? `<small>${escHtml(t('retention.from', { date: noteTimeDate(l.starts_at) }))}</small>` : ''
   const about = `<span class="org-stream-about"><b>${escHtml(placeName(l))}</b>${from}</span><small>${escHtml(l.days ? tPlural('retention.days', l.days) : t('organization.stateOff'))}</small>`
   return settingsIsOwner()
-    ? `<button type="button" class="org-stream org-pair org-open" id="retention-row-${i}" onclick="openRetentionForm(${i})">${about}<i class="ti ti-chevron-right" aria-hidden="true"></i></button>`
+    ? `<button type="button" class="org-stream org-pair org-open" id="retention-row-${i}" data-onclick="openRetentionForm(${i})">${about}<i class="ti ti-chevron-right" aria-hidden="true"></i></button>`
     : `<div class="org-stream org-pair">${about}</div>`
+}
+
+/** For one more locker, or a shorter time, as the Worker sees it. */
+function holdRetention() {
+  const now = noteTimeLocker && noteTimeLocker.days
+  const days = Number(orgAt('retention-days').value)
+  orgAt('retention-save').disabled = licenseWaits('POST /retention') && (!now || (days > 0 && days < now))
 }
 
 function renderRetention() {
@@ -61,6 +68,7 @@ function renderRetention() {
   orgAt('retention-form').hidden = !noteTimeLocker
   orgAt('retention-off').hidden = !(noteTimeLocker && noteTimeLocker.days)
   orgAt('retention-save').textContent = noteTimeSeen === null ? t('retention.check') : t('retention.save')
+  holdRetention()
   renderOrgLists()
 }
 
@@ -125,6 +133,7 @@ async function submitRetention() {
   for (const b of buttons) b.disabled = true
   const r = await orgRequest('GET', `/retention/preview?${new URLSearchParams({ team: locker.id, days })}`)
   for (const b of buttons) b.disabled = false
+  holdRetention()
   if (asked !== noteTimeAsked) return
   if (!r.ok || !Number.isInteger(r.data.would_go)) return orgError('retention-error', r.ok ? t('retention.noCount') : r.error)
   noteTimeSeen = days
@@ -133,7 +142,11 @@ async function submitRetention() {
   orgFocus('retention-save')
 }
 
-/** `days`: null turns it off, which takes nothing away and so needs no count. */
+/** Off takes nothing away and so needs no count. */
+function turnOffRetention() {
+  return saveRetention(null)
+}
+
 async function saveRetention(days) {
   const locker = noteTimeLocker
   if (!locker || !settingsIsOwner()) return
@@ -142,6 +155,7 @@ async function saveRetention(days) {
   for (const b of buttons) b.disabled = true
   const r = await orgSave('POST', '/retention', { team: locker.id, days })
   for (const b of buttons) b.disabled = false
+  holdRetention()
   if (!r) return
   if (!r.ok) {
     if (view !== orgView) return showToast(r.error)

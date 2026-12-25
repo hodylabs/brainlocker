@@ -1,6 +1,6 @@
 /**
  * The scheduled backup to the install's own storage: its state, for the owner and admins, and its settings, a test and a run,
- * for the owner. Neither key is ever shown again, and of the address only the host.
+ * for the owner. No key is ever shown again, and of the address only the host.
  */
 import type { Env } from "../env";
 import { MAX_TEAMS_PER_PERSON } from "../constants";
@@ -12,11 +12,13 @@ import { lockerClosedSql } from "../lib/lockers";
 import { assertLockerOpen } from "../lib/scope";
 import { assertOnTeam, TeamAdminError } from "../lib/team-admin";
 import { OWNER_ID_SQL } from "../lib/tenancy";
-import { open, seal, sealingKey } from "../notify/secret-box";
+import { sealingKey } from "../notify/secret-box";
 import { allowed, mayChangeSettings } from "../routes/settings";
 import { jobFailed } from "../sentry/report";
-import { EVERY_MS, FIRST_ROOM, runBackup, SEALED_AS } from "./run";
-import { parseKeys, parsePlace, problemCode, problemOf, problemText, put, sha256, type Keys, type Place } from "./storage";
+import { needBackupKey, parseBackupKey } from "./encrypt";
+import { EVERY_MS, FIRST_ROOM, runBackup } from "./run";
+import { encryptedWith, openKeys, sealKeys, type SavedKeys } from "./sealed";
+import { parseKeys, parsePlace, problemCode, problemOf, problemText, put, sha256, type Place } from "./storage";
 
 /** What "Back up now" may send before the hourly run goes on: two parts and the manifest. */
 const FETCHES_NOW = 3;
@@ -28,7 +30,7 @@ const asList = (raw: string | null): { id: string; name: string }[] => JSON.pars
 async function state(env: Env, viewer: Identity, counts = true) {
   const total = (of: string) => `COALESCE((SELECT SUM(value ->> '${of}') FROM json_each(parts)), 0) AS ${of}`;
   const row = await env.DB.prepare(
-    `SELECT host, region, bucket, folder, every, my_locker, saved_at, next_at, run_id, run_started_at, last_backup, problem, problem_at, missed,
+    `SELECT host, region, bucket, folder, keys_sealed, every, my_locker, saved_at, next_at, run_id, run_started_at, last_backup, problem, problem_at, missed,
             json_array_length(parts) AS parts, ${["bytes", "notes", "links", "projects", "skills"].map(total).join(", ")}, json_array_length(team_ids) AS picked,
             (SELECT json_group_array(json_object('id', w.id, 'name', w.name)) FROM json_each(team_ids) j JOIN workspaces w ON w.id = j.value
               WHERE w.id IN (SELECT value FROM json_each(?))) AS lockers
@@ -39,7 +41,7 @@ async function state(env: Env, viewer: Identity, counts = true) {
   const lockers = asList(row.lockers);
   return {
     ok: true, on: true, host: row.host, region: row.region, bucket: row.bucket, folder: row.folder, every: row.every,
-    lockers, other_lockers: row.picked - lockers.length, my_locker: !!row.my_locker, saved_at: row.saved_at, next_at: row.next_at,
+    lockers, other_lockers: row.picked - lockers.length, my_locker: !!row.my_locker, encrypted: encryptedWith(row.keys_sealed), saved_at: row.saved_at, next_at: row.next_at,
     running: row.run_id && !counts ? { started_at: row.run_started_at } : row.run_id
       ? { name: row.run_id, started_at: row.run_started_at, parts: row.parts, bytes: row.bytes, notes: row.notes, links: row.links, projects: row.projects, skills: row.skills }
       : null,
@@ -49,9 +51,43 @@ async function state(env: Env, viewer: Identity, counts = true) {
   };
 }
 
+/**
+ * What is sealed for this save, from what was entered and what is kept, and the settings key it was sealed with (null when nothing
+ * was). `encrypt` left out changes nothing about the encryption, so a client that does not know of it cannot turn it off by accident.
+ */
+async function keysFor(env: Env, auth: Identity, host: string, body: Record<string, unknown>, old: { host: string; set_by: string; keys_sealed: string } | null) {
+  const entered = parseKeys(body);
+  if (body.encrypt !== undefined && typeof body.encrypt !== "boolean") throw new TeamAdminError(400, "encrypt must be true or false");
+  const typed = typeof body.encryption_key === "string" && body.encryption_key.trim() ? parseBackupKey(body.encryption_key) : undefined;
+  if (typed === null) throw needBackupKey();
+  const wasOn = !!old && encryptedWith(old.keys_sealed) !== null;
+  const encrypt = body.encrypt ?? (typed ? true : wasOn);
+
+  const mine = old?.set_by === auth.userId;
+  // The saved keys are for that host, and were entered by that person: they are never sent anywhere else.
+  if (!entered && !(mine && old.host === host)) throw new TeamAdminError(400, "Enter the key ID and the secret key", "keys_needed");
+  // Another person cannot know the key that is saved, and would have backups nobody here can open.
+  const keepsBackupKey = encrypt && !typed;
+  if (keepsBackupKey && !(mine && wasOn)) throw needBackupKey();
+  if (!entered && !typed && encrypt === wasOn) return { sealed: old!.keys_sealed, keyId: null, keeps: true };
+
+  let saved: SavedKeys | null = null;
+  if (!entered || keepsBackupKey) {
+    try {
+      saved = await openKeys(env, old!.keys_sealed);
+    } catch (e) {
+      if (!(e instanceof TeamAdminError) || e.status === 503) throw e;
+      throw entered ? needBackupKey() : new TeamAdminError(400, problemText("keys"), problemCode("keys"));
+    }
+  }
+  const { keyId, secret } = entered ?? saved!;
+  const backupKey = encrypt ? typed ?? saved!.backupKey : undefined;
+  const box = await sealingKey(env);
+  return { sealed: await sealKeys(env, { keyId, secret, ...(backupKey && { backupKey }) }, box.key), keyId: box.keyId, keeps: !!saved };
+}
+
 async function save(env: Env, auth: Identity, body: Record<string, unknown>): Promise<void> {
   const place = parsePlace(body);
-  const entered = parseKeys(body);
   if (typeof body.every !== "string" || !Object.hasOwn(EVERY_MS, body.every)) throw new TeamAdminError(400, 'every must be "day" or "week"');
   if (!Array.isArray(body.lockers) || !body.lockers.every(id => typeof id === "string")) throw new TeamAdminError(400, "lockers must be a list of locker IDs");
   if (typeof body.my_locker !== "boolean") throw new TeamAdminError(400, "my_locker must be true or false");
@@ -64,15 +100,7 @@ async function save(env: Env, auth: Identity, body: Record<string, unknown>): Pr
   }
 
   const old = await env.DB.prepare(`SELECT host, set_by, keys_sealed FROM backup_storage`).first<{ host: string; set_by: string; keys_sealed: string }>();
-  let sealed = old?.keys_sealed ?? "", keyId: string | null = null;
-  if (entered) {
-    const box = await sealingKey(env);
-    keyId = box.keyId;
-    sealed = await seal(env, JSON.stringify(entered), SEALED_AS, box.key);
-  } else if (!old || old.host !== place.host || old.set_by !== auth.userId) {
-    // The saved keys are for that host, and were entered by that person: they are never sent anywhere else.
-    throw new TeamAdminError(400, "Enter the key ID and the secret key", "keys_needed");
-  }
+  const { sealed, keyId, keeps } = await keysFor(env, auth, place.host, body, old);
 
   const now = Date.now();
   // Asked in the write itself: the person may have lost the ownership or a locker, or the settings key been replaced, since the checks above.
@@ -80,7 +108,7 @@ async function save(env: Env, auth: Identity, body: Record<string, unknown>): Pr
   const may = `?1 = ${OWNER_ID_SQL} AND ${creatorActiveAdmin("?1")} AND ${creatorOnEveryTeam("?1", "?2")}
       AND NOT EXISTS (SELECT 1 FROM json_each(?2) j WHERE ${lockerClosedSql("j.value")}) AND (?3 IS NULL OR EXISTS (SELECT 1 FROM app_settings_key WHERE id = ?3))
       AND (?4 IS NULL OR EXISTS (SELECT 1 FROM backup_storage WHERE keys_sealed = ?4))`;
-  const who = [auth.userId, JSON.stringify(teamIds), keyId, entered ? null : sealed];
+  const who = [auth.userId, JSON.stringify(teamIds), keyId, keeps ? old!.keys_sealed : null];
   const [written] = await env.DB.batch([
     // A run under way ends here, and a new one begins: its lease is gone, so nothing it still does is recorded.
     env.DB.prepare(
@@ -94,8 +122,8 @@ async function save(env: Env, auth: Identity, body: Record<string, unknown>): Pr
     ).bind(...who, place.host, place.region, place.bucket, place.folder, sealed, body.my_locker ? 1 : 0, body.every, now),
     env.DB.prepare(
       `INSERT INTO admin_events (id, actor_id, target_user_id, workspace_id, event, payload, created_at)
-       SELECT ?5, ?1, '', '', 'backup_storage_set', json_object('host', ?6, 'bucket', ?7), ?8 WHERE ${may}`,
-    ).bind(...who, crypto.randomUUID(), place.host, place.bucket, now),
+       SELECT ?5, ?1, '', '', 'backup_storage_set', json_object('host', ?6, 'bucket', ?7, 'encrypted', json(?9)), ?8 WHERE ${may}`,
+    ).bind(...who, crypto.randomUUID(), place.host, place.bucket, now, JSON.stringify(encryptedWith(sealed) ?? false)),
   ]);
   if (!written.results?.length) throw new TeamAdminError(409, "Something changed while this was being saved. Load the page again and try once more", "changed_meanwhile");
 }
@@ -103,9 +131,9 @@ async function save(env: Env, auth: Identity, body: Record<string, unknown>): Pr
 async function test(env: Env): Promise<Response> {
   const row = await env.DB.prepare(`SELECT host, region, bucket, folder, keys_sealed FROM backup_storage`).first<Place & { keys_sealed: string }>();
   if (!row) return json({ ok: false, error: OFF, code: "storage_off" }, 400);
-  let keys: Keys;
+  let keys: SavedKeys;
   try {
-    keys = JSON.parse(await open(env, row.keys_sealed, SEALED_AS)) as Keys;
+    keys = await openKeys(env, row.keys_sealed);
   } catch (e) {
     if (e instanceof TeamAdminError && e.status !== 503) return json({ ok: false, error: problemText("keys"), code: problemCode("keys") }, 400);
     throw e;

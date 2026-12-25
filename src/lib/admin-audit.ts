@@ -6,7 +6,8 @@ import { json } from "./http";
  * Immutable audit trail writes for team administration actions. admin_events is
  * INSERT-only by design, same contract as entry_events (see src/lib/audit.ts) —
  * there is no update or delete path anywhere in src/, so tamper evidence is the
- * absence of a way to rewrite it.
+ * absence of a way to rewrite it. One exception: src/people/erase.ts takes the name or address of an erased person out of
+ * four kinds of rows, in the batch that writes "member_erased". What happened, when and by whom stays.
  *
  * Changing a setting that counts for everybody never happens without its row: the row goes in the batch of the change
  * (adminEventStatement), or is awaited before it when the setting is in KV. The same for connecting, disconnecting or redirecting
@@ -16,6 +17,8 @@ import { json } from "./http";
 export type AdminEventName =
   | "member_created"
   | "member_removed"
+  // An admin erased the name and address of somebody who was removed (src/people/erase.ts). No payload.
+  | "member_erased"
   | "member_suspended"
   | "member_unsuspended"
   // The owner made somebody an admin later, or ended it (src/people/role.ts). No payload.

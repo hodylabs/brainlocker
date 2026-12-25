@@ -36,6 +36,62 @@ beforeEach(async () => {
 });
 afterEach(async () => { vi.restoreAllMocks(); await w.close(); });
 
+describe("the name of an account", () => {
+  const nameOf = async (id: string) => (await w.row(`SELECT name FROM users WHERE id = ?`, id)).name;
+  const renames = async () => (await events("member_profile_updated")).length;
+  const put = (more: object = {}) => scim("PUT", `/Users/${mal.id}`, { userName: CFO, externalId: "e-cfo", displayName: "Cora", emails: [{ value: CFO, primary: true }], active: true, ...more });
+
+  it("that was here first stays as it is until the owner confirms it, and nothing says that it changed", async () => {
+    await address(mal, CFO);
+    const before = await renames();
+    expect((await put()).body.displayName).toBe("Cora");
+    await change(mal.id, "displayName", "Cora B.");
+    expect([await nameOf(mal.id), await renames()]).toEqual(["Mal", before]);
+    await w.signedIn(w.admin, "PUT", `/settings/scim/groups/${await group("Finance", mal.id)}`, { locker: SALES });
+    expect((await confirm((await waiting())[0])).status).toBe(200);
+    await change(mal.id, "displayName", "Cora C.");
+    expect(await nameOf(mal.id)).toBe("Cora C.");
+    // The confirmation ends with the address, and the name stays from then on.
+    await address(mal, "mal@x.test");
+    await change(mal.id, "displayName", "Cora D.");
+    expect(await nameOf(mal.id)).toBe("Cora C.");
+  });
+
+  it("does not change either when the directory deletes it and adds it again without an ID", async () => {
+    await address(mal, CFO);
+    await change(mal.id, "userName", CFO);
+    await scim("DELETE", `/Users/${mal.id}`);
+    expect((await scim("POST", "/Users", { userName: CFO, displayName: "Cora", active: true })).body.id).toBe(mal.id);
+    await change(mal.id, "displayName", "Cora B.");
+    expect(await nameOf(mal.id)).toBe("Mal");
+  });
+
+  it("follows the directory when the sync made it, or when it was linked before anybody noted who made it", async () => {
+    const { id } = (await scim("POST", "/Users", { userName: "bea@x.test", externalId: "e-bea", displayName: "Bea", active: true })).body;
+    await change(id, "displayName", "Bea B.");
+    expect(await nameOf(id)).toBe("Bea B.");
+    await address(mal, CFO);
+    await put();
+    await w.run(`UPDATE scim_users SET trust = '' WHERE user_id = ?`, mal.id);
+    await change(mal.id, "displayName", "Cora B.");
+    expect(await nameOf(mal.id)).toBe("Cora B.");
+  });
+
+  it("and an address somebody has already is refused with who can help, whoever has it", async () => {
+    await address(mal, CFO);
+    const admin = (await w.row(`SELECT email FROM users WHERE id = ?`, w.admin.id)).email ?? "own@x.test";
+    await address(w.admin, admin);
+    const { id } = (await scim("POST", "/Users", { userName: "bea@x.test", externalId: "e-bea", active: true })).body;
+    const said = new Set<string>();
+    for (const value of [CFO, admin]) {
+      const { status, body } = await change(id, "userName", value);
+      expect(status).toBe(409);
+      said.add(body.detail);
+    }
+    expect([...said]).toEqual(["Someone here already has that userName or email. Ask an admin of this Brain Locker: the People screen shows which account has that address. They can remove the account, or change its address with POST /team/profile"]);
+  });
+});
+
 describe("an account that was here first", () => {
   /** What a directory does with somebody it finds. */
   const ways: [string, () => Promise<unknown>][] = [

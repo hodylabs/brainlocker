@@ -185,8 +185,8 @@ describe("both entry points open the sheet", () => {
   it("the Memories foot and Settings, Data and retention, History and trash both wire to openTrashSheet", () => {
     const html = readFileSync(resolve(ROOT, "public/index.html"), "utf8");
     const data = html.slice(html.indexOf('id="settings-section-data"'), html.indexOf('id="settings-section-activity"'));
-    const footMatch = html.match(/id="mem-trash-link"[^>]*onclick="openTrashSheet\(\)"/);
-    const menuMatch = data.match(/id="menu-trash-btn"[^>]*onclick="openTrashSheet\(\)"/);
+    const footMatch = html.match(/id="mem-trash-link"[^>]*data-onclick="openTrashSheet\(\)"/);
+    const menuMatch = data.match(/id="menu-trash-btn"[^>]*data-onclick="openTrashSheet\(\)"/);
     expect(footMatch, "Memories foot link calls openTrashSheet()").not.toBeNull();
     expect(menuMatch, "the Data and retention button calls openTrashSheet()").not.toBeNull();
   });

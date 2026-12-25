@@ -12,6 +12,7 @@ import { adminEventStatement, IF_CHANGED } from "../lib/admin-audit";
 import { hostCookie, ownerSecret, readCookie } from "../lib/http";
 import { ensureIdentityReady, hashToken, ownerByPassword, requireIdentity } from "../lib/identity";
 import { isFromDashboard, sessionHash } from "../lib/session";
+import { keepsAWayIn, yourLastWayIn } from "../lib/sign-in-methods";
 import { TeamAdminError } from "../lib/team-admin";
 import { isOwnerNow, OWNER_BY_SECRET_SQL, OWNER_ID_SQL } from "../lib/tenancy";
 import { methodOff } from "../lib/token-setting";
@@ -268,20 +269,22 @@ export async function renamePasskey(env: Env, userId: string, id: string, name: 
 /**
  * Removes one, ends every session this person opened with a passkey (a session does not say which one), and
  * disconnects the AI tools approved with it. Those stop with the passkey itself; deleting them is housekeeping.
- * While no token opens the owner's account, their last way in that is sure to work stays: asked inside the write, so two removals at once cannot take both.
+ * Nobody's last way in goes, as with their own Google (removeOne in ../routes/sign-in.ts): asked inside the write, so two removals at once cannot take both.
  */
 export async function removePasskey(request: Request, env: Env, userId: string, id: string) {
-  const keep = await ownerSurelyKeeps(request, env, { passkey: id }, userId);
+  const isOwner = await isOwnerNow(env, userId), gone = { passkey: id };
+  const keep = await (isOwner ? ownerSurelyKeeps(request, env, gone, userId) : keepsAWayIn(request, env, userId, gone));
   const [removed] = await env.DB.batch<{ name: string }>([
     // Nobody's first, then gone: a deleted last passkey ends the confirmation of its person's address (address_confirmation_passkey in
     // src/db/init.ts), and whoever takes away their own keeps that.
     env.DB.prepare(
-      `UPDATE passkeys SET user_id = '' WHERE id = ? AND user_id = ? AND (user_id <> ${OWNER_ID_SQL} OR ${keep.sql}) RETURNING name`,
+      `UPDATE passkeys SET user_id = '' WHERE id = ? AND user_id = ? AND ${keep.sql} RETURNING name`,
     ).bind(id, userId, ...keep.args),
     env.DB.prepare(`UPDATE sessions SET expires_at = 0 WHERE user_id = ? AND method = 'passkey' AND changes() > 0`).bind(userId),
     env.DB.prepare(`DELETE FROM passkeys WHERE id = ? AND user_id = ''`).bind(id),
   ]);
   const name = removed.results?.[0]?.name;
-  if (name === undefined && (await env.DB.prepare(`SELECT 1 FROM passkeys WHERE id = ? AND user_id = ?`).bind(id, userId).first())) throw await whyKept(request, env, { passkey: id }, userId);
+  if (name === undefined && (await env.DB.prepare(`SELECT 1 FROM passkeys WHERE id = ? AND user_id = ?`).bind(id, userId).first()))
+    throw isOwner ? await whyKept(request, env, gone, userId) : yourLastWayIn();
   return name === undefined ? null : { name, ...(await revokeTools(env, userId, { passkey: id })) };
 }

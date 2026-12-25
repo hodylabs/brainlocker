@@ -13,7 +13,7 @@ They are independent of the MCP server. Use either, or both.
 | `SessionEnd` | every reason (`clear`, `resume`, `logout`, `prompt_input_exit`, `other`) | `POST /capture` with the tail of the conversation | one capture (embedding + often a model call), 30 s hook timeout |
 
 `resume` and `fork` are skipped on start: those transcripts already contain the
-earlier injection. `compact` is not skipped — compaction discards it.
+earlier injection. `compact` is not skipped: compaction discards it.
 
 On `startup` and `clear` the block that was printed is cached under
 `$XDG_CACHE_HOME/brainlocker/session-<session_id>.txt` (`~/.cache/…` by
@@ -34,7 +34,7 @@ bash install.sh --check                                     # prove the hooks re
 bash install.sh --uninstall                                 # remove only our entries
 ```
 
-PowerShell, for Windows without Git Bash — same behaviour, same guarantees:
+PowerShell, for Windows without Git Bash: same behaviour, same guarantees:
 
 ```powershell
 .\install.ps1 -WorkerUrl https://your-worker.workers.dev -Token your-key
@@ -114,7 +114,7 @@ Capture:
 }
 ```
 
-Before it is sent, the formatted body — header included — is scanned for
+Before it is sent, the formatted body (header included) is scanned for
 credentials, and each one is replaced with `[redacted]`: your own configured
 token wherever it appears, `Bearer <token>` values, provider key shapes (`sk-`,
 `ghp_`/`gho_`, `github_pat_`, `xoxb-`/`xoxp-`, AWS `AKIA…`, Google `AIza…`,
@@ -149,7 +149,7 @@ Set `BRAINLOCKER_DRY_RUN=1` to print the capture body instead of sending it.
 ## What is worth keeping
 
 A session is captured only when it contains at least one human turn of 40+
-characters and 200+ characters of conversation (the header does not count) — a
+characters and 200+ characters of conversation (the header does not count): a
 two-word prompt and a wall of tool output is not a session worth keeping.
 
 Opt out of either half:
@@ -164,7 +164,7 @@ BRAINLOCKER_HOOK_CAPTURE=0   # no capture on session end
 `AI_Instructions/CLAUDE_INSTRUCTIONS.md` already tells the model to call `recall`
 at the start of every conversation. If you use those instructions with the MCP
 server, the SessionStart hook is a second, unprompted recall on the same topic.
-It is still useful — it runs before the first token and cannot be skipped — but
+It is still useful, as it runs before the first token and cannot be skipped, but
 if you would rather have only one, set `BRAINLOCKER_HOOK_RECALL=0` and leave the
 MCP rule in place.
 
@@ -189,7 +189,7 @@ capture, not the conversation.
 ## Windows
 
 The hooks run under Git Bash if it is installed; without it Claude Code falls
-back to PowerShell, where `install.sh` will not run. Use `install.ps1` there —
+back to PowerShell, where `install.sh` will not run. Use `install.ps1` there:
 it writes the same credentials file and the same `settings.json` entries, and
 Node does the JSON editing in both installers so the two cannot drift. The hook
 scripts themselves are plain Node and work either way once they are in

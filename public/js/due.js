@@ -129,21 +129,21 @@ function dueRow(item, expanded) {
     : reviewCue + (expanded ? escHtml(item.content) : escHtml(titleLine(item.label, 120)))
   const inboundLine = isInbound ? `<div class="digest-note">${escHtml(dueInboundLine(item))}</div>` : ''
   const noteRow = isDecision
-    ? `<button type="button" class="card-action-btn" id="due-note-link-${escAttr(item.id)}" onclick="toggleDueNote('${escAttr(item.id)}')"><i class="ti ti-note"></i> ${escHtml(t('due.addNote'))}</button>` +
+    ? `<button type="button" class="card-action-btn" id="due-note-link-${escAttr(item.id)}" data-onclick="toggleDueNote('${escAttr(item.id)}')"><i class="ti ti-note"></i> ${escHtml(t('due.addNote'))}</button>` +
       `<input type="text" class="due-note-input" id="due-note-${escAttr(item.id)}" placeholder="${escAttr(t('due.notePlaceholder'))}" hidden />`
     : ''
   const outcomeLabel = isDecision ? `<div class="digest-note">${escHtml(t('due.outcomeLabel'))}</div>` : ''
   const actions = isDecision
-    ? `<button type="button" class="card-action-btn" onclick="resolveDecision('${escAttr(item.id)}', 'right', this)">${escHtml(t('due.right'))}</button>
-        <button type="button" class="card-action-btn" onclick="resolveDecision('${escAttr(item.id)}', 'wrong', this)">${escHtml(t('due.wrong'))}</button>
-        <button type="button" class="card-action-btn" onclick="resolveDecision('${escAttr(item.id)}', 'mixed', this)">${escHtml(t('due.mixed'))}</button>
-        <button type="button" class="card-action-btn" onclick="resolveDecision('${escAttr(item.id)}', 'unknown', this)">${escHtml(t('due.cantTellYet'))}</button>
-        <button type="button" class="card-action-btn" onclick="snoozeDue('${escAttr(item.id)}', 'tomorrow', this)"><i class="ti ti-clock"></i> ${escHtml(t('due.snoozeTomorrow'))}</button>
-        <button type="button" class="card-action-btn" onclick="snoozeDue('${escAttr(item.id)}', 'next-week', this)"><i class="ti ti-clock"></i> ${escHtml(t('due.snoozeNextWeek'))}</button>`
-    : `<button type="button" class="card-action-btn" onclick="resolveDue('${escAttr(item.id)}', 'done', ${isTask}, this)"><i class="ti ti-check"></i> ${escHtml(t('due.done'))}</button>
-        <button type="button" class="card-action-btn" onclick="snoozeDue('${escAttr(item.id)}', 'tomorrow', this)"><i class="ti ti-clock"></i> ${escHtml(t('due.snoozeTomorrow'))}</button>
-        <button type="button" class="card-action-btn" onclick="snoozeDue('${escAttr(item.id)}', 'next-week', this)"><i class="ti ti-clock"></i> ${escHtml(t('due.snoozeNextWeek'))}</button>
-        <button type="button" class="card-action-btn" onclick="resolveDue('${escAttr(item.id)}', 'clear', false, this)"><i class="ti ti-x"></i> ${escHtml(t('due.notCommitment'))}</button>`
+    ? `<button type="button" class="card-action-btn" data-onclick="resolveDecision('${escAttr(item.id)}', 'right', this)">${escHtml(t('due.right'))}</button>
+        <button type="button" class="card-action-btn" data-onclick="resolveDecision('${escAttr(item.id)}', 'wrong', this)">${escHtml(t('due.wrong'))}</button>
+        <button type="button" class="card-action-btn" data-onclick="resolveDecision('${escAttr(item.id)}', 'mixed', this)">${escHtml(t('due.mixed'))}</button>
+        <button type="button" class="card-action-btn" data-onclick="resolveDecision('${escAttr(item.id)}', 'unknown', this)">${escHtml(t('due.cantTellYet'))}</button>
+        <button type="button" class="card-action-btn" data-onclick="snoozeDue('${escAttr(item.id)}', 'tomorrow', this)"><i class="ti ti-clock"></i> ${escHtml(t('due.snoozeTomorrow'))}</button>
+        <button type="button" class="card-action-btn" data-onclick="snoozeDue('${escAttr(item.id)}', 'next-week', this)"><i class="ti ti-clock"></i> ${escHtml(t('due.snoozeNextWeek'))}</button>`
+    : `<button type="button" class="card-action-btn" data-onclick="resolveDue('${escAttr(item.id)}', 'done', ${isTask}, this)"><i class="ti ti-check"></i> ${escHtml(t('due.done'))}</button>
+        <button type="button" class="card-action-btn" data-onclick="snoozeDue('${escAttr(item.id)}', 'tomorrow', this)"><i class="ti ti-clock"></i> ${escHtml(t('due.snoozeTomorrow'))}</button>
+        <button type="button" class="card-action-btn" data-onclick="snoozeDue('${escAttr(item.id)}', 'next-week', this)"><i class="ti ti-clock"></i> ${escHtml(t('due.snoozeNextWeek'))}</button>
+        <button type="button" class="card-action-btn" data-onclick="resolveDue('${escAttr(item.id)}', 'clear', false, this)"><i class="ti ti-x"></i> ${escHtml(t('due.notCommitment'))}</button>`
   // Content full-width, then tags/date, then a wrapping actions row (up to
   // four buttons) — .due-row stacks rather than sitting content and actions
   // side by side the way loops.js's shared .task layout does, which left the

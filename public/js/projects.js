@@ -98,7 +98,7 @@ function renderProjectRow(p) {
   const desc = String(p.description || '').split('\n')[0].trim()
   const count = projectCountLabel(p)
   return (
-    `<button type="button" class="project-row${archived ? ' project-row--archived' : ''}" onclick="openProject('${escAttr(p.id)}', '${escAttr(p.layer || '')}'${projectTeam(p) ? `, '${escAttr(projectTeam(p))}'` : ''})">` +
+    `<button type="button" class="project-row${archived ? ' project-row--archived' : ''}" data-onclick="openProject('${escAttr(p.id)}', '${escAttr(p.layer || '')}'${projectTeam(p) ? `, '${escAttr(projectTeam(p))}'` : ''})">` +
     `<span class="project-row-main">` +
     `<span class="project-row-name">${escHtml(p.name || p.id)}</span>` +
     (desc ? `<span class="project-row-desc">${escHtml(desc)}</span>` : '') +
@@ -125,7 +125,7 @@ function renderProjectsList() {
   if (projectsLoadFailed) {
     list.innerHTML =
       `<div class="empty-state"><i class="ti ti-wifi-off"></i><span>${escHtml(t('projects.loadFailed'))}</span>` +
-      `<button type="button" class="btn btn-secondary btn-sm" onclick="loadProjects()">${escHtml(t('projects.retry'))}</button></div>`
+      `<button type="button" class="btn btn-secondary btn-sm" data-onclick="loadProjects()">${escHtml(t('projects.retry'))}</button></div>`
     empty.hidden = true
     archivedWrap.hidden = true
     return
@@ -395,7 +395,7 @@ function renderProjectCapsule(slug, filled) {
   }
   const rows = PROJECT_CAPSULE_SLOTS.map((id) => {
     if (filled.has(id)) {
-      return `<button type="button" class="slot" onclick="openCapsuleMemory('${escAttr(filled.get(id))}', this)"><i class="ti ti-circle-check"></i><span class="slot-body">${escHtml(label(id))}<small>${escHtml(t('projects.slotSet'))}</small></span></button>`
+      return `<button type="button" class="slot" data-onclick="openCapsuleMemory('${escAttr(filled.get(id))}', this)"><i class="ti ti-circle-check"></i><span class="slot-body">${escHtml(label(id))}<small>${escHtml(t('projects.slotSet'))}</small></span></button>`
     }
     return `<div class="slot empty"><i class="ti ti-circle"></i><span class="slot-body">${escHtml(label(id))}<small>${escHtml(t('board.slotEmpty'))}</small></span></div>`
   })
@@ -456,7 +456,7 @@ function renderProjectAliases() {
     ? aliases
         .map(
           (a) =>
-            `<button type="button" class="tag-chip tag-chip--removable" onclick="removeProjectAlias('${escAttr(a)}')" aria-label="${escHtml(t('projects.aliasRemove', { tag: a }))}">${escHtml(a)}<i class="ti ti-x"></i></button>`,
+            `<button type="button" class="tag-chip tag-chip--removable" data-onclick="removeProjectAlias('${escAttr(a)}')" aria-label="${escHtml(t('projects.aliasRemove', { tag: a }))}">${escHtml(a)}<i class="ti ti-x"></i></button>`,
         )
         .join('')
     : `<span class="project-alias-none">${escHtml(t('projects.aliasNone'))}</span>`
@@ -505,7 +505,7 @@ function renderProjectSuggestions() {
       items
         .map(
           (v) =>
-            `<button type="button" class="topic-chip" title="${escHtml(t('projects.aliasSuggestTitle', { tag: v.tag }))}" onclick="addProjectAlias('${escAttr(v.tag)}')">${escHtml(v.tag)}${v.count == null ? '' : `<span>${escHtml(formatNumberUI(v.count))}${projectVocabApprox ? '+' : ''}</span>`}</button>`,
+            `<button type="button" class="topic-chip" title="${escHtml(t('projects.aliasSuggestTitle', { tag: v.tag }))}" data-onclick="addProjectAlias('${escAttr(v.tag)}')">${escHtml(v.tag)}${v.count == null ? '' : `<span>${escHtml(formatNumberUI(v.count))}${projectVocabApprox ? '+' : ''}</span>`}</button>`,
         )
         .join('')
     : ''

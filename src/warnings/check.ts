@@ -10,7 +10,7 @@ import { isChildSql } from "../family/sql";
 import { OWNER_ID_SQL } from "../lib/tenancy";
 import { dashboardLink } from "../notify/link";
 import { drainOutbox, noticeStatements, type DrainBudget } from "../notify/outbox";
-import { WARNING_KINDS, type WarningKind } from "./known";
+import { MANY_FAILED, WARNING_KINDS, type WarningKind } from "./known";
 
 const HOUR_MS = 3600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -22,8 +22,6 @@ export const MANY_READ = 1000;
 export const TIMES_USUAL = 3;
 const USUAL_MS = 30 * DAY_MS;
 export const MANY_DELETED = 25;
-/** A page opened with an old token asks about ten times at once, so a few of those are not many. */
-export const MANY_FAILED = 50;
 /** For one run. The rest come with the next one. */
 const MAX_WARNINGS = 10;
 /** So many busy readers are compared with their usual. More than are warned about, because most of them always read that much. */

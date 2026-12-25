@@ -43,9 +43,11 @@ function syncGroupRow(g, i) {
   // Open ones this person manages. The one the group has now stays in the list whatever it is.
   const own = openTeams().filter((team) => team.role === 'owner')
   const choices = [...(current && !own.some((team) => team.id === current) ? [g.locker] : []), ...own]
-  const option = (id, name) => `<option value="${escAttr(id)}"${id === current ? ' selected' : ''}>${escHtml(name)}</option>`
+  // Not linking it any more takes away, so that stays.
+  const waits = licenseWaits('PUT /settings/scim/groups/:id')
+  const option = (id, name) => `<option value="${escAttr(id)}"${id === current ? ' selected' : waits && id ? ' disabled' : ''}>${escHtml(name)}</option>`
   const control = settingsIsOwner()
-    ? `<span class="team-select-wrap"><select class="team-select" id="sync-group-${i}" aria-label="${escAttr(t('syncGroups.lockerFor', { group: g.name }))}" onchange="pickGroupLocker(${i}, this.value)">${option('', t('syncGroups.notLinked'))}${choices.map((l) => option(l.id, groupLockerName(l))).join('')}</select><i class="ti ti-chevron-down"></i></span>`
+    ? `<span class="team-select-wrap"><select class="team-select" id="sync-group-${i}" aria-label="${escAttr(t('syncGroups.lockerFor', { group: g.name }))}" aria-describedby="license-note-groups"${waits && !current ? ' disabled' : ''} data-onchange="pickGroupLocker(${i}, this.value)">${option('', t('syncGroups.notLinked'))}${choices.map((l) => option(l.id, groupLockerName(l))).join('')}</select><i class="ti ti-chevron-down"></i></span>`
     : `<small>${escHtml(g.locker ? groupLockerName(g.locker) : t('syncGroups.notLinked'))}</small>`
   return `<div class="org-stream org-pair"><div class="org-stream-about"><b>${escHtml(g.name)}</b>${lines.filter(Boolean).map((l) => `<small>${escHtml(l)}</small>`).join('')}</div>${control}</div>`
 }
@@ -74,7 +76,7 @@ function syncWaitingRow(p, i) {
     t('syncGroups.waitsFor', { groups: p.groups.join(', ') }),
   ]
   const button = settingsIsOwner()
-    ? `<button type="button" class="digest-btn" id="sync-waiting-${i}" aria-label="${escAttr(t('syncGroups.confirmOne', { name: p.name, address: waitingAddress(p) }))}" onclick="askConfirmPerson(${i})">${escHtml(t('syncGroups.confirm'))}</button>`
+    ? `<button type="button" class="digest-btn" id="sync-waiting-${i}" aria-label="${escAttr(t('syncGroups.confirmOne', { name: p.name, address: waitingAddress(p) }))}" aria-describedby="license-note-groups"${licenseWaits('POST /settings/scim/groups/confirm') ? ' disabled' : ''} data-onclick="askConfirmPerson(${i})">${escHtml(t('syncGroups.confirm'))}</button>`
     : ''
   return `<div class="org-stream org-pair"><div class="org-stream-about"><b>${escHtml(p.name)}</b>${lines.filter(Boolean).map((l) => `<small>${escHtml(l)}</small>`).join('')}</div>${button}</div>`
 }

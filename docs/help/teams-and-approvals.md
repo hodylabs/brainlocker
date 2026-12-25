@@ -107,7 +107,32 @@ Waiting notes are on the **Review** screen. An approver sees the exact text, and
 - **Suspend** stops a person's access at once. An admin or a People manager can restore them. Whoever had only passkeys then needs a new invite from an admin, because those are gone. Somebody who is an admin, an Auditor or a People manager is restored and invited by the owner only. The owner can also end that role while they are suspended. Then they are a suspended member, whom an admin or a People manager can restore. Until then they are out of the lockers a directory group put them in, unless they are an owner there. After it the group brings them back as a plain member.
 - **A restore brings back more than notes:** a linked Google account or single sign-on, their sign-in token, their script keys, and AI apps connected with that token, Google or single sign-on work again. Passkeys do not, nor AI apps connected with a passkey or a code. If somebody should stay out for good, remove them: after that nothing from before works.
 - **A company mailbox:** suspend or remove the person here before somebody else gets their mailbox or address. Otherwise that person could sign in as them with a [code by email](signing-in.md#codes-by-email).
-- **Remove** deletes the notes in their own locker for good, unless you keep them as described below. The notes they shared stay.
+- **Remove** deletes the notes in their own locker for good, unless you keep them as described below. The notes they shared stay. So do their name and email address, for the activity log, until you erase them.
+
+### Erase a removed person's name
+
+An admin can erase the name and email address of somebody who was removed: on the **People** screen, press **Removed people** under the list, then **Erase**. This cannot be undone. The activity log then says "Removed person" and a number, also for what happened before, and nobody here can see who it was.
+
+**Not possible:**
+
+- for somebody who is only suspended: remove them first
+- while their My Locker still waits, as described below: decide about it first
+- while a [legal hold](security.md#legal-hold) is on them, or on something they wrote
+
+**What stays here:**
+
+- what they did and when, and their notes in shared lockers, by "Former member"
+- names that somebody typed: in a note, a skill, or the name of a locker, a key or a hold
+
+**What stays elsewhere**, and you have to look after yourself:
+
+- your security system, with everything it already got
+- emails, notifications and messages in a channel that were sent
+- files somebody downloaded
+- your backups, encrypted ones too: they stay as they are, with the name in them
+- [Cloudflare's history of the database](backup-and-restore.md#go-back-to-an-earlier-moment), for up to 7 or 30 days. If you go back to an earlier moment, the name is there again: erase it once more.
+
+**With [account sync](signing-in.md#account-sync):** remove them in your directory first. Brain Locker does not keep the address, so it cannot know them again: if they are still in the directory, they are added as a new person with an empty My Locker. The activity log says so.
 
 ### Keep My Locker of people you remove
 

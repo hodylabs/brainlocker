@@ -2,6 +2,8 @@ import type { Env } from "../env";
 import { initializeDatabase } from "../db/init";
 import { nextMidnightUtcIso, retryAfterSeconds } from "../lib/daily-limit";
 import { json } from "../lib/http";
+import { showSubscriber } from "../networks/address";
+import { addressOf } from "../networks/check";
 
 // Cursor (and other MCP clients) may register different OAuth redirect URIs across
 // versions. Accept every known callback so authorize does not fail after a client update.
@@ -70,7 +72,8 @@ export async function registerApp(request: Request, env: Env, register: (request
   if (!body || typeof body !== "object" || Array.isArray(body)) return forward(text, env);
 
   // Optional, and only a first line: it counts per Cloudflare location. The limit per day below holds without it.
-  const near = await env.REGISTER_LIMIT?.limit({ key: request.headers.get("CF-Connecting-IP") ?? "" }).catch(() => null);
+  const at = addressOf(request);
+  const near = await env.REGISTER_LIMIT?.limit({ key: at ? showSubscriber(at) : "" }).catch(() => null);
   if (near?.success === false) return refuse(429, "temporarily_unavailable", "Too many new AI apps from one address. Try again in a minute.", 60);
   if (!(await takePlace(env))) {
     return refuse(429, "temporarily_unavailable",

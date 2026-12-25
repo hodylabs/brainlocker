@@ -13,6 +13,7 @@ vi.mock("agents/mcp", async () => {
   return { createLegacyMcpHandler: (server: unknown, opts?: unknown) => make(() => server, opts) };
 });
 import { mayDecide } from "../../src/approvals/requests";
+import { textAtSql } from "../../src/memory/entry-columns";
 import { writeOverrides } from "../../src/config";
 import { newCode } from "../../src/email-codes/codes";
 import { refuseByCode, WRITES_WITH_A_CODE } from "../../src/email-codes/limits";
@@ -507,7 +508,7 @@ const REFUSED: Record<string, string[]> = {
     "POST /sign-in/passkey/new", "POST /sign-in/passkey/save", "POST /sign-in/passkey/rename", "POST /sign-in/passkey/remove", "POST /script-keys", "POST /export-tokens", "POST /export-tokens/revoke",
     "POST /sign-in/codes/address", "POST /sign-in/codes/confirm", "POST /team/profile", "POST /sign-in/link", "POST /sign-in/google/link", "POST /sign-in/remove-one", "POST /sign-in/disconnect-token-tools", "POST /oauth/revoke-all"],
   "gives access to others, or takes it": [
-    "POST /team/members", "POST /team/members/token", "POST /team/members/invite", "POST /team/members/remove", "POST /team/members/role", "POST /team/members/suspend", "POST /team/members/let-in", "POST /team/members/unlink",
+    "POST /team/members", "POST /team/members/token", "POST /team/members/invite", "POST /team/members/remove", "POST /team/members/erase", "POST /team/members/role", "POST /team/members/suspend", "POST /team/members/let-in", "POST /team/members/unlink",
     "POST /team/members/default-share", "POST /team/members/default-team", "POST /team/workspaces", "POST /team/workspaces/members", "POST /team/workspaces/members/remove", "POST /team/workspaces/members/role",
     "POST /team/workspaces/mode", "POST /team/workspaces/rename", "POST /team/lockers/join", "POST /lockers/switch", "POST /settings/scim", "DELETE /settings/scim", "POST /settings/scim/groups/confirm", "PUT /settings/scim/groups/:id", "DELETE /settings/scim/groups/:id/link",
     "POST /leavers/settings", "POST /leavers/share", "POST /leavers/continue", "POST /leavers/undo", "POST /leavers/finish", "POST /leavers/return", "POST /moves", "POST /moves/continue", "POST /moves/undo", "POST /moves/finish"],
@@ -611,6 +612,7 @@ const ON_ANOTHERS: Record<string, (id: string) => object> = {
   "POST /due/clear": (id) => ({ id }), "POST /due/snooze": (id) => ({ id, until: "2099-01-01" }), "POST /stale/keep": (id) => ({ id }), "POST /standing/stop": (id) => ({ id }),
   "POST /loops/resolve": (id) => ({ id, action: "done" }), "POST /patterns/resolve": (id) => ({ id, action: "dismiss" }), "POST /decisions/outcome": (id) => ({ id, result: "good" }),
   "POST /restore": (id) => ({ id }), "POST /script-keys/revoke": (id) => ({ id }),
+  "POST /contradictions/answer": (pair) => ({ id: parseInt(pair), answer: "newer", version: pair.split(":")[1] }),
 };
 /** Nothing here is somebody's object: it makes something new, is about the person alone, or any member of the locker may do it. */
 const NOT_ABOUT_ANOTHERS = [
@@ -623,6 +625,7 @@ const NOT_ABOUT_ANOTHERS = [
 /** Where being an admin counts, so where it must not with a code. */
 const MORE_FOR_AN_ADMIN = [
   "POST /append", "POST /update", "POST /status", "POST /share", "POST /forget", "POST /due/clear", "POST /stale/keep", "POST /standing/stop", "POST /loops/resolve", "POST /restore", "POST /script-keys/revoke",
+  "POST /contradictions/answer",
 ];
 
 describe("whose things a session from a code may change", () => {
@@ -634,6 +637,12 @@ describe("whose things a session from a code may change", () => {
       return id;
     }
     await w.run(`INSERT INTO entries (id, content, tags, source, created_at, workspace_id, actor_id, when_at) VALUES (?1, 'Their words', '["kind:task","standing:active"]', 'api', ?2, ?3, ?4, ?2)`, id, Date.now(), w.roots.companyWorkspaceId, bob);
+    if (route === "POST /contradictions/answer") {
+      await w.run(`INSERT INTO entries (id, content, tags, source, created_at, workspace_id, actor_id) VALUES (?1, 'Their newer words', '[]', 'api', ?2, ?3, ?4)`, `${id}-newer`, Date.now(), w.roots.companyWorkspaceId, bob);
+      await w.run(`INSERT INTO note_clashes (id, older_id, newer_id, queued_at, checked_at, verdict) VALUES (?1, ?2, ?3, 1, ?4, 'clash')`, n, id, `${id}-newer`, Date.now() + 1000);
+      const [at] = await w.rows(`SELECT ${textAtSql("o.")} || '-' || ${textAtSql("n.")} AS version FROM entries o, entries n WHERE o.id = ?1 AND n.id = ?1 || '-newer'`, id);
+      return `${n}:${at.version}`;
+    }
     if (route === "POST /restore") expect((await (await byPasskeyOnce(bob)).api("POST", "/forget", { id })).status).toBe(200);
     return id;
   }

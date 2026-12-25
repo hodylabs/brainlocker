@@ -14,7 +14,7 @@ import { makeSqliteD1, type SqliteD1 } from "../helpers/sqlite-d1";
 import { makeIdentity } from "../helpers/make-identity";
 
 let sqlite: SqliteD1;
-afterEach(() => sqlite?.close());
+afterEach(() => { sqlite?.close(); sqlite = undefined as unknown as SqliteD1; });
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** What fusion used to compute over the whole text: 0 absent, 1 only inside longer words, 2 at a word boundary, 3 at one in the opening. */
@@ -219,5 +219,41 @@ describe("keyword rows are ids first, text last", () => {
     const max = Math.max(...issued.map(b => b.length));
     expect(max).toBeGreaterThan(30);
     expect(max).toBeLessThan(60);
+  });
+});
+
+describe("which matches come first, and which are left out at the limit", () => {
+  const reader = makeIdentity({ personalWorkspaceId: "mine" });
+  /** What the reader gets for `terms` with `others` notes in somebody else's locker. */
+  async function found(terms: string[], limit: number, others: { content: string; times: number }[], mine: string[], df?: Record<string, number>) {
+    sqlite?.close();
+    const env = await boot(true);
+    mine.forEach((content, i) => sqlite.seed({ id: `m${String(i).padStart(3, "0")}`, content, createdAt: i + 1 }));
+    await env.DB.prepare(`UPDATE entries SET workspace_id = 'mine'`).run();
+    for (const [i, { content, times }] of others.entries()) for (let n = 0; n < times; n++) sqlite.seed({ id: `o${i}-${n}`, content, createdAt: 5 });
+    await env.DB.prepare(`UPDATE entries SET workspace_id = 'theirs' WHERE id LIKE 'o%'`).run();
+    const { rows, route } = await keywordSearch(terms, env, limit, {}, reader, undefined, undefined, df && { df: new Map(Object.entries(df)), total: 100 });
+    expect(route).toBe("fts");
+    return rows.map((r) => r.id);
+  }
+
+  it("does not depend on what is in somebody else's locker", async () => {
+    const mine = Array.from({ length: 60 }, (_, i) => `${["harbour ledger", "ledger", "harbour", "walked around the harbour once more in the morning"][i % 4]} ${"note ".repeat(i % 7)}`);
+    const df = { harbour: 45, ledger: 30 };
+    for (const weights of [undefined, df]) {
+      const alone = await found(["harbour", "ledger"], 25, [], mine, weights);
+      expect(alone).toHaveLength(25);
+      for (const others of [[{ content: "harbour", times: 300 }], [{ content: "ledger", times: 300 }], [{ content: `ledger ${"long text ".repeat(200)}`, times: 80 }]]) {
+        expect(await found(["harbour", "ledger"], 25, others, mine, weights)).toEqual(alone);
+      }
+    }
+  });
+
+  it("the rarer word, the word that is there more often and the shorter note count more", async () => {
+    const filler = " and a good many other words that say nothing about it".repeat(12);
+    expect(await found(["harbour", "ledger"], 9, [], ["harbour", "ledger"], { harbour: 40, ledger: 1 })).toEqual(["m001", "m000"]);
+    expect(await found(["harbour"], 9, [], [`harbour${filler}`, "harbour", `harbour harbour harbour${filler}`])).toEqual(["m001", "m002", "m000"]);
+    // lower() leaves the first letter of a sentence in Cyrillic as it is.
+    expect(await found(["москва"], 9, [], [`москва${filler}`, "Москва"])).toEqual(["m001", "m000"]);
   });
 });

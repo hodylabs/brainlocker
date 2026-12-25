@@ -53,7 +53,7 @@ function showEndedBanner(sentence) {
   const el = ensureDailyLimitBanner()
   // Over Settings too, like that banner.
   el.classList.add('network-refused')
-  el.innerHTML = `<span class="daily-limit-text">${escHtml(sentence)}</span><button type="button" class="digest-btn" onclick="readAgain()">${escHtml(t('limits.again'))}</button>`
+  el.innerHTML = `<span class="daily-limit-text">${escHtml(sentence)}</span><button type="button" class="digest-btn" data-onclick="readAgain()">${escHtml(t('limits.again'))}</button>`
   el.hidden = false
   updateDailyLimitOffset()
 }
@@ -62,7 +62,7 @@ function showEndedBanner(sentence) {
  * What in Settings waits for a Save button: text, and the lists and boxes that save nothing by themselves. Those have no
  * onchange, but for the four named here, which only change what the form shows.
  */
-const TYPED_IN_SETTINGS = ['input:not([type=checkbox], [type=radio])', 'textarea', 'select:not([onchange])', 'input[type=checkbox]:not([onchange])', '#siem-kind', '#hold-scope', '#merge-to', '#leaver-to']
+const TYPED_IN_SETTINGS = ['input:not([type=checkbox], [type=radio])', 'textarea', 'select:not([data-onchange])', 'input[type=checkbox]:not([data-onchange])', '#siem-kind', '#hold-scope', '#merge-to', '#leaver-to']
   .map((field) => `#settings-sheet ${field}`).join()
 
 /** What a section fills in or saves by itself is set as the field's defaultValue too, so it does not count. */

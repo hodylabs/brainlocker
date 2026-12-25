@@ -4,17 +4,18 @@ import { adminEventStatement, notLogged } from "../lib/admin-audit";
 import { json } from "../lib/http";
 import { allowed } from "../routes/settings";
 import { deploymentId } from "./deployment";
-import { WHO_USES_THIS } from "./freeze";
+import { DEPENDS, FROZEN, WHO_USES_THIS } from "./freeze";
 import { FREE_BELOW, hasEnded, LICENSE_ROW, licenseState } from "./state";
 import { readLicense } from "./text";
 
 const refused = (status: number, code: string, error: string, more: Record<string, string> = {}) => json({ ok: false, code, error, ...more }, status);
 
-/** A family, and whoever never chose, get no word about a license. */
+/** A family, and whoever never chose, get no word about a license. `waits`: the routes that may refuse now, so that the dashboard has no list of its own. */
 async function answer(env: Env): Promise<Response> {
   const { state, usedBy, people, daysLeft, clockWrong, license } = await licenseState(env);
-  if (usedBy !== "company") return json({ ok: true, state, usedBy, ...(state !== "not_needed" && { people, daysLeft }) });
-  return json({ ok: true, state, usedBy, people, freeBelow: FREE_BELOW, daysLeft, clockWrong, license, deployment: await deploymentId(env) });
+  const waits = state === "frozen" && { waits: [...FROZEN, ...DEPENDS] };
+  if (usedBy !== "company") return json({ ok: true, state, usedBy, ...(state !== "not_needed" && { people, daysLeft }), ...waits });
+  return json({ ok: true, state, usedBy, people, freeBelow: FREE_BELOW, daysLeft, clockWrong, license, deployment: await deploymentId(env), ...waits });
 }
 
 /** The license of a company: the owner and admins see it and enter it. One that would not count here is refused, so it cannot take the place of a good one. */

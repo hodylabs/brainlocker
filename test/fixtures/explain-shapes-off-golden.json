@@ -38,7 +38,7 @@
           "content": "Orbit thrusters burn note 2: the burn schedule",
           "truncated": false,
           "full_length": 46,
-          "score": 2.1,
+          "score": 2.2,
           "tags": [],
           "source": "api",
           "created_at": 1790164800000,
@@ -94,7 +94,7 @@
           "content": "Orbit thrusters burn note 4: the burn schedule",
           "truncated": false,
           "full_length": 46,
-          "score": 2,
+          "score": 2.1,
           "tags": [],
           "source": "api",
           "created_at": 1789992000000,
@@ -258,7 +258,7 @@
           "content": "Orbit planning note 2: thrusters, fuel and the burn schedule",
           "truncated": false,
           "full_length": 60,
-          "score": 97.1,
+          "score": 98,
           "tags": [],
           "source": "api",
           "created_at": 1790164800000,
@@ -286,7 +286,7 @@
           "content": "Orbit planning note 3: thrusters, fuel and the burn schedule",
           "truncated": false,
           "full_length": 60,
-          "score": 94.3,
+          "score": 96.2,
           "tags": [],
           "source": "api",
           "created_at": 1790078400000,
@@ -314,7 +314,7 @@
           "content": "Orbit planning note 4: thrusters, fuel and the burn schedule",
           "truncated": false,
           "full_length": 60,
-          "score": 91.7,
+          "score": 94.4,
           "tags": [],
           "source": "api",
           "created_at": 1789992000000,
@@ -342,7 +342,7 @@
           "content": "Orbit planning note 5: thrusters, fuel and the burn schedule",
           "truncated": false,
           "full_length": 60,
-          "score": 89.2,
+          "score": 92.6,
           "tags": [],
           "source": "api",
           "created_at": 1789905600000,
@@ -370,7 +370,7 @@
           "content": "Orbit planning note 6: thrusters, fuel and the burn schedule",
           "truncated": false,
           "full_length": 60,
-          "score": 86.8,
+          "score": 90.9,
           "tags": [],
           "source": "api",
           "created_at": 1789819200000,
@@ -398,7 +398,7 @@
           "content": "Orbit planning note 7: thrusters, fuel and the burn schedule",
           "truncated": false,
           "full_length": 60,
-          "score": 84.4,
+          "score": 89.3,
           "tags": [],
           "source": "api",
           "created_at": 1789732800000,
@@ -426,7 +426,7 @@
           "content": "Orbit planning note 8: thrusters, fuel and the burn schedule",
           "truncated": false,
           "full_length": 60,
-          "score": 82.2,
+          "score": 87.7,
           "tags": [],
           "source": "api",
           "created_at": 1789646400000,
@@ -454,7 +454,7 @@
           "content": "Orbit planning note 9: thrusters, fuel and the burn schedule",
           "truncated": false,
           "full_length": 60,
-          "score": 80.1,
+          "score": 86.2,
           "tags": [],
           "source": "api",
           "created_at": 1789560000000,
@@ -482,7 +482,7 @@
           "content": "Orbit planning note 10: thrusters, fuel and the burn schedule",
           "truncated": false,
           "full_length": 61,
-          "score": 78.1,
+          "score": 84.8,
           "tags": [],
           "source": "api",
           "created_at": 1789473600000,
@@ -509,7 +509,7 @@
       "insight": "3",
       "semantic_unavailable": false
     },
-    "mcp": "1. [Sep 24, 2026 · api] (100% match)\nID: g1\nOrbit planning note 1: thrusters, fuel and the burn schedule\n\n2. [Sep 23, 2026 · api] (97% match)\nID: g2\nOrbit planning note 2: thrusters, fuel and the burn schedule\n\n3. [Sep 22, 2026 · api] (94% match)\nID: g3\nOrbit planning note 3: thrusters, fuel and the burn schedule\n\n4. [Sep 21, 2026 · api] (92% match)\nID: g4\nOrbit planning note 4: thrusters, fuel and the burn schedule\n\n5. [Sep 20, 2026 · api] (89% match)\nID: g5\nOrbit planning note 5: thrusters, fuel and the burn schedule\n\n6. [Sep 19, 2026 · api] (87% match)\nID: g6\nOrbit planning note 6: thrusters, fuel and the burn schedule\n\n7. [Sep 18, 2026 · api] (84% match)\nID: g7\nOrbit planning note 7: thrusters, fuel and the burn schedule\n\n8. [Sep 17, 2026 · api] (82% match)\nID: g8\nOrbit planning note 8: thrusters, fuel and the burn schedule\n\n9. [Sep 16, 2026 · api] (80% match)\nID: g9\nOrbit planning note 9: thrusters, fuel and the burn schedule\n\n10. [Sep 15, 2026 · api] (78% match)\nID: g10\nOrbit planning note 10: thrusters, fuel and the burn schedule"
+    "mcp": "1. [Sep 24, 2026 · api] (100% match)\nID: g1\nOrbit planning note 1: thrusters, fuel and the burn schedule\n\n2. [Sep 23, 2026 · api] (98% match)\nID: g2\nOrbit planning note 2: thrusters, fuel and the burn schedule\n\n3. [Sep 22, 2026 · api] (96% match)\nID: g3\nOrbit planning note 3: thrusters, fuel and the burn schedule\n\n4. [Sep 21, 2026 · api] (94% match)\nID: g4\nOrbit planning note 4: thrusters, fuel and the burn schedule\n\n5. [Sep 20, 2026 · api] (93% match)\nID: g5\nOrbit planning note 5: thrusters, fuel and the burn schedule\n\n6. [Sep 19, 2026 · api] (91% match)\nID: g6\nOrbit planning note 6: thrusters, fuel and the burn schedule\n\n7. [Sep 18, 2026 · api] (89% match)\nID: g7\nOrbit planning note 7: thrusters, fuel and the burn schedule\n\n8. [Sep 17, 2026 · api] (88% match)\nID: g8\nOrbit planning note 8: thrusters, fuel and the burn schedule\n\n9. [Sep 16, 2026 · api] (86% match)\nID: g9\nOrbit planning note 9: thrusters, fuel and the burn schedule\n\n10. [Sep 15, 2026 · api] (85% match)\nID: g10\nOrbit planning note 10: thrusters, fuel and the burn schedule"
   },
   "keywordOnly": {
     "rest": {
@@ -550,7 +550,7 @@
           "content": "Quokka migration log 2 with rare vocabulary",
           "truncated": false,
           "full_length": 43,
-          "score": 97.1,
+          "score": 98,
           "tags": [],
           "source": "api",
           "created_at": 1790164800000,
@@ -578,7 +578,7 @@
           "content": "Quokka migration log 3 with rare vocabulary",
           "truncated": false,
           "full_length": 43,
-          "score": 94.3,
+          "score": 96.2,
           "tags": [],
           "source": "api",
           "created_at": 1790078400000,
@@ -606,7 +606,7 @@
           "content": "Quokka migration log 4 with rare vocabulary",
           "truncated": false,
           "full_length": 43,
-          "score": 91.7,
+          "score": 94.4,
           "tags": [],
           "source": "api",
           "created_at": 1789992000000,
@@ -633,7 +633,7 @@
       "insight": "3",
       "semantic_unavailable": false
     },
-    "mcp": "1. [Sep 24, 2026 · api] (100% match)\nID: k1\nQuokka migration log 1 with rare vocabulary\n\n2. [Sep 23, 2026 · api] (97% match)\nID: k2\nQuokka migration log 2 with rare vocabulary\n\n3. [Sep 22, 2026 · api] (94% match)\nID: k3\nQuokka migration log 3 with rare vocabulary\n\n4. [Sep 21, 2026 · api] (92% match)\nID: k4\nQuokka migration log 4 with rare vocabulary"
+    "mcp": "1. [Sep 24, 2026 · api] (100% match)\nID: k1\nQuokka migration log 1 with rare vocabulary\n\n2. [Sep 23, 2026 · api] (98% match)\nID: k2\nQuokka migration log 2 with rare vocabulary\n\n3. [Sep 22, 2026 · api] (96% match)\nID: k3\nQuokka migration log 3 with rare vocabulary\n\n4. [Sep 21, 2026 · api] (94% match)\nID: k4\nQuokka migration log 4 with rare vocabulary"
   },
   "semanticDown": {
     "rest": {
@@ -674,7 +674,7 @@
           "content": "Quokka migration log 2 with rare vocabulary",
           "truncated": false,
           "full_length": 43,
-          "score": 97.1,
+          "score": 98,
           "tags": [],
           "source": "api",
           "created_at": 1790164800000,
@@ -702,7 +702,7 @@
           "content": "Quokka migration log 3 with rare vocabulary",
           "truncated": false,
           "full_length": 43,
-          "score": 94.3,
+          "score": 96.2,
           "tags": [],
           "source": "api",
           "created_at": 1790078400000,
@@ -729,7 +729,7 @@
       "insight": "3",
       "semantic_unavailable": true
     },
-    "mcp": "Note: semantic search was unavailable or incomplete for this query, so these results may be keyword matches only. This is often temporary; if it persists, the Vectorize index may be missing (fix: run `npx wrangler vectorize create brainlocker-vectors --dimensions=512 --metric=cosine` and then `npx wrangler vectorize create-metadata-index brainlocker-vectors --propertyName=workspace_id --type=string` (if the index already held memories, re-embed afterwards as the README describes), or grant the build token Vectorize Edit and redeploy).\n\n1. [Sep 24, 2026 · api] (100% match)\nID: d1\nQuokka migration log 1 with rare vocabulary\n\n2. [Sep 23, 2026 · api] (97% match)\nID: d2\nQuokka migration log 2 with rare vocabulary\n\n3. [Sep 22, 2026 · api] (94% match)\nID: d3\nQuokka migration log 3 with rare vocabulary"
+    "mcp": "Note: semantic search was unavailable or incomplete for this query, so these results may be keyword matches only. This is often temporary; if it persists, the Vectorize index may be missing (fix: run `npx wrangler vectorize create brainlocker-vectors --dimensions=512 --metric=cosine` and then `npx wrangler vectorize create-metadata-index brainlocker-vectors --propertyName=workspace_id --type=string` (if the index already held memories, re-embed afterwards as the README describes), or grant the build token Vectorize Edit and redeploy).\n\n1. [Sep 24, 2026 · api] (100% match)\nID: d1\nQuokka migration log 1 with rare vocabulary\n\n2. [Sep 23, 2026 · api] (98% match)\nID: d2\nQuokka migration log 2 with rare vocabulary\n\n3. [Sep 22, 2026 · api] (96% match)\nID: d3\nQuokka migration log 3 with rare vocabulary"
   },
   "empty": {
     "rest": {
@@ -779,7 +779,7 @@
           "content": "Quokka survey 2. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes.",
           "truncated": true,
           "full_length": 27916,
-          "score": 97.1,
+          "score": 98,
           "tags": [],
           "source": "api",
           "created_at": 1790164800000,
@@ -807,7 +807,7 @@
           "content": "Quokka survey 3. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes.",
           "truncated": true,
           "full_length": 27916,
-          "score": 94.3,
+          "score": 96.2,
           "tags": [],
           "source": "api",
           "created_at": 1790078400000,
@@ -835,7 +835,7 @@
           "content": "Quokka survey 4. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes.",
           "truncated": true,
           "full_length": 27916,
-          "score": 91.7,
+          "score": 94.4,
           "tags": [],
           "source": "api",
           "created_at": 1789992000000,
@@ -862,7 +862,7 @@
       "insight": "3",
       "semantic_unavailable": false
     },
-    "mcp": "1. [Sep 24, 2026 · api] (100% match)\nID: t1\nQuokka survey 1. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes.\n[truncated · 27,916 chars total · get(\"t1\") for full text]\n\n2. [Sep 23, 2026 · api] (97% match)\nID: t2\nQuokka survey 2. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes.\n[truncated · 27,916 chars total · get(\"t2\") for full text]\n\n3. [Sep 22, 2026 · api] (94% match)\nID: t3\nQuokka survey 3. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes.\n[truncated · 27,916 chars total · get(\"t3\") for full text]\n\n4. [Sep 21, 2026 · api] (92% match)\nID: t4\nQuokka survey 4. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes.\n[truncated · 27,916 chars total · get(\"t4\") for full text]"
+    "mcp": "1. [Sep 24, 2026 · api] (100% match)\nID: t1\nQuokka survey 1. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes.\n[truncated · 27,916 chars total · get(\"t1\") for full text]\n\n2. [Sep 23, 2026 · api] (98% match)\nID: t2\nQuokka survey 2. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes.\n[truncated · 27,916 chars total · get(\"t2\") for full text]\n\n3. [Sep 22, 2026 · api] (96% match)\nID: t3\nQuokka survey 3. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes.\n[truncated · 27,916 chars total · get(\"t3\") for full text]\n\n4. [Sep 21, 2026 · api] (94% match)\nID: t4\nQuokka survey 4. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes. long paragraph of field notes.\n[truncated · 27,916 chars total · get(\"t4\") for full text]"
   },
   "compoundStale": {
     "rest": {

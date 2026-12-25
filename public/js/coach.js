@@ -85,6 +85,6 @@ function renderCoachMark(containerId, id, copy) {
   el.innerHTML =
     `<div class="coach-mark-title">${escHtml(copy.title)}</div>` +
     `<p class="coach-mark-body">${escHtml(copy.body)}</p>` +
-    `<button class="coach-mark-dismiss" type="button" onclick="dismissCoachMark('${escAttr(id)}', '${escAttr(containerId)}')" aria-label="${escAttr(t('coach.dismissAria'))}">${escHtml(t('coach.dismiss'))}</button>`
+    `<button class="coach-mark-dismiss" type="button" data-onclick="dismissCoachMark('${escAttr(id)}', '${escAttr(containerId)}')" aria-label="${escAttr(t('coach.dismissAria'))}">${escHtml(t('coach.dismiss'))}</button>`
   el.hidden = false
 }

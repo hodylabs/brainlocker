@@ -59,8 +59,8 @@ describe("every life-end marker insert shares its delete's guard", () => {
   it("finds only the known sites", () => {
     const sites = scan().map((h) => `${h.file}:${h.line}`).sort();
     expect(sites).toEqual([
-      "src/lib/team-admin.ts:747",
-      "src/lib/team-admin.ts:739",
+      "src/lib/team-admin.ts:760",
+      "src/lib/team-admin.ts:752",
       "src/memory/trash.ts:307",
       "src/memory/trash.ts:586",
       "src/memory/trash.ts:924",

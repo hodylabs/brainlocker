@@ -174,6 +174,7 @@ describe("what is in an answer", () => {
         },
         "/backup-storage": {
           "bucket": "string",
+          "encrypted": "null",
           "every": "string",
           "folder": "string",
           "host": "string",
@@ -373,10 +374,11 @@ describe("what is in an answer", () => {
             {
               "email": "null",
               "emailConfirmed": "boolean",
-              "lastUsedAt": "null",
+              "lastUsedAt": "number",
               "name": "string",
               "passkeys": "number",
               "role": "string",
+              "seen": "boolean",
               "signIn": {
                 "label": "null",
                 "linked": "boolean",
@@ -548,6 +550,27 @@ describe("the download", () => {
     expect((await get(FILE(), w.admin)).status).toBe(200);
   });
 
+  it("leaves out the same lines when it is asked for from a place in it", async () => {
+    await plant();
+    await new Promise((done) => setTimeout(done, 5)); // the file ends just before now, and these lines are from now
+    const day = Date.parse(today());
+    for (const kind of ["admin", "note", "access"]) for (const format of ["jsonl", "csv"]) {
+      const text = String((await get(`${FILE()}&format=${format}&after=${kind}.${day}.0.${Date.now()}`)).body);
+      expect(text).toMatch(kind === "admin" ? /skill_published/ : /access/);
+      expect(Object.entries(SECRET).filter(([, word]) => names(text, word)).map(([what]) => what), kind).toEqual([]);
+    }
+  });
+
+  it("is the same shorter file when it is asked for from a place in it", async () => {
+    const day = Date.parse(today());
+    const rest = `${FILE()}&after=admin.${day}.0.${Date.now()}`;
+    await w.run(`INSERT INTO admin_events (id, actor_id, target_user_id, workspace_id, event, payload, created_at) VALUES ('one', '', '', '', 'setting_saved', '{"name":"S"}', ?)`, Date.now() - 1);
+    const ids = async (path: string) => String((await get(path)).body).split("\n").filter((l: string) => l && !l.includes("activity_downloaded")).map((l: string) => JSON.parse(l).id);
+    expect(await ids(rest)).toContain("admin:one");
+    expect(await ids(rest)).toEqual(await ids(FILE()));
+    for (const who of [ada, w.sam]) expect((await get(rest, who)).status).toBe(404);
+  });
+
   it.each([
     ["the role ends", () => w.run(`UPDATE users SET role = 'member' WHERE id = ?`, aud.id)], ["a family starts to use this", () => familyStarts()],
   ])("breaks off when %s while it is made", async (_, change) => {
@@ -614,7 +637,7 @@ describe("the People list", () => {
     await w.run(`UPDATE users SET email = 'sam@example.test' WHERE id = ?`, w.sam.id);
     const { body } = await get("/team/members");
     expect(body.members.find((m: any) => m.userId === w.sam.id)).toEqual({
-      userId: w.sam.id, name: "Sam Cole", email: "sam@example.test", emailConfirmed: false, role: "member", suspended: false, lastUsedAt: null, passkeys: 0, signIn: { linked: false, label: null, linkedAt: null },
+      userId: w.sam.id, name: "Sam Cole", email: "sam@example.test", emailConfirmed: false, role: "member", suspended: false, lastUsedAt: null, seen: false, passkeys: 0, signIn: { linked: false, label: null, linkedAt: null },
     });
     expect((await get("/team/members", ada)).body.members.find((m: any) => m.userId === w.sam.id).privateEntries).toBe(2);
   });

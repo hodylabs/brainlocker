@@ -58,7 +58,9 @@ function forgetAutomaticUpdates() {
 /** `known` is called once it is known whether this person has the page, before the check on GitHub. */
 async function loadAutomaticUpdates(known = () => {}) {
   const turn = ++automaticUpdatesTurn
-  const status = roleOnlyReads() ? { missing: true } : await automaticUpdatesCall('status').catch(() => null)
+  await settingsStatusLoaded // it says who the owner is
+  if (turn !== automaticUpdatesTurn) return
+  const status = knownNotOwner() ? { missing: true } : await automaticUpdatesCall('status').catch(() => null)
   if (turn !== automaticUpdatesTurn) return
   automaticUpdates = status
   renderAutomaticUpdates()
@@ -215,8 +217,11 @@ function automaticUpdatesNote(s) {
   return s.on && Date.now() - s.lastAsked > UPDATES_QUIET_MS ? t('automaticUpdates.stale', { date }) : t('automaticUpdates.asked', { date })
 }
 
-async function changeAutomaticUpdates(value) {
+/** The choice is read from the menu itself, never taken from the attribute that calls this. */
+async function changeAutomaticUpdates() {
   const select = document.getElementById('automatic-updates-select')
+  const value = select.value
+  if (value !== 'on' && value !== 'off') return
   const hadFocus = document.activeElement === select
   const same = orgSamePerson()
   select.disabled = true

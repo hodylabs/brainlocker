@@ -135,17 +135,21 @@ describe.skipIf(!EVAL_FULL)("gate calibration on core-1k (offline)", () => {
     const gate = evaluateGate(reports.baseline, reports["keyword-only"], { allowUnmeasuredRowsRead: true });
     const overall = gate.deltas.find(d => d.scope === "overall" && d.metric === "recall10")!;
     expect(overall.ci.clusters).toBeGreaterThanOrEqual(1400);
-    // measured 0.0195 (was 0.0486 on the 299-cluster set)
-    expect(gate.mde.recall10!).toBeLessThan(0.025);
-    // the target categories can prove a +0.05 gain (MDE at most 0.05) when a variant moves part of them; measured 0.0422 (paraphrase), 0.0357 (long-context), 0.0225 (multi-hop)
+    // a variant that moves part of the questions: measured 0.0195 (was 0.0486 on the 299-cluster set)
+    expect(evaluateGate(reports.baseline, reports[SABOTAGE], { allowUnmeasuredRowsRead: true }).mde.recall10!).toBeLessThan(0.025);
+    // since the question itself is searched by meaning and meaning weighs more, taking it away moves far more questions: an
+    // ablation (0.0293, was 0.0195), which can only prove a gain of 0.03
+    expect(gate.mde.recall10!).toBeGreaterThan(0.025);
+    expect(gate.mde.recall10!).toBeLessThan(0.035);
+    // the target categories can prove a +0.05 gain (MDE at most 0.05) when a variant moves part of them; measured 0.0064 (paraphrase), 0.0090 (long-context), 0.0228 (multi-hop)
     const categoryMde = (scope: string, of = gate) => 2.8 * of.deltas.find(d => d.scope === scope && d.metric === "recall10")!.ci.se;
     expect(categoryMde("multi-hop")).toBeLessThan(0.05);
-    expect(categoryMde("long-context")).toBeLessThan(0.05);
-    expect(categoryMde("paraphrase", evaluateGate(reports.baseline, reports.like, { allowUnmeasuredRowsRead: true }))).toBeLessThan(0.05);
-    // since the closest vector match has its own seat, the dense arm answers about 40% of paraphrase, so removing it moves
-    // that whole category (measured 0.066): an ablation there, like dense-only below, not a realistic comparison
+    const like = evaluateGate(reports.baseline, reports.like, { allowUnmeasuredRowsRead: true });
+    expect(categoryMde("long-context", like)).toBeLessThan(0.05);
+    expect(categoryMde("paraphrase", like)).toBeLessThan(0.05);
+    // the dense arm answers most of paraphrase, so removing it moves that whole category (measured 0.060)
     expect(categoryMde("paraphrase")).toBeGreaterThan(0.05);
-    // an ablation that moves most queries is not a realistic comparison: report its MDE (0.0239), do not pretend it reaches 0.02
+    // an ablation that moves most queries is not a realistic comparison: report its MDE (0.0234), do not pretend it reaches 0.02
     expect(evaluateGate(reports.baseline, reports["dense-only"], { allowUnmeasuredRowsRead: true }).mde.recall10!).toBeGreaterThan(0.02);
   });
 

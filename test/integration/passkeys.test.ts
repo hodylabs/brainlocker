@@ -967,7 +967,7 @@ describe("token sign-in off", () => {
     expect(await tokenSetting()).toEqual([]);
   });
 
-  it("the owner's last passkey stays, also when two removals arrive together; anybody else's may go", async () => {
+  it("the owner's last passkey stays, also when two removals arrive together; so does anybody else's", async () => {
     const { browser } = await tokensTurnedOff();
     const [only] = await passkeys(owner.id);
     expect((await browser.post("/sign-in/passkey/remove", { id: only.id })).status).toBe(409);
@@ -978,6 +978,8 @@ describe("token sign-in off", () => {
     expect(answers.map((a) => a.status).sort()).toEqual(["fulfilled", "rejected"]);
     expect(await passkeys(owner.id)).toHaveLength(1);
     await env.DB.prepare(`INSERT INTO passkeys (id, credential_id, user_id, rp_id, public_key, counter, name, created_at) VALUES ('d', 'c', ?, 'brain.example', 'k', 0, 'Phone', 1)`).bind(dana.id).run();
+    await expect(removePasskey(ask, env, dana.id, "d")).rejects.toMatchObject({ status: 409, code: "your_last_way_in" });
+    await env.DB.prepare(`INSERT INTO passkeys (id, credential_id, user_id, rp_id, public_key, counter, name, created_at) VALUES ('e', 'e', ?, 'brain.example', 'k', 0, 'Desk', 1)`).bind(dana.id).run();
     expect(await removePasskey(ask, env, dana.id, "d")).toMatchObject({ name: "Phone" });
   });
 

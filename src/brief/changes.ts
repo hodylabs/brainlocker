@@ -44,6 +44,8 @@ export interface ChangeItem {
   at: number;
   client: string | null;
   preview: string | null;
+  /** For the access log. Not in any answer. */
+  workspaceId: string | null;
   /** T-0102 MAJOR fix: the row's current held status, independent of `family`/`event` -- see Classified.heldNow. */
   heldNow: boolean;
   reasons?: string[];
@@ -148,6 +150,7 @@ interface Classified {
   client: string | null;
   createdAt: number;
   preview: string | null;
+  workspaceId: string | null;
   /** T-0102 MAJOR fix: the row's CURRENT held status (its live entries.tags, or its
    * entries_trash row_json tags once trashed) -- not the "held" event family, which only fires
    * for the moment a row was quarantined and says nothing about a later change to an already
@@ -177,7 +180,7 @@ function classify(row: RawRow, identity: Identity, cfg: Readonly<Config>): Class
     || row.author_id === identity.userId;
   const base = {
     id: row.entry_id, eventId: row.id, event: row.event, actorId: row.actor_id, client,
-    createdAt: row.created_at, preview: row.preview, heldNow: isHeld(parseTagsJson(row.tags_json)), canAct,
+    createdAt: row.created_at, preview: row.preview, workspaceId: row.entry_workspace_id, heldNow: isHeld(parseTagsJson(row.tags_json)), canAct,
   };
 
   switch (row.event) {
@@ -269,6 +272,7 @@ function group(rows: Classified[], cfg: Readonly<Config>): ChangeRow[] {
           at: r.createdAt,
           client: r.client,
           preview: r.preview,
+          workspaceId: r.workspaceId,
           heldNow: r.heldNow,
           ...(r.reasons ? { reasons: r.reasons } : {}),
           ...(r.source !== undefined ? { source: r.source } : {}),

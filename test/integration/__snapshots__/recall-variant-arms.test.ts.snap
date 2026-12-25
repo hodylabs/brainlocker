@@ -23,10 +23,9 @@ exports[`internal.variant.arms > matches the unmodified SQL, top-k IDs, and stab
     ],
     [
       "SELECT name, sql FROM sqlite_master WHERE (type = 'table' AND name = 'entries_fts') OR (type = 'trigger' AND name IN ('entries_fts_insert','entries_fts_update','entries_fts_delete'))",
-      "WITH s AS MATERIALIZED (SELECT e.id, e.created_at, COALESCE(e.text_changed_at, CASE WHEN COALESCE(e.updated_at, e.created_at) = e.staleness_checked_at THEN e.created_at ELSE COALESCE(e.updated_at, e.created_at) END) AS text_at, e.tags, e.source, lower(e.content) AS lc, 0 AS sh, bm25(entries_fts) AS rk, entries_fts.rowid AS ord
+      "WITH s AS MATERIALIZED (WITH m AS (SELECT e.id, e.created_at, COALESCE(e.text_changed_at, CASE WHEN COALESCE(e.updated_at, e.created_at) = e.staleness_checked_at THEN e.created_at ELSE COALESCE(e.updated_at, e.created_at) END) AS text_at, e.tags, e.source, lower(e.content) AS lc, 0 AS sh, entries_fts.rowid AS ord
        FROM entries_fts JOIN entries e ON e.rowid = entries_fts.rowid AND e.id = entries_fts.id
-       WHERE entries_fts MATCH ? AND (e.valid_until IS NULL OR e.valid_until > ?) AND tags NOT LIKE '%"quarantine:instruction"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:hidden"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:burst"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:capsule"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:too\\_long"%' ESCAPE '\\'
-       ORDER BY sh DESC, rk, ord LIMIT ?)
+       WHERE entries_fts MATCH ? AND (e.valid_until IS NULL OR e.valid_until > ?) AND tags NOT LIKE '%"quarantine:instruction"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:hidden"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:burst"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:capsule"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:too\\_long"%' ESCAPE '\\' LIMIT -1) SELECT *, -(1.609438 * (1 - 1 / (1 + (length(lc) - length(replace(lc, ?4, ''))) / 6.0 / (0.3 + 0.9 * length(lc) / 400.0))) + 1.609438 * (1 - 1 / (1 + (length(lc) - length(replace(lc, ?5, ''))) / 6.0 / (0.3 + 0.9 * length(lc) / 400.0)))) AS rk FROM m ORDER BY sh DESC, rk, ord LIMIT ?3)
     SELECT id, created_at, text_at, tags, source, l0, l1, fl FROM (
       SELECT id, created_at, text_at, tags, source, sh, rk, ord, CASE WHEN p0 = 0 THEN 0 WHEN (substr(lc, p0 - 1, 1) NOT GLOB '[A-Za-z0-9_]' AND substr(lc, p0 + 6, 1) NOT GLOB '[A-Za-z0-9_]') THEN CASE WHEN p0 <= 120 THEN 3 ELSE 2 END WHEN q0 = 0 THEN 1 WHEN (substr(lc, (p0 + q0) - 1, 1) NOT GLOB '[A-Za-z0-9_]' AND substr(lc, (p0 + q0) + 6, 1) NOT GLOB '[A-Za-z0-9_]') THEN CASE WHEN p0 + q0 <= 120 THEN 3 ELSE 2 END ELSE 1 END AS l0, CASE WHEN p1 = 0 THEN 0 WHEN (substr(lc, p1 - 1, 1) NOT GLOB '[A-Za-z0-9_]' AND substr(lc, p1 + 6, 1) NOT GLOB '[A-Za-z0-9_]') THEN CASE WHEN p1 <= 120 THEN 3 ELSE 2 END WHEN q1 = 0 THEN 1 WHEN (substr(lc, (p1 + q1) - 1, 1) NOT GLOB '[A-Za-z0-9_]' AND substr(lc, (p1 + q1) + 6, 1) NOT GLOB '[A-Za-z0-9_]') THEN CASE WHEN p1 + q1 <= 120 THEN 3 ELSE 2 END ELSE 1 END AS l1, fl FROM (
         SELECT id, created_at, text_at, tags, source, sh, rk, ord, lc, p0, p1, instr(substr(lc, p0 + 1), ?4) AS q0, instr(substr(lc, p1 + 1), ?5) AS q1, fl FROM (
@@ -46,7 +45,7 @@ exports[`internal.variant.arms > matches the unmodified SQL, top-k IDs, and stab
     ],
     "distillSource": "fts",
     "eligibleRelatedIds": [],
-    "embeddingMode": "distilled",
+    "embeddingMode": "subject",
     "finalIds": [
       "dense-doc",
     ],
@@ -118,10 +117,9 @@ exports[`internal.variant.arms > matches the unmodified SQL, top-k IDs, and stab
     ],
     [
       "SELECT name, sql FROM sqlite_master WHERE (type = 'table' AND name = 'entries_fts') OR (type = 'trigger' AND name IN ('entries_fts_insert','entries_fts_update','entries_fts_delete'))",
-      "WITH s AS MATERIALIZED (SELECT e.id, e.created_at, COALESCE(e.text_changed_at, CASE WHEN COALESCE(e.updated_at, e.created_at) = e.staleness_checked_at THEN e.created_at ELSE COALESCE(e.updated_at, e.created_at) END) AS text_at, e.tags, e.source, lower(e.content) AS lc, 0 AS sh, bm25(entries_fts) AS rk, entries_fts.rowid AS ord
+      "WITH s AS MATERIALIZED (WITH m AS (SELECT e.id, e.created_at, COALESCE(e.text_changed_at, CASE WHEN COALESCE(e.updated_at, e.created_at) = e.staleness_checked_at THEN e.created_at ELSE COALESCE(e.updated_at, e.created_at) END) AS text_at, e.tags, e.source, lower(e.content) AS lc, 0 AS sh, entries_fts.rowid AS ord
        FROM entries_fts JOIN entries e ON e.rowid = entries_fts.rowid AND e.id = entries_fts.id
-       WHERE entries_fts MATCH ? AND (e.valid_until IS NULL OR e.valid_until > ?) AND tags NOT LIKE '%"quarantine:instruction"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:hidden"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:burst"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:capsule"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:too\\_long"%' ESCAPE '\\'
-       ORDER BY sh DESC, rk, ord LIMIT ?)
+       WHERE entries_fts MATCH ? AND (e.valid_until IS NULL OR e.valid_until > ?) AND tags NOT LIKE '%"quarantine:instruction"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:hidden"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:burst"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:capsule"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:too\\_long"%' ESCAPE '\\' LIMIT -1) SELECT *, -(0.000001 * (1 - 1 / (1 + (length(lc) - length(replace(lc, ?4, ''))) / 8.0 / (0.3 + 0.9 * length(lc) / 400.0))) + 0.000001 * (1 - 1 / (1 + (length(lc) - length(replace(lc, ?5, ''))) / 8.0 / (0.3 + 0.9 * length(lc) / 400.0)))) AS rk FROM m ORDER BY sh DESC, rk, ord LIMIT ?3)
     SELECT id, created_at, text_at, tags, source, l0, l1, fl FROM (
       SELECT id, created_at, text_at, tags, source, sh, rk, ord, CASE WHEN p0 = 0 THEN 0 WHEN (substr(lc, p0 - 1, 1) NOT GLOB '[A-Za-z0-9_]' AND substr(lc, p0 + 8, 1) NOT GLOB '[A-Za-z0-9_]') THEN CASE WHEN p0 <= 120 THEN 3 ELSE 2 END WHEN q0 = 0 THEN 1 WHEN (substr(lc, (p0 + q0) - 1, 1) NOT GLOB '[A-Za-z0-9_]' AND substr(lc, (p0 + q0) + 8, 1) NOT GLOB '[A-Za-z0-9_]') THEN CASE WHEN p0 + q0 <= 120 THEN 3 ELSE 2 END ELSE 1 END AS l0, CASE WHEN p1 = 0 THEN 0 WHEN (substr(lc, p1 - 1, 1) NOT GLOB '[A-Za-z0-9_]' AND substr(lc, p1 + 8, 1) NOT GLOB '[A-Za-z0-9_]') THEN CASE WHEN p1 <= 120 THEN 3 ELSE 2 END WHEN q1 = 0 THEN 1 WHEN (substr(lc, (p1 + q1) - 1, 1) NOT GLOB '[A-Za-z0-9_]' AND substr(lc, (p1 + q1) + 8, 1) NOT GLOB '[A-Za-z0-9_]') THEN CASE WHEN p1 + q1 <= 120 THEN 3 ELSE 2 END ELSE 1 END AS l1, fl FROM (
         SELECT id, created_at, text_at, tags, source, sh, rk, ord, lc, p0, p1, instr(substr(lc, p0 + 1), ?4) AS q0, instr(substr(lc, p1 + 1), ?5) AS q1, fl FROM (
@@ -141,7 +139,7 @@ exports[`internal.variant.arms > matches the unmodified SQL, top-k IDs, and stab
     ],
     "distillSource": "fts",
     "eligibleRelatedIds": [],
-    "embeddingMode": "distilled",
+    "embeddingMode": "subject",
     "finalIds": [
       "dense-doc",
     ],
@@ -215,10 +213,9 @@ exports[`internal.variant.arms > matches the unmodified SQL, top-k IDs, and stab
     ],
     [
       "SELECT name, sql FROM sqlite_master WHERE (type = 'table' AND name = 'entries_fts') OR (type = 'trigger' AND name IN ('entries_fts_insert','entries_fts_update','entries_fts_delete'))",
-      "WITH s AS MATERIALIZED (SELECT e.id, e.created_at, COALESCE(e.text_changed_at, CASE WHEN COALESCE(e.updated_at, e.created_at) = e.staleness_checked_at THEN e.created_at ELSE COALESCE(e.updated_at, e.created_at) END) AS text_at, e.tags, e.source, lower(e.content) AS lc, 0 AS sh, bm25(entries_fts) AS rk, entries_fts.rowid AS ord
+      "WITH s AS MATERIALIZED (WITH m AS (SELECT e.id, e.created_at, COALESCE(e.text_changed_at, CASE WHEN COALESCE(e.updated_at, e.created_at) = e.staleness_checked_at THEN e.created_at ELSE COALESCE(e.updated_at, e.created_at) END) AS text_at, e.tags, e.source, lower(e.content) AS lc, 0 AS sh, entries_fts.rowid AS ord
        FROM entries_fts JOIN entries e ON e.rowid = entries_fts.rowid AND e.id = entries_fts.id
-       WHERE entries_fts MATCH ? AND (e.valid_until IS NULL OR e.valid_until > ?) AND tags NOT LIKE '%"quarantine:instruction"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:hidden"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:burst"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:capsule"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:too\\_long"%' ESCAPE '\\'
-       ORDER BY sh DESC, rk, ord LIMIT ?)
+       WHERE entries_fts MATCH ? AND (e.valid_until IS NULL OR e.valid_until > ?) AND tags NOT LIKE '%"quarantine:instruction"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:hidden"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:burst"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:capsule"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:too\\_long"%' ESCAPE '\\' LIMIT -1) SELECT *, -(0.000001 * (1 - 1 / (1 + (length(lc) - length(replace(lc, ?4, ''))) / 12.0 / (0.3 + 0.9 * length(lc) / 400.0))) + 0.000001 * (1 - 1 / (1 + (length(lc) - length(replace(lc, ?5, ''))) / 7.0 / (0.3 + 0.9 * length(lc) / 400.0)))) AS rk FROM m ORDER BY sh DESC, rk, ord LIMIT ?3)
     SELECT id, created_at, text_at, tags, source, l0, l1, fl FROM (
       SELECT id, created_at, text_at, tags, source, sh, rk, ord, CASE WHEN p0 = 0 THEN 0 WHEN (substr(lc, p0 - 1, 1) NOT GLOB '[A-Za-z0-9_]' AND substr(lc, p0 + 12, 1) NOT GLOB '[A-Za-z0-9_]') THEN CASE WHEN p0 <= 120 THEN 3 ELSE 2 END WHEN q0 = 0 THEN 1 WHEN (substr(lc, (p0 + q0) - 1, 1) NOT GLOB '[A-Za-z0-9_]' AND substr(lc, (p0 + q0) + 12, 1) NOT GLOB '[A-Za-z0-9_]') THEN CASE WHEN p0 + q0 <= 120 THEN 3 ELSE 2 END ELSE 1 END AS l0, CASE WHEN p1 = 0 THEN 0 WHEN (substr(lc, p1 - 1, 1) NOT GLOB '[A-Za-z0-9_]' AND substr(lc, p1 + 7, 1) NOT GLOB '[A-Za-z0-9_]') THEN CASE WHEN p1 <= 120 THEN 3 ELSE 2 END WHEN q1 = 0 THEN 1 WHEN (substr(lc, (p1 + q1) - 1, 1) NOT GLOB '[A-Za-z0-9_]' AND substr(lc, (p1 + q1) + 7, 1) NOT GLOB '[A-Za-z0-9_]') THEN CASE WHEN p1 + q1 <= 120 THEN 3 ELSE 2 END ELSE 1 END AS l1, fl FROM (
         SELECT id, created_at, text_at, tags, source, sh, rk, ord, lc, p0, p1, instr(substr(lc, p0 + 1), ?4) AS q0, instr(substr(lc, p1 + 1), ?5) AS q1, fl FROM (
@@ -239,7 +236,7 @@ exports[`internal.variant.arms > matches the unmodified SQL, top-k IDs, and stab
     ],
     "distillSource": "fts",
     "eligibleRelatedIds": [],
-    "embeddingMode": "distilled",
+    "embeddingMode": "subject",
     "finalIds": [
       "kw-doc",
       "dense-doc",

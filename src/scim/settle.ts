@@ -26,6 +26,13 @@ export const certainSql = (user: string) =>
   `EXISTS (SELECT 1 FROM scim_users c JOIN users cu ON cu.id = c.user_id WHERE c.user_id = ${user} AND c.trust IN ('sync', ${matchSql("cu", "c")}))`;
 
 /**
+ * The directory may name this account: not one that was here first and nobody confirmed, or whose confirmation is over. '' says nothing is
+ * known, as of every account linked before this was kept: those go on as they were.
+ */
+export const mayNameSql = (user: string) =>
+  `(${certainSql(user)} OR EXISTS (SELECT 1 FROM scim_users c WHERE c.user_id = ${user} AND c.trust = ''))`;
+
+/**
  * For the batch of every write of an address, a userName or an externalId, after it and before the settling: a confirmation that does not
  * fit any more is over. certainSql alone would believe it again as soon as somebody puts the old address back.
  */

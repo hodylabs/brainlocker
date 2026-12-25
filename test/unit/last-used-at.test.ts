@@ -280,4 +280,22 @@ describe("what the admin roster sees", () => {
     expect(typeof after.lastUsedAt).toBe("number");
     expect(after.lastUsedAt).toBe(Date.now());
   });
+
+  it("counts every way in, and says no date where only a link or a confirmed address is left", async () => {
+    const run = (sql: string, ...args: unknown[]) => env.DB.prepare(sql).bind(...args).run();
+    const row = async () => { const m = (await listMembers(env)).find((x) => x.userId === dana.userId)!; return [m.lastUsedAt, m.seen]; };
+    expect(await row()).toEqual([null, false]);
+    await run(`UPDATE users SET email_confirmed_at = 5 WHERE id = ?`, dana.userId);
+    expect(await row()).toEqual([null, true]);
+    await run(`UPDATE users SET email_confirmed_at = 0 WHERE id = ?`, dana.userId);
+    await run(`INSERT INTO user_identities (issuer, subject, user_id, created_at) VALUES ('google', 's', ?, 6)`, dana.userId);
+    expect(await row()).toEqual([null, true]);
+    await run(`INSERT INTO sessions (id_hash, user_id, method, created_at, expires_at) VALUES ('h', ?, 'google', 7, 8)`, dana.userId);
+    expect(await row()).toEqual([7, true]);
+    await run(`INSERT INTO app_use (user_id, app, last_used_at) VALUES (?, 'claude.ai', 9)`, dana.userId);
+    expect(await row()).toEqual([9, true]);
+    // Somebody else is not seen by any of it.
+    const { member } = await createMember(env, { name: "Eve" });
+    expect((await listMembers(env)).find((m) => m.userId === member.userId)).toMatchObject({ lastUsedAt: null, seen: false });
+  });
 });

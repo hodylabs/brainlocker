@@ -10,7 +10,7 @@ const TOKEN_NAMES_SHOWN = 5
 
 /** null when it could not be read, { missing } from a Worker without the switch, { refused } for anyone but the owner. */
 async function readTokenStatus() {
-  if (roleOnlyReads()) return { refused: true }
+  if (knownNotOwner()) return { refused: true }
   const res = await fetch(`${WORKER_URL}/sign-in/token-status`, { headers: { Authorization: `Bearer ${AUTH_TOKEN}` } })
   if (res.status === 404) return { missing: true }
   if (res.status === 403) return { refused: true }

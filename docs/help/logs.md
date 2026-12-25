@@ -6,7 +6,7 @@ Nothing is sent, warned about or logged beyond the usual **until the owner turns
 
 ## The activity log
 
-Admins and [Auditors](teams-and-approvals.md#what-an-auditor-sees) find it in **Settings > Activity**. It says who did what, newest first. Nothing in it can be edited. **Export CSV** there saves what you can see as a table.
+Admins and [Auditors](teams-and-approvals.md#what-an-auditor-sees) find it in **Settings > Activity**. It says who did what, newest first. Nothing in it can be edited. Only the name of a person who was removed [can be erased](teams-and-approvals.md#erase-a-removed-persons-name), and that is a line in it too. **Export CSV** there saves the newest 1,000 lines as a table. Every admin can do that, and gets what they can see: nothing about shared lockers they are not in. The owner gets the lines about people and settings of all lockers, and an Auditor what an Auditor sees.
 
 A changed setting is there too: who changed it, which one, and usually what it was before and is now. Of an address, a key or text you typed, the log says only that it was changed. The exception is the site, such as `hooks.example.com`: it is named for a locker's webhook, a security system, your own storage (with the bucket) and a rule for an AI app. The whole address never is, and a key never is. If the log cannot be written, the setting is not changed either. Disconnecting the AI tools approved with a token is different, because it takes access away: it is done all the same, and you are told that it is not in the log. What you set only for yourself, such as the language, is not in it.
 
@@ -55,7 +55,7 @@ In **Settings > Logs & SIEM > Download the activity log**, pick two days and a f
 - **CSV (spreadsheet)** opens in Excel or Google Sheets.
 - **JSON Lines** is for other programs.
 
-One file covers up to 31 days, and a day starts at midnight UTC. The owner's file holds the same as [what is sent to a SIEM](#what-is-sent-and-what-is-not). The download itself is written in the activity log. If a download breaks off, pick fewer days: on Cloudflare's free plan a file with more than about 45,000 lines does not finish.
+One file covers up to 31 days, and a day starts at midnight UTC. The owner's file holds the same as [what is sent to a SIEM](#what-is-sent-and-what-is-not). The download itself is written in the activity log. On Cloudflare's free plan one request can read about 45,000 events, or 20,000 for an Auditor. The page then asks for the rest by itself and puts it in the same file. If the rest does not come, the page says that the file is not complete, and so does its last line, `incomplete:…`. Pick fewer days then.
 
 ## Send logs to a SIEM
 
@@ -82,6 +82,7 @@ Your system needs an address with a name (not only numbers) that starts with `ht
 - It starts from the moment you add the system. For older entries, use [the download](#download-the-activity-log).
 - A new event is sent shortly after it happens. If that fails, Brain Locker tries again every hour, and goes on where it stopped. The page says since when it is not getting through, and why.
 - An event can arrive twice, always with the same ID.
+- **A name that is [erased here](teams-and-approvals.md#erase-a-removed-persons-name)** stays in what your system already has. What is sent after that says "Removed person" and a number.
 - **Pause** stops the sending. When you press **Resume**, what happened in between is sent too. **Remove** deletes the address and the key here. In both cases, what is already on its way at that moment still arrives. What was sent stays in your system.
 
 ### Splunk

@@ -48,7 +48,7 @@ import { parseSupersededBy, validitySummary } from "./validity-view";
 import { chooseEvidenceSlot, type EvidenceSlotCandidate } from "./evidence-rescue";
 import { queryRelevantWindow } from "./snippet";
 import { FTS_LIVENESS_SQL, ftsEligibleToken, ftsReady, ftsShortToken, isFtsLiveRows, planFtsMatch } from "./fts";
-import { levelInLower, rowWithLevels, settleLevels, withMatchLevels, type MatchLevel } from "./keyword-rows";
+import { levelInLower, rowWithLevels, settleLevels, rankSql, withMatchLevels, type MatchLevel } from "./keyword-rows";
 import { vectorSortKey } from "../vectorize/ids";
 import { isHeld, NOT_HELD_SQL } from "../quarantine/tags";
 import { applyOccupancyCap, CAP_LOOKAHEAD, collapseLift, collapseNearDuplicates, liftFor, sourceClass } from "./source-trust";
@@ -173,6 +173,7 @@ async function keywordSearchFts(
   teamId?: string,
   now: number = Date.now(),
   asOf?: number,
+  corpus?: Pick<DistilledQuery, "df" | "total">,
 ): Promise<KeywordRow[][]> {
   let timeWhere = "";
   const timeBindings: number[] = [];
@@ -186,20 +187,24 @@ async function keywordSearchFts(
   const shortBindings = shortTerms.map(contentLikePattern);
   const validityBindings = asOf === undefined ? [now] : asOfPredicateBindings(asOf);
   // Rows come back without their text, with per-term match levels instead (keyword-rows.ts). `sh` and `rk` carry the ranking
-  // (short-token hits, then bm25) so the outer SELECT keeps the order the LIMIT chose.
+  // (short-token hits, then rankSql) so the outer SELECT keeps the order the LIMIT chose.
   // scope-checked: the caller's clause IS applied — scopeSql is built as ` AND ${scope.clause}` above and appended here; the lexer sees only the fragment name, and an allowlist on predicate position cannot see the leading AND inside it. Empty for an identity-less caller (pre-tenancy and unit fixtures), which is the pre-v3 whole-corpus keyword scan
   // validity: current: a superseded or ended row must not take a keyword pool slot from one that is still true (5.5); as-of (5.7 item 2) also lets through a belief the OR's second arm names, confirmed later by as-of.ts's belief batch
-  const rankedInner = `SELECT e.id, e.created_at, ${textAtThenSql(asOf, "e")} AS text_at, e.tags, e.source, lower(e.content) AS lc, ${shortHits || "0"} AS sh, bm25(entries_fts) AS rk, entries_fts.rowid AS ord
+  const matched = `SELECT e.id, e.created_at, ${textAtThenSql(asOf, "e")} AS text_at, e.tags, e.source, lower(e.content) AS lc, ${shortHits || "0"} AS sh, entries_fts.rowid AS ord
        FROM entries_fts JOIN entries e ON e.rowid = entries_fts.rowid AND e.id = entries_fts.id
-       WHERE entries_fts MATCH ?${timeWhere}${scopeSql} AND ${asOf === undefined ? "(e.valid_until IS NULL OR e.valid_until > ?)" : asOfPredicateSql("e")} AND ${NOT_HELD_SQL}
-       ORDER BY sh DESC, rk, ord LIMIT ?`;
+       WHERE entries_fts MATCH ?${timeWhere}${scopeSql} AND ${asOf === undefined ? "(e.valid_until IS NULL OR e.valid_until > ?)" : asOfPredicateSql("e")} AND ${NOT_HELD_SQL}`;
+  // The terms are bound once, after everything else (withMatchLevels), and `matched` stays first: a plain ? takes the number after the highest one before it.
+  const own = (matched.match(/\?/g) ?? []).length + 1;
+  const rank = rankSql(terms.map((term, i) => ({ term, at: `?${own + 1 + i}` })).filter(({ term }) => !ftsShortToken(term)), corpus);
+  // LIMIT -1 keeps SQLite from folding `m` into the outer SELECT, which would lower() each text again per use. MATERIALIZED would too, but D1 counts those rows twice.
+  const rankedInner = `WITH m AS (${matched} LIMIT -1) SELECT *, ${rank} AS rk FROM m ORDER BY sh DESC, rk, ord LIMIT ?${own}`;
   // scope-checked: same clause, same reason as above
   // validity: current: same predicate as rankedInner above (5.5/5.7 item 2)
   const andTierInner = `SELECT e.id, e.created_at, ${textAtThenSql(asOf, "e")} AS text_at, e.tags, e.source, lower(e.content) AS lc, entries_fts.rowid AS ord
        FROM entries_fts JOIN entries e ON e.rowid = entries_fts.rowid AND e.id = entries_fts.id
        WHERE entries_fts MATCH ?${timeWhere}${scopeSql} AND ${asOf === undefined ? "(e.valid_until IS NULL OR e.valid_until > ?)" : asOfPredicateSql("e")} AND ${NOT_HELD_SQL}
        ORDER BY entries_fts.rowid DESC LIMIT ?`;
-  const rankedLevels = withMatchLevels(rankedInner, ["id", "created_at", "text_at", "tags", "source", "sh", "rk", "ord"], terms, "sh DESC, rk, ord", ["id", "created_at", "text_at", "tags", "source"]);
+  const rankedLevels = withMatchLevels(rankedInner, ["id", "created_at", "text_at", "tags", "source", "sh", "rk", "ord"], terms, "sh DESC, rk, ord", ["id", "created_at", "text_at", "tags", "source"], own);
   const andTierLevels = withMatchLevels(andTierInner, ["id", "created_at", "text_at", "tags", "source", "ord"], terms, "ord DESC", ["id", "created_at", "text_at", "tags", "source"]);
   // Join on rowid as well as id: rowids are unique, so a stale duplicate FTS
   // row for one id cannot fill two LIMIT slots, and a drifted row (an FTS id
@@ -299,7 +304,7 @@ async function keywordSearchRows(
     }
     if (await ftsReady(env)) {
       try {
-        const tiers = await keywordSearchFts(plan.matches, plan.andTier, terms.filter(ftsShortToken), terms, env, limit, bounds, identity, only, teamId, now, asOf);
+        const tiers = await keywordSearchFts(plan.matches, plan.andTier, terms.filter(ftsShortToken), terms, env, limit, bounds, identity, only, teamId, now, asOf, corpus);
         const rows = tiers.length === 1 ? tiers[0] : mergeTiers(tiers, limit);
         // A bounded plan that found nothing has not proven the tokens absent:
         // the recency window is the pre-bounded answer, so keep it as the floor.
@@ -372,7 +377,8 @@ export function fuseDenseAndKeyword(
 ): VectorizeMatch[] {
   const denseByParent = new Map<string, VectorizeMatch>();
   // Only a search inside a tag or project is longer than the deep pool: it reads every vector there, also of texts nobody asked for.
-  for (const [rank, m] of [...denseMatches].sort((a, b) => b.score - a.score).entries()) {
+  // Vectorize promises no order among equal scores, and every later sort keeps this one.
+  for (const [rank, m] of [...denseMatches].sort((a, b) => b.score - a.score || vectorSortKey(a.id).localeCompare(vectorSortKey(b.id))).entries()) {
     const pid = ((m.metadata as any)?.parentId ?? m.id) as string;
     const best = denseByParent.get(pid);
     if (!best) denseByParent.set(pid, m);
@@ -387,11 +393,14 @@ export function fuseDenseAndKeyword(
   // one weight sum would let the source of a token's IDF, not its rarity,
   // decide the ranking.
   let idf: (t: string) => number;
+  let notes: number;
   if (corpus.df && corpus.total && tokens.every(t => corpus.df!.has(t))) {
     const { df, total } = corpus;
+    notes = total;
     idf = t => Math.log(1 + total / ((df.get(t) ?? 0) + 1));
   } else {
     const kwN = Math.max(keywordRows.length, idfWindow) || 1;
+    notes = kwN;
     const kwDf = new Map(tokens.map(t => [t, keywordRows.reduce((n, r) => n + (termLevel(r, t) > 0 ? 1 : 0), 0)]));
     idf = t => Math.log(1 + kwN / ((kwDf.get(t) ?? 0) + 1));
   }
@@ -430,7 +439,10 @@ export function fuseDenseAndKeyword(
     }
   }
 
-  const fused = rrfFuse(denseRanked, keywordRanked.map(x => ({ id: x.row.id, weight: x.weight })));
+  // The first place in meaning counts half as much as a word only one note has, so it grows with the notes as the words' weights
+  // do. Not for a question how things stand: there the words name the subject, and its newest note has to win.
+  const denseWeight = newestFirst ? 1 : Math.max(1, Math.log(1 + notes / 2) / 2);
+  const fused = rrfFuse(denseRanked, keywordRanked.map(x => ({ id: x.row.id, weight: x.weight })), undefined, denseWeight);
   const keywordRowById = new Map(keywordRows.map(r => [r.id, r]));
 
   const out: VectorizeMatch[] = [];
@@ -605,7 +617,7 @@ export async function recallEntries(
           ...(explain ? { why: `standing: similarity ${(scoreById.get(r.id as string) ?? 0).toFixed(2)} >= ${cfg.STANDING_THRESHOLD.toFixed(2)}` } : {}),
         } satisfies StandingFire;
       })
-      .sort((a, b) => b.score - a.score)
+      .sort((a, b) => b.score - a.score || a.createdAt - b.createdAt || a.id.localeCompare(b.id))
       .slice(0, STANDING_MAX_FIRES);
   }
 

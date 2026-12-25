@@ -231,7 +231,7 @@ describe("somebody else is here by the time of the answer", () => {
     "removing a log stream": ["logs", (d) => { d.ctx.STREAM = STREAM; d.run("siemStreams = [STREAM]"); d.ctx.removeSiemStream("s1"); asked(d); }, ["DELETE", "/siem/streams/s1"]],
     "testing error reports": ["logs", (d) => d.ctx.testErrorReports(), ["POST", "/error-reports/test"]],
     "a legal hold": ["security", async (d) => { await d.ctx.openHoldForm(); d.el("hold-name").value = d.el("hold-reason").value = "Case"; d.el("hold-scope").value = "all"; return d.ctx.startHold(); }, ["POST", "/holds"]],
-    "automatic updates": ["general", (d) => d.ctx.changeAutomaticUpdates("on"), ["POST", "/automatic-updates/switch"]],
+    "automatic updates": ["general", (d) => { d.el("automatic-updates-select").value = "on"; return d.ctx.changeAutomaticUpdates(); }, ["POST", "/automatic-updates/switch"]],
     "who sends email": ["notifications", (d) => d.ctx.saveEmailProvider(), ["PATCH", "/config"]],
     "the sender of email": ["notifications", (d) => d.ctx.saveEmailFrom(), ["PATCH", "/config"]],
     "a test email": ["notifications", (d) => d.ctx.testEmail(), ["POST", "/settings/email/test"]],
@@ -338,7 +338,7 @@ describe("somebody else is here by the time of the answer", () => {
 
   it("a restore stops: no more of the last person's backup goes into the lockers of the next", async () => {
     const d = await boot("backup");
-    const file = { name: "b.json", text: async () => JSON.stringify({ entries: [{ id: "a" }, { id: "b" }, { id: "c" }] }) };
+    const file = { name: "b.json", arrayBuffer: async () => new TextEncoder().encode(JSON.stringify({ entries: [{ id: "a" }, { id: "b" }, { id: "c" }] })).buffer };
     d.ctx.pickBackupFile = async () => file;
     const parts = () => d.sent.filter((r) => r.path === "/import").length;
     const [first, second] = [d.late("POST", "/import"), d.late("POST", "/import")];
@@ -370,7 +370,7 @@ describe("somebody else is here by the time of the answer", () => {
 
   it("nor is the question before a restore asked", async () => {
     const d = await boot("backup");
-    d.ctx.pickBackupFile = async () => ({ name: "b.json", text: async () => JSON.stringify({ entries: [{ id: "a" }] }) });
+    d.ctx.pickBackupFile = async () => ({ name: "b.json", arrayBuffer: async () => new TextEncoder().encode(JSON.stringify({ entries: [{ id: "a" }] })).buffer });
     const back = d.late("GET", "/team/workspaces");
     const restoring = d.ctx.restoreFromBackup();
     for (let i = 0; i < 3; i++) await settle();
@@ -564,7 +564,8 @@ describe("a change made while an older answer is on its way", () => {
     const m = { ...MOVED, ...(base === "/leavers" ? { person: { id: "u1", name: "Ada" } } : {}) };
     const body = (x: object) => ({ body: { ok: true, available: true, can_change: true, on: true, kept: [], moves: [x] } });
     d.ctx.setMoves(base, [m]);
-    expect(d.el(list).innerHTML).toContain("askFinalMove");
+    expect(d.el(list).innerHTML).toContain(`data-onclick="askFinalMove('${base}', 0)"`);
+    expect(d.el(list).innerHTML).toContain(`data-onclick="askUndoMove('${base}', 0)"`);
     const older = d.late("GET", base);
     const reading = d.ctx[load]();
     await settle();

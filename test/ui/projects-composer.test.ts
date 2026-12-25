@@ -61,9 +61,9 @@ const options = (h: any, id: string) => h.els.get(id).innerHTML as string;
 describe("markup", () => {
   it("puts a project picker in the composer and a filter beside both tag filters", () => {
     expect(HTML).toContain('id="home-project"');
-    expect(HTML).toMatch(/id="home-project"[^>]*onchange="onHomeProjectChange\(this\.value\)"/);
-    expect(HTML).toMatch(/id="project-filter-recent"[^>]*onchange="onProjectFilterChange\(this\.value\)"/);
-    expect(HTML).toMatch(/id="project-filter-recall"[^>]*onchange="onProjectFilterChange\(this\.value\)"/);
+    expect(HTML).toMatch(/id="home-project"[^>]*data-onchange="onHomeProjectChange\(this\.value\)"/);
+    expect(HTML).toMatch(/id="project-filter-recent"[^>]*data-onchange="onProjectFilterChange\(this\.value\)"/);
+    expect(HTML).toMatch(/id="project-filter-recall"[^>]*data-onchange="onProjectFilterChange\(this\.value\)"/);
   });
 
   it("ships all three hidden: a brain with no projects sees none of this", () => {

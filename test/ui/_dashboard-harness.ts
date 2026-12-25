@@ -10,7 +10,8 @@ import { lockersReply } from "./_lockers-stub";
 const ROOT = resolve(import.meta.dirname, "../..");
 export const HTML = readFileSync(resolve(ROOT, "public/index.html"), "utf8");
 const SCRIPTS = [...HTML.matchAll(/<script\s+src="([^"]+)"/g)].map((m) => `public/${m[1]}`);
-const SOURCE = SCRIPTS.map((rel) => readFileSync(resolve(ROOT, rel), "utf8")).join("\n");
+const [ACTIONS, ...REST] = SCRIPTS.map((rel) => readFileSync(resolve(ROOT, rel), "utf8"));
+const SOURCE = REST.join("\n");
 const SHIPS_HIDDEN = new Set(
   [...HTML.matchAll(/<[a-z0-9]+\b[^>]*?\bid="([^"]+)"[^>]*>/g)].filter((m) => /display: ?none/.test(m[0])).map((m) => m[1]),
 );
@@ -40,7 +41,7 @@ function makeEl(id = ""): any {
     setAttribute: (k: string, v: string) => attrs.set(k, v), getAttribute: (k: string) => attrs.get(k) ?? null, removeAttribute: (k: string) => attrs.delete(k), hasAttribute: () => false,
     appendChild: (c: unknown) => el.children.push(c), append() {}, prepend() {}, insertBefore() {}, replaceChildren() {}, remove() {},
     querySelector: () => makeEl(), querySelectorAll: () => [], closest: () => null, addEventListener() {}, removeEventListener() {},
-    scrollIntoView() {}, focus() { el.focused++; }, click() {},
+    scrollIntoView() {}, focus() { el.focused++; }, select() {}, click() {},
   };
   return el;
 }
@@ -72,7 +73,7 @@ export async function bootDashboard(opts: {
   const listeners: [string, (e: unknown) => void][] = [];
   const ctx: any = {
     console: { ...console, error() {}, warn() {} }, setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {}, AbortSignal,
-    URL, URLSearchParams, Headers, Request, Response, AbortController, Intl, TextEncoder, TextDecoder,
+    URL, URLSearchParams, Headers, Request, Response, AbortController, Intl, TextEncoder, TextDecoder, crypto, atob,
     navigator: { language: "en-US", userAgent: "test", clipboard: { writeText: opts.clipboard ?? (() => Promise.resolve()) } },
     location: { origin: opts.openedAt ?? ORIGIN, hostname: new URL(opts.openedAt ?? ORIGIN).hostname, href: `${opts.openedAt ?? ORIGIN}/`, hash: opts.hash ?? "", pathname: "/", search: "", reload: () => { reloads.push(1); }, replace: (to: string) => void replaced.push(to) },
     history: { replaceState: () => { ctx.location.hash = ""; } },
@@ -107,6 +108,8 @@ export async function bootDashboard(opts: {
   // Reading the toast off the page would need a real DOM; what it was asked to say is enough.
   const toasts: { message: string; action?: string; onAction?: () => unknown }[] = [];
   ctx.recordToast = (message: string, o = {}) => toasts.push({ message, ...o });
+  // By itself, as on the page: it reads the browser's names before a function of ours is there.
+  vm.runInContext(ACTIONS, ctx);
   vm.runInContext(SOURCE.replace(/\ninit\(\)\s*$/, "\nshowToast = recordToast\ninit()\n"), ctx);
   await settle();
   return {

@@ -488,6 +488,7 @@
         margin-top: 10px;
       }
       #auth-error:empty { display: none; }
+      #auth-error a { color: inherit; }
       #auth-owner-toggle + #auth-subtitle { margin-top: 10px; }
       @media (max-width: 767px) {
         #auth-overlay input { font-size: 16px; }
@@ -2075,6 +2076,8 @@
         accent-color: var(--accent);
       }
 
+      .confirm-choices .confirm-check:has(input:disabled) { cursor: default; color: var(--text-secondary); }
+
       #confirm-accept-btn:disabled { opacity: 0.55; }
 
       /* The sheet's extra fields (delete a team): a picker and a name to type. */
@@ -2098,6 +2101,10 @@
         border-radius: 10px;
         background: var(--bg-card);
         color: var(--text-primary);
+      }
+      .confirm-extra .integration-error {
+        margin-top: 8px;
+        color: var(--danger);
       }
 
       .view-header {
@@ -2142,6 +2149,28 @@
            scrolled off the left edge on a phone. */
         overflow-wrap: anywhere;
         word-break: break-word;
+      }
+
+      /* Isolated and left to right, so that no character in the note around it can turn an address round. */
+      .note-link {
+        color: var(--accent-ink);
+        text-decoration: underline;
+        text-underline-offset: 2px;
+        overflow-wrap: anywhere;
+        direction: ltr;
+        unicode-bidi: isolate;
+      }
+      .card-links {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 4px;
+        margin-top: 6px;
+        font-size: 13px;
+      }
+      @media (max-width: 767px) {
+        .card-links { gap: 0; }
+        .card-links .note-link { display: inline-flex; align-items: center; min-height: 44px; }
       }
 
       .view-tags {
@@ -2487,6 +2516,12 @@
       .theme-row-label {
         font-size: 14px;
         color: var(--text-secondary);
+      }
+
+      .theme-row-label small {
+        display: block;
+        font-size: 12px;
+        line-height: 1.4;
       }
 
       .theme-toggle {
@@ -4694,12 +4729,17 @@
         #people-view > :is(#team-list, #team-member-view):has(.people-lines--many) { max-width: none; }
         .people-lines--many { columns: 2; column-gap: 40px; }
         .people-lines--many .page-line { break-inside: avoid; }
-        .people-lines--many .page-line:last-child { border-bottom: 1px solid var(--line); }
+        .people-lines--many > :is(.page-line, .page-line-pair):last-child { border-bottom: 1px solid var(--line); }
       }
       .find-field { width: 100%; margin: 0 0 6px; }
       #team-one-find, #locker-find, #all-lockers-find { margin-top: 10px; }
       #people-find { padding: 8px 12px; border: 1px solid var(--border-card); border-radius: var(--r-button); background: var(--surface); }
       .page-line { padding-block: 7px; min-height: 44px; font-family: inherit; text-align: left; }
+      /* A line with a button of its own beside it. */
+      .page-line-pair { display: flex; align-items: center; gap: 10px; padding-block: 3px; border-bottom: 1px solid var(--line); break-inside: avoid; }
+      .page-line-pair:last-child { border-bottom: none; }
+      .page-line-pair .page-line { flex: 1; min-width: 0; border-bottom: none; }
+      .page-line-pair .digest-btn { flex-shrink: 0; }
       .page-line--still { cursor: default; }
       .page-line--still:hover { background: transparent; }
       .page-line .integration-category-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }

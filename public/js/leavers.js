@@ -38,7 +38,7 @@ function takeLeavers(r) {
 function leaverRow(k, i) {
   const name = personName(k)
   const button = (run, id, label, danger = '') =>
-    `<button type="button" class="digest-btn${danger}" id="leaver-${id}-${i}" aria-label="${escAttr(`${label}: ${name}`)}" onclick="${run}">${escHtml(label)}</button>`
+    `<button type="button" class="digest-btn${danger}" id="leaver-${id}-${i}" aria-label="${escAttr(`${label}: ${name}`)}" data-onclick="${run}">${escHtml(label)}</button>`
   const share = k.notes
     ? `${button(`openLeaverShare(${i}, true)`, 'new', t('leavers.toNew'))}${lockersToFill('').length ? button(`openLeaverShare(${i}, false)`, 'into', t('leavers.toExisting')) : ''}`
     : ''
@@ -50,7 +50,7 @@ function renderLeavers() {
   const typing = !!leaverShare
   const toggle = orgAt('leavers-toggle')
   toggle.checked = !!leavers && leavers.on
-  toggle.disabled = !settingsIsOwner() || !leavers || leaversFailed || mayNotMove('/leavers')
+  toggle.disabled = !settingsIsOwner() || !leavers || leaversFailed || mayNotMove('/leavers') || (!leavers.on && licenseWaits('POST /leavers/settings'))
   holdList('leavers-list', kept.map(leaverRow).join(''))
   const note = leaversFailed ? t('leavers.unread') : leavers && mayNotMove('/leavers') ? t('merge.errSignIn') : leavers && leavers.on && !kept.length ? t('leavers.nobody') : ''
   orgAt('leavers-note').textContent = note
@@ -60,7 +60,11 @@ function renderLeavers() {
   renderOrgLists()
 }
 
-/** On: from now on. Off deletes what waits, so the Worker asks first. */
+function switchLeavers(on) {
+  return saveLeavers(on)
+}
+
+/** On: from now on. Off deletes what waits, so the Worker asks first. `erase`: what they were asked about. */
 async function saveLeavers(on, erase) {
   if (!settingsIsOwner() || !leavers || mayNotMove('/leavers')) return
   const mayAsk = orgMayAsk()

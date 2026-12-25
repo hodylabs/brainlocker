@@ -70,7 +70,7 @@ describe("opening a project", () => {
     h.ctx.backToProjects();
     expect(h.els.get("projects-list-view").hidden).toBe(false);
     expect(h.els.get("projects-detail-view").hidden).toBe(true);
-    expect(HTML).toContain('onclick="backToProjects()"');
+    expect(HTML).toContain('data-onclick="backToProjects()"');
   });
 
   it("opens, reads and changes the right one of two with the same short name in different shared lockers", async () => {
@@ -416,7 +416,7 @@ describe("digest", () => {
   it("is never run on opening: it writes a memory", async () => {
     const h = await open();
     expect(h.calls.some((c) => c.path === "/digest")).toBe(false);
-    expect(HTML).toContain('onclick="runProjectDigest()"');
+    expect(HTML).toContain('data-onclick="runProjectDigest()"');
   });
 
   it("asks the Worker for the project's digest and shows the result", async () => {
@@ -595,7 +595,7 @@ describe("delete", () => {
     expect(h.els.get("confirm-title").textContent).toContain("Website relaunch");
     expect(h.els.get("confirm-accept-btn").textContent).toBe("Delete project");
     expect(h.calls.some((c) => c.method === "DELETE")).toBe(false);
-    expect(HTML).toContain('onclick="confirmDeleteProject()"');
+    expect(HTML).toContain('data-onclick="confirmDeleteProject()"');
   });
 
   it("deletes the registry row on confirm, then returns to a list without it", async () => {

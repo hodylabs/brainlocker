@@ -58,7 +58,7 @@ const ROUTES: Record<RouteNeeds, readonly string[]> = {
     "POST /insights/accrue", "GET /insights/dry-run", "POST /integrations/:provider/:action", "GET /leavers", "POST /leavers/continue", "POST /leavers/delete",
     "POST /leavers/finish", "GET /leavers/preview", "POST /leavers/return", "POST /leavers/share", "GET /leavers/undo", "POST /leavers/undo", "GET /license", "PUT /license", "GET /lockers/closing",
     "POST /lockers/switch", "POST /notifications/email/test", "POST /push/run", "POST /push/test", "GET /stats", "GET /stats/graph", "POST /team/members/default-share",
-    "POST /team/members/default-team", "POST /team/members/let-in", "POST /team/members/remove", "POST /team/members/token", "POST /team/members/unlink", "POST /team/workspaces", "POST /vectorize-pending",
+    "POST /team/members/default-team", "POST /team/members/erase", "POST /team/members/let-in", "POST /team/members/remove", "GET /team/members/removed", "POST /team/members/token", "POST /team/members/unlink", "POST /team/workspaces", "POST /vectorize-pending",
   ],
   // What only the owner does.
   "owner": [
@@ -73,7 +73,7 @@ const ROUTES: Record<RouteNeeds, readonly string[]> = {
   ],
   // Decided by the rights in the locker concerned, or for a child's locker by who its parent is.
   "locker": [
-    "POST /append", "GET /approvals", "POST /approvals/:id/:action", "GET /approvals/count", "GET /brief", "POST /capture", "POST /chat", "GET /connections", "GET /count",
+    "POST /append", "GET /approvals", "POST /approvals/:id/:action", "GET /approvals/count", "GET /brief", "POST /capture", "POST /chat", "POST /contradictions/answer", "GET /connections", "GET /count",
     "GET /decisions", "GET /decisions/calibration", "POST /decisions/outcome", "GET /digest", "GET /due", "POST /due/clear", "POST /due/snooze", "GET /entry", "GET /entry/version",
     "GET /export", "GET /family", "GET /family/people/:id", "GET /family/people/:id/activity", "GET /family/people/:id/apps",
     "DELETE /family/people/:id/apps/:item", "GET /family/people/:id/notes", "DELETE /family/people/:id/notes/:item", "GET /family/people/:id/notes/:item",

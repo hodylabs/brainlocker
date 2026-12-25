@@ -99,7 +99,7 @@ describe("each person's row", () => {
     expect(row(d, "Bob")).toMatch(/rotateTeamToken.*setTeamSuspended.*removeTeamMember/s);
     expect(row(d, "Bob")).not.toContain("Only the owner can");
     const out = await open(team([person("owner", "Olga", LINKED, { role: "admin", suspended: true }), admin], "ada"));
-    expect(row(out, "Olga").match(/onclick="[^"(]*/g)).toEqual(['onclick="setTeamSuspended']);
+    expect(row(out, "Olga").match(/data-onclick="[^"(]*/g)).toEqual(['data-onclick="setTeamSuspended']);
     expect(row(out, "Olga")).toContain("setTeamSuspended('owner', false)");
     const own = await open(team([OWNER(LINKED), admin]));
     expect(row(own, "Ada")).toMatch(/rotateTeamToken.*setTeamSuspended.*removeTeamMember/s);

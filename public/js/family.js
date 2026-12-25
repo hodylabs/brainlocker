@@ -316,7 +316,7 @@ function againFamily() {
 
 function familyLine(id, icon, name, state, call) {
   return `
-    <button type="button" class="integration-category-row" id="family-line-${id}" onclick="${call}">
+    <button type="button" class="integration-category-row" id="family-line-${id}" data-onclick="${call}">
       <i class="ti ti-${icon}" aria-hidden="true"></i>
       <span class="integration-category-name">${escHtml(name)}</span>
       <span class="integration-category-summary">${escHtml(state)}</span>
@@ -347,13 +347,13 @@ function familyPeopleHtml() {
       <div class="team-open-row" id="family-open-row">
         <i class="ti ti-eye" aria-hidden="true"></i>
         <span>${escHtml(t('family.letIn'))}</span>
-        <label class="sb-switch"><input type="checkbox" class="sb-switch-input" id="family-open"${family.you.open_to_parents ? ' checked' : ''} aria-label="${escHtml(t('family.letIn'))}" aria-describedby="family-open-note" onchange="setFamilyOpen(this)" /><span class="sb-switch-track"><span class="sb-switch-knob"></span></span></label>
+        <label class="sb-switch"><input type="checkbox" class="sb-switch-input" id="family-open"${family.you.open_to_parents ? ' checked' : ''} aria-label="${escHtml(t('family.letIn'))}" aria-describedby="family-open-note" data-onchange="setFamilyOpen(this)" /><span class="sb-switch-track"><span class="sb-switch-knob"></span></span></label>
       </div>
       <p class="digest-note" id="family-open-note">${escHtml(t('family.letInAbout'))}</p>` : '')
     + (family.owner ? `<div class="team-actions-row org-end">${familyButton('add', t('family.add'), 'openAddPerson()')}</div>` : '')
 }
 
-const familyButton = (id, label, call, danger = '') => `<button type="button" class="digest-btn${danger}" id="family-${id}" onclick="${call}">${escHtml(label)}</button>`
+const familyButton = (id, label, call, danger = '') => `<button type="button" class="digest-btn${danger}" id="family-${id}" data-onclick="${call}">${escHtml(label)}</button>`
 
 function familyPersonHtml() {
   const { person, week, index } = familyAt
@@ -408,7 +408,7 @@ function familyTrashRow(note, i) {
   const when = { when: relativeTime(note.deleted_at), name: familyAt.person.name }
   const about = note.by === 'child' ? t('family.deletedByChild', when) : note.by === 'you' ? t('family.deletedByYou', when) : t('family.deletedByOther', when)
   return familyRow('trash', text, about,
-    `<button type="button" class="digest-btn" id="family-back-${i}" aria-label="${escHtml(t('family.bringBackOne', { note: text.slice(0, 80) }))}" onclick="bringBackFamilyNote(${i})">${escHtml(t('family.bringBack'))}</button>`)
+    `<button type="button" class="digest-btn" id="family-back-${i}" aria-label="${escHtml(t('family.bringBackOne', { note: text.slice(0, 80) }))}" data-onclick="bringBackFamilyNote(${i})">${escHtml(t('family.bringBack'))}</button>`)
 }
 
 function familyAppRow(app, i) {
@@ -416,7 +416,7 @@ function familyAppRow(app, i) {
   const unused = app.connectedAt > Date.now() - 90 * 864e5 ? t('family.appNotYet') : t('family.appUnused')
   const about = [aiAppLeadsTo(app), t('aiApps.connected', { date: familyDay(app.connectedAt) }), app.last_used_at ? t('family.appUsed', { when: relativeTime(app.last_used_at) }) : unused].join(' · ')
   return familyRow('plug', aiAppName(app), about,
-    `<button type="button" class="digest-btn danger" aria-label="${escHtml(`${t('aiApps.disconnect')}: ${aiAppName(app)}, ${aiAppLeadsTo(app)}`)}" onclick="askDisconnectFamilyApp(${i})">${escHtml(t('aiApps.disconnect'))}</button>`)
+    `<button type="button" class="digest-btn danger" aria-label="${escHtml(`${t('aiApps.disconnect')}: ${aiAppName(app)}, ${aiAppLeadsTo(app)}`)}" data-onclick="askDisconnectFamilyApp(${i})">${escHtml(t('aiApps.disconnect'))}</button>`)
 }
 
 function familyEventRow(row) {
@@ -442,8 +442,8 @@ function familyNoteHtml() {
   const note = familyAt.item
   if (familyAt.editing) {
     return `
-      <textarea class="filter-field family-edit" id="family-text" rows="10" autocomplete="off" aria-label="${escHtml(t('family.text'))}" onkeydown="familyEditKey(event)">${escHtml(note.content)}</textarea>
-      <div class="team-actions-row org-end"><button type="button" class="btn btn-primary" id="family-save" onclick="saveFamilyNote()">${escHtml(t('passkeys.save'))}</button>${familyButton('cancel', t('family.cancel'), 'cancelFamilyEdit()')}</div>`
+      <textarea class="filter-field family-edit" id="family-text" rows="10" autocomplete="off" aria-label="${escHtml(t('family.text'))}" data-onkeydown="familyEditKey(event)">${escHtml(note.content)}</textarea>
+      <div class="team-actions-row org-end"><button type="button" class="btn btn-primary" id="family-save" data-onclick="saveFamilyNote()">${escHtml(t('passkeys.save'))}</button>${familyButton('cancel', t('family.cancel'), 'cancelFamilyEdit()')}</div>`
   }
   const about = [t('family.savedOn', { date: familyDay(note.created_at) }), sourceBadge(note.source).label, ...note.tags.map((tag) => `#${tag}`)].join(' · ')
   return `${familyNote(about)}<div class="family-text">${escHtml(note.content)}</div>`

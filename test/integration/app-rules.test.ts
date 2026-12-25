@@ -435,6 +435,19 @@ describe("the list and who sets a rule", () => {
     expect(await (await api("GET", "/app-rules")).json()).toMatchObject({ can_change: true });
   });
 
+  it.each([["blocked", "allowed"], ["allowed", "blocked"]])("somebody who stops being the owner in between sets nothing to %s, leaves no event, and is told so", async (value, before) => {
+    await rule("claude.ai", before);
+    const read = () => w.rows(`SELECT value FROM sign_in_state WHERE name = 'APP_RULE:claude.ai'`);
+    const [was, lines, batch, prepare] = [await read(), await events(), w.env.DB.batch, w.env.DB.prepare];
+    let writes = false;
+    w.env.DB.prepare = ((sql: string) => { writes ||= sql.includes("'app_rule_set'"); return prepare.call(w.env.DB, sql); }) as typeof prepare;
+    // Between what the route asked and its own write, and not before.
+    w.env.DB.batch = (async (l: D1PreparedStatement[]) => { if (writes) await w.run(`UPDATE users SET role = 'member' WHERE id = ?`, w.roots.ownerUserId); return batch.call(w.env.DB, l); }) as typeof batch;
+    expect((await api("PUT", "/app-rules", owner, { app: "claude.ai", rule: value })).status).toBe(404);
+    expect(writes).toBe(true);
+    expect([await read(), await events()]).toEqual([was, lines]);
+  });
+
   it("records a change with the app and the rule, and the same rule again as nothing", async () => {
     await rule("Claude.ai", "read-only");
     await rule("claude.ai", "read-only");

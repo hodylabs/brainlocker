@@ -1268,7 +1268,7 @@ describe("the checker over the real source tree", () => {
   // annotations) against Design "Who can read history" (D-SH) and the trash/purge/removal flows:
   // none is a caller-reachable read with no scope. All 25 exemptions and the 1 checked marker
   // hold up; nothing here needed a code fix beyond the annotations themselves.
-  it("reports the checker's pinned totals (346 queries, 179 exceptions, 41 scope-checked, 2 outer-join)", () => {
+  it("reports the checker's pinned totals (352 queries, 182 exceptions, 44 scope-checked, 2 outer-join)", () => {
     const run = spawnSync("node", [resolve(ROOT, "scripts/check-scope.mjs")], {
       cwd: ROOT,
       encoding: "utf8",
@@ -1641,7 +1641,11 @@ describe("the checker over the real source tree", () => {
     // checked (src/teams/delete.ts), and when two notes with the same text began, whether either was ever another text or replaced a note,
     // and which one an undo gives its start back to (src/moves/drain.ts). All by id, dates and existence only.
     // MOVED 345/179/40/2 -> 346/179/41/2: the day of a note's last edit up to a past day (textAtThenSql), a date read by the row's id and locker.
-    ).toEqual({ queries: 346, exempt: 179, checked: 41, outerJoin: 2 });
+    // Deliberate: +5 queries, +2 exceptions, +3 scope-checked (346/179/41 -> 351/181/44) for notes that may disagree (src/contradictions/pairs.ts):
+    // the night's read of every locker's pairs and whether a note still exists, by id; and the pair itself, Home's list and the answer,
+    // whose locker clause is put together in decidable().
+    // Deliberate: +1 query, +1 exception (351/181 -> 352/182): whether a hold covers something a removed person wrote (src/people/erase.ts), by author and existence only.
+    ).toEqual({ queries: 352, exempt: 182, checked: 44, outerJoin: 2 });
   });
 
   it("is wired into package.json and CI, or nothing runs it", () => {

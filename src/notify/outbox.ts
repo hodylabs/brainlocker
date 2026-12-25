@@ -264,6 +264,18 @@ function parse(rows: OutboxRow[], outcomes: Outcome[]): Parsed[] {
   });
 }
 
+/** Every kind there is: the compiler asks for a new one here. */
+const KINDS: Record<Notice["type"], true> = {
+  approval_waiting: true, approval_reminder: true, approval_result: true, backup_failing: true, odd_activity: true,
+  leavers_on: true, owner_visit: true, retention_set: true, family_alert: true, family_weekly: true,
+};
+/**
+ * A newer version queued this one, and this version was put back after it or is still running beside it. It is tried again
+ * later, by itself: what this version does know must not wait with it.
+ */
+const isUnknown = (notice: { type: string }): boolean => !Object.hasOwn(KINDS, notice.type);
+const UNKNOWN = "This version does not know this kind of notice";
+
 const teamNotices = (all: Parsed[]): TeamNotice[] => all.map(p => p.notice).filter((n): n is TeamNotice => !isFamilyNotice(n));
 
 /**
@@ -306,6 +318,7 @@ async function fanOut(env: Env, rows: OutboxRow[], answers: Answers): Promise<bo
     const outcomes: Outcome[] = [];
     const live: Parsed[] = [];
     for (const { row, notice } of claimed) {
+      if (isUnknown(notice)) { outcomes.push(failed(row, true, UNKNOWN)); continue; }
       if (isFamilyNotice(notice)) {
         const family = families.get(notice.childId);
         if (family) live.push({ row, notice: { ...notice, childName: family.name, url: family.url } });
@@ -393,6 +406,7 @@ async function plan(env: Env, parsed: Parsed[], answers: Answers): Promise<(Send
 
   return parsed.map((p): Send | null => {
     const { row } = p;
+    if (isUnknown(p.notice)) return async () => ({ ok: false, retry: true, error: UNKNOWN });
     const device = devices.get(row.target);
     const userId = row.channel === "push" ? device?.user_id : row.target;
     const sendTo = (notice: Notice): Send | null => {

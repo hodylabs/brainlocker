@@ -3,7 +3,7 @@ import { mayBegin } from "../license/freeze";
 import { companyOn } from "../license/state";
 import { json } from "../lib/http";
 import { OWNER_ID_SQL } from "../lib/tenancy";
-import { allowed, mayChangeSettings } from "../routes/settings";
+import { allowed, mayChangeSettings, notFound } from "../routes/settings";
 import { APP_RULE, appKind, appName, appNamed, type AppRule } from "./apps";
 
 const RULES = ["allowed", "read-only", "blocked"];
@@ -48,7 +48,8 @@ export async function handleAppRulesRoutes(request: Request, url: URL, env: Env,
       if (wait) return wait;
       const [name, byOwner] = [APP_RULE + app, `?1 = ${OWNER_ID_SQL}`];
       // The record first, while the old rule can still be read: the same rule again is no change.
-      await env.DB.batch([
+      const [owner] = await env.DB.batch([
+        env.DB.prepare(`SELECT 1 WHERE ${byOwner}`).bind(auth.userId),
         env.DB.prepare(
           `INSERT INTO admin_events (id, actor_id, target_user_id, workspace_id, event, payload, created_at)
            SELECT ?2, ?1, '', '', 'app_rule_set', json_object('app', ?3, 'rule', ?4), ?5
@@ -61,6 +62,8 @@ export async function handleAppRulesRoutes(request: Request, url: URL, env: Env,
              ON CONFLICT(name) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
           ).bind(auth.userId, name, rule, Date.now()),
       ]);
+      // Nothing was saved: this is not the owner any more.
+      if (!owner.results.length) return notFound();
       return json({ ok: true, apps: await listApps(env) });
     }
     default:

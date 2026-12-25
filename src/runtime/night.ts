@@ -11,6 +11,7 @@ import { jobFailed, type JobName } from "../sentry/report";
 import { runStalenessPass, STALENESS_PASS_LIMIT } from "../staleness/pass";
 import { runNightlyVectorizePending, VECTORIZE_PENDING_NIGHTLY_ROWS } from "../vectorize/pending";
 import { runWhenExtractPass } from "../when/pass";
+import { checkQueuedPairs, CONTRADICTIONS_PER_NIGHT } from "../contradictions/pairs";
 import { recordNightSummary, RUN_MAX_MS, type NightSummary } from "./night-summary";
 import { nextWorkspace } from "./rotation";
 
@@ -47,7 +48,8 @@ const NO_COUNTS: Night["counts"] = { digestsWritten: 0, linksInferred: 0, claims
 /** A part that was started this often and never got to its end lets the others go first, until the next night. */
 const MAX_STARTS = 2;
 
-type Job = [JobName, (env: Env, ctx: ExecutionContext, night: Night, cleanup: CleanupRun) => Promise<unknown>, string?];
+/** The last one, when there: whether an optional part is switched on. It is then left for an hourly run, because with the others it would be too many queries for one run. */
+type Job = [JobName, (env: Env, ctx: ExecutionContext, night: Night, cleanup: CleanupRun) => Promise<unknown>, string?, ((env: Env) => Promise<boolean>)?];
 
 /** What has to happen first, what makes notes nicer to have last. Dates apart from the pass before them, which may be too much for one run. */
 const PARTS: Job[] = [
@@ -71,6 +73,9 @@ const PARTS: Job[] = [
   }],
   ["graph pass", async (env, ctx, night) => { night.counts.linksInferred = (await runGraphPass(env, ctx, night.slice, some(night, GRAPH_PASS_BACKFILL_LIMIT))).inserted; }],
   ["nightly compression", async (env, ctx, night) => { night.counts.digestsWritten = (await runNightlyCompression(env, ctx, night.slice, some(night, COMPRESSION_MAX_TAGS_PER_RUN))).digestsWritten; }],
+  // For all lockers, not only tonight's: a person who saves two notes that disagree should not wait for their locker's turn.
+  ["notes that may disagree", (env, _ctx, night) => checkQueuedPairs(env, some(night, CONTRADICTIONS_PER_NIGHT)),
+    undefined, async (env) => (await resolveConfig(env)).NOTICE_CONTRADICTIONS === "on"],
 ];
 
 /** What was saved. Anything this version did not write itself is as if there were nothing: the clean-up must not wait for somebody to repair a row. */
@@ -125,9 +130,14 @@ export async function runNight(env: Env, ctx: ExecutionContext, waiting?: string
   if (!waiting) night.rows = 0;
   const cleanup = startCleanup(env, ctx, night.rows, (n) => some(night, n));
   while (night.part < PARTS.length) {
+    const [job, run, line, wanted] = PARTS[night.part];
+    if (wanted && !waiting) {
+      if (await wanted(env)) return void await save();
+      next();
+      continue;
+    }
     night.starts++;
     if (!await save()) return;
-    const [job, run, line] = PARTS[night.part];
     try {
       await run(env, ctx, night, cleanup);
     } catch (e) {

@@ -3,7 +3,8 @@
  * across the query shapes the small fixture in explain-recall.test.ts does not reach: the graph slot,
  * keyword-only and semantic-down recall, empty results, truncated snippets and the compound-stale note.
  *
- * The golden was captured by running these same shapes against release/v4 (before the feature).
+ * The golden was captured by running these same shapes against release/v4 (before the feature). Its scores were updated once, when
+ * age began to count less in a question that is not about now. Notes, order and texts stayed.
  */
 import { describe, it, expect } from "vitest";
 import golden from "../fixtures/explain-shapes-off-golden.json";

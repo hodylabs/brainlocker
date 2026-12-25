@@ -26,7 +26,7 @@ import { besideSsoSql, linkAllowedSql } from "./sso-rules";
 import { activeAdminSql, TeamAdminError } from "./team-admin";
 import { isOwnerNow, OWNER_BY_SECRET_SQL, OWNER_ID_SQL } from "./tenancy";
 import { settingsKeyLost } from "../settings/secrets";
-import { keepSpentCode, methodOnSql, rowOnSql, setupCode, spentCodeKept, tokensOff, type Method } from "./token-setting";
+import { ADMINS_MAY, keepSpentCode, methodOnSql, rowOnSql, setupCode, spentCodeKept, tokensOff, type Method } from "./token-setting";
 
 const ACTIVE = "u.suspended = 0 AND (u.removed_at IS NULL OR u.removed_at = 0)";
 const DAY_MS = 86_400_000;
@@ -78,8 +78,8 @@ export interface Change {
 }
 export const ONLY_SSO: Change = { ways: ["passkey", "google"] };
 
-/** That the session bound here was opened with the link `i`, after the saved values of its provider last changed. */
-const SHOWN_SQL = `EXISTS (SELECT 1 FROM sessions s WHERE s.id_hash = ? AND ${liveSessionSql("s", "?")} AND s.user_id = i.user_id AND s.method = CASE i.issuer WHEN '${GOOGLE_LINK}' THEN 'google' ELSE 'oidc' END
+/** That the session bound here was opened with the link `i`, after the saved values of its provider last changed. A function: GOOGLE_LINK may not be there yet while this file loads. */
+const shownSql = () => `EXISTS (SELECT 1 FROM sessions s WHERE s.id_hash = ? AND ${liveSessionSql("s", "?")} AND s.user_id = i.user_id AND s.method = CASE i.issuer WHEN '${GOOGLE_LINK}' THEN 'google' ELSE 'oidc' END
   AND NOT EXISTS (SELECT 1 FROM app_secrets p WHERE p.updated_at > s.created_at AND p.name GLOB CASE s.method WHEN 'google' THEN 'GOOGLE_*' ELSE 'OIDC_*' END))`;
 
 /**
@@ -102,7 +102,7 @@ export async function ownerSurelyKeeps(request: Request, env: Env, change: Chang
   ];
   if (byOwner) ways.push({
     sql: `(${PROVIDERS_SQL} = ? AND EXISTS (SELECT 1 FROM user_identities i WHERE i.user_id = ${OWNER_ID_SQL} AND ${linkWorksSql("?")} AND (i.issuer <> '${GOOGLE_LINK}' OR ${noNewRuleSql("?")})
-      AND ${loose === "proof" ? "1" : SHOWN_SQL}))`,
+      AND ${loose === "proof" ? "1" : shownSql()}))`,
     args: [providers, issuers, since, ...(loose === "proof" ? [] : [session, now])],
   });
   if (change.providers) ways.push({
@@ -125,8 +125,6 @@ export async function whyKept(request: Request, env: Env, change: Change, actorI
   return (await without("proof")) ? new TeamAdminError(409, SHOW_THE_LINK, "sign_in_with_link") : new TeamAdminError(409, LAST, "last_way_in");
 }
 
-/** The owner's switch that lets admins change these. Only 'on' counts. */
-export const ADMINS_MAY = "ADMINS_CHANGE_SIGN_IN";
 const ADMINS_MAY_SQL = `EXISTS (SELECT 1 FROM sign_in_state am WHERE am.name = '${ADMINS_MAY}' AND am.value = 'on')`;
 export const adminsMay = async (env: Env): Promise<boolean> => !!(await env.DB.prepare(`SELECT 1 WHERE ${ADMINS_MAY_SQL}`).first());
 /** Whether `actor` is an admin, not the owner, who may move a switch at the moment of the write. */

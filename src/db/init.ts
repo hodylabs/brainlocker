@@ -511,6 +511,9 @@ const POST_COLUMN_OBJECTS: Record<string, string> = {
   // One of Google's links and one of single sign-on's per person, and the lookup behind every /mcp call from a tool approved through one.
   // Up to 0.5.0 it was one link in all. The name stays: those versions look for nothing else, so they leave this one as it is.
   idx_user_identities_user: `CREATE UNIQUE INDEX IF NOT EXISTS idx_user_identities_user ON user_identities(user_id, (issuer = 'google'))`,
+  // Two notes that may disagree (src/contradictions/pairs.ts). Two ids and a verdict: '' waits for the night, 'none' goes the
+  // next one, 'clash' is open on Home, 'fine' was answered "both are fine". Never any text of a note. Here because it goes in the last call.
+  note_clashes: `CREATE TABLE IF NOT EXISTS note_clashes (id INTEGER PRIMARY KEY, older_id TEXT NOT NULL, newer_id TEXT NOT NULL, queued_at INTEGER NOT NULL, checked_at INTEGER NOT NULL DEFAULT 0, verdict TEXT NOT NULL DEFAULT '', unreadable INTEGER NOT NULL DEFAULT 0, UNIQUE(older_id, newer_id))`,
   entries_text_changed: ENTRY_TEXT_CHANGED_TRIGGER_DDL,
   // What ends the confirmation of an address (src/email-codes/address.ts) also while 0.4.0 or older runs on this database, which knows
   // of none. They go by what those versions write in the batch of the change itself, never by the activity log, which can fail:
@@ -1121,7 +1124,7 @@ async function applySchema(env: Env): Promise<boolean> {
       await env.DB.exec(EMAIL_UNIQUE_INDEX_DDL);
     }
   }
-  // The triggers and the index of the links go in one call: those of a first request are few on the free plan.
+  // The triggers, the index of the links and note_clashes go in one call: those of a first request are few on the free plan.
   const last: D1PreparedStatement[] = [];
   for (const [name, ddl] of Object.entries(POST_COLUMN_OBJECTS)) {
     if ((name === "idx_entries_capsule" || name === "idx_user_identities_user") && (existing === null || existing.objects.has(name))) {
@@ -1159,7 +1162,7 @@ async function applySchema(env: Env): Promise<boolean> {
     // D1Database.exec splits on semicolons, including the statements inside a
     // trigger body, and therefore sends an incomplete CREATE TRIGGER. Prepared
     // DDL keeps the trigger as one SQLite statement.
-    if (kindOf(ddl) === "trigger" || name === "idx_user_identities_user") last.push(env.DB.prepare(ddl));
+    if (kindOf(ddl) === "trigger" || name === "idx_user_identities_user" || name === "note_clashes") last.push(env.DB.prepare(ddl));
     else await env.DB.exec(ddl);
   }
   if (last.length) await env.DB.batch(last);

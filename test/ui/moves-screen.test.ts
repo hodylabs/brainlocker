@@ -283,7 +283,7 @@ describe("when somebody leaves", () => {
     expect(d.line()).toBe("2 wait");
     const html = d.el("leavers-list").innerHTML;
     for (const part of ["Tobin &lt;b&gt;", "5 notes", "somebody who was removed", "0 notes"]) expect(html).toContain(part);
-    expect([...html.matchAll(/onclick="([^"]*)"/g)].map((m: string[]) => m[1])).toEqual(["openLeaverShare(0, true)", "openLeaverShare(0, false)", "returnLeaver(0)", "deleteLeaver(0)", "returnLeaver(1)", "deleteLeaver(1)"]);
+    expect([...html.matchAll(/data-onclick="([^"]*)"/g)].map((m: string[]) => m[1])).toEqual(["openLeaverShare(0, true)", "openLeaverShare(0, false)", "returnLeaver(0)", "deleteLeaver(0)", "returnLeaver(1)", "deleteLeaver(1)"]);
   });
 
   it("is no line in a family, and only the owner's switch works", async () => {

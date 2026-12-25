@@ -181,8 +181,8 @@ describe("connected-row move-already-synced action", () => {
     });
     ctx.__setIntegrations([{ provider: "notion", name: "Notion", itemCount: 12, mirrorWorkspace: "company" }]);
     const html = ctx.renderIntegrationCard({ ...BASE, mirrorWorkspace: "company" });
-    const m = html.match(/id="move-notion"[^>]*onclick="([a-zA-Z_$][\w$]*)\(/);
-    expect(m, 'expected an onclick="someHandler(...)" attribute on the move control').not.toBeNull();
+    const m = html.match(/id="move-notion"[^>]*data-onclick="([a-zA-Z_$][\w$]*)\(/);
+    expect(m, 'expected an data-onclick="someHandler(...)" attribute on the move control').not.toBeNull();
     const handlerName = (m as RegExpMatchArray)[1];
     expect(typeof ctx[handlerName]).toBe("function");
     // The pinned name itself: the button must not point straight at the

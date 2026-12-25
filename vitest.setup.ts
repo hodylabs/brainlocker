@@ -52,7 +52,7 @@ vi.mock("@cloudflare/workers-oauth-provider", () => ({
       const url = new URL(request.url);
       if (url.pathname === this.options.apiRoute) {
         const token = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
-        const grant = token ? await this.options.resolveExternalToken?.({ token, env }) : null;
+        const grant = token ? await this.options.resolveExternalToken?.({ token, request, env }) : null;
         if (!grant) {
           return new Response(JSON.stringify({ error: "Unauthorized" }), {
             status: 401, headers: { "Content-Type": "application/json" },

@@ -4,8 +4,8 @@ import { tokenizeQuery } from "../text/tokenize";
 import type { DistilledQuery } from "./distill";
 
 export type RecallIntent = "causal" | "chronology" | "current" | "direct";
-export type EmbeddingQueryMode = "distilled" | "semantic" | "hybrid";
-export const DEFAULT_EMBEDDING_QUERY_MODE: EmbeddingQueryMode = "distilled";
+export type EmbeddingQueryMode = "distilled" | "semantic" | "subject" | "hybrid";
+export const DEFAULT_EMBEDDING_QUERY_MODE: EmbeddingQueryMode = "subject";
 
 export interface QueryProfile {
   semanticQuery: string;
@@ -166,6 +166,8 @@ export function buildQueryProfile(semanticQuery: string, distilled: DistilledQue
 
 export function embeddingInput(profile: QueryProfile, mode: EmbeddingQueryMode): string {
   if (mode === "semantic") return profile.semanticQuery;
+  // A question how things stand keeps its rarest words: the rest of it is closer to notes that talk about status than to its subject.
+  if (mode === "subject") return profile.newest ? profile.lexicalQuery : withoutNowWords(profile.semanticQuery);
   if (mode === "hybrid") return profile.semanticQuery === profile.lexicalQuery
     ? profile.semanticQuery
     : `${profile.semanticQuery} ${profile.lexicalQuery}`;

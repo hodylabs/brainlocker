@@ -330,6 +330,19 @@ describe("the list", () => {
     expect(await events()).toEqual([["networks_changed", { count: 1 }], ["networks_on", {}], ["networks_changed", { count: 2 }], ["networks_changed", { count: 1 }], ["networks_off", {}]]);
   });
 
+  it.each([["on", false], ["off", true]])("somebody who stops being the owner in between turns it %s for nobody, leaves no event, and is told so", async (_, before) => {
+    if (before) await turnOn();
+    const [was, lines, batch] = [await w.rows(`SELECT value FROM sign_in_state WHERE name = 'NETWORKS'`), await events(), w.env.DB.batch];
+    const prepare = w.env.DB.prepare;
+    let writes = false;
+    w.env.DB.prepare = ((sql: string) => { writes ||= /INSERT INTO sign_in_state[^]*'NETWORKS'/.test(sql); return prepare.call(w.env.DB, sql); }) as typeof prepare;
+    // Between what the route asked and its own write, and not before.
+    w.env.DB.batch = (async (l: D1PreparedStatement[]) => { if (writes) await w.run(`UPDATE users SET role = 'member' WHERE id = ?`, w.roots.ownerUserId); return batch.call(w.env.DB, l); }) as typeof batch;
+    expect((await put(!before, LIST)).status).toBe(404);
+    expect(writes).toBe(true);
+    expect([await w.rows(`SELECT value FROM sign_in_state WHERE name = 'NETWORKS'`), await events()]).toEqual([was, lines]);
+  });
+
   it("the owner changes it, an admin sees it, and nobody else learns of it", async () => {
     await turnOn();
     for (const { token } of [w.ada, w.dana]) expect((await put(false, [], OFFICE, token)).status).toBe(404);

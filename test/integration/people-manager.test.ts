@@ -282,6 +282,21 @@ describe("inviting", () => {
     expect(await resolveIdentityFromToken(ann.token, w.env)).toMatchObject({ userId: ann.id });
   });
 
+  it("two sent at the same moment: the later link works, whichever email is done first", async () => {
+    const by = await session(), links: string[] = [];
+    for (const first of [0, 1]) {
+      links.length = 0;
+      await w.run(`DELETE FROM sign_in_invites`);
+      const done: (() => void)[] = [];
+      const send = async () => (token: string) => { links.push(token); return new Promise<boolean>((ok) => { done.push(() => ok(true)); }); };
+      const sending: Promise<void>[] = [];
+      for (const n of [1, 2]) { sending.push(inviteByEmail(w.env, by, ann.id, "ann@x.test", false, send)); await vi.waitFor(() => expect(done).toHaveLength(n)); }
+      done[first](); await sending[first];
+      done[1 - first](); await sending[1 - first];
+      expect(await w.rows(`SELECT token_hash AS hash FROM sign_in_invites`)).toEqual([{ hash: await hashToken(links[1]) }]);
+    }
+  });
+
   it("leaves an earlier invite alone when no email goes out, and keeps none that nobody got", async () => {
     await openInvite("older", ann, bo);
     const open = () => w.rows(`SELECT created_by AS by FROM sign_in_invites`);
@@ -418,7 +433,7 @@ describe("the list", () => {
     await w.seed(ann); await force(w.gina, "auditor"); await suspend(w.eli);
     const { status, body } = await w.signedIn(mo, "GET", "/team/members");
     expect([status, Object.keys(body).sort()]).toEqual([200, ["googleSignIn", "members", "ok", "singleSignOn", "you"]]);
-    for (const m of body.members) expect(Object.keys(m).sort(), m.name).toEqual(["email", "emailConfirmed", "fromDirectory", "lastUsedAt", "may", "name", "passkeys", "role", "signIn", "suspended", "userId"]);
+    for (const m of body.members) expect(Object.keys(m).sort(), m.name).toEqual(["email", "emailConfirmed", "fromDirectory", "lastUsedAt", "may", "name", "passkeys", "role", "seen", "signIn", "suspended", "userId"]);
     const may = Object.fromEntries(body.members.map((m: any) => [m.name, m.may]));
     expect(may).toMatchObject({ Mo: [], Bo: [], "Gina Park": [], Ann: ["suspend", "invite"], "Eli Ross": ["restore"], "Sam Cole": ["suspend"] });
     for (const who of [ann, mo, bo]) expect(JSON.stringify(body)).not.toContain(who.personal);

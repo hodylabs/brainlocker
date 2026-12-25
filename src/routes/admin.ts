@@ -1,3 +1,4 @@
+import { answerPair, PAIR_ANSWERS } from "../contradictions/pairs";
 import { cameWithCode } from "../email-codes/limits"; import { actionsFor, addPerson, NO_ACTIONS, personForRole, setSuspended } from "../people/manager"; import { sessionHash } from "../lib/session";
 import { refusal } from "../license/freeze";
 import { letIn, neverIn } from "../license/waiting";
@@ -14,7 +15,7 @@ import { COMPRESSION_MIN_AGE_MS, compressionEligibilitySql, isTopicTagSql } from
 import { tellOldAddress } from "../email-codes/notice";
 import { intParam, json } from "../lib/http";
 import { D1_MAX_BOUND_PARAMS, VECTORIZE_WORKSPACE_FILTER_UNSUPPORTED_KV_KEY, VERSIONS_SINCE_KV_KEY } from "../constants";
-import { requireAdmin, requireIdentity, type Identity } from "../lib/identity"; import { can, permissionsOf } from "../lib/permissions";
+import { namedRemoved } from "../people/erase"; import { requireAdmin, requireIdentity, type Identity } from "../lib/identity"; import { can, permissionsOf } from "../lib/permissions";
 import { assertTeamWrite, SHARE_MODES, TEAM_ROLES, teamRefusal, teamRoleOf, type ShareMode, type TeamRole } from "../lib/team-policy";
 import { assertLockerOpen, effectiveWriteTarget, FOREIGN_TEAM_MESSAGE, layerOf, openTeams, primaryCompanyWorkspaceId, readableWorkspaces, scopeWhere, scopeWhereForIdRead } from "../lib/scope";
 import { actorFields, lookupActorLabels } from "../lib/actors";
@@ -101,7 +102,7 @@ export async function handleAdminRoutes(
       const may = can(auth, "people.manage") ? await actionsFor(env, auth.userId) : null;
       return json({ ok: true, members: withSignIn.map((m) => personForRole(m, may && (may.get(m.userId) ?? NO_ACTIONS))), ...offered, you: auth.userId, ...(!may && { ownerId }) });
     }
-    return json({ ok: true, members: withSignIn, ...offered, you: auth.userId, ownerId });
+    return json({ ok: true, members: withSignIn, removed: await namedRemoved(env), ...offered, you: auth.userId, ownerId });
   }
 
   // Member-facing roster: names and roles only. Sensitive member details remain
@@ -1505,6 +1506,25 @@ export async function handleAdminRoutes(
     const result = await resolveEntryAction(env, ctx, auth, body.id.trim(), "still_true", undefined, { actorId: auth.userId, channel: "rest" });
     if (!result.ok) return json({ ok: false, error: result.error, code: result.code }, result.status);
     return json({ ok: true, id: result.id });
+  }
+
+  // POST /contradictions/answer: which of two notes that disagree is right, from Home.
+  if (url.pathname === "/contradictions/answer" && request.method === "POST") {
+    const auth = await requireIdentity(request, env);
+    if (auth instanceof Response) return auth;
+
+    let body: { id?: unknown; answer?: unknown; version?: unknown } | null;
+    try { body = await request.json(); } catch { return json({ ok: false, error: "Invalid JSON" }, 400); }
+    if (!Number.isSafeInteger(body?.id)) return json({ ok: false, error: "id is required" }, 400);
+    const answer = PAIR_ANSWERS.find((a) => a === body?.answer);
+    if (!answer) return json({ ok: false, error: `answer must be one of: ${PAIR_ANSWERS.join(", ")}` }, 400);
+    const version = typeof body?.version === "string" ? body.version : undefined;
+    if (!version && answer !== "ask_again") return json({ ok: false, error: "version is required: the one of the pair you read" }, 400);
+
+    const result = await answerPair(env, ctx, auth, body?.id as number, answer, version);
+    if (result.ok) return json(result);
+    const { status, ...refused } = result;
+    return json(refused, status);
   }
 
   // GET /loops, the open-commitments review queue. Mirrors GET /stale: the

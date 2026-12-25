@@ -81,6 +81,6 @@ describe("legal hold: everything that deletes", () => {
     const found = files.flatMap(f => sites(f.file, f.text, all));
     expect(found.filter(s => s.wrong).map(s => `${s.file}:${s.line} ${s.wrong}`)).toEqual([]);
     // A statement that this test no longer sees is worse than one it complains about.
-    expect(found.length).toBe(48);
+    expect(found.length).toBe(50);
   });
 });

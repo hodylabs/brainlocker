@@ -60,6 +60,22 @@ describe("two sign-ins on one account", () => {
     expect(buttons(html)).toEqual(expect.arrayContaining(["sso", "google-end"]));
   });
 
+  it("shows the owner one button to remove Google while tokens are off, and hides none that removes more", async () => {
+    const only = { linked: true, google: true, ...GOOGLE };
+    const ends = (html: string) => buttons(html).filter((id) => /sign-in|end/.test(id)).sort();
+    expect(ends((await boot({ signIn: only })).own())).toEqual(["google-end"]);
+    // An admin's, and the owner's with their password, takes their passkeys as well.
+    expect(ends((await boot({ who: "admin", signIn: only })).own())).toEqual(["google-end", "sign-in"]);
+    const password = await boot({ signIn: only });
+    password.run('TOKEN_SIGN_IN = true; AUTH_TOKEN = "t"');
+    expect(ends(password.own())).toEqual(["google-end", "sign-in"]);
+    expect(buttons((await boot({ signIn: SSO })).own())).toContain("sign-in");
+    // Opened from another address there is no button for Google alone, so the other one stays.
+    const d = await boot({ signIn: only });
+    d.run('WORKER_URL = "https://elsewhere.example"');
+    expect(buttons(d.own()).filter((id) => /sign-in|end/.test(id))).toEqual(["sign-in"]);
+  });
+
   it("sends the owner to their password only for what the page has no button for", async () => {
     const said = async (signIn: unknown, sso = true) => { const d = await boot({ signIn }); d.run(`TOKEN_SIGN_IN = true; SINGLE_SIGN_ON = ${sso}`); return d.own().includes(d.ctx.t("signIn.ownerNeedsPassword")); };
     expect([await said(SSO), await said(BOTH), await said({ linked: true, google: true, ...GOOGLE })]).toEqual([true, false, false]);

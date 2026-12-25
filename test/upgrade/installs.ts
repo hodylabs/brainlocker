@@ -88,14 +88,45 @@ export const anInstallOf = (version: string) => describe.runIf(WORK).concurrent(
     expect(ids(after, "GET /list?n=100").filter(([, l]) => l.length > 5).length).toBe(3);
   };
 
+  /** The answer to a search, and how often each note was found. */
+  const SEARCHED = /^[^.]* (GET \/recall\?|app recall\.)|\.recall_count: \d+ -> \d+$/;
+  type Hit = { id: string; content: string };
+  /** What each search found, in the browser, with a script key and in an AI app. The app gets it as text. */
+  const hits = (seen: Seen) => Object.entries(seen).flatMap(([k, x]) => {
+    const who = /^(.*?) (?:GET \/recall\?|app recall$)/.exec(k)?.[1], body = x.body as any;
+    if (!who || x.status !== 200) return [];
+    const texts = k.endsWith("app recall") ? [...body.result.content[0].text.matchAll(/^ID: (\S+)\n(.*?)\n\n(?=\d+\. \[|$(?![^]))/gms)].map(([, id, content]) => ({ id, content })) : body.results;
+    return [{ k, word: k.includes("passport") ? "passport" : "spare key", found: texts as Hit[], list: seen[`${who} GET /list?n=100`].body as (Hit & { workspace: string })[] }];
+  });
+  /**
+   * The note that was looked for comes first, for everybody who has one. The others are hardly a match, and how those are ranked
+   * has changed since: which of them fill up the list may differ, but not how many, and each one is a note that this person finds
+   * in their list too, with the same text.
+   */
+  const sameFound = (before: Seen, after: Seen) => {
+    const was = hits(before), is = hits(after);
+    expect(is.map(({ k, found }) => [k, found.length])).toEqual(was.map(({ k, found }) => [k, found.length]));
+    const first = (all: typeof is) => all.filter(({ word, list }) => list.some((n) => n.content.includes(word))).map(({ k, word, found }) => [k, found[0].id, found[0].content.includes(word)]);
+    expect(first(is)).toEqual(first(was));
+    expect(first(is).filter(([, , right]) => !right)).toEqual([]);
+    for (const k of ["Bo GET /recall?query=spare", "Bo GET /recall?query=passport", "Bo app recall", "key read GET /recall"]) expect(first(is).filter(([x]) => String(x).startsWith(k)).length, k).toBe(1);
+    expect(is.flatMap(({ k, found, list }) => found.filter((h) => !list.some((n) => n.id === h.id && n.content === h.content)).map((h) => [k, h]))).toEqual([]);
+    // Cy has fewer notes than fit in an answer, so the shared ones are always in it.
+    const shared = is.filter(({ found, list }) => found.some((h) => list.some((n) => n.id === h.id && n.workspace === "company"))).map(({ k }) => k);
+    expect(shared).toEqual(expect.arrayContaining([expect.stringContaining("Cy GET /recall"), "Cy app recall"]));
+  };
+
   it.each([...NEWEST, ...WITH_PASSKEYS])("%s: every person, app and key reads what it read before", async (from) => {
     const before = await run(from, [from], (at, f) => look(at.on[from], f)), after = await run(from, ["v050"], (at, f) => look(at.on.v050, f));
     expect(statuses(after)).toEqual(statuses(before));
     // So that "as before" does not mean "refused as before".
     for (const k of ["key read GET /list?n=100", "key save GET /list?n=100", "key backup GET /export", "Bo app recall", "Bo app refresh", "Bo passkey", "account sync Users"]) expect(after[k].status, k).toBe(200);
     sameNotes(before, after);
-    // The words that tell an AI app what a tool is for may change.
-    expect(lost(before, after).filter((d) => !/app tools.*\.description: /.test(d))).toEqual([]);
+    sameFound(before, after);
+    // When somebody last used it counts every way in since 0.7.0: it may be later than before, or there for the first time. Never earlier or gone.
+    const seenLater = (d: string) => { const [, was, is] = /\/team\/members\.body\.members\[\d+\]\.lastUsedAt: (null|\d+) -> (\d+)$/.exec(d) ?? []; return !!is && (was === "null" || +is > +was); };
+    // The words that tell an AI app what a tool is for may change, and the version of the original project this one is level with.
+    expect(lost(before, after).filter((d) => !/app tools.*\.description: | GET \/health\.body\.version: /.test(d) && !SEARCHED.test(d) && !seenLater(d))).toEqual([]);
   });
 
   if (version === "v020") it("0.2.0: the same, straight to this version", async () => {
@@ -103,9 +134,7 @@ export const anInstallOf = (version: string) => describe.runIf(WORK).concurrent(
     for (const k of Object.keys(before).filter((k) => k.includes("/skills"))) { delete before[k]; delete after[k]; } // new in 0.3.0
     expect(statuses(after)).toEqual(statuses(before));
     sameNotes(before, after);
-    // The note that was looked for comes first. The others are hardly a match, and how those are ranked has changed since.
-    const found = (seen: Seen) => Object.entries(seen).filter(([k]) => k.includes("spare+key+garden")).map(([k, x]) => [k, (x.body as any).results?.[0].id]);
-    expect(found(after)).toEqual(found(before));
+    sameFound(before, after);
     expect(lost(before, after).filter((d) => !/app |\/recall|\/health.*version|recall_count/.test(d))).toEqual([]);
     const tools = (seen: Seen) => (seen["Bo app tools"].body as any).result.tools.map((t: any) => t.name);
     expect(tools(after)).toEqual(expect.arrayContaining(tools(before)));
@@ -127,7 +156,7 @@ export const anInstallOf = (version: string) => describe.runIf(WORK).concurrent(
       const first = await me(at.on.v050a, f);
       expect(first.status).toBe(200);
       expect(first.calls).toBeLessThanOrEqual(45);
-      expect(first.written).toBeLessThanOrEqual(11); // a new trigger is one, however many notes there are, and so is the index of the links, made anew
+      expect(first.written).toBeLessThanOrEqual(14); // note_clashes is three (D1 counts it since it goes in a batch, not in exec), a new trigger is one, however many notes there are, and so is the index of the links, made anew
       expect(changesSchema((await me(at.on.v050a, f)).sql)).toEqual([]);
       expect(await me(at.on.v050b, f)).toMatchObject({ status: 200, written: 0 });
       return [await schema(at), first.calls];
@@ -283,7 +312,7 @@ export const anInstallOf = (version: string) => describe.runIf(WORK).concurrent(
       expect(first.calls).toBeLessThanOrEqual(45);
       expect(first.read).toBeLessThan(2000);
       expect(first.statements).toBeLessThan(150);
-      expect(first.written).toBeLessThanOrEqual(9); // a new trigger is one, however many notes there are, and so is the index of the links, made anew
+      expect(first.written).toBeLessThanOrEqual(12); // note_clashes is three, a new trigger is one, however many notes there are, and so is the index of the links, made anew
     });
   });
 
@@ -413,7 +442,17 @@ export const anInstallOf = (version: string) => describe.runIf(WORK).concurrent(
       const known = new Set((await at.rows(`SELECT id FROM entries UNION SELECT id FROM entries_trash UNION SELECT id FROM skills`)).map((r) => r.id as string));
       const ids = (x: unknown) => new Set((JSON.stringify(x).match(/[0-9a-f]{8}-[0-9a-f-]{27}/g) ?? []).filter((i) => known.has(i)));
       const there = await look(old, here), afterwards = await look(now, here);
-      const more = Object.keys(there).filter((k) => { const has = ids(afterwards[k].body); return [...ids(there[k].body)].some((i) => !has.has(i)); });
+      const missing = Object.keys(there).map((k) => { const has = ids(afterwards[k].body); return [k, [...ids(there[k].body)].filter((i) => !has.has(i))] as const; }).filter(([, gone]) => gone.length);
+      // This version ranks in another way than the old one, so of the notes that hardly match, which fill up the list, it may show others. Then the
+      // same person can still open the old one's here. One version gives the same order each time: test/integration/recall-same-order.test.ts.
+      const opens = async (k: string, gone: string[]) => {
+        const who = [owner, ada, bo].find((p) => k.startsWith(`${p.name} GET `));
+        // A key opens no single note, whatever it may read: it finds them in its list.
+        if (!who) { const listed = ids(afterwards[k.replace(/ GET .*/, " GET /list?n=100")]?.body ?? null); return gone.every((i) => listed.has(i)); }
+        return (await Promise.all(gone.map((id) => as(now, who, "GET", `/entry?id=${id}`)))).every((a) => a.status === 200);
+      };
+      const more: string[] = [];
+      for (const [k, gone] of missing) if (!(/ GET \/recall\?/.test(k) && await opens(k, gone))) more.push(k);
       // Only the AI apps, since theirs is blocked on 0.4.0.
       expect([...new Set(more.map((k) => k.replace(/ (recall|list_recent)$/, "")))]).toEqual(["Ada app", "Bo app"]);
       expect(Object.keys(there).filter((k) => afterwards[k].status >= 400 && there[k].status < 400 && !/ app /.test(k))).toEqual([]);

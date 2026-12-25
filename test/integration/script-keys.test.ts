@@ -452,7 +452,7 @@ describe("what a key writes", () => {
 
   it("a key that only saves is not told what is there: a repeat, a similar and a new note get the same answer", async () => {
     // AUTO_REWRITE_SIMILAR would name the note it merged into, and change one the key cannot read.
-    expect((await call("PATCH", "/config", OWNER, { AUTO_REWRITE_SIMILAR: "on" })).status).toBe(200);
+    expect((await call("PATCH", "/config", OWNER, { AUTO_REWRITE_SIMILAR: "on", NOTICE_CONTRADICTIONS: "on" })).status).toBe(200);
     const { key } = await makeKey(ada, { scopes: ["write"], locker: "personal" });
     const { key: reader } = await makeKey(ada, { scopes: ["read", "write"], locker: "personal", name: "reader" });
     await seed("known", ada.personal, ada.userId, [], "The spare key is with Sam");
@@ -483,6 +483,14 @@ describe("what a key writes", () => {
     expect((await entry("known")).content).toBe("The spare key is with Sam");
     // The person who reads them sees which one is the repeat.
     expect(JSON.parse((await entry(repeat.body.id)).tags)).toContain("duplicate-candidate");
+
+    // Close, and not close enough to be called similar.
+    score = 0.88;
+    expect(Object.keys((await save("The spare key is with Kim")).body)).toEqual(Object.keys(fresh.body));
+    expect((await save("The spare key is with Tom", reader)).body.close_note).toMatchObject({ id: "known" });
+
+    // The pair waits for the night all the same.
+    expect((await rows(`SELECT older_id FROM note_clashes`)).map(r => r.older_id)).toContain("known");
 
     // A key that may read is told, as before.
     score = 0.999;

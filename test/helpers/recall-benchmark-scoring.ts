@@ -6,6 +6,7 @@
  * means the "frozen baseline" all of them compare against cannot drift
  * between suites.
  */
+import { buildQueryProfile } from "../../src/recall/query-profile";
 import { DEFAULTS } from "../../src/config";
 import { KEYWORD_CANDIDATE_LIMIT, KEYWORD_MAX_TOKENS } from "../../src/constants";
 import { graphSeedLimit, relatedSlotLimit } from "../../src/recall/neighborhood";
@@ -131,6 +132,8 @@ export function baselineRecall(c: RootQualityCase, tokens: string[], topK: numbe
     new Map(),
     tags,
     DEFAULTS,
+    // Age counts as it does in the recall under test, so a changed place is the work of the roots and not of the age rule.
+    { intent: buildQueryProfile(c.query, { query: c.query, df: null, total: null, distillSource: "shortcut" }).intent },
   );
   const candidates: RootCandidate[] = reranked.map(match => ({
     ...match,

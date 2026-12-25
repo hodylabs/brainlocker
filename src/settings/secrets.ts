@@ -307,7 +307,7 @@ export interface Keep { sql: string; args: unknown[] }
 const NO_CONDITION: Keep = { sql: "1", args: [] };
 
 /** The save itself. It lands only while its key is still the recorded one: no row back means it did not. */
-async function sealedWrite(env: Env, name: string, text: string, actorId: string, keep = NO_CONDITION): Promise<{ write: D1PreparedStatement; keyId: string }> {
+async function sealedWrite(env: Env, name: string, text: string, actorId: string, keep = NO_CONDITION, overwrite = ""): Promise<{ write: D1PreparedStatement; keyId: string }> {
   const key = await keyForWrite(env);
   const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
   // Bound to its name, so a value copied to another row does not open.
@@ -316,10 +316,32 @@ async function sealedWrite(env: Env, name: string, text: string, actorId: string
     `INSERT INTO app_secrets (name, ciphertext, iv, key_id, updated_by, updated_at)
        SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM app_settings_key WHERE id = ?) AND ${keep.sql}
      ON CONFLICT(name) DO UPDATE SET ciphertext = excluded.ciphertext, iv = excluded.iv, key_id = excluded.key_id,
-       updated_by = excluded.updated_by, updated_at = excluded.updated_at
+       updated_by = excluded.updated_by, updated_at = excluded.updated_at ${overwrite}
      RETURNING 1`,
   ).bind(name, toBase64Url(new Uint8Array(sealed)), toBase64Url(iv), key.id, actorId, Date.now(), key.id, ...keep.args);
   return { write, keyId: key.id };
+}
+
+/**
+ * A secret the app makes for itself, once: whoever comes first saves theirs, and everybody gets that one. One sealed with
+ * a key that was reset is made again. No status lists it. Throws like saveSetting, and a 503 while it cannot be read.
+ */
+export async function madeOnce(env: Env, name: string, make: () => Promise<string>): Promise<string> {
+  const read = async () => {
+    const { rows, record } = await savedRows(env);
+    const row = rows.get(name);
+    if (!row) return null;
+    const value = await unseal(await readKey(env, record), row);
+    return typeof value === "string" ? value : null; // Not to be read yet: keyForWrite says so.
+  };
+  const saved = await read();
+  if (saved !== null) return saved;
+  const text = await make();
+  const { write } = await sealedWrite(env, name, text, "", NO_CONDITION, "WHERE app_secrets.key_id <> excluded.key_id");
+  if ((await write.all()).results?.length) return text;
+  const theirs = await read();
+  if (theirs === null) throw pending();
+  return theirs;
 }
 
 /**

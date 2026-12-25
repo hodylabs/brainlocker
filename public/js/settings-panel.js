@@ -180,7 +180,7 @@ async function patchSetting(key, value) {
 
 async function onSettingChange(selectId, key) {
   const sel = document.getElementById(selectId);
-  if (!sel) return;
+  if (!sel || SETTINGS_SELECT_ID[key] !== selectId) return;
   const previous = settingsCurrent[key];
   const value = Number(sel.value);
   const same = orgSamePerson();
@@ -228,10 +228,11 @@ async function onSettingChange(selectId, key) {
  * already offers admins elsewhere.
  */
 async function resetSetting(key) {
+  if (!Object.hasOwn(SETTINGS_SELECT_ID, key)) return;
   const selectId = SETTINGS_SELECT_ID[key];
   const same = orgSamePerson();
   try {
-    await requestConfig(`${WORKER_URL}/config/${key}`, {
+    await requestConfig(`${WORKER_URL}/config/${encodeURIComponent(key)}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${AUTH_TOKEN}` },
     });

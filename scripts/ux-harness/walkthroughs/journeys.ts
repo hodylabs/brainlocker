@@ -286,7 +286,7 @@ export const journeys: Journey[] = [
         return Promise.resolve(fn()).then(() => true);
       });
       if (!opened) throw new NotBuilt("UX-A.3: Loops sheet", "no window.openLoopsSheet() function (loops.js not loaded)");
-      const doneBtn = await ctx.page.waitForSelector('#loop-row-w9-mem button[onclick*="resolveLoop"]', { timeout: 5000 }).catch(() => null);
+      const doneBtn = await ctx.page.waitForSelector('#loop-row-w9-mem button[data-onclick*="resolveLoop"]', { timeout: 5000 }).catch(() => null);
       if (!doneBtn) throw new NotBuilt("UX-A.3: Undo toasts on loops actions", "no resolveLoop action button in #loops-list for the seeded task");
       await ctx.shot("before", "the loops sheet before resolving an item");
       await doneBtn.click();

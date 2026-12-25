@@ -9,9 +9,9 @@ The one-shot migration script that performed this split was removed after use; d
 | Layer | Path | May depend on |
 |-------|------|----------------|
 | Pure | `utils.js`, `credits.js` | — (DOM optional via injection) |
-| Infra | `js/i18n.js`, `js/state.js`, `js/api.js` | pure |
-| UI kit | `js/theme.js`, `js/ui-chat.js`, `js/toast.js`, `js/coach.js`, `js/confirm-sheet.js`, `js/sensitive-check.js` | pure, state |
-| Feature | `js/teams.js`, `js/recall.js`, `js/recent.js`, `js/remember.js`, `js/undo.js`, `js/history-view.js`, `js/memory-crud.js`, `js/settings.js`, `js/trash.js`, `js/settings-panel.js`, `js/settings-page.js`, `js/account-sync.js`, `js/organization.js`, `js/warnings.js`, `js/own-storage.js`, `js/app-rules.js`, `js/networks.js`, `js/directory-groups.js`, `js/holds.js`, `js/retention.js`, `js/moves.js`, `js/leavers.js`, `js/license.js`, `js/family.js`, `js/passkey-ceremony.js`, `js/passkeys.js`, `js/ai-apps.js`, `js/email-codes.js`, `js/token-sign-in.js`, `js/sign-in-methods.js`, `js/sso-rules.js`, `js/account-notes.js`, `js/automatic-updates.js`, `js/update-banner.js`, `js/ai-changes.js`, `js/daily-limit-banner.js`, `js/cloudflare-ended.js`, `js/server-words.js`, `js/patterns.js`, `js/stale.js`, `js/loops.js`, `js/pending-due.js`, `js/due.js`, `js/ledger.js`, `js/install-guide.js`, `js/notifications.js`, `js/integrations.js`, `js/lockers.js`, `js/team.js`, `js/people.js`, `js/team-admin.js`, `js/team-notices.js`, `js/ai-usage.js`, `js/activity.js`, `js/approvals.js`, `js/projects.js`, `js/skills.js`, `js/graph-canvas.js`, `js/brief.js`, `js/board.js`, `js/chart.js`, `js/home.js` | infra, UI kit, pure |
+| Infra | `js/actions.js`, `js/i18n.js`, `js/state.js`, `js/api.js` | pure |
+| UI kit | `js/theme.js`, `js/ui-chat.js`, `js/clickable-links.js`, `js/toast.js`, `js/coach.js`, `js/confirm-sheet.js`, `js/sensitive-check.js` | pure, state |
+| Feature | `js/teams.js`, `js/recall.js`, `js/recent.js`, `js/remember.js`, `js/undo.js`, `js/history-view.js`, `js/memory-crud.js`, `js/backup-key.js`, `js/settings.js`, `js/trash.js`, `js/settings-panel.js`, `js/settings-page.js`, `js/account-sync.js`, `js/organization.js`, `js/warnings.js`, `js/own-storage.js`, `js/app-rules.js`, `js/networks.js`, `js/directory-groups.js`, `js/holds.js`, `js/retention.js`, `js/moves.js`, `js/leavers.js`, `js/license.js`, `js/family.js`, `js/passkey-ceremony.js`, `js/passkeys.js`, `js/ai-apps.js`, `js/email-codes.js`, `js/token-sign-in.js`, `js/sign-in-methods.js`, `js/sso-rules.js`, `js/account-notes.js`, `js/automatic-updates.js`, `js/update-banner.js`, `js/ai-changes.js`, `js/daily-limit-banner.js`, `js/cloudflare-ended.js`, `js/server-words.js`, `js/patterns.js`, `js/stale.js`, `js/loops.js`, `js/pending-due.js`, `js/due.js`, `js/ledger.js`, `js/install-guide.js`, `js/notifications.js`, `js/integrations.js`, `js/lockers.js`, `js/team.js`, `js/people.js`, `js/team-admin.js`, `js/team-notices.js`, `js/ai-usage.js`, `js/activity.js`, `js/approvals.js`, `js/projects.js`, `js/skills.js`, `js/graph-canvas.js`, `js/brief.js`, `js/board.js`, `js/chart.js`, `js/home.js` | infra, UI kit, pure |
 | Shell | `js/nav.js`, `js/refresh.js`, `js/auth.js`, `js/download-app.js`, `js/app.js` | feature, infra |
 | Entry | `index.html` | link/script tags only |
 
@@ -26,13 +26,19 @@ warned about the ordering hazard it creates.
 ## Script load order
 
 ```
-i18n.js → utils.js → credits.js → state.js → toast.js → coach.js
-→ confirm-sheet.js → sensitive-check.js → api.js → teams.js → theme.js → ui-chat.js
+actions.js → i18n.js → utils.js → credits.js → state.js → toast.js → coach.js
+→ confirm-sheet.js → sensitive-check.js → api.js → teams.js → theme.js → ui-chat.js → clickable-links.js
 → recall.js → recent.js → remember.js → undo.js → history-view.js → memory-crud.js
-→ settings.js → trash.js → settings-panel.js → settings-page.js → account-sync.js → organization.js → warnings.js → own-storage.js → app-rules.js → networks.js → directory-groups.js → holds.js → retention.js → moves.js → leavers.js → license.js → family.js → passkey-ceremony.js → passkeys.js → ai-apps.js → email-codes.js → token-sign-in.js → sign-in-methods.js → sso-rules.js → account-notes.js → automatic-updates.js → update-banner.js → ai-changes.js → daily-limit-banner.js → cloudflare-ended.js → server-words.js → patterns.js → stale.js → loops.js → pending-due.js → due.js → ledger.js → install-guide.js → notifications.js → integrations.js → lockers.js → team.js → people.js → team-admin.js → team-notices.js → ai-usage.js → activity.js → approvals.js → projects.js → skills.js
+→ backup-key.js → settings.js → trash.js → settings-panel.js → settings-page.js → account-sync.js → organization.js → warnings.js → own-storage.js → app-rules.js → networks.js → directory-groups.js → holds.js → retention.js → moves.js → leavers.js → license.js → family.js → passkey-ceremony.js → passkeys.js → ai-apps.js → email-codes.js → token-sign-in.js → sign-in-methods.js → sso-rules.js → account-notes.js → automatic-updates.js → update-banner.js → ai-changes.js → daily-limit-banner.js → cloudflare-ended.js → server-words.js → patterns.js → stale.js → loops.js → pending-due.js → due.js → ledger.js → install-guide.js → notifications.js → integrations.js → lockers.js → team.js → people.js → team-admin.js → team-notices.js → ai-usage.js → activity.js → approvals.js → projects.js → skills.js
 → graph-canvas.js → brief.js → board.js → chart.js → home.js
 → nav.js → refresh.js → auth.js → download-app.js → app.js
 ```
+
+`actions.js` is first because it reads which names the browser itself has on
+`window`; a button (`data-onclick="..."`) can name none of those. Of our own
+functions it can name only the ones in `ACTIONS` there. `test/ui/actions.test.ts`
+compares that list with the buttons in the code, so a new button needs its
+function on it, and a function without a button has to go.
 
 `home.js` is the file that sets `TEAM_MODE`, and it loads BEFORE `nav.js` — the
 ordering `nav.js` depends on when it reveals the team surfaces. It was missing
@@ -57,6 +63,7 @@ against the page rather than maintained by hand.
 | The caller's teams: the list, the default, the composer and filter menus, the share sheet's choices | `js/teams.js` |
 | Theme toggle | `js/theme.js` |
 | Chat bubbles, markdown | `js/ui-chat.js` |
+| Web addresses in notes as links (`showNoteText`, `showCardLinks`) and the switch for it | `js/clickable-links.js` |
 | Recall tab | `js/recall.js` |
 | Recent tab | `js/recent.js` |
 | Remember tab | `js/remember.js` |
@@ -73,6 +80,7 @@ against the page rather than maintained by hand.
 | The page behind Security > Odd activity warnings, a line of `ORG_PAGES` (`GET` and `PATCH /warnings`): the main switch and one for each kind | `warnings.js` |
 | Settings > Backup, for everybody: a list like the two above. Download, restore and what Cloudflare keeps are words and buttons in `index.html`; the backup tokens and the keys for scripts (`/export-tokens`, `/script-keys`) each show their form after a button | `organization.js` (lines), `settings-page.js` |
 | The page behind Backup > Backup to your own storage, a line of `ORG_PAGES` that only the owner and admins see (`/backup-storage`): how it is doing, the form, a test, a backup now and turning it off | `own-storage.js` |
+| Encrypted backups: making a key, asking for one before a restore and opening the file, all in the browser. The format is in `docs/reference.md` | `backup-key.js` |
 | The pages behind three more lines of `ORG_PAGES`: Security > AI app rules (`/app-rules`) and Allowed networks (`/networks`), and Sign-in > Directory groups (`/settings/scim/groups`), listed while account sync is on | `app-rules.js`, `networks.js`, `directory-groups.js` |
 | Security > Legal hold (`/holds`): the open holds, starting and ending one, and the ended ones. What a refused delete says to a person is `heldBack()` in `i18n.js` | `holds.js` |
 | Security > Keep notes for a set time (`/retention`): each shared locker with its days. The Worker's count of what would go comes before Save, for exactly that number | `retention.js` |
@@ -313,7 +321,7 @@ read once per render and goes through plain `boardFetch`.
 | Panel | Endpoint |
 |-------|----------|
 | Growth chart ("Memories over time") | `GET /stats/activity?days=N`, falls back to `brief.activity` |
-| Needs a decision | `brief` (insights + stale claims, no separate fetch) |
+| Needs a decision | `brief` (insights, notes that may disagree, stale claims; no separate fetch) |
 | How it connects (graph preview) | `GET /graph?limit=120`, tile count from `GET /stats/graph` |
 | What you keep coming back to (most recalled) | `GET /stats/recalled?limit=5` |
 | Last night | `GET /stats/night` |
@@ -413,7 +421,7 @@ and nothing in the sheet can make it so: an action can be suspended at an
 `await` while another action runs, so there is no "currently running action"
 for a module-level variable to hold.
 
-In tree the sheet has fifty-nine callers: turning off a way to sign in, codes by email included (`sign-in-methods.js`), or one beside single sign-on, and limiting Google to some domains (`sso-rules.js`), removing one of one's own two sign-ins (`team.js`), confirming whose account waits for a directory group (`tone: 'primary'`, `directory-groups.js`), joining a locker as the owner (`tone: 'primary'`, `lockers.js`), picking somebody's role (`tone: 'primary'`) and, after that, giving it (`tone: 'primary'`) or ending it (`people.js`), undoing a merge (`tone: 'primary'`) and making one final (`moves.js`), what is deleted when the My Lockers of removed people are no longer kept, and bringing such a person back (`tone: 'primary'`) or deleting theirs (`leavers.js`), a company instead of a family while somebody is a parent or a child (`lockers.js`), ending a legal hold (`holds.js`), marking a parent or child (`tone: 'primary'`), deleting a child's note and disconnecting their app, all through `askFamily()` (`family.js`), "Save anyway?" for sensitive data (`tone: 'primary'`, `sensitive-check.js`), stopping a stream of the activity log (`organization.js`), turning off the backup to the install's own storage (`own-storage.js`), linking a directory group to a locker (`tone: 'primary'`) and ending that (`directory-groups.js`), archiving a skill (`tone: 'primary'`) and discarding a draft of one (`skills.js`), starting a restore from a backup, replacing and turning off the account
+In tree the sheet has sixty-one callers: erasing the name of a removed person (`people.js`), turning off a way to sign in, codes by email included (`sign-in-methods.js`), or one beside single sign-on, and limiting Google to some domains (`sso-rules.js`), removing one of one's own two sign-ins (`team.js`), confirming whose account waits for a directory group (`tone: 'primary'`, `directory-groups.js`), joining a locker as the owner (`tone: 'primary'`, `lockers.js`), picking somebody's role (`tone: 'primary'`) and, after that, giving it (`tone: 'primary'`) or ending it (`people.js`), undoing a merge (`tone: 'primary'`) and making one final (`moves.js`), what is deleted when the My Lockers of removed people are no longer kept, and bringing such a person back (`tone: 'primary'`) or deleting theirs (`leavers.js`), a company instead of a family while somebody is a parent or a child (`lockers.js`), ending a legal hold (`holds.js`), marking a parent or child (`tone: 'primary'`), deleting a child's note and disconnecting their app, all through `askFamily()` (`family.js`), "Save anyway?" for sensitive data (`tone: 'primary'`, `sensitive-check.js`), stopping a stream of the activity log (`organization.js`), turning off the backup to the install's own storage (`own-storage.js`), linking a directory group to a locker (`tone: 'primary'`) and ending that (`directory-groups.js`), archiving a skill (`tone: 'primary'`) and discarding a draft of one (`skills.js`), starting a restore from a backup, asking for the key of an encrypted backup file (`tone: 'primary'`, `backup-key.js`), replacing and turning off the account
 sync token (`account-sync.js`), the offer to create a first passkey (`tone: 'primary'`) and removing one (`passkeys.js`), disconnecting an AI app (`ai-apps.js`), leaving an append or an edit with unsaved text (`memory-crud.js`), turning token sign-in off or on and disconnecting the AI tools a token approved (`token-sign-in.js`), memory forget, Delete forever and link
 removal (`memory-crud.js`), Restore this version on a history row
 (`history-view.js`, `tone: 'primary'`), integration disconnect and the move of

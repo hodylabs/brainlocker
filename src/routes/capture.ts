@@ -4,14 +4,17 @@ import type { Env } from "../env";
 import { resolveConfig, type Config } from "../config";
 import { INDEX_LATER_DETAIL, INDEX_REFUSED_DETAIL, VECTORIZE_FIX_HINT } from "../constants";
 import { classifyD1DailyLimitError } from "../lib/daily-limit";
+import { noteRead } from "../access-log/log";
 import { json } from "../lib/http";
 import { requireIdentity, type Identity } from "../lib/identity";
 import { assertCanEditContent, getReadableEntry } from "../lib/entry-access";
+import { storedLine } from "../lib/stored-data";
 import type { ClosedLocker } from "../lib/lockers";
 import { assertKeyHasLocker, ScopeWriteError, scopeWrite, effectiveWriteTarget, fellBackFrom, fellBackNote, readTeamParam, type WriteContext } from "../lib/scope";
 import { teamWrittenTo } from "../lib/team-admin";
 import { assertTeamWrite, DATES_CANNOT_WAIT_MESSAGE, modeStillAllows, needsApproval, pickedByDefault } from "../lib/team-policy";
 import { sendEdit, sendSaved } from "../approvals/requests";
+import type { CloseNote } from "../capture/duplicate";
 import { captureEntry, sensitiveInCapture } from "../capture/entry";
 import { partitionIgnoredTags, t7ReplyText, validateT7Capture, validateT7RestFields, type T7CaptureInput } from "../capture/t7-capture";
 import { appendToEntry, EntryGoneError, updateEntryContent, WriteConflictError } from "../capture/store";
@@ -23,12 +26,19 @@ import { maybeMarkFollowed } from "../recall/log";
 import { VOLATILITY_VALUES, withVolatility, type Volatility } from "../memory/volatility";
 import { parseExplicitWhen } from "../when/input";
 import { contentByteLength, isOverContentLimit, tooLargeRestBody, MAX_CONTENT_BYTES } from "../lib/content-size";
-import { parseValidityInput, updateEntryValidity, VALIDITY_WITH_CONTENT_ERROR, type UpdateValidityResult } from "../memory/validity";
+import { parseValidityInput, updateEntryValidity, VALIDITY_WITH_CONTENT_ERROR, type UpdateValidityResult, type ValidityInput } from "../memory/validity";
 
 // Copy deck 9.1 (T-0089.4.2): too_long's own REST message, ahead of any T7 reply text or the
 // generic held message — there is no nightly check to wait on any more, just a note over the
 // scorer's budget that only the owner can read and release.
 const TOO_LONG_MESSAGE = "Saved, but held out of search because it is too long to check automatically. Read it and release it if it's fine. Shorter memories (about 5,000 words or less) are not held.";
+
+/** The older note this one may disagree with (NOTICE_CONTRADICTIONS), for the caller to ask about. */
+const closeField = (identity: Identity, workspaceId: string, close?: CloseNote) => {
+  if (!close) return undefined;
+  noteRead(identity, [{ id: close.id, workspace_id: workspaceId }]);
+  return { close_note: { id: close.id, text: storedLine(close.content, 200), created_at: close.created_at } };
+};
 
 /** Validate route-only volatility input; MCP gets equivalent Zod validation. */
 /** Where this caller's writes land and who gets stamped on them. */
@@ -297,6 +307,7 @@ export async function handleCaptureRoutes(
         warning: "similar",
         matchId: result.matchId,
         score: parseFloat((result.score * 100).toFixed(1)),
+        ...closeField(identity, writeCtx.workspaceId, result.close),
         held: result.held ? { reason: result.held.reasons[0] } : null,
         message: result.held?.reasons[0] === "too_long" ? TOO_LONG_MESSAGE : (message ?? "Stored but similar entry exists: tagged as duplicate-candidate"),
       }, ignoredReservedTags, t7Notes));
@@ -307,6 +318,7 @@ export async function handleCaptureRoutes(
       ok: true, id: result.id, ...teamField,
       // Its tags would say that it looks like another note.
       ...(result.status === "stored" && !identity.auth.saveOnly && { tags: result.tags ?? [] }),
+      ...(result.status === "stored" && closeField(identity, writeCtx.workspaceId, result.close)),
       held: result.held ? { reason: result.held.reasons[0] } : null,
       message: result.held?.reasons[0] === "too_long" ? TOO_LONG_MESSAGE : await t7Message(),
     }, ignoredReservedTags, t7Notes));
@@ -422,7 +434,7 @@ export async function handleCaptureRoutes(
     const validity = hasValidity ? parseValidityInput(body, Date.now(), (validityCfg as Config).TIMEZONE, { allowNull: true }) : null;
     if (validity && "error" in validity) return json({ ok: false, error: validity.error, field: validity.field }, 400);
     const setValidity = (workspaceId: string) =>
-      updateEntryValidity(env, body.id!.trim(), validity!.value as { from?: number | null; until?: number | null }, { actorId: identity.userId, channel: "rest" }, validityCfg as Config, workspaceId, ctx);
+      updateEntryValidity(env, body.id!.trim(), validity!.value as ValidityInput, { actorId: identity.userId, channel: "rest" }, validityCfg as Config, workspaceId, ctx);
     const validityBody = (r: UpdateValidityResult): { status: number; body: Record<string, unknown> } => {
       if (r.status === "updated") return { status: 200, body: { validity: { valid_from: r.effectiveFrom, valid_from_stated: r.validFrom !== null, valid_until: r.validUntil, propagated: r.propagated } } };
       if (r.status === "refused") return { status: 400, body: { ok: false, error: r.error, field: r.field } };

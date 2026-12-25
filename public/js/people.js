@@ -5,7 +5,7 @@
 // draws. What belongs to a locker (who is in it, their role, its name) is on
 // that locker's page in Settings, Lockers: openLocker() goes there.
 
-/** What covers the list: a person's ID, 'add', or '' for the list. */
+/** What covers the list: a person's ID, 'add', 'removed', or '' for the list. */
 let personOpen = ''
 
 /** A list gets a field to search it from this many lines on. */
@@ -22,24 +22,27 @@ function findAmong(id, all, words) {
 
 const nothingFound = () => `<p class="digest-note" role="status">${escHtml(t('people.noneFound'))}</p>`
 
-/** A line that opens a page; without `run` it only says something. `mark` is an icon of the page's own, as HTML. */
-function pageLine({ id = '', mark = '', name, you = false, state = '', run = '', warn = false }) {
+/** A line that opens a page; without `run` it only says something. `mark` is an icon of the page's own, as HTML, and `beside` a button after it. */
+function pageLine({ id = '', mark = '', name, you = false, state = '', run = '', warn = false, beside = '' }) {
   const inner = `${mark}<span class="integration-category-name">${escHtml(name)}${you ? ` <small>${escHtml(t('team.you'))}</small>` : ''}</span><span class="integration-category-summary${warn ? ' org-warn' : ''}">${escHtml(state)}</span>`
+  if (beside) return `<div class="page-line-pair">${pageLine({ id, mark, name, you, state, run, warn })}${beside}</div>`
   return run
-    ? `<button type="button" class="integration-category-row page-line"${id ? ` id="${escAttr(id)}"` : ''} onclick="${run}">${inner}<i class="ti ti-chevron-right integration-category-chevron" aria-hidden="true"></i></button>`
+    ? `<button type="button" class="integration-category-row page-line"${id ? ` id="${escAttr(id)}"` : ''} data-onclick="${run}">${inner}<i class="ti ti-chevron-right integration-category-chevron" aria-hidden="true"></i></button>`
     : `<div class="integration-category-row page-line page-line--still"${id ? ` id="${escAttr(id)}"` : ''}>${inner}</div>`
 }
 
 const personById = (id) => teamMembers.find((m) => m.userId === id)
 const isOwnerAccount = (id) => !!teamOwnerId && id === teamOwnerId
-const neverUsed = (m) => !(Number(m.lastUsedAt) > 0) && m.userId !== teamYouId
+const neverUsed = (m) => !(Number(m.lastUsedAt) > 0) && !m.seen && m.userId !== teamYouId
+/** Nothing for somebody who did sign in, when nobody can say when they last did. */
+const lastUsedText = (m) => Number(m.lastUsedAt) > 0 ? t('team.lastUsed', { when: relativeTime(m.lastUsedAt) }) : m.seen ? '' : t('team.lastUsedNever')
 
 function personRole(m) {
   return isOwnerAccount(m.userId) ? t('teamAdmin.roleOwner') : teamRoleLabel(m.role)
 }
 
 /** Somebody the directory added while a license was missing was never in: they are let in, not back in, and only once there is one (license.js). */
-const suspendedWord = (m) => (m.waitsForLicense ? t('license.waits') : t('team.suspendedChip'))
+const suspendedWord = (m) => (!m.waitsForLicense ? t('team.suspendedChip') : mayLetIn(m) ? t('license.mayLetIn') : t('license.waits'))
 const restoreButton = (m) =>
   m.waitsForLicense && addingWaits() ? '' : personButton('restore', m.waitsForLicense ? t('license.letInOne') : t('team.restore'), 'ti-player-play', `setTeamSuspended('${escAttr(m.userId)}', false)`)
 
@@ -59,6 +62,9 @@ function personLine(m) {
     you: m.userId === teamYouId,
     state: [state, noEmail, roleWorthSaying(m)].filter(Boolean).join(' · '),
     run: `openPerson('${escAttr(m.userId)}')`,
+    // As on their page: how somebody with a role gets in is the owner's alone.
+    beside: m.suspended && teamView === 'admin' && m.waitsForLicense && mayLetIn(m) && (m.role === 'member' || isOwnerAccount(teamYouId))
+      ? `<button type="button" class="digest-btn" id="person-let-in-${escAttr(m.userId)}" aria-label="${escAttr(`${t('license.letInOne')}: ${teamMemberLabel(m)}`)}" data-onclick="setTeamSuspended('${escAttr(m.userId)}', false)">${escHtml(t('license.letInOne'))}</button>` : '',
   })
 }
 
@@ -72,7 +78,7 @@ function renderPeople() {
   const pages = admin || teamView === 'role'
   const adds = admin || managesPeople()
   const person = pages ? personById(personOpen) : undefined
-  if (personOpen && !person && !(adds && personOpen === 'add')) personOpen = ''
+  if (personOpen && !person && !(adds && personOpen === 'add') && !(admin && personOpen === 'removed')) personOpen = ''
   const focused = document.activeElement && document.activeElement.id
   const list = !personOpen
   showTeamPart('people-view', !!teamView)
@@ -83,6 +89,7 @@ function renderPeople() {
   showTeamPart('team-list', list)
   showTeamPart('people-one', !!person)
   showTeamPart('people-add', personOpen === 'add')
+  showTeamPart('people-gone', personOpen === 'removed')
   if (typeof renderLockerOffNotice === 'function') renderLockerOffNotice()
   if (typeof renderLicenseWaiting === 'function') renderLicenseWaiting()
   if (!teamView) return
@@ -91,8 +98,10 @@ function renderPeople() {
   const found = findAmong('people-find', all, (m) => `${m.name || ''} ${m.email || ''}`)
   if (!list) document.getElementById('people-find').hidden = true
   if (pages) document.getElementById('team-list').innerHTML = (found.length ? peopleLines(found.map(personLine)) : nothingFound()) + (adds ? '' : `<p class="digest-note org-end">${escHtml(t('people.lookOnly'))}</p>`)
+    + (teamRemoved ? `<div class="team-actions-row org-end">${personButton('gone', t('peopleGone.title'), 'ti-user-x', "openPerson('removed')")}</div>` : '')
   else renderPeopleForMember(found)
   if (personOpen === 'add') renderAddPerson()
+  if (personOpen === 'removed') renderRemoved()
   if (person) renderPerson(person)
   // The line or button was drawn again and lost the focus with it.
   if (/^person-/.test(focused || '')) document.getElementById(focused)?.focus()
@@ -116,7 +125,7 @@ const mySignInText = () =>
 // ── One person ────────────────────────────────────────────────────────────
 
 const personButton = (id, label, icon, call, danger = false) =>
-  `<button type="button" class="digest-btn${danger ? ' danger' : ''}" id="person-${id}" onclick="${call}"><i class="ti ${icon}" aria-hidden="true"></i> ${escHtml(label)}</button>`
+  `<button type="button" class="digest-btn${danger ? ' danger' : ''}" id="person-${id}" data-onclick="${call}"><i class="ti ${icon}" aria-hidden="true"></i> ${escHtml(label)}</button>`
 
 /** The lockers this person shares with the one who looks. The Worker names no other (listMembers), and the page says so. */
 function personLockers(m, isSelf) {
@@ -139,7 +148,7 @@ function renderPersonForRole(m) {
   drawPerson(m, {
     facts: [
       emailText(m),
-      Number(m.lastUsedAt) > 0 ? t('team.lastUsed', { when: relativeTime(m.lastUsedAt) }) : t('team.lastUsedNever'),
+      lastUsedText(m),
       m.signIn ? signInText(m.signIn) : '',
       m.signIn && !m.signIn.linked && SINGLE_SIGN_ON && m.userId === teamYouId ? t('signIn.askOwner') : '',
       m.passkeys ? tPlural('passkeys.count', m.passkeys) : '',
@@ -168,7 +177,7 @@ function renderPerson(m) {
   const own = isSelf ? ownSignInButtons(m.signIn, isOwnerAccount(m.userId)) : ''
   const facts = [
     emailText(m),
-    Number(m.lastUsedAt) > 0 ? t('team.lastUsed', { when: relativeTime(m.lastUsedAt) }) : t('team.lastUsedNever'),
+    lastUsedText(m),
     tPlural('team.privateEntries', Number(m.privateEntries) || 0),
     m.signIn ? signInText(m.signIn) : '',
     m.signIn && !m.signIn.linked && SINGLE_SIGN_ON && isSelf && !isOwnerAccount(m.userId) ? t('signIn.askOwner') : '',
@@ -177,9 +186,11 @@ function renderPerson(m) {
     m.signIn && (SINGLE_SIGN_ON || ssoOf(m.signIn)) && isSelf && isOwnerAccount(m.userId) && TOKEN_SIGN_IN && AUTH_TOKEN === SESSION_AUTH && !own.includes('id="person-sso') ? t('signIn.ownerNeedsPassword') : '',
     locked ? t('team.ownerProtected') : adminLocked ? t('team.adminProtected') : '',
     adminLocked && m.suspended ? t('team.restoreByOwner') : '',
-    m.addedBy ? t('people.addedBy', { name: m.addedBy }) : '',
+    m.addedBy ? t('people.addedBy', { name: shownName(m.addedBy) }) : '',
   ]
-  const sign = adminLocked ? '' : signInAction(m)
+  // With tokens off the owner's "Remove sign-in" leaves passkeys (unlinkOwner), so with Google alone it is "Remove Google" again. Anybody else's takes them too.
+  const twice = isOwnerAccount(m.userId) && !TOKEN_SIGN_IN && own.includes('id="person-google-end"') && !ssoOf(m.signIn)
+  const sign = adminLocked || twice ? '' : signInAction(m)
   const actions = [sign && !sign.danger ? sign.html : '', own]
   const ends = []
   if (!isSelf) {
@@ -277,9 +288,12 @@ function pickPersonRole(id) {
   const m = personById(id)
   if (!m) return
   if (m.suspended) return askPersonRole(id, 'member')
+  // The Worker refuses these two now, so that is said before one is picked. Whoever never chose hears of the question, not of a license.
+  const waits = !licenseWaits('POST /team/members/role') ? '' : license.usedBy === 'company' ? t('license.waits') : t('license.answerWaits')
+  const forCompanies = (value, note) => ({ value, note: waits ? `${waits}. ${note}` : note, off: !!waits })
   const options = [
     { value: 'member', note: t('person.memberNote') },
-    ...(teamMay && !familyWords() ? [{ value: 'auditor', note: t('person.auditorNote') }, { value: 'people', note: t('person.peopleNote') }] : []),
+    ...(teamMay && !familyWords() ? [forCompanies('auditor', t('person.auditorNote')), forCompanies('people', t('person.peopleNote'))] : []),
     { value: 'admin', note: t('person.adminNote') },
   ].filter(({ value }) => value !== m.role).map((option) => ({ ...option, label: teamRoleLabel(option.value) }))
   openDangerConfirm({
@@ -361,18 +375,88 @@ async function askPersonRole(id, role) {
   })
 }
 
+// ── People who were removed ───────────────────────────────────────────────
+
+/** The answer of GET /team/members/removed, false when it could not be read, null before. */
+let removedPeople = null
+
+async function loadRemoved() {
+  const same = orgSamePerson()
+  const r = await atMost(projectsRequest('GET', '/team/members/removed').catch(() => null))
+  if (!same()) return
+  removedPeople = !!r && r.ok && Array.isArray(r.data.people) && r.data
+  if (personOpen === 'removed') renderRemoved()
+}
+
+const removedLabel = (p) => p.name || p.email || t('legalHold.somebody')
+const removedStops = { on_hold: () => t('legalHold.kept'), locker_waits: () => t('peopleGone.waits') }
+
+function renderRemoved() {
+  const people = removedPeople ? removedPeople.people : []
+  // Its place in the list: no text of a person is in what a click runs.
+  const rows = people.map((p, i) => {
+    const about = [p.email, t('peopleGone.day', { date: formatDateUI(p.removed_at, { year: 'numeric', month: 'short', day: 'numeric' }) }), p.stops ? (removedStops[p.stops] || removedStops.on_hold)() : '']
+    return `<div class="org-stream org-pair"><span class="org-stream-about"><b>${escHtml(removedLabel(p))}</b><small>${escHtml(about.filter(Boolean).join(' · '))}</small></span>${p.stops ? '' : `<button type="button" class="digest-btn danger" id="gone-erase-${i}" aria-label="${escHtml(t('peopleGone.eraseOne', { name: removedLabel(p) }))}" data-onclick="askErase(${i})">${escHtml(t('peopleGone.erase'))}</button>`}</div>`
+  })
+  document.getElementById('people-gone-body').innerHTML = removedPeople === null ? `<p class="digest-note">${escHtml(t('activity.loading'))}</p>`
+    : removedPeople === false ? `<p class="digest-note" role="alert">${escHtml(t('peopleGone.unread'))}</p>`
+      : rows.join('') || `<p class="digest-note">${escHtml(t('peopleGone.none'))}</p>`
+}
+
+/** Why the Worker did not, in the person's language. */
+function eraseRefusal({ data }) {
+  const said = { locker_waits: t('peopleGone.waits'), erased: t('peopleGone.errDone'), not_removed: t('peopleGone.errHere') }[data.code]
+  return said || heldBack(data, t('legalHold.keptName')).error || t('team.actionFailed')
+}
+
+function askErase(i) {
+  const p = removedPeople && removedPeople.people[i]
+  if (!p) return
+  openDangerConfirm({
+    title: t('peopleGone.ask', { name: removedLabel(p) }),
+    body: t('peopleGone.body'),
+    facts: [
+      ...(removedPeople.sync ? [{ title: t('peopleGone.syncTitle'), text: t('peopleGone.sync') }] : []),
+      { title: t('peopleGone.staysTitle'), text: t('peopleGone.stays') },
+      { title: t('peopleGone.outsideTitle'), text: t('peopleGone.outside') },
+    ],
+    more: { label: t('peopleGone.more'), href: '/help/teams-and-approvals#erase-a-removed-persons-name' },
+    confirmLabel: t('peopleGone.erase'),
+    onConfirm: async (_checked, done) => {
+      const same = orgSamePerson()
+      let said
+      try {
+        const r = await postTeam('/team/members/erase', { id: p.id })
+        if (!same()) return
+        said = r.ok && r.data.ok ? t('peopleGone.done', { name: shownName(r.data.name) }) : eraseRefusal(r)
+        await Promise.all([loadRemoved(), loadTeam()])
+      } catch {
+        said = t('team.actionFailed')
+      }
+      if (!same()) return
+      if (personOpen === 'removed' && removedPeople && !removedPeople.people.length) showPeopleList()
+      done()
+      keepPersonFocus()
+      showToast(said)
+    },
+  })
+}
+
 // ── Moving around ─────────────────────────────────────────────────────────
+
+const personPageTitle = () => ({ add: 'people-add-title', removed: 'people-gone-title' }[personOpen] || 'people-one-title')
 
 function openPerson(id) {
   personOpen = id
+  if (id === 'removed') void loadRemoved()
   renderPeople()
-  document.getElementById(id === 'add' ? 'people-add-title' : 'people-one-title').focus()
+  document.getElementById(personPageTitle()).focus()
 }
 
 function closePerson() {
   const from = personOpen
   showPeopleList()
-  document.getElementById(from === 'add' ? 'people-add-btn' : `person-line-${from}`)?.focus()
+  document.getElementById({ add: 'people-add-btn', removed: 'person-gone' }[from] || `person-line-${from}`)?.focus()
 }
 
 /** Also on arriving at the tab: it starts with the list. */
@@ -387,7 +471,7 @@ function keepPersonFocus() {
   // Of a question that just closed, the browser takes the focus away only later.
   const closed = at?.closest?.('#confirm-dialog:not(.open)')
   if (at && at !== document.body && at.isConnected !== false && !closed) return
-  document.getElementById(personOpen === 'add' ? 'team-add-btn' : personOpen ? 'people-one-title' : 'team-page-title')?.focus()
+  document.getElementById(personOpen === 'add' ? 'team-add-btn' : personOpen ? personPageTitle() : 'team-page-title')?.focus()
 }
 
 /** The form for somebody new, also from Family Controls. */
@@ -417,6 +501,9 @@ function openLocker(id, part) {
 function forgetPeople() {
   personOpen = ''
   teamMay = null
+  removedPeople = null
+  teamRemoved = 0
+  document.getElementById('people-gone-body').innerHTML = ''
   for (const id of ['people-find', 'team-one-find', 'locker-find', 'all-lockers-find']) document.getElementById(id).value = ''
   forgetAllLockers()
   forgetLockerPage()

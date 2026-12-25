@@ -442,6 +442,9 @@ function settingsIsReader() {
 /** The same, known from sign-in on: they are not sent to ask for what only the owner or an admin gets. */
 const roleOnlyReads = () => typeof teamMay !== 'undefined' && !!teamMay && teamMay.length > 0 && !teamMay.includes('run')
 
+/** Known not to be the owner, so what only the owner gets is not asked for. Not known yet, or not said by an older Worker, is no. */
+const knownNotOwner = () => roleOnlyReads() || settingsStatusState === 'refused' || (!!settingsMe && settingsMe.settingsOwner === false)
+
 /** A log was refused to somebody whose role reads it: it may have ended while the page was open, which reading Settings again finds out. */
 function logRefused(status) {
   if ((status === 403 || status === 404) && roleOnlyReads()) void loadSettingsStatus()
@@ -483,7 +486,7 @@ function renderSettingsBadges() {
   for (const [id, on] of Object.entries(needs)) {
     const badge = document.getElementById(`settings-badge-${id}`)
     if (!badge) continue
-    badge.textContent = t('settingsPage.setUp')
+    badge.textContent = t('settingsPage.upkeepBadge')
     badge.hidden = !on
   }
   for (const [state, ids] of Object.entries(SETTINGS_STATUS_PARTS)) {
@@ -556,6 +559,8 @@ function renderSettingValue(name) {
   for (const [id, names] of [['settings-signin-save', SETTINGS_SIGN_IN_NAMES], ['settings-google-save', SETTINGS_GOOGLE_NAMES]]) {
     const save = names.includes(name) && document.getElementById(id)
     if (save) save.hidden = names.every((other) => (document.getElementById(`settings-field-${other}`) || {}).hidden)
+    // One that ran out is there all the same: a new value for it is a repair.
+    if (save && names === SETTINGS_SIGN_IN_NAMES) save.disabled = typeof licenseWaits === 'function' && licenseWaits('PUT /settings/secrets/*') && names.some((other) => settingRowOf(other).source === 'none')
   }
   // Its page also says whether reports are on, and has a Save button of its own.
   if (name === 'SENTRY_DSN' && typeof renderErrorReports === 'function') renderErrorReports()
@@ -750,7 +755,7 @@ async function saveSettingValues(names, errorId, given) {
     let res = null
     let data = null
     try {
-      res = await fetch(`${WORKER_URL}/settings/secrets/${name}`, {
+      res = await fetch(`${WORKER_URL}/settings/secrets/${encodeURIComponent(name)}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH_TOKEN}` },
         body: JSON.stringify({ value }),
@@ -807,6 +812,7 @@ function forgetTypedSettings() {
 }
 
 function saveSignInSetup() {
+  if (document.getElementById('settings-signin-save').disabled) return // Enter in a field comes here too.
   return saveSettingValues(SETTINGS_SIGN_IN_NAMES, 'settings-signin-error')
 }
 
@@ -844,7 +850,7 @@ function clearSettingValue(name) {
     onConfirm: async (_checked, done) => {
       const same = orgSamePerson()
       try {
-        const res = await fetch(`${WORKER_URL}/settings/secrets/${name}`, { method: 'DELETE', headers: { Authorization: `Bearer ${AUTH_TOKEN}` } })
+        const res = await fetch(`${WORKER_URL}/settings/secrets/${encodeURIComponent(name)}`, { method: 'DELETE', headers: { Authorization: `Bearer ${AUTH_TOKEN}` } })
         const data = await res.json().catch(() => null)
         if (!same()) return done()
         if (!res.ok || !data || !data.ok) throw new Error((data && signInRefusal(data.code, data.error)) || t('team.actionFailed'))
@@ -947,7 +953,7 @@ function backupTokenRow(token) {
       : t('settingsPage.tokenNeverUsed')
   const revoke = token.revokedAt
     ? ''
-    : `<button class="digest-btn danger" type="button" onclick="revokeBackupToken('${escAttr(token.id)}')">${escHtml(t('settingsPage.tokenRevoke'))}</button>`
+    : `<button class="digest-btn danger" type="button" data-onclick="revokeBackupToken('${escAttr(token.id)}')">${escHtml(t('settingsPage.tokenRevoke'))}</button>`
   return `<div class="team-open-row"><i class="ti ti-key"></i><span>${escHtml(token.name)}<span class="digest-note settings-token-meta">${escHtml(teams)} · ${escHtml(when)}</span></span>${revoke}</div>`
 }
 
@@ -1220,7 +1226,7 @@ function scriptKeyRow(key) {
   ]
   const off =
     live && scriptKeysCanChange
-      ? `<button class="digest-btn danger" type="button" aria-label="${escAttr(t('settingsPage.keySwitchOffNamed', { name: key.name }))}" onclick="switchOffScriptKey('${escAttr(key.id)}')">${escHtml(t('settingsPage.keySwitchOff'))}</button>`
+      ? `<button class="digest-btn danger" type="button" aria-label="${escAttr(t('settingsPage.keySwitchOffNamed', { name: key.name }))}" data-onclick="switchOffScriptKey('${escAttr(key.id)}')">${escHtml(t('settingsPage.keySwitchOff'))}</button>`
       : ''
   const line = (parts) => `<span class="digest-note settings-token-meta">${escHtml(parts.filter(Boolean).join(' · '))}</span>`
   return `<div class="team-open-row"><i class="ti ti-key"></i><span>${escHtml(key.name)}${line(about)}${line(when)}</span>${off}</div>`

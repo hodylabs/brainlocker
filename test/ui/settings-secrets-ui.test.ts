@@ -282,7 +282,7 @@ describe("notifications, as the owner", () => {
     }
     const d = await notifications(worker("member"));
     expect(d.el("notifications-toggle-btn").textContent).not.toBe("");
-    expect(HTML).toMatch(/id="settings-webhooks-open"[^>]*onclick="showSettingsSection\('teams'\)"/);
+    expect(HTML).toMatch(/id="settings-webhooks-open"[^>]*data-onclick="showSettingsSection\('teams'\)"/);
   });
 });
 
@@ -365,7 +365,8 @@ describe("review fixes", () => {
     expect([same.el("settings-callback").textContent, same.el("settings-callback-also").hidden]).toEqual([`${ORIGIN}/sign-in/callback`, true]);
     const other = "https://brain2.example";
     const byPath = worker("owner");
-    const d = await bootDashboard({ stored: { sb_url: other, sb_token: "tok" }, answer: (r) => byPath({ ...r, path: new URL(r.url).pathname }) });
+    const d = await bootDashboard({ stored: { sb_url: ORIGIN, sb_token: "tok" }, answer: (r) => byPath({ ...r, path: new URL(r.url).pathname }) });
+    d.run(`WORKER_URL = "${other}"`);
     await d.ctx.openSettings("sign-in");
     await settle();
     expect(d.el("settings-callback").textContent).toBe(`${ORIGIN}/sign-in/callback`);

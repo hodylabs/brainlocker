@@ -254,10 +254,10 @@ const sheetOpen = (h: any) => el(h, "confirm-dialog").classList.contains("open")
 describe("keyboard", () => {
   it("Tab reaches the picker and the name field, in visual order, and skips what is disabled", async () => {
     const h: any = await open();
-    h.ctx.document.querySelector = () => ({
-      style: { display: el(h, "team-delete-extra").style.display },
-      querySelectorAll: () => [el(h, "team-delete-target"), el(h, "team-delete-name")],
-    });
+    h.ctx.document.querySelectorAll = () => [
+      { style: { display: "none" }, querySelectorAll: () => [el(h, "backup-key")] },
+      { style: { display: el(h, "team-delete-extra").style.display }, querySelectorAll: () => [el(h, "team-delete-target"), el(h, "team-delete-name")] },
+    ];
     h.ctx.openTeamPane("ws-b");
     h.ctx.openTeamDelete();
     const order = () => h.ctx.confirmFocusables();

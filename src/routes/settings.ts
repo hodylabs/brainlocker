@@ -22,7 +22,7 @@ import { clearSetting, getSettings, resetSettingsKey, saveSetting, settingsState
 import { sendTestEmail } from "./notifications";
 
 const PREFIX = "/settings/secrets/";
-const notFound = () => new Response("Not found", { status: 404 });
+export const notFound = () => new Response("Not found", { status: 404 });
 
 const SSO_NAMES: readonly string[] = ["OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET"] satisfies SettingName[];
 const GOOGLE: readonly string[] = GOOGLE_NAMES;

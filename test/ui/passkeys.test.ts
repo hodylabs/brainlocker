@@ -189,6 +189,14 @@ describe("Settings > Sign-in", () => {
     expect(d.toasts.at(-1)!.message).toBe("Passkey removed");
   });
 
+  it.each([["en", "This is your last way in. Make a passkey or connect single sign-on first."], ["it", "Questo è il tuo ultimo modo per entrare. Prima crea una passkey o collega il single sign-on."]] as const)("says that it is the last way in, in %s, and keeps it in the list", async (locale, said) => {
+    const d = await open(listing({}, (r) => (r.path === "/sign-in/passkey/remove" ? { status: 409, body: { ok: false, error: "This is your last way in. Make a passkey or connect single sign-on first.", code: "your_last_way_in" } } : undefined)), { locale });
+    d.ctx.removePasskey("k1");
+    await d.confirm();
+    expect(d.toasts.at(-1)!.message).toBe(said);
+    expect(d.el("settings-passkeys-list").innerHTML).toContain("Laptop");
+  });
+
   it("does not open the question while another change is being saved, and says so", async () => {
     const d = await open(listing());
     d.ctx.renamePasskey("k1");
@@ -200,11 +208,10 @@ describe("Settings > Sign-in", () => {
     await saving;
   });
 
-  it("shows nothing when the dashboard talks to another address", async () => {
+  it("sends a token kept for another address nowhere, and says where to go", async () => {
     const d = await boot(listing(), { stored: { sb_url: "https://alias.example", sb_token: "tok" } });
-    await d.ctx.loadPasskeys();
-    expect(d.el("settings-passkeys").hidden).toBe(true);
-    expect(d.paths()).not.toContain("/sign-in/passkey/list");
+    expect(d.sent.filter((r: any) => JSON.stringify(r.headers ?? {}).includes("tok"))).toEqual([]);
+    expect([d.run("AUTH_TOKEN"), d.el("auth-url").value, d.el("auth-error").textContent]).toEqual(["", "https://alias.example", "Open Brain Locker at that address: "]);
   });
 });
 

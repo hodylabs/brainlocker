@@ -36,6 +36,34 @@ npm run deploy
 
 The third line prints your **setup code**. Keep it for a moment, and paste it when the fourth line asks for a value. If that line asks whether to create a new Worker, answer yes. The last line prints the address of your Brain Locker.
 
+### Keep the database in the EU or the US
+
+Cloudflare puts a new database near you, but it promises no region unless you ask for one. You can ask **only before the first `npm run deploy`**, and only from your own computer: Cloudflare's button makes the database at once and cannot ask. After that a database cannot be moved. You would need a new Brain Locker, and would restore a backup there.
+
+1. After `npm install`, make the store for keys and sign-ins. Use `us` in place of `eu` for the United States: `npx wrangler kv namespace create brainlocker-keys --jurisdiction=eu`. It prints an `id`. If it asks whether to add this to your configuration, answer no.
+2. Open `wrangler.jsonc` in the folder with the code. Add `"jurisdiction"` to the database and that `id` to the store, so that the two parts look like this:
+
+```jsonc
+"d1_databases": [
+	{ "binding": "DB", "database_name": "brainlocker-db", "jurisdiction": "eu" }
+],
+"kv_namespaces": [
+	{ "binding": "OAUTH_KV", "id": "THE-ID-FROM-STEP-1" }
+],
+```
+
+3. Go on with `npm run vectors:create` and the lines after it.
+4. See what Cloudflare says: `npx wrangler d1 info brainlocker-db --json` names the `jurisdiction`. Brain Locker cannot ask Cloudflare for it, so Settings does not show it.
+
+**This is about the database, not about everything.** Outside that region there can still be:
+
+- **the search index**, which holds the notes as numbers and their full text. Cloudflare has no region to choose for it
+- **AI work**, such as sorting, search by meaning and chat, which gets the text it works on
+- **Brain Locker itself**, which runs in the Cloudflare data center near whoever uses it, wherever that is
+- **Cloudflare's logs**, and short-lived copies of what is in the store for keys and sign-ins
+
+**Not tried for real yet:** this was built from Cloudflare's description (read on 2026-12-24) and from its command line tool, but no Brain Locker was set up this way. Look at step 4 before you save notes.
+
 ## 2. Create your passkey
 
 1. Open your address with `/setup` at the end.

@@ -109,7 +109,7 @@ While a hold stands:
 - A note under it cannot leave for a locker that the hold does not cover, or for My Locker.
 - A shared locker with something under a hold in it cannot be deleted. If a hold starts while a locker is being deleted, the rest of it waits, and the page of the hold says so.
 - A locker with something under a hold in it cannot be [merged into another](lockers.md#merge-two-lockers).
-- A person under a hold cannot be removed. You can suspend them.
+- A person under a hold cannot be removed. You can suspend them. If they were removed before, their name and address [cannot be erased](teams-and-approvals.md#erase-a-removed-persons-name).
 
 To end it, open the hold and choose **End**. This alone deletes nothing. From then on the usual cleanup goes on, so notes that are long in the trash can go that night.
 

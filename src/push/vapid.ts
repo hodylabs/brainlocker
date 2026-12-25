@@ -1,17 +1,15 @@
 /**
- * One VAPID (RFC 8292) P-256 key pair for the whole deployment, generated on
- * first need and stored in the night-summary KV namespace (OAUTH_KV) as JWK —
- * NOT per workspace. Self-hosted zero-config is the point: there is nothing
- * to configure, and every subscriber shares one application-server identity.
- * The private key lives in KV in the clear, the same trust boundary this
- * Worker already gives AUTH_TOKEN and every OAuth secret.
+ * One VAPID (RFC 8292) P-256 key pair for the whole deployment, made on first need, NOT per workspace. Self-hosted
+ * zero-config is the point: there is nothing to configure, and every subscriber shares one application-server identity.
  *
- * The same key pair also serves as the RFC 8291 message-encryption ECDH key
- * (src/push/crypto.ts) — see that module's comment for why reusing one static
- * key across subscribers and messages is an accepted simplification.
+ * The pair is sealed in D1 beside the saved settings, whose key is in KV (src/settings/secrets.ts). KV holds the public
+ * half alone. Up to 0.6.0 it held both in the clear; such a pair moves at its next use, so every device keeps working.
+ * An older version finds no private half there and sends nothing. It must not find the entry gone: it would then make a
+ * new pair, and every device would have to turn notifications on again.
  */
 import type { Env } from "../env";
 import { resolveConfig } from "../config";
+import { madeOnce } from "../settings/secrets";
 import { fromBase64Url, toBase64Url } from "./base64url";
 import { signVapidJwt } from "./crypto";
 
@@ -29,7 +27,7 @@ export interface VapidKeys {
   privateKeyRaw: Uint8Array;
 }
 
-async function generateAndStore(env: Env): Promise<StoredVapidKeys> {
+async function generate(): Promise<StoredVapidKeys> {
   // `as CryptoKeyPair`: the ECDSA overload of generateKey is otherwise
   // ambiguous with the symmetric-algorithm one in this project's lib target.
   const keyPair = await crypto.subtle.generateKey(
@@ -37,21 +35,50 @@ async function generateAndStore(env: Env): Promise<StoredVapidKeys> {
   ) as CryptoKeyPair;
   const publicKeyRaw = new Uint8Array(await crypto.subtle.exportKey("raw", keyPair.publicKey) as ArrayBuffer);
   const privateJwk = (await crypto.subtle.exportKey("jwk", keyPair.privateKey)) as JsonWebKey;
-  const stored: StoredVapidKeys = { publicKey: toBase64Url(publicKeyRaw), privateKey: privateJwk.d! };
-
-  await env.OAUTH_KV.put(VAPID_KV_KEY, JSON.stringify(stored));
-  // Two isolates can race this on the very first push feature use. Re-reading
-  // after the write is not a full fix for KV's eventual consistency across
-  // colos, but it converges same-colo races onto whichever put landed last
-  // rather than this isolate blindly trusting its own generation.
-  const settled = await env.OAUTH_KV.get(VAPID_KV_KEY);
-  return settled ? (JSON.parse(settled) as StoredVapidKeys) : stored;
+  return { publicKey: toBase64Url(publicKeyRaw), privateKey: privateJwk.d! };
 }
 
-export async function getOrCreateVapidKeys(env: Env): Promise<VapidKeys> {
-  const existing = await env.OAUTH_KV.get(VAPID_KV_KEY);
-  const stored = existing ? (JSON.parse(existing) as StoredVapidKeys) : await generateAndStore(env);
-  return { publicKeyRaw: fromBase64Url(stored.publicKey), privateKeyRaw: fromBase64Url(stored.privateKey) };
+/**
+ * Every message asks for the pair, so an isolate keeps it for a minute, and a failure too: one run sends to many devices.
+ * Longer, and it would sign with an old one after the settings key was reset. A result, not a promise: that belongs to its request.
+ */
+const KEEP_MS = 60_000;
+const kept = new WeakMap<object, { keys?: VapidKeys; error?: unknown; until: number }>();
+
+/** `fresh` for a device that subscribes: with a pair from before a reset it would never get a message. */
+export async function getOrCreateVapidKeys(env: Env, fresh = false): Promise<VapidKeys> {
+  const here = kept.get(env.OAUTH_KV);
+  if (!fresh && here && here.until > Date.now()) {
+    if (here.keys) return here.keys;
+    throw here.error;
+  }
+  const keep = (what: { keys: VapidKeys } | { error: unknown }) => kept.set(env.OAUTH_KV, { ...what, until: Date.now() + KEEP_MS });
+  try {
+    const keys = await load(env);
+    keep({ keys });
+    return keys;
+  } catch (error) {
+    keep({ error });
+    throw error;
+  }
+}
+
+async function load(env: Env): Promise<VapidKeys> {
+  const inKv = JSON.parse((await env.OAUTH_KV.get(VAPID_KV_KEY)) ?? "null") as Partial<StoredVapidKeys> | null;
+  const plain = inKv?.publicKey && inKv.privateKey ? (inKv as StoredVapidKeys) : null;
+  let pair: StoredVapidKeys;
+  try {
+    pair = JSON.parse(await madeOnce(env, VAPID_KV_KEY, async () => JSON.stringify(plain ?? await generate()))) as StoredVapidKeys;
+  } catch (e) {
+    // It cannot be sealed just now: notifications go on, and the next use tries again.
+    if (!plain) throw e;
+    pair = plain;
+  }
+  if (pair !== plain && (inKv?.privateKey || inKv?.publicKey !== pair.publicKey)) {
+    await env.OAUTH_KV.put(VAPID_KV_KEY, JSON.stringify({ publicKey: pair.publicKey }))
+      .catch(() => console.error("The notification key could not be taken out of KV; the next use tries again"));
+  }
+  return { publicKeyRaw: fromBase64Url(pair.publicKey), privateKeyRaw: fromBase64Url(pair.privateKey) };
 }
 
 /**

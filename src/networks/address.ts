@@ -56,6 +56,10 @@ export function parseRange(text: string): Range | null {
 export const covers = (range: Range, at: Address): boolean =>
   range.bits === at.bits && range.value >> BigInt(range.bits - range.prefix) === at.value >> BigInt(range.bits - range.prefix);
 
+/** What one home or company has: a single IPv4 address, or the /64 of an IPv6 one, inside which anybody can take a new address at will. */
+export const showSubscriber = (at: Address): string =>
+  show(at.bits === 32 ? at : { bits: 128, value: (at.value >> 64n) << 64n, prefix: 64 });
+
 export function show({ bits, value, prefix = bits }: Address & { prefix?: number }): string {
   const text = bits === 32
     ? [24n, 16n, 8n, 0n].map((n) => (value >> n) & 255n).join(".")

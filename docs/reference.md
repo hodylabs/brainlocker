@@ -32,7 +32,7 @@ npx wrangler secret put SETUP_CODE
 npm run deploy
 ```
 
-[Getting started](help/getting-started.md) explains each line and the first sign-in. Brain Locker uses one Worker, a D1 database, a Vectorize index (512 numbers per vector, cosine), a KV namespace and Workers AI. The names are in [`wrangler.jsonc`](../wrangler.jsonc). It makes and updates its database tables by itself.
+[Getting started](help/getting-started.md) explains each line and the first sign-in. Brain Locker uses one Worker, a D1 database, a Vectorize index (512 numbers per vector, cosine), a KV namespace and Workers AI. The names are in [`wrangler.jsonc`](../wrangler.jsonc). It makes and updates its database tables by itself. To keep the database in the EU or the US, [choose that before the first deploy](help/getting-started.md#keep-the-database-in-the-eu-or-the-us).
 
 To check a deployment, use a [script key](help/script-keys.md) that may add notes:
 
@@ -84,7 +84,7 @@ The button copies the code into a repository of your own. Cloudflare deploys eve
 On GitLab, or if you like a terminal better, do the same with commands. You need git and Node.js 22.19 or newer. Download a backup first, in **Settings > Backup > Download everything**. Then, in a folder with your copy (`git clone`), with the number of the [newest release](https://github.com/hodylabs/brainlocker/releases) in the first line:
 
 ```bash
-TAG=v0.6.0
+TAG=v0.7.0
 git fetch --no-tags https://github.com/hodylabs/brainlocker.git "+refs/tags/$TAG:refs/brainlocker/release" +refs/heads/main:refs/brainlocker/main &&
 RELEASE=$(git rev-parse --verify "refs/brainlocker/release^{commit}") &&
 git merge-base --is-ancestor "$RELEASE" refs/brainlocker/main &&
@@ -127,7 +127,7 @@ Set one with `npx wrangler secret put NAME`. None is needed to deploy, but witho
 
 A Cloudflare secret always wins over a value saved in Settings. The page then says **Set in Cloudflare**.
 
-Values saved in Settings are encrypted in the database with a key kept in KV. They are never in an export and never shown again. If that key is lost, the owner chooses **Reset saved keys** in **Settings > Sign-in** and enters the values again.
+Values saved in Settings are encrypted in the database with a key kept in KV. They are never in an export and never shown again. If that key is lost, the owner chooses **Reset saved keys** in **Settings > Sign-in** and enters the values again. The key that signs notifications is among them and is then made anew, so everybody turns notifications off and on again on each device.
 
 | Request | What it does | Who |
 | --- | --- | --- |
@@ -155,6 +155,7 @@ Most of these have a switch in **Settings**. The API can change all of them:
 | `AI_DAILY_LIMIT_NEURONS` | `8000` | That number. `0` is no limit |
 | `SECRET_CHECK` | `on` | Refuse text with a password or key in it: see [the credential check](#the-credential-check) |
 | `AUTO_REWRITE_SIMILAR` | `off` | `on` lets a model merge, replace or close older notes when a similar one is saved. It can mix up notes about different things |
+| `NOTICE_CONTRADICTIONS` | `off` | `on` names an older, very close note when a new one is saved, and lists pairs that may disagree on Home: see [Notes that may disagree](#notes-that-may-disagree) |
 | `TEAM_INSIGHTS` | `off` | Weekly insights over the shared lockers too. With several, each week serves one |
 | `EMAIL_PROVIDER` | `off` | `resend`, `smtp2go` or `cloudflare` |
 | `EMAIL_FROM` | empty | The sender, on a domain you verified with that provider |
@@ -169,6 +170,19 @@ Most of these have a switch in **Settings**. The API can change all of them:
 The other names in `defaults` tune search and the choice of AI models. [`src/config.ts`](../src/config.ts) explains each one. For a model only the form of the name is checked, like `@cf/openai/gpt-oss-120b`, not whether Cloudflare has it. If you change `EMBEDDING_MODEL`, `EMBEDDING_DIM` must match it and the index, and search must be [rebuilt](#rebuild-search).
 
 The shared lockers are opened and closed with [`POST /lockers/switch`](#lockers-and-teams), not here.
+
+### Notes that may disagree
+
+Off by default (`NOTICE_CONTRADICTIONS`, or the switch in **Settings > Data and retention > AI use**). It changes no note by itself.
+
+- **On saving.** If a current note in the same locker has a closeness of 0.85 or more, the answer names the closest one. `remember` says so in its text, `POST /capture` in `close_note` (`id`, `text`, `created_at`). No model is asked. A script key that can only save is not told.
+- **At night.** Each such pair waits for the night. A model gets up to 20 pairs, one question each. A pair counts only if the model quotes different words from each note that are really there. Nothing else the model writes is stored or shown. It reads the first 2,000 characters of each note, as they are written in JSON. With the default model it takes about 13 AI units a pair, 50 with two long notes in English, and 316 with the densest text we could make. It waits when 70% of the daily limit is used, or 10% by this check alone, and can go past that by one pair. An answer that cannot be read is asked for again, three nights in a row at most.
+- **On Home.** `GET /brief` has `contradictions` (`total`, and two `items` with `id`, `version`, `older` and `newer`). It shows a pair only to somebody who may change both notes now. In a shared locker that is an admin or the author of both, as far as the locker's own rules allow it. The access log names the shared notes that Home showed.
+- **The answer.** `POST /contradictions/answer` `{ "id": 1, "answer": "newer", "version": "..." }`, signed in or with a token, not with a script key. `newer` gives the older note an end date, the day the newer one starts. `older` marks the newer one as deprecated. Both are taken back with `POST /undo` on the note in `retired`. `both` changes no note and the pair is never asked about again, `ask_again` takes that back and needs no `version`. `version` is the one that came with the pair you read. If a note has changed since, the answer is `409` with the code `changed`, nothing is done, and `pair` has both notes as they are now, with their `version`. Without `pair`, there is nothing to decide any more, or it is not yours to decide.
+
+Left out: held notes, ended or deprecated ones, notes that wait for an approver, digests and insights, prompt capsules, two notes with different projects, and closed lockers. Imports, connected apps that sync, and edits do not start a check. A pair that was edited after the check is asked about again. A new pair waits 30 days at most.
+
+What we measured on 2026-12-24 with the default models, on made-up notes only: of 30 pairs written to disagree, 26 were recognised and 23 were also close enough to be asked about. Of 40 pairs that are similar but agree, none was listed. Among 1,423 everyday notes 28 pairs were close enough, 2 were listed, and neither really disagreed. The question was tuned on 1,000 of those notes, not on the pairs.
 
 ### The license of a company
 
@@ -187,7 +201,7 @@ A company where 5 or more people can sign in needs a license. Everybody who can 
 
 | Request | What it does | Who |
 | --- | --- | --- |
-| `GET /license` | `state` (`not_needed`, `licensed`, `reminder`, `frozen`), `usedBy` (`family`, `company`, `unsaid`), and for a company `people`, `freeBelow`, `daysLeft`, `clockWrong`, `license` and `deployment`, the ID | Owner and admins |
+| `GET /license` | `state` (`not_needed`, `licensed`, `reminder`, `frozen`), `usedBy` (`family`, `company`, `unsaid`), and for a company `people`, `freeBelow`, `daysLeft`, `clockWrong`, `license` and `deployment`, the ID. While `frozen` also `waits`: the routes that may refuse something new now | Owner and admins |
 | `PUT /license` `{ "license": "BL1...." }` | Enter one. With `"check": true` it answers what the license says and saves nothing. Refused with `license_unreadable`, `license_newer`, `license_ended` or `license_elsewhere` (it is for another deployment: `for` and `here` are the two IDs) | Owner and admins |
 
 ### The credential check
@@ -256,6 +270,7 @@ Off until the owner turns them on, with one switch for all of them (`on`) and on
 | `POST /team/members/token` `{ "id": "<user id>" }` | Reset a person's token. Their passkeys, links, sessions, script keys and backup tokens end with it; the owner keeps their passkeys and link | Admin. Not your own with a stored token, if you have another way to sign in or an open invite: `403`, code `own_sign_in`. The same goes for a new `email` of your own in `POST /team/profile`, and for `POST /team/members/suspend` with your own ID |
 | `POST /team/members/unlink` `{ "id": "<user id>" }` | Remove a person's passkeys and their link with Google or single sign-on, and end their sessions | Admin. Not your own with a stored token: `403`, code `own_sign_in` |
 | `POST /sign-in/google/link`, `POST /sign-in/link` | Start linking Google, or single sign-on, to your own account. Answers with the address to go to. One of each: `409`, code `already_linked`. If the rules below do not allow Google: `403`, code `not_beside_sso` or `google_domain` | Anyone signed in to the dashboard, or the owner with `AUTH_TOKEN`; any other token gets `403`, code `sign_in_first` |
+| `POST /sign-in/passkey/remove` `{ "id": "<passkey id>" }` | Remove one passkey of your own. Ends your sessions with a passkey and the AI apps approved with this one. If you would have no way in left: `409`, with the same codes as the next one | Anyone signed in to the dashboard with a passkey, Google or single sign-on, or the owner with `AUTH_TOKEN` |
 | `POST /sign-in/remove-one` `{ "way": "google" }` | Remove one link of your own. Ends the sessions and AI apps that came through it, and nothing else. `"way": "sso"` is only for the owner, else `403`, code `sso_by_admin`. The owner keeps a way in, as with the switches below: `409`, code `last_way_in`, `sign_in_with_link` or `sso_required`. Anybody else gets `409`, code `your_last_way_in`, if they would have none left | Anyone signed in to the dashboard, or the owner with `AUTH_TOKEN` |
 | `GET /sign-in/apps`, `POST /sign-in/apps/disconnect` `{ "id": "<id>" }` | List your own connected AI apps, page by page (`?after=`), or disconnect one. `mayReturn: true` in the answer: the connection is deleted, but the database could not save that, so a refresh under way could bring the app back | Anyone signed in to the dashboard with a passkey, Google, single sign-on or a code by email, not with a token |
 | `POST /oauth/revoke-all` | Disconnect every AI app. The line in the activity log, `all_apps_disconnected`, comes first and says that it was asked for. If some stayed, a second one has `"incomplete": true`. If it cannot be written, the apps are disconnected all the same and the answer has `"logged": false` | Owner |
@@ -389,7 +404,14 @@ An AI app registers by itself before anybody signs in, so anybody who knows your
 
 - At most 200 new apps a day for the whole Brain Locker, counted from midnight UTC. After that new apps have to wait until the next day. Connected apps keep working.
 - An app nobody approved is forgotten after 7 days. An approved one stays, also after you disconnect it.
-- Optional: a limit per address with Cloudflare's [rate limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/). Add `"ratelimits": [{ "name": "REGISTER_LIMIT", "namespace_id": "1001", "simple": { "limit": 5, "period": 60 } }]` to `wrangler.jsonc` and deploy. It is not there by default, because Cloudflare does not say whether it works on the free plan and with the deploy button.
+- Optional: a limit per address with Cloudflare's [rate limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/). Add `"ratelimits": [{ "name": "REGISTER_LIMIT", "namespace_id": "1001", "simple": { "limit": 5, "period": 60 } }]` to `wrangler.jsonc` and deploy. It is not there by default, because Cloudflare does not say whether it works on the free plan and with the deploy button. An IPv6 address counts by its first 64 bits, which is what one home or company has.
+
+## Failed sign-ins
+
+- **An old key or token that keeps trying** does not cost database reads for ever. After 50 refusals in a minute of the same key on the same route, the same `401` comes from memory for a minute, then the database is asked again. Those answers are not counted as failed sign-ins, so the number in a warning about [odd activity](#warnings-about-odd-activity) can be lower than what was tried. The warning itself still comes: it needs 50 in an hour. A key that starts to work again, such as after an admin restores somebody, may have to wait for up to a minute. Each running copy of the Worker counts by itself.
+- **Nobody is refused because of their internet address.** An office, a school or a mobile network shares one, so one old app there, or somebody who fails on purpose, would keep everyone else out.
+- **Guessing:** tokens, script keys and invites that Brain Locker makes are random and too long to guess. Emailed codes have [their own limits](#codes-by-email). `AUTH_TOKEN` is the one value you choose yourself: use at least 32 random characters.
+- **Floods:** every request counts toward the 100,000 a day of Cloudflare's free plan, also a refused one, and nothing in Brain Locker can change that. With your own domain you can add a [rate limiting rule](https://developers.cloudflare.com/waf/rate-limiting-rules/) at Cloudflare, which stops requests before they get here. It counts by internet address, so set it high enough for everybody who shares one.
 
 ## Email
 
@@ -408,7 +430,7 @@ An identity provider such as Microsoft Entra ID or Okta can add people here and 
 | --- | --- |
 | Adds a person | They become a plain member. An admin still sends them a sign-in invite. Without an address the dashboard asks them for one |
 | Finds someone by email who is here already | It looks after them from then on, admins included |
-| Changes a name or email | Changed here too. The old address gets a mail about it, if email is set up. With another address, unused invites for them end. The event `member_profile_updated` then has their number as `invites`. An address that is missing or empty, also in a `PUT`, leaves the one here, and the answer has the address that is stored |
+| Changes a name or email | Changed here too, but not the name of an account that was here first and that the owner has not [confirmed](#groups-that-give-lockers): that one changes in the person's own Settings, or by an admin with `POST /team/profile`. The old address gets a mail about it, if email is set up. With another address, unused invites for them end. The event `member_profile_updated` then has their number as `invites`. An address that is missing or empty, also in a `PUT`, leaves the one here, and the answer has the address that is stored |
 | Switches someone off | Suspended: sessions and passkeys end, and their tokens and AI apps stop |
 | Switches them on again | Restored, but only if the sync suspended them. They need a new invite if they used a passkey |
 | Deletes someone | Suspended and hidden from the provider. Their notes stay until an admin removes the person |
@@ -463,7 +485,7 @@ Account sync is built and tested against what Microsoft and Okta document, not y
 | `PATCH /siem/streams/ID` `{ "enabled": false }` | Pause it, or go on from where it stopped. A batch already on its way still arrives | Owner |
 | `DELETE /siem/streams/ID` | Remove it, with its key | Owner |
 | `POST /siem/streams/ID/test` | Send one event called `log_stream_test`, at most one a minute | Owner |
-| `GET /siem/download?from=2026-01-01&to=2026-01-31&format=csv` | The log as a file, `csv` or `jsonl`, at most 31 days. A date alone is a whole day in UTC. Each download is in the activity log | Owner, [Auditor](#what-an-auditor-reads) |
+| `GET /siem/download?from=2026-01-01&to=2026-01-31&format=csv` | The log as a file, `csv` or `jsonl`, at most 31 days. A date alone is a whole day in UTC. Each download is in the activity log. When the last line has the ID `incomplete:…` and the event `download_incomplete`, the file stops early: ask again with the same `from`, `to` and `format`, and `after` with what `detail.after` says, for the rest | Owner, [Auditor](#what-an-auditor-reads) |
 | `GET /access-log?limit=50` | Who read or searched, newest first. Also takes `before` (the `next` of the page before), `person` (an ID) and `action` (`searched`, `read` or `exported`) | Admin, for the shared lockers they are in. The owner sees all, and an [Auditor](#what-an-auditor-reads) all without the words |
 | `GET /error-reports`, `POST /error-reports/test` | The state of the [error reports](help/logs.md#error-reports), and a test. The address is saved as [`SENTRY_DSN`](#secrets) | Admin, Owner |
 
@@ -595,6 +617,8 @@ These are the codes of a `409` that a script is most likely to see:
 | `POST /team/members/let-in` `{}` | Let in everybody the directory added while new people waited for a [license](#the-license-of-a-company). Answers how many as `let_in` | Admin |
 | `POST /team/members/role` `{ "id": "<user id>", "role": "admin" }` | Make a person an `admin`, an `auditor` or a `people` manager, or a `member` again. Says which lockers they now own, and how many backup tokens ended. `invites_ended` counts unused invites: for a new admin those that others than the owner made for them, for an Auditor or People manager all of those for them, for a member those they made. `made_invites_ended` is always the number they made. For an Auditor or People manager, sign-ins with a code by email end too, and new ones need `EMAIL_CODES` at `admins`. Unless they become a member, their token stops, and `needs_invite` says whether they have no other way to sign in. In a family, the two roles get `409`, code `roles_not_in_family`. Somebody suspended can only be made a `member`, else `409`, code `person_suspended` | Owner, signed in |
 | `GET /team/activity` | What was changed in people and settings | Admin, [Auditor](#what-an-auditor-reads) |
+| `GET /team/members/removed` | People who were removed and still have a name here, the newest 200. `stops` says why the name cannot be erased now: `locker_waits`, `on_hold` or empty. `sync`: account sync is on | Admin |
+| `POST /team/members/erase` `{ "id": "<user id>" }` | Erase the name and email address of a removed person for good. The answer has their `name` from then on, such as `Removed person 3`. Refused with a code: `not_removed`, `erased`, `locker_waits`, `on_hold`. The activity log gets `member_erased` | Admin |
 
 An admin who is in a team counts as its owner. An admin who is not in it does not, and gets "not found" like anyone else.
 
@@ -606,7 +630,7 @@ Only while signed in with a passkey or single sign-on, and only with `GET`. Not 
 
 | Request | What is in it |
 | --- | --- |
-| `GET /team/members` | `userId`, `name`, `email`, `role`, `suspended`, `lastUsedAt`, `passkeys` (how many) and `signIn` of each person |
+| `GET /team/members` | `userId`, `name`, `email`, `role`, `suspended`, `lastUsedAt` (`null` when nothing says when), `seen` (they signed in at least once), `passkeys` (how many) and `signIn` of each person |
 | `GET /team/activity` | `at`, `kind`, `event`, `actor`, `subject`, `locker` (its name) and `detail`. `entryId` and `title` are always `null`. A line about a note only from a locker they are in. No lines of a family, none about a legal hold, and none of a My Locker. Of a locker that is deleted only what happened to the locker itself |
 | `GET /access-log` | Every line, with `words` always `null` and `notes` empty. `count` leaves out My Locker, and is `null` when only that was read |
 | `GET /siem/download` | The same as a file. It breaks off if the role ends meanwhile |
@@ -864,11 +888,25 @@ One request handles 40 rows unless you set `limit`, at most 1000. It handles at 
 
 | Request | What it does | Who |
 | --- | --- | --- |
-| `GET /backup-storage` | Whether it is on, the last complete backup, what is running, and the last problem. Never a key | Admin |
-| `PUT /backup-storage` | Save it: `endpoint`, `region`, `bucket`, `folder`, `key_id`, `secret_key`, `every` (`day` or `week`), `lockers` (a list of IDs) and `my_locker` (`true` or `false`). Leave the two keys out to keep the saved ones | Owner |
+| `GET /backup-storage` | Whether it is on, the last complete backup, what is running, the last problem, and in `encrypted` the ID of the key the files are encrypted with, or `null`. Never a key | Admin |
+| `PUT /backup-storage` | Save it: `endpoint`, `region`, `bucket`, `folder`, `key_id`, `secret_key`, `every` (`day` or `week`), `lockers` (a list of IDs) and `my_locker` (`true` or `false`). Leave the two keys out to keep the saved ones. `encrypt` (`true` or `false`) with `encryption_key` encrypts the files. Leave out `encryption_key` to keep the saved one, and both to change nothing about it | Owner |
 | `POST /backup-storage/test` | Write one small file | Owner |
 | `POST /backup-storage/run` | Begin a backup now. The hourly work finishes it | Owner |
 | `DELETE /backup-storage` | Turn it off and forget the keys. The files stay | Owner |
+
+### An encrypted backup file
+
+[`scripts/open-backup.mjs`](../scripts/open-backup.mjs) opens one file or a whole folder with nothing but Node. This is all another program has to know:
+
+- **The key** is 32 random bytes. Written down it is 64 hex digits or base64.
+- **Two values come out of it**, each with HKDF-SHA-256 and an empty salt. With the info `brainlocker backup v1 files`: 32 bytes, the AES key. With the info `brainlocker backup v1 key id`: 8 bytes, which as 16 hex digits are the key's ID.
+- **The file** begins with one line of JSON that ends in a line break (byte 10). It has `brainlocker_encrypted_backup` (the version, `1`), `cipher` (`AES-256-GCM`), `key` (the ID of the key it needs), `iv` (12 bytes as hex, random for every file), `backup` (the name of the backup's folder) and `file` (the file's own name).
+- **Everything after that line** is the AES-256-GCM output: the encrypted text, then the tag of 16 bytes. The line itself, with its line break, is the additional data, so a change to it is noticed too.
+- **Inside** is the same JSON as in a file that is not encrypted.
+
+After opening, compare `backup` and `file` with where you found the file: a file in another's place opens, but says what it really is. `manifest.json.enc` lists the parts with the size and the SHA-256 of the encrypted files, so it shows a missing part and one from elsewhere.
+
+AES with a 256-bit key counts as safe against quantum computers too, and no public key is used here. The connection to your storage is another matter: it is as good as what Cloudflare and your provider agree on.
 
 ## Rebuild search
 

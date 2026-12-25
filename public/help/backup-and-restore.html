@@ -60,7 +60,7 @@
   <li>Choose a moment just before the problem began, and write it in UTC like this: <code>2026-01-31T09:00:00Z</code>. Put that same moment in place of <code>YOUR-MOMENT</code> in the next two steps.</li>
   <li>Check that Cloudflare still has that moment (this shows its bookmark, not your notes): <code>npx wrangler d1 time-travel info brainlocker-db --timestamp=&quot;YOUR-MOMENT&quot;</code></li>
   <li>Go back: <code>npx wrangler d1 time-travel restore brainlocker-db --timestamp=&quot;YOUR-MOMENT&quot;</code>. Write down the bookmark it prints: with it you can undo this.</li>
-  <li>Right after that, switch off old keys and sign-ins again, if you had done so since that moment. Until you do, they work. If that moment was before you made your passkey, you need a new setup code: see <a href="/help/signing-in#if-you-lost-every-passkey">Signing in</a>.</li>
+  <li>Right after that, switch off old keys and sign-ins again, if you had done so since that moment. Until you do, they work. If that moment was before the update to 0.7.0 or before the first notification after it, turn notifications off and on again on each device. If that moment was before you made your passkey, you need a new setup code: see <a href="/help/signing-in#if-you-lost-every-passkey">Signing in</a>.</li>
   <li>In the folder with the Brain Locker code, run <code>npm run deploy</code>.</li>
 </ol>
 <p>If your database has another name, use that one. The search index is separate and is not turned back, so some notes may be found by their words only. A connected app may ask you to connect it again: do that on its card, without disconnecting first. What is already synced stays. The steps to rebuild it are in <a href="/help/updating#rebuild-the-search-index">Updating</a>.</p>
@@ -69,7 +69,7 @@
 <h2 id="a-scheduled-backup-to-your-own-storage">A scheduled backup to your own storage</h2>
 <p>Brain Locker can write a backup to a storage bucket of yours once a day or once a week. It is made for storage that speaks the S3 API: Amazon S3, Cloudflare R2, Backblaze B2, Wasabi, or your own server if it is on the public internet. It is off until the owner sets it up, and only the owner can change it. Admins can see how it is doing, and an Auditor when the last one was.</p>
 <p><strong>What is in it:</strong> the lockers the owner picks, and the owner&#39;s own My Locker if they tick it. <strong>Nobody else&#39;s My Locker is ever in it</strong>, so everybody else still makes their own backup. Drafts, and skills that nobody approved yet, are left out.</p>
-<p><strong>Whoever can read the bucket can read the notes.</strong> The files are not encrypted by Brain Locker. Keep the bucket private.</p>
+<p><strong>Whoever can read the bucket can read the notes</strong>, unless you <a href="#encrypt-the-files">encrypt the files</a>. Keep the bucket private either way.</p>
 <h3 id="set-it-up">Set it up</h3>
 <ol>
   <li>Make a private bucket at your storage provider, only for this.</li>
@@ -87,10 +87,27 @@
   <li><strong>Wasabi:</strong> endpoint <code>s3.eu-central-1.wasabisys.com</code>, region <code>eu-central-1</code></li>
 </ul>
 <p>Do not use an Amazon bucket with Object Lock switched on by default: Amazon then asks for something Brain Locker does not send. A bucket in the same Cloudflare account as Brain Locker does not help you if you lose that account.</p>
+<h3 id="encrypt-the-files">Encrypt the files</h3>
+<p>It is off until you turn it on. Then every file is encrypted before it leaves Brain Locker.</p>
+<ol>
+  <li>In <strong>Settings &gt; Backup &gt; Backup to your own storage</strong>, press <strong>Set up</strong> or <strong>Change</strong>, and tick <strong>Encrypt the files before they leave</strong>.</li>
+  <li>Press <strong>Make a key</strong>. It is made in your browser. If your company makes its own keys, enter one: 256 random bits, as 64 digits and letters from 0 to 9 and a to f, or as base64. A password is refused.</li>
+  <li>Press <strong>Copy</strong> and store the key somewhere else than in the bucket, for example in a password manager. Then tick <strong>I have stored the key</strong> and press <strong>Save</strong>.</li>
+</ol>
+<p><strong>Without this key nobody can open the backup, us included.</strong> It is shown only that one time.</p>
+<p>What it protects, and what not:</p>
+<ul>
+  <li>Whoever can read the bucket sees when a backup was made, how many files it has, how big they are and which key they need (a short ID that gives nothing of the key away). No notes and no names.</li>
+  <li><strong>Whoever controls the Cloudflare account could still get at the key.</strong> It is kept there, encrypted like the other saved keys, so that the backup can run by itself. That person can read the notes in the database anyway.</li>
+  <li>A file that was cut off, changed, or put in the place of another is noticed when you open it. A file without <code>.enc</code> at the end of its name is not protected against changes.</li>
+  <li>Files that were in the bucket before you turned this on stay readable.</li>
+</ul>
+<p><strong>To change the key</strong>, press <strong>Change</strong>, then <strong>Use another key</strong>. Older files keep their old key, so keep that one as long as you keep them. Each file says which key it needs, and so does the screen. If another person becomes the owner, they enter a key of their own.</p>
+<p><strong>To open the files without Brain Locker</strong>, you need the key, Node.js and <a href="https://github.com/hodylabs/brainlocker/blob/main/scripts/open-backup.mjs" rel="noopener noreferrer">one small script</a>. It asks for the key, writes the opened files to a new folder and says what is missing or damaged: <code>node open-backup.mjs DOWNLOADED-FOLDER NEW-FOLDER</code>. How the files are made is written down in the <a href="https://github.com/hodylabs/brainlocker/blob/main/docs/reference.md#an-encrypted-backup-file" rel="noopener noreferrer">reference</a>, so another program can do it too.</p>
 <h3 id="how-it-runs">How it runs</h3>
 <ul>
   <li>It runs with the hourly work, a part at a time. A small Brain Locker is done in one go. A very large one takes many hours, and on Cloudflare&#39;s free plan it can take days: with 50,000 notes, about a week. The next one starts after it.</li>
-  <li>Each backup has a folder of its own, named after its date. It holds numbered parts and, written last, <code>manifest.json</code>, which lists every part with its size, its counts and its SHA-256. **A folder without a <code>manifest.json</code> is not a complete backup.**</li>
+  <li>Each backup has a folder of its own, named after its date. It holds numbered parts and, written last, <code>manifest.json</code>, which lists every part with its size, its counts and its SHA-256. **A folder without a <code>manifest.json</code> is not a complete backup.** Encrypted, all their names end in <code>.enc</code>.</li>
   <li>If the owner leaves a picked locker, or one is closed, the backup waits and says so. It does not go on with less, except when you merge a picked locker into one that you did not pick: then the backup goes on without those notes, and the screen says so before you merge. If it was the only locker in the backup, the whole backup stops until you pick lockers again. Pick the other locker first if you want to keep them in the backup.</li>
   <li>When you turn it off or save other settings, a backup under way stops. One file that is on its way at that moment can still arrive in the old bucket. If that is <code>manifest.json</code>, that folder is a complete backup.</li>
   <li>If two backups in a row do not get through, the owner is told once.</li>
@@ -100,7 +117,7 @@
 <h3 id="restore-from-it">Restore from it</h3>
 <ol>
   <li>Download all the parts of one folder that has a <code>manifest.json</code>.</li>
-  <li>Bring them back with <a href="#bring-notes-back-from-a-file">Restore from backup</a>, one after another, **beginning with <code>part-0001.json</code>**. Each part is a normal backup file. The order matters for links: a link comes back only when both of its notes are already here.</li>
+  <li>Bring them back with <a href="#bring-notes-back-from-a-file">Restore from backup</a>, one after another, **beginning with <code>part-0001.json</code>**. Each part is a normal backup file. The order matters for links: a link comes back only when both of its notes are already here. For <a href="#encrypt-the-files">encrypted files</a>, Brain Locker asks for the key once. They are opened in your browser, and the key is not sent anywhere.</li>
   <li>If you stopped halfway, go on with the first part that did not finish, and then do every part after it in order, also the ones you did before. If you are not sure, begin again with <code>part-0001.json</code>. What is already here is skipped.</li>
 </ol>
 </main>

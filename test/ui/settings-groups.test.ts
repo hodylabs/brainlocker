@@ -123,7 +123,8 @@ describe("Upkeep in the Settings list", () => {
     const ctx = load();
     const shown: string[] = [];
     ctx.showSettingsSection = (s: string) => void shown.push(s);
-    ctx.pickBackupFile = async () => ({ name: "b.json", text: async () => "not json" });
+    ctx.pickBackupFile = async () => ({ name: "b.json" });
+    ctx.readBackupFile = async () => ({ text: "not json" }); // js/backup-key.js: test/ui/restore-lockers.test.ts
     await ctx.restoreFromBackup();
     expect(shown).toEqual(["upkeep"]);
     expect(ctx.__els.get("restore-section").style.display).toBe("");
@@ -325,7 +326,8 @@ describe("a restore running while someone is on another section", () => {
   it("the Upkeep badge reads Restoring until the import ends", async () => {
     const ctx = load();
     ctx.showSettingsSection = () => {};
-    ctx.pickBackupFile = async () => ({ name: "b.json", text: async () => JSON.stringify({ entries: [{ id: "e1" }] }) });
+    ctx.pickBackupFile = async () => ({ name: "b.json" });
+    ctx.readBackupFile = async () => ({ text: JSON.stringify({ entries: [{ id: "e1" }] }) }); // js/backup-key.js: test/ui/restore-lockers.test.ts
     let fail: (e: Error) => void = () => {};
     ctx.fetch = () => new Promise((_ok, no) => (fail = no));
     // The lists and the question before it are teams.js and confirm-sheet.js: test/ui/restore-lockers.test.ts.

@@ -95,8 +95,8 @@ function passkeyRow(key) {
   if (key.id === passkeyRenaming) {
     return `<div class="team-open-row">
       <i class="ti ti-fingerprint"></i>
-      <input class="filter-field" id="passkey-name" maxlength="60" autocomplete="off" value="${escHtml(key.name)}" aria-label="${escHtml(t('passkeys.name'))}" onkeydown="passkeyNameKey(event)" />
-      <button class="digest-btn" type="button" onclick="savePasskeyName()">${escHtml(t('passkeys.save'))}</button>
+      <input class="filter-field" id="passkey-name" maxlength="60" autocomplete="off" value="${escHtml(key.name)}" aria-label="${escHtml(t('passkeys.name'))}" data-onkeydown="passkeyNameKey(event)" />
+      <button class="digest-btn" type="button" data-onclick="savePasskeyName()">${escHtml(t('passkeys.save'))}</button>
     </div>`
   }
   const about = [
@@ -105,11 +105,11 @@ function passkeyRow(key) {
     key.host === window.location.hostname ? '' : t('passkeys.otherHost', { host: key.host }),
   ].filter(Boolean).join(' · ')
   const button = (label, icon, call, tone = '') =>
-    `<button class="team-icon-btn${tone}" type="button" title="${escHtml(label)}" aria-label="${escHtml(`${label}: ${key.name}`)}" onclick="${call}('${id}')"><i class="ti ${icon}"></i></button>`
+    `<button class="team-icon-btn${tone}" type="button" title="${escHtml(label)}" aria-label="${escHtml(`${label}: ${key.name}`)}" data-onclick="${call}"><i class="ti ${icon}"></i></button>`
   return `<div class="team-open-row passkey-row">
     <i class="ti ti-fingerprint"></i>
     <div class="passkey-about"><div class="team-name">${escHtml(key.name)}</div><div class="team-sub">${escHtml(about)}</div></div>
-    <div class="team-actions not-by-code">${button(t('passkeys.rename'), 'ti-pencil', 'renamePasskey')}${button(t('passkeys.remove'), 'ti-trash', 'removePasskey', ' danger')}</div>
+    <div class="team-actions not-by-code">${button(t('passkeys.rename'), 'ti-pencil', `renamePasskey('${id}')`)}${button(t('passkeys.remove'), 'ti-trash', `removePasskey('${id}')`, ' danger')}</div>
   </div>`
 }
 

@@ -6,6 +6,9 @@
  * the owner may still read all of it: if not, the run waits, and never goes on with less. What a part was is recorded only
  * after the storage took it, so one that was sent twice has the same name, and the manifest has the last.
  *
+ * With a backup key every file, the manifest too, is encrypted before it leaves (./encrypt.ts) and its name ends in .enc. The
+ * key stays the same for a whole run: saving other settings ends the run.
+ *
  * On the free plan Cloudflare ends a run after about 10 ms of its own work, and nothing is told. The only trace is a lease
  * that was never given back. So `room`, how many bytes one run may take, halves after that, and doubles after a run that
  * used all of it and ended well.
@@ -20,9 +23,10 @@ import { TeamAdminError } from "../lib/team-admin";
 import { OWNER_ID_SQL } from "../lib/tenancy";
 import { dashboardLink } from "../notify/link";
 import { noticeStatements } from "../notify/outbox";
-import { open } from "../notify/secret-box";
 import { projectRowsOf } from "../projects/registry";
 import { exportedSkills, exportSkillsStatements, type ExportSkill } from "../skills/backup";
+import { ENCRYPTED, encryptFile, fileKey, type FileKey } from "./encrypt";
+import { openKeys } from "./sealed";
 import { problemOf, put, sha256, type Keys } from "./storage";
 
 const DAY_MS = 24 * 3600_000;
@@ -39,7 +43,6 @@ const DEATHS_BEFORE_SAYING = 3;
 const MISSED_BEFORE_TELLING = 2;
 const ORDER: PageOf[] = ["entries", "edges", "projects", "skills"];
 
-export const SEALED_AS = "backup_storage:main:keys_sealed";
 type Phase = PageOf | "manifest";
 interface Row {
   host: string; region: string; bucket: string; folder: string; keys_sealed: string; team_ids: string; my_locker: number; every: keyof typeof EVERY_MS;
@@ -148,9 +151,10 @@ async function nextPart(env: Env, row: Row, lease: number, who: Identity, locker
   return { part, used: bytes - left };
 }
 
-async function openKeys(env: Env, sealed: string): Promise<Keys> {
+async function keysOf(env: Env, sealed: string): Promise<{ keys: Keys; encrypt: FileKey | null }> {
   try {
-    return JSON.parse(await open(env, sealed, SEALED_AS)) as Keys;
+    const keys = await openKeys(env, sealed);
+    return { keys, encrypt: keys.backupKey ? await fileKey(keys.backupKey) : null };
   } catch (e) {
     // 503: the settings key is not visible here yet (src/settings/secrets.ts), so a later run can open them.
     if (e instanceof TeamAdminError) throw new Stopped(e.status === 503 ? null : "keys");
@@ -158,22 +162,26 @@ async function openKeys(env: Env, sealed: string): Promise<Keys> {
   }
 }
 
-/** `ask` comes last, right before the upload: one that is under way cannot be called back. */
-async function send(row: Row, keys: Keys, budget: { fetchesLeft: number }, name: string, content: unknown, ask?: () => Promise<unknown>): Promise<{ bytes: number; sha256: string }> {
+/** `ask` comes last, right before the upload: one that is under way cannot be called back. Size and hash are those of the file as it is stored. */
+async function send(
+  row: Row, { keys, encrypt }: { keys: Keys; encrypt: FileKey | null }, budget: { fetchesLeft: number }, plainName: string, content: unknown, ask?: () => Promise<unknown>,
+): Promise<{ name: string; bytes: number; sha256: string }> {
   if (budget.fetchesLeft < 1) throw new Stopped("busy");
   budget.fetchesLeft--;
-  const body = new TextEncoder().encode(JSON.stringify(content));
+  const name = encrypt ? plainName + ENCRYPTED : plainName;
+  const text = new TextEncoder().encode(JSON.stringify(content));
+  const body = encrypt ? await encryptFile(encrypt, row.run_id, name, text) : text;
   const hash = await sha256(body);
   await ask?.();
   const problem = problemOf(await put(row, keys, `${row.run_id}/${name}`, body, hash));
   if (problem) throw new Stopped(problem);
-  return { bytes: body.byteLength, sha256: hash };
+  return { name, bytes: body.byteLength, sha256: hash };
 }
 
 /** Writes parts until this run's room is used up, then the manifest if all of it is written. */
 async function work(env: Env, row: Row, lease: number, budget: { fetchesLeft: number }): Promise<void> {
   if (budget.fetchesLeft < 1) throw new Stopped("busy");
-  const keys = await openKeys(env, row.keys_sealed);
+  const keys = await keysOf(env, row.keys_sealed);
   const teamIds = JSON.parse(row.team_ids) as string[];
   if (row.my_locker && !row.my_id) throw new Stopped("lockers");
   const lockers = JSON.stringify(row.my_locker ? [...teamIds, row.my_id] : teamIds);
@@ -189,7 +197,7 @@ async function work(env: Env, row: Row, lease: number, budget: { fetchesLeft: nu
     let written: Part[] = [];
     if (Object.values(counts).some(Boolean)) {
       const name = `part-${String(row.part_count + 1).padStart(4, "0")}.json`;
-      written = [{ name, ...await send(row, keys, budget, name, { ok: true, exported_at: Date.now(), version: 3, ...part, teams }), ...counts }];
+      written = [{ ...await send(row, keys, budget, name, { ok: true, exported_at: Date.now(), version: 3, ...part, teams }), ...counts }];
     }
     await save(env, lease, `phase = ?, place = ?, progress_at = ?, deaths = 0, problem = '', problem_at = NULL${written.length ? ", parts = json_insert(parts, '$[#]', json(?))" : ""}`,
       [row.phase, row.place, Date.now(), ...written.map(p => JSON.stringify(p))]);

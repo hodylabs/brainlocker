@@ -157,6 +157,32 @@ describe("update and POST /update", () => {
     expect(await mcp("update", { id: "acme", valid_from: "2026-01", valid_until: "2026-05" })).toMatch(/^Memory acme is now recorded as true from Jan 1, 2026 until May 1, 2026\./);
   });
 
+  it("a fact that began today, or this month, can end today, and is over at once", async () => {
+    const now = Date.now(), today = new Date(now).toISOString().slice(0, 10);
+    for (const [id, until] of [["day", today], ["month", today.slice(0, 7)], ["year", today.slice(0, 4)]]) {
+      await seed(id, { createdAt: now - 1 });
+      expect(await mcp("update", { id, valid_until: until }), id).toMatch(/It stays in history and is left out of current answers/);
+      const { valid_until: end } = await row(id);
+      expect([end >= now - 1, end <= Date.now()], id).toEqual([true, true]);
+    }
+    await seed("rest", { createdAt: now - 1 });
+    expect((await rest("/update", { id: "rest", valid_until: today })).status).toBe(200);
+    // Said of an older one it stays what it was: the first moment of the day.
+    await seed("old");
+    await mcp("update", { id: "old", valid_until: today });
+    expect((await row("old")).valid_until).toBe(Date.parse(today));
+    // Both told at once, with a time in the start.
+    const both = await rest("/capture", { content: "The office was closed this morning", valid_from: new Date(now - 1).toISOString(), valid_until: today });
+    expect(both.status).toBe(200);
+  });
+
+  it("an end on the day a past memory began is that day's last moment, and the day before is still refused", async () => {
+    await seed("acme", { createdAt: Date.UTC(2026, 5, 10, 9) });
+    expect(await mcp("update", { id: "acme", valid_until: "2026-06-09" })).toContain("That end date is before this memory's start (Jun 10, 2026)");
+    await mcp("update", { id: "acme", valid_until: "2026-06-10" });
+    expect((await row("acme")).valid_until).toBe(Date.UTC(2026, 5, 11) - 1);
+  });
+
   it("update valid_from propagates to the row it replaced and refuses a move before that row's start", async () => {
     await seed("denver", { createdAt: Date.UTC(2024, 0, 1), validUntil: Date.UTC(2026, 5, 1) });
     await seed("austin", { createdAt: Date.UTC(2026, 7, 1), validFrom: Date.UTC(2026, 5, 1) });

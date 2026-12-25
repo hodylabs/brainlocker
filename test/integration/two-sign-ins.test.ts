@@ -11,6 +11,7 @@ import worker from "../../src/index";
 import type { Env } from "../../src/env";
 import { resolveIdentityByUserId } from "../../src/lib/identity";
 import { createSession, type SessionMethod } from "../../src/lib/session";
+import { removePasskey } from "../../src/passkeys/store";
 import { resetSettingsKeyCache, saveSetting } from "../../src/settings/secrets";
 import { Authenticator } from "../helpers/fake-authenticator";
 import { GOOGLE_ENV, isGoogle, ISSUER, makeFakeGoogle, makeFakeOidc, OIDC_ENV, type FakeOidc, type Person } from "../helpers/fake-oidc";
@@ -475,6 +476,21 @@ describe("what people who have single sign-on may also use", () => {
     expect([await mcp(app), await (await signIn("google")).b.me()]).toEqual([401, 401]);
     set({ OIDC_CLIENT_SECRET: "" } as Partial<Env>);
     expect(await (await signIn("google")).b.me()).toBe(401);
+  });
+
+  it("an app waits while nobody can tell which provider is set up, and is not disconnected by that", async () => {
+    await link(dana, "google", GMAIL.sub);
+    await rule({ google: false });
+    const app = await connect("google");
+    set({ OIDC_CLIENT_SECRET: "" } as Partial<Env>);
+    // The rule is for people with single sign-on, so nobody else waits.
+    expect(await mcp(app)).toBe(200);
+    // Linked to a provider from before, so the rule is not about them either, once that can be told.
+    await w.run(`INSERT INTO user_identities (issuer, subject, label, user_id, created_at) VALUES ('https://before.example', 'dana', 'x', ?, 7)`, dana);
+    expect(await mcp(app)).toBe(503);
+    expect(await w.rows(`SELECT 1 FROM sign_in_state WHERE name LIKE 'APP_DISCONNECTED:%'`)).toEqual([]);
+    set(OIDC_ENV);
+    expect(await mcp(app)).toBe(200);
   });
 
   it("passkeys off: the session ends and none is added", async () => {
@@ -1490,6 +1506,56 @@ describe("somebody's last way in", () => {
     await w.run(`DELETE FROM sign_in_state WHERE name = 'SSO_ALSO_PASSKEY'`);
     expect((await remove(b)).status).toBe(200);
     expect(await links(dana)).toHaveLength(1);
+  });
+
+  const drop = (b: Browser, id = `key-${dana}`) => b.api("POST", "/sign-in/passkey/remove", { id });
+  const keys = async () => (await w.rows(`SELECT id FROM passkeys WHERE user_id = ? ORDER BY id`, dana)).map((k) => k.id);
+
+  it("their only passkey: not by themselves, an admin can", async () => {
+    await passkey(dana);
+    const b = await holding(dana, "passkey", `key-${dana}`);
+    expect(await drop(b)).toEqual({ status: 409, body: { ok: false, error: "This is your last way in. Make a passkey or connect single sign-on first.", code: "your_last_way_in" } });
+    expect([await keys(), await b.me()]).toEqual([[`key-${dana}`], dana]);
+    expect((await asOwner("POST", "/team/members/unlink", { id: dana })).status).toBe(200);
+    expect([await keys(), await b.me()]).toEqual([[], 401]);
+  });
+
+  const signOff = (name: string) => w.run(`INSERT INTO sign_in_state (name, value, updated_by, updated_at) VALUES (?, 'off', 'x', 1)`, name);
+  const former = () => w.run(`INSERT INTO user_identities (issuer, subject, label, user_id, created_at) VALUES ('https://former.example', 'x', 'x', ?, 1)`, dana);
+  const codesOn = async () => { expect((await asOwner("PUT", "/sign-in/codes", { on: true, admins: false })).status).toBe(200); };
+  const elsewhere = async () => { await passkey(dana, "second"); await w.run(`UPDATE passkeys SET rp_id = 'other.example' WHERE id = 'second'`); };
+  it.each<[string, boolean, () => Promise<unknown>]>([
+    ["another passkey", true, () => passkey(dana, "second")],
+    ["a passkey of another address", false, elsewhere],
+    ["somebody else's passkey", false, () => passkey(ada, "second")],
+    ["Google", true, () => link(dana, "google", GMAIL.sub)],
+    ["Google, switched off", false, async () => { await link(dana, "google", GMAIL.sub); await signOff("GOOGLE_SIGN_IN"); }],
+    ["Google, of an organization that is not allowed", false, async () => { await rule({ google_domains: ["corp.test"] }); await link(dana, "google", GMAIL.sub); }],
+    ["single sign-on", true, () => link(dana, "sso", WORK.sub)],
+    ["single sign-on, switched off", false, async () => { await link(dana, "sso", WORK.sub); await signOff("SSO_SIGN_IN"); }],
+    ["Google, not allowed beside single sign-on that is off", false, async () => { await both(); await signOff("SSO_SIGN_IN"); await signOff("SSO_ALSO_GOOGLE"); }],
+    ["a former provider", false, former],
+    ["codes, with a confirmed address", true, async () => { await codesOn(); await confirmed(dana, "dana@example.com"); }],
+    ["codes, with no confirmed address", false, codesOn],
+  ])("their last passkey beside %s goes: %s", async (_, goes, add) => {
+    await passkey(dana);
+    await add();
+    const answer = await drop(await holding(dana, "passkey", `key-${dana}`));
+    expect(answer).toMatchObject(goes ? { status: 200 } : { status: 409, body: { code: "your_last_way_in" } });
+    expect((await keys()).includes(`key-${dana}`)).toBe(!goes);
+  });
+
+  it("two removals at the same moment leave one: two passkeys, or a passkey and Google", async () => {
+    // Past the session, which the first removal ends.
+    const go = (id: string) => removePasskey(new Request(ORIGIN), w.env, dana, id).then(() => 200, (e) => e.status);
+    await passkey(dana, "one"); await passkey(dana, "two");
+    expect((await Promise.all([go("one"), go("two")])).sort()).toEqual([200, 409]);
+    const [left, ...none] = await keys();
+    expect(none).toEqual([]);
+    await link(dana, "google", GMAIL.sub);
+    const { b } = await signIn("google");
+    expect((await Promise.all([go(left), remove(b).then((r) => r.status)])).sort()).toEqual([200, 409]);
+    expect((await keys()).length + (await links(dana)).length).toBe(1);
   });
 });
 

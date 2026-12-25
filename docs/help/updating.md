@@ -103,6 +103,14 @@ If something is wrong after an update, see [Troubleshooting](troubleshooting.md)
 
 An older version starts on the same database, and your notes are still there. But it does not know the rules that came after it. When you update again, those rules apply again, but what happened in between stays.
 
+**From 0.7.0 to 0.6.0:**
+
+- **An [encrypted backup](backup-and-restore.md#encrypt-the-files) stops there.** The older version cannot open the saved keys, says so, and sends nothing: never a file that is not encrypted. It goes on after you update again. If you enter the keys of your storage there, the older version writes files that are not encrypted. Turn encryption on again after the update.
+- **Notifications on your devices do not arrive there.** They come again after you update, but a device that missed five in a row is taken off the list, and turns them on again. No device can turn them on there.
+- **Encrypted files cannot be restored there** with the button. Open them with [the script](backup-and-restore.md#encrypt-the-files) first.
+
+If you go back further, what follows comes on top.
+
 **From 0.6.0 to 0.5.1 or 0.5.0:**
 
 - **The [license](license.md) of a company** is not asked for there. It stays in the database, and counts again when you update. The 30 days are not given again.
@@ -163,15 +171,15 @@ You do not need this to update. It is for people who have to check software befo
 **The version.** GitHub signs each release: this version number belongs to exactly this commit, and nobody can move it later. This prints the commit:
 
 ```
-gh release verify v0.6.0 -R hodylabs/brainlocker
+gh release verify v0.7.0 -R hodylabs/brainlocker
 ```
 
-If you work with a copy made by `git clone`, `git rev-parse v0.6.0^{commit}` must show the same commit.
+If you work with a copy made by `git clone`, `git rev-parse v0.7.0^{commit}` must show the same commit.
 
 **The files.** Releases from 0.6.0 on come with two files: the code as an archive (`.tar.gz`), and a list of the parts it runs (`.cdx.json`). Download them from the [releases](https://github.com/hodylabs/brainlocker/releases) and check each one. In place of COMMIT, put the commit that the first command printed:
 
 ```
-gh attestation verify brainlocker-0.6.0.tar.gz -R hodylabs/brainlocker --signer-workflow hodylabs/brainlocker/.github/workflows/release-files.yml --source-ref refs/heads/main --source-digest COMMIT
+gh attestation verify brainlocker-0.7.0.tar.gz -R hodylabs/brainlocker --signer-workflow hodylabs/brainlocker/.github/workflows/release-files.yml --source-ref refs/heads/main --source-digest COMMIT
 ```
 
 It says that the check succeeded, or it ends with an error. Then do not use the file. "Source code" on the same page is an archive that GitHub makes itself, and this check does not work for it.

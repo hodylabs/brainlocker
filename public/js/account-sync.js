@@ -42,7 +42,8 @@ function renderAccountSync() {
   at('create').hidden = !mayChange
   at('create').textContent = token ? t('accountSync.replace') : t('accountSync.create')
   at('revoke').hidden = !(mayChange && token)
-  at('create').disabled = at('revoke').disabled = accountSyncBusy
+  at('create').disabled = accountSyncBusy || (!token && licenseWaits('POST /settings/scim'))
+  at('revoke').disabled = accountSyncBusy
   at('reveal').hidden = !accountSyncToken
   at('token').textContent = accountSyncToken
   if (typeof renderOrgLists === 'function') renderOrgLists()

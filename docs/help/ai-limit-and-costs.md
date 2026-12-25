@@ -17,7 +17,7 @@ Finding by meaning, ranking, sorting and chat use Cloudflare's AI. It is counted
 To stay on the safe side, Brain Locker holds back at **8,000 units a day**. An admin can change the number or switch the limit off in **Settings > Data and retention > AI use**. Everyone can see the use there.
 
 - **Saving and searching never wait.**
-- Near the limit, ranking waits first, then sorting and insights. Results still come, in a simpler order.
+- Near the limit, the check for [notes that may disagree](saving-and-finding.md#notes-that-may-disagree) waits first, then ranking, then sorting and insights. Results still come, in a simpler order.
 - At the limit, chat waits too, and says when it can go on.
 
 The count is an estimate, and only of Brain Locker's own use. A few requests at the same moment can go slightly past the limit.
@@ -41,6 +41,8 @@ Every night Brain Locker cleans up, indexes what still waits, and looks for link
 - **On the Workers Paid plan** all of it runs in one go. If you change to it later, install an update or deploy once more: Cloudflare gives the higher limit only to a version that is deployed after the change.
 
 We tried it with 5,000 notes on a paid account with the 10 ms limit switched on, not on a free account. Everyday use, an update and the nightly work finished. Under heavy use Cloudflare can end a search or a save: see [Cloudflare ended this request](troubleshooting.md#cloudflare-ended-a-request). Automatic digests and insights may then not get done. For a busy team we recommend Workers Paid.
+
+**Search and the 10 ms.** The first search after a quiet time needs more than 10 ms: about 16 ms with 2,500 notes, about 20 ms with 6,500. The searches after it need about 6 ms and 9 ms, so with 6,500 notes or more they are close to the limit too. We measured this on our own server on 2026-12-24, not at Cloudflare. Cloudflare [allows a run over the limit now and then](https://developers.cloudflare.com/workers/platform/limits/#cpu-time), but ends them when it happens all the time.
 
 ## When the search index is full
 

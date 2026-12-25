@@ -1,5 +1,6 @@
 import { resolveConfig } from "../config";
 import type { Env } from "../env";
+import { hashToken } from "../lib/identity";
 import { missingForEmail, sendEmail } from "../notify/email";
 import { mayTest } from "../notify/outbox";
 import { escapeHtml } from "../oauth/pages";
@@ -11,7 +12,7 @@ export async function tellOldAddress(env: Env, userId: string, old: string, host
   try {
     const config = await resolveConfig(env);
     if (config.EMAIL_PROVIDER === "off" || (await missingForEmail(env))[config.EMAIL_PROVIDER as "resend" | "smtp2go" | "cloudflare"]) return;
-    if (!(await mayTest(env, "email", `address:${userId}:${old.toLowerCase()}`)) || !(await mayTellOldAddress(env, userId))) return;
+    if (!(await mayTest(env, "email", `address:${userId}:${await hashToken(old.toLowerCase())}`)) || !(await mayTellOldAddress(env, userId))) return;
     const lines = [
       `The email address of your account in the Brain Locker at ${host} was changed. It was this one.`,
       "Mail about that account does not come here any more, and this address cannot sign in to it.",

@@ -40,7 +40,7 @@
     "content": "Atlas planning notes",
     "truncated": false,
     "full_length": 20,
-    "score": 45.1,
+    "score": 49.5,
     "tags": [],
     "source": "api",
     "created_at": 1789473600000,
@@ -68,7 +68,7 @@
     "content": "A second memory about ledgers",
     "truncated": false,
     "full_length": 29,
-    "score": 10.7,
+    "score": 15.8,
     "tags": [
      "idea"
     ],
@@ -138,7 +138,7 @@
     "content": "Atlas planning notes",
     "truncated": false,
     "full_length": 20,
-    "score": 45.1,
+    "score": 49.5,
     "tags": [],
     "source": "api",
     "created_at": 1789473600000,
@@ -166,7 +166,7 @@
     "content": "A second memory about ledgers",
     "truncated": false,
     "full_length": 29,
-    "score": 10.7,
+    "score": 15.8,
     "tags": [
      "idea"
     ],
@@ -195,6 +195,6 @@
   "insight": "3",
   "semantic_unavailable": false
  },
- "mcp": "1. [Sep 23, 2026 · api [status:canonical, work]] (100% match)\nID: e1\nAtlas ledger decision for gatewright\n\n2. [Sep 15, 2026 · api] (45% match)\nID: e3\nAtlas planning notes\n\n3. [Jun 17, 2026 · api [idea]] (11% match)\nID: e2\nA second memory about ledgers",
- "mcpHops": "1. [Sep 23, 2026 · api [status:canonical, work]] (100% match)\nID: e1\nAtlas ledger decision for gatewright\n\n2. [Sep 15, 2026 · api] (45% match)\nID: e3\nAtlas planning notes\n\n3. [Jun 17, 2026 · api [idea]] (11% match)\nID: e2\nA second memory about ledgers"
+ "mcp": "1. [Sep 23, 2026 · api [status:canonical, work]] (100% match)\nID: e1\nAtlas ledger decision for gatewright\n\n2. [Sep 15, 2026 · api] (49% match)\nID: e3\nAtlas planning notes\n\n3. [Jun 17, 2026 · api [idea]] (16% match)\nID: e2\nA second memory about ledgers",
+ "mcpHops": "1. [Sep 23, 2026 · api [status:canonical, work]] (100% match)\nID: e1\nAtlas ledger decision for gatewright\n\n2. [Sep 15, 2026 · api] (49% match)\nID: e3\nAtlas planning notes\n\n3. [Jun 17, 2026 · api [idea]] (16% match)\nID: e2\nA second memory about ledgers"
 }

@@ -91,7 +91,7 @@ const flat = (groups: Record<string, Record<string, number>>) => Object.assign({
 const ROLES_ALLOWED = {
   "the permission itself, and reading the role from the row of the account": { "lib/permissions.ts": 1, "lib/identity.ts": 7, "lib/tenancy.ts": 2, "lib/owner-sql.ts": 1 },
   "an admin counts as an owner of the locker they are in": {
-    "lib/team-policy.ts": 1, "lib/scope.ts": 1, "lib/entry-access.ts": 1, "brief/changes.ts": 2, "capture/share.ts": 1, "memory/trash-list.ts": 1, "moves/merge.ts": 2,
+    "lib/team-policy.ts": 1, "lib/scope.ts": 1, "lib/entry-access.ts": 1, "brief/changes.ts": 2, "contradictions/pairs.ts": 2, "capture/share.ts": 1, "memory/trash-list.ts": 1, "moves/merge.ts": 2,
     "approvals/requests.ts": 1, "leavers/share.ts": 2, "notify/sources.ts": 2, "people/lockers.ts": 1, "teams/delete.ts": 1,
   },
   "asked again by the statement that writes": { "lib/export-tokens.ts": 1, "lockers/switches.ts": 1, "oidc/flow.ts": 1 },
@@ -136,16 +136,20 @@ const OWNER_ALLOWED = {
   "a gate, or whether the screen shows the switch": {
     "access-log/routes.ts": 1, "app-rules/routes.ts": 3, "backup/routes.ts": 3, "hold/routes.ts": 3, "leavers/routes.ts": 6, "networks/routes.ts": 3, "retention/routes.ts": 6, "routes/admin.ts": 9,
     "routes/automatic-updates.ts": 3, "routes/config.ts": 2, "routes/email-codes.ts": 4, "routes/export-tokens.ts": 2, "routes/integrations.ts": 3, "routes/lockers.ts": 1, "routes/migration.ts": 4,
-    "routes/oauth-revoke.ts": 1, "routes/scim.ts": 7, "routes/sign-in.ts": 13, "routes/team-delete.ts": 1, "siem/routes.ts": 1, "warnings/routes.ts": 5, "lib/token-sign-in.ts": 22,
+    "routes/oauth-revoke.ts": 1, "routes/scim.ts": 7, "routes/sign-in.ts": 12, "routes/team-delete.ts": 1, "siem/routes.ts": 1, "warnings/routes.ts": 5, "lib/token-sign-in.ts": 22,
   },
   "never held to the rules of a business, which would shut out the only person who can change them": { "lib/sso-rules.ts": 3 },
   "asked again by the statement that writes, or to leave the owner's account alone": {
-    "backup/run.ts": 2, "email-codes/address.ts": 2, "email-codes/codes.ts": 2, "family/members.ts": 8, "leavers/kept.ts": 2, "leavers/share.ts": 6, "license/used-by.ts": 3, "license/waiting.ts": 1, "lib/export-tokens.ts": 2, "lib/organization-settings.ts": 2, "lib/sign-in-methods.ts": 3,
+    "backup/run.ts": 2, "email-codes/address.ts": 2, "email-codes/codes.ts": 2, "family/members.ts": 8, "leavers/kept.ts": 2, "leavers/share.ts": 6, "license/used-by.ts": 3, "license/waiting.ts": 1, "lib/export-tokens.ts": 2, "lib/organization-settings.ts": 2, "lib/sign-in-methods.ts": 4,
     "lib/team-admin.ts": 34, "lockers/switches.ts": 1, "moves/drain.ts": 2, "moves/merge.ts": 9, "notify/sources.ts": 2, "oauth/connected-apps.ts": 2, "oauth/sign-in-settings.ts": 1, "oidc/flow.ts": 11, "passkeys/setup.ts": 3, "passkeys/store.ts": 9,
-    "people/lockers.ts": 6, "people/role.ts": 6, "scim/groups.ts": 8, "scim/people.ts": 3, "scim/settle.ts": 3, "scim/token.ts": 2, "siem/events.ts": 2, "teams/delete.ts": 4, "warnings/check.ts": 2,
+    "people/erase.ts": 1, "people/lockers.ts": 6, "people/role.ts": 6, "scim/groups.ts": 8, "scim/people.ts": 3, "scim/settle.ts": 3, "scim/token.ts": 2, "siem/events.ts": 2, "teams/delete.ts": 4, "warnings/check.ts": 2,
   },
   "notes from before accounts existed are the owner's": { "memory/history.ts": 2, "memory/versions.ts": 2 },
 };
+
+it("erasing a name needs what removing the person needs", () => {
+  for (const route of ["GET /team/members/removed", "POST /team/members/erase"]) expect(ROUTE_NEEDS.get(route), route).toBe(ROUTE_NEEDS.get("POST /team/members/remove"));
+});
 
 describe("a check beside the table", () => {
   it("compares a role only where that is approved", () => {

@@ -3,6 +3,7 @@
  * sends exactly that. The file is somebody else's until proven otherwise.
  */
 import { describe, expect, it } from "vitest";
+import { encryptFile, fileKey } from "../../src/backup/encrypt";
 import { bootDashboard, ORIGIN, settle } from "./_dashboard-harness";
 import { lockersBody, type StubTeam } from "./_lockers-stub";
 
@@ -21,7 +22,7 @@ const FILE = {
 };
 const DONE = { ok: true, imported: 0, skipped: 0, failed: 0, remaining_entries: 0, remaining_edges: 0, remaining_projects: 0 };
 
-async function ask(file: unknown, o: { off?: ("teams" | "company")[]; locale?: "en" | "it"; lockersStatus?: number; reply?: object } = {}) {
+async function ask(file: unknown, o: { name?: string; bytes?: Uint8Array; off?: ("teams" | "company")[]; locale?: "en" | "it"; lockersStatus?: number; reply?: object } = {}) {
   let fail = false;
   const d = await bootDashboard({
     locale: o.locale, stored: { sb_url: ORIGIN, sb_token: "tok" },
@@ -36,7 +37,7 @@ async function ask(file: unknown, o: { off?: ("teams" | "company")[]; locale?: "
   });
   await settle();
   fail = !!o.lockersStatus;
-  d.ctx.pickBackupFile = async () => ({ name: "b.json", text: async () => JSON.stringify(file) });
+  d.ctx.pickBackupFile = async () => ({ name: o.name ?? "b.json", arrayBuffer: async () => (o.bytes ?? new TextEncoder().encode(JSON.stringify(file))).slice().buffer });
   const running = d.ctx.restoreFromBackup();
   await settle();
   return {
@@ -153,5 +154,102 @@ describe("a file somebody made", () => {
     await d.ctx.runConfirmAction();
     await d.running;
     expect(Object.entries(d.imports()[0].body.team_map)).toEqual([["__proto__", "personal"]]);
+  });
+});
+
+describe("an encrypted file", () => {
+  const KEY = "8f1c02d97ab35e6640d8c7f3a1925b0e6dc4381f97ea52b08b6c2dfe03714a95", KEY_ID = "daabdf373bb180a5", OTHER = "00112233445566778899aabbccddeeff0123456789abcdef1032547698badcfe";
+  const RUN = "2027-01-10-100500-ab12cd34", PART = "part-0001.json.enc";
+  const sealed = async (file: unknown = FILE, name = PART) => encryptFile(await fileKey(KEY), RUN, name, new TextEncoder().encode(JSON.stringify(file)));
+  const enter = async (d: any, key: string) => { d.el("backup-key").value = key; await d.el("backup-key").onkeydown({ key: "Enter" }); await settle(); await settle(); };
+  const said = (d: any) => d.el("backup-key-error").textContent;
+  const failed = (d: any) => d.el("restore-section").innerHTML + d.el("restore-content").innerHTML;
+  const asksKey = (d: any) => d.open() && d.el("confirm-title").textContent === "This backup is encrypted";
+
+  it("asks for its key by ID, opens it here, says which file it really is, and never sends the key", async () => {
+    const d = await ask(null, { name: PART, bytes: await sealed() });
+    expect([asksKey(d), d.lines()[0], d.el("backup-key-extra").style.display]).toEqual([true, `${PART} opens with the key ${KEY_ID}. It is opened in this browser, and the key is not sent anywhere.`, ""]);
+    await enter(d, KEY);
+    expect([d.el("backup-key").value, d.el("backup-key-extra").style.display]).toEqual(["", "none"]);
+    expect(d.lines().slice(0, 3)).toEqual([`This is ${PART} of the backup ${RUN}.`, "", "My Locker: 12 memories."]);
+    await d.ctx.runConfirmAction();
+    await d.running;
+    expect(d.imports()[0].body.entries).toEqual(FILE.entries);
+    expect(JSON.stringify(d.sent)).not.toContain(KEY);
+  });
+
+  it("asks once for all parts, and again after somebody else signed in", async () => {
+    const d = await ask(null, { name: PART, bytes: await sealed() });
+    await enter(d, KEY);
+    d.ctx.closeConfirm();
+    await d.running;
+    const next = async () => { void d.ctx.restoreFromBackup(); await settle(); await settle(); return asksKey(d); };
+    expect(await next()).toBe(false);
+    d.ctx.closeConfirm();
+    d.ctx.forgetOwnStorage();
+    expect(await next()).toBe(true);
+  });
+
+  it("a wrong key, and then a right one: the question stays open and says what is wrong", async () => {
+    const d = await ask(null, { name: PART, bytes: await sealed() });
+    await enter(d, "hunter2");
+    expect([asksKey(d), said(d)]).toEqual([true, d.ctx.t("backupKey.format")]);
+    await enter(d, OTHER);
+    expect(said(d)).toMatch(new RegExp(`That is another key \\([0-9a-f]{16}\\)\\. This file needs the key ${KEY_ID}\\.`));
+    expect(d.el("confirm-accept-btn").disabled).toBe(false);
+    await enter(d, Buffer.from(KEY, "hex").toString("base64"));
+    expect(d.lines()[0]).toContain(RUN);
+    expect(d.imports()).toEqual([]);
+  });
+
+  it.each<[string, (b: Uint8Array) => Uint8Array]>([
+    ["cut off", (b) => b.slice(0, -30)],
+    ["changed in one bit", (b) => { b[b.length - 40] ^= 1; return b; }],
+    ["given another backup's name inside", (b) => new Uint8Array(Buffer.from(Buffer.from(b).toString("latin1").replace("2027-01-10", "2027-01-11"), "latin1"))],
+  ])("%s, it does not open with the right key", async (_what, change) => {
+    const d = await ask(null, { name: PART, bytes: change(await sealed()) });
+    await enter(d, KEY);
+    expect([asksKey(d), said(d), d.imports()]).toEqual([true, d.ctx.t("backupKey.damaged"), []]);
+    d.ctx.closeConfirm();
+    await d.running;
+  });
+
+  it.each<[string, () => Promise<{ name: string; bytes: Uint8Array }>, string]>([
+    ["a part with the name of another", async () => ({ name: "part-0002.json.enc", bytes: await sealed() }), "is really part-0001.json.enc"],
+    ["a plain file with the name of an encrypted one", async () => ({ name: PART, bytes: new TextEncoder().encode(JSON.stringify(FILE)) }), "but is not one"],
+    ["a newer way to encrypt", async () => ({ name: PART, bytes: new TextEncoder().encode('{"brainlocker_encrypted_backup":2}\nxx') }), "does not know"],
+  ])("%s is refused before anything is asked", async (_what, file, words) => {
+    const d = await ask(null, await file());
+    await d.running;
+    expect([d.open(), d.imports()]).toEqual([false, []]);
+    expect(failed(d)).toContain(words);
+  });
+
+  it.each<[string, () => Promise<Uint8Array>]>([["not encrypted", async () => new TextEncoder().encode("{}")], ["another part", async () => sealed()], ["newer", async () => new TextEncoder().encode('{"brainlocker_encrypted_backup":2}\nxx')]])("a file name is only ever text (%s)", async (_what, bytes) => {
+    const d = await ask(null, { name: "part-0002<img src=x onerror=alert(1)>.enc", bytes: await bytes() });
+    await d.running;
+    expect(failed(d)).toContain("&lt;img src=x");
+    expect(failed(d)).not.toContain("<img");
+  });
+
+  it("a browser's own number in the name is no swap", async () => {
+    expect(asksKey(await ask(null, { name: "part-0001.json (2).enc", bytes: await sealed() }))).toBe(true);
+  });
+
+  it("cancelled, nothing goes on, and the key is forgotten", async () => {
+    const d = await ask(null, { name: PART, bytes: await sealed() });
+    d.el("backup-key").value = KEY;
+    d.ctx.closeConfirm();
+    await d.running;
+    expect([d.open(), d.el("backup-key").value, d.imports()]).toEqual([false, "", []]);
+  });
+
+  it("somebody else signed in while the question was open: the file does not open for them", async () => {
+    const d = await ask(null, { name: PART, bytes: await sealed() });
+    d.run("orgPerson++");
+    await enter(d, KEY);
+    d.ctx.closeConfirm();
+    await d.running;
+    expect([d.open(), d.imports(), d.run("backupKeys.size")]).toEqual([false, [], 0]);
   });
 });

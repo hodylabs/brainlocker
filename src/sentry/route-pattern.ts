@@ -9,7 +9,7 @@ const PATTERNS = `
 /access-log /ai-usage /app-rules /append /approvals /approvals/count /approvals/:id/:action
 /automatic-updates /automatic-updates/copy /automatic-updates/status /automatic-updates/switch
 /backup-storage /backup-storage/run /backup-storage/test
-/brief /capture /chat /classify-pending /config /config/:name /connections /count
+/brief /capture /chat /classify-pending /config /config/:name /connections /contradictions/answer /count
 /decisions /decisions/calibration /decisions/outcome /digest /due /due/clear /due/snooze
 /entry /entry/version /error-reports /error-reports/test /export /export-tokens /export-tokens/revoke /extract/dry-run
 /family /family/me /family/me/answer /family/me/open /family/people/:id /family/people/:id/activity /family/people/:id/apps
@@ -42,7 +42,8 @@ const PATTERNS = `
 /skills/:id/versions/:n/publish /skills/:id/versions/:n/refuse /skills/:id/versions/:n/withdraw
 /stale /stale/keep /standing /standing/stop /stats /stats/activity /stats/graph /stats/night /stats/recalled /status /tags
 /team/activity /team/delete /team/delete/continue /team/lockers/all /team/lockers/join /team/me /team/me/default-share /team/me/default-team
-/team/members /team/members/default-share /team/members/default-team /team/members/invite /team/members/let-in /team/members/remove /team/members/role
+/team/members /team/members/default-share /team/members/default-team /team/members/erase /team/members/invite /team/members/let-in /team/members/remove /team/members/removed
+/team/members/role
 /team/members/suspend /team/members/token /team/members/unlink /team/profile /team/roster /team/webhooks /team/webhooks/test
 /team/workspaces /team/workspaces/members /team/workspaces/members/remove /team/workspaces/members/role
 /team/workspaces/mode /team/workspaces/rename

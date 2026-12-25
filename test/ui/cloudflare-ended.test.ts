@@ -93,7 +93,7 @@ describe("a request that Cloudflare ended", () => {
       expect(d.el("storage-form").hidden).toBe(false);
       d.ctx.settingsIsOpen = () => true;
       const all = d.ctx.document.querySelectorAll;
-      d.ctx.document.querySelectorAll = (s: string) => (s.includes("#settings-sheet") ? (s.includes(control.type === "checkbox" ? "[type=checkbox]:not([onchange])" : "select:not([onchange])") ? [control] : []) : all(s));
+      d.ctx.document.querySelectorAll = (s: string) => (s.includes("#settings-sheet") ? (s.includes(control.type === "checkbox" ? "[type=checkbox]:not([data-onchange])" : "select:not([data-onchange])") ? [control] : []) : all(s));
       await d.ctx.readAgain();
       await settle();
       expect([control.type, d.el("storage-form").hidden]).toEqual([control.type, !stays]);

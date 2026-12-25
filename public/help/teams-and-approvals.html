@@ -114,8 +114,30 @@
   <li><strong>Suspend</strong> stops a person&#39;s access at once. An admin or a People manager can restore them. Whoever had only passkeys then needs a new invite from an admin, because those are gone. Somebody who is an admin, an Auditor or a People manager is restored and invited by the owner only. The owner can also end that role while they are suspended. Then they are a suspended member, whom an admin or a People manager can restore. Until then they are out of the lockers a directory group put them in, unless they are an owner there. After it the group brings them back as a plain member.</li>
   <li><strong>A restore brings back more than notes:</strong> a linked Google account or single sign-on, their sign-in token, their script keys, and AI apps connected with that token, Google or single sign-on work again. Passkeys do not, nor AI apps connected with a passkey or a code. If somebody should stay out for good, remove them: after that nothing from before works.</li>
   <li><strong>A company mailbox:</strong> suspend or remove the person here before somebody else gets their mailbox or address. Otherwise that person could sign in as them with a <a href="/help/signing-in#codes-by-email">code by email</a>.</li>
-  <li><strong>Remove</strong> deletes the notes in their own locker for good, unless you keep them as described below. The notes they shared stay.</li>
+  <li><strong>Remove</strong> deletes the notes in their own locker for good, unless you keep them as described below. The notes they shared stay. So do their name and email address, for the activity log, until you erase them.</li>
 </ul>
+<h3 id="erase-a-removed-persons-name">Erase a removed person&#39;s name</h3>
+<p>An admin can erase the name and email address of somebody who was removed: on the <strong>People</strong> screen, press <strong>Removed people</strong> under the list, then <strong>Erase</strong>. This cannot be undone. The activity log then says &quot;Removed person&quot; and a number, also for what happened before, and nobody here can see who it was.</p>
+<p><strong>Not possible:</strong></p>
+<ul>
+  <li>for somebody who is only suspended: remove them first</li>
+  <li>while their My Locker still waits, as described below: decide about it first</li>
+  <li>while a <a href="/help/security#legal-hold">legal hold</a> is on them, or on something they wrote</li>
+</ul>
+<p><strong>What stays here:</strong></p>
+<ul>
+  <li>what they did and when, and their notes in shared lockers, by &quot;Former member&quot;</li>
+  <li>names that somebody typed: in a note, a skill, or the name of a locker, a key or a hold</li>
+</ul>
+<p><strong>What stays elsewhere</strong>, and you have to look after yourself:</p>
+<ul>
+  <li>your security system, with everything it already got</li>
+  <li>emails, notifications and messages in a channel that were sent</li>
+  <li>files somebody downloaded</li>
+  <li>your backups, encrypted ones too: they stay as they are, with the name in them</li>
+  <li><a href="/help/backup-and-restore#go-back-to-an-earlier-moment">Cloudflare&#39;s history of the database</a>, for up to 7 or 30 days. If you go back to an earlier moment, the name is there again: erase it once more.</li>
+</ul>
+<p><strong>With <a href="/help/signing-in#account-sync">account sync</a>:</strong> remove them in your directory first. Brain Locker does not keep the address, so it cannot know them again: if they are still in the directory, they are added as a new person with an empty My Locker. The activity log says so.</p>
 <h3 id="keep-my-locker-of-people-you-remove">Keep My Locker of people you remove</h3>
 <p>In a company, the owner can turn this on in <strong>Settings &gt; Security &gt; When somebody leaves</strong>. It is off at first. Everybody is told on the day it is turned on, and My Locker says so from then on. It counts for people you remove after that.</p>
 <p>The My Locker of a removed person then waits on that page. Admins see a name, a day and the number of notes. Before they share it, they also see how many skills and how many notes in the trash it has. They never see a title or a text. Signed in with a passkey, or with single sign-on if that is set up (then a passkey is not enough), an admin can:</p>

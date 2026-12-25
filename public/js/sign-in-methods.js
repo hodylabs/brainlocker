@@ -31,7 +31,7 @@ function renderSignInWays() {
     box.hidden = !ways || (ways[way].on && ways[way].set_up === false)
     if (box.hidden) continue
     if (!box.firstChild) {
-      box.innerHTML = `<div class="team-open-row"><i class="ti ti-${icon}"></i><span id="sign-in-${way}-label"></span><label class="sb-switch"><input type="checkbox" class="sb-switch-input" id="sign-in-${way}-on" aria-labelledby="sign-in-${way}-label" aria-describedby="sign-in-${way}-note" onchange="switchSignInWay('${way}', this.checked)" /><span class="sb-switch-track"><span class="sb-switch-knob"></span></span></label></div><p class="digest-note" id="sign-in-${way}-note" role="status"></p>`
+      box.innerHTML = `<div class="team-open-row"><i class="ti ti-${icon}"></i><span id="sign-in-${way}-label"></span><label class="sb-switch"><input type="checkbox" class="sb-switch-input" id="sign-in-${way}-on" aria-labelledby="sign-in-${way}-label" aria-describedby="sign-in-${way}-note" data-onchange="switchSignInWay('${way}', this.checked)" /><span class="sb-switch-track"><span class="sb-switch-knob"></span></span></label></div><p class="digest-note" id="sign-in-${way}-note" role="status"></p>`
     }
     orgAt(`sign-in-${way}-label`).textContent = signInWayText(way, 'label')
     orgAt(`sign-in-${way}-on`).checked = ways[way].on

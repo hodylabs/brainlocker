@@ -80,7 +80,7 @@ async function loadLoopsQueue({ append = false } = {}) {
     // their list is clear at exactly the moment it could not be checked.
     if (!append) {
       list.innerHTML = `<p class="digest-note"><i class="ti ti-wifi-off"></i> ${escHtml(t('loops.loadFailed'))}</p>` +
-        `<button type="button" class="digest-more" onclick="loadLoopsQueue()">${escHtml(t('loops.tryAgain'))}</button>`
+        `<button type="button" class="digest-more" data-onclick="loadLoopsQueue()">${escHtml(t('loops.tryAgain'))}</button>`
     }
   }
 }
@@ -148,8 +148,8 @@ function loopRow(e) {
     <div class="task" id="loop-row-${escAttr(e.id)}">
       <div class="task-t">${escHtml(titleLine(e.content, 120))}${meta}</div>
       <div class="task-actions">
-        <button type="button" class="card-action-btn" onclick="resolveLoop('${escAttr(e.id)}', 'done', this)"><i class="ti ti-check"></i> ${escHtml(doneLabel)}</button>
-        <button type="button" class="card-action-btn" onclick="resolveLoop('${escAttr(e.id)}', 'not-task', this)"><i class="ti ti-x"></i> ${escHtml(notTaskLabel)}</button>
+        <button type="button" class="card-action-btn" data-onclick="resolveLoop('${escAttr(e.id)}', 'done', this)"><i class="ti ti-check"></i> ${escHtml(doneLabel)}</button>
+        <button type="button" class="card-action-btn" data-onclick="resolveLoop('${escAttr(e.id)}', 'not-task', this)"><i class="ti ti-x"></i> ${escHtml(notTaskLabel)}</button>
       </div>
     </div>`
 }

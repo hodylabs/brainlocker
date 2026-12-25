@@ -14,7 +14,9 @@ describe("who writes an address", () => {
   it("is known", () => {
     const text = Object.fromEntries(files.map((f) => [f, readFileSync(join(ROOT, f), "utf8")]));
     // The two addresses that clash when the index is made: the comparison with what was confirmed ends theirs.
-    expect(files.filter((f) => bare(text[f]).length || parts(text[f]).length)).toEqual(["src/db/init.ts"]);
+    // And the address of a removed person that is erased, together with its confirmation.
+    expect(files.filter((f) => bare(text[f]).length || parts(text[f]).length)).toEqual(["src/db/init.ts", "src/people/erase.ts"]);
+    expect(text["src/people/erase.ts"]).toContain("email = NULL, email_confirmed = '', email_confirmed_at = 0");
     expect(files.filter((f) => /setAddressSql\(/.test(text[f])).sort()).toEqual(["src/lib/team-admin.ts", "src/scim/people.ts"]);
     // An account starts with nothing confirmed: '' is the column's default.
     expect(files.filter((f) => /INSERT[^`]*INTO users\b/i.test(text[f])).sort()).toEqual(["src/lib/team-admin.ts", "src/lib/tenancy.ts"]);

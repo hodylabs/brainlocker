@@ -431,7 +431,7 @@ describe("removing a link", () => {
 // any JS module this suite loads a harness for.
 it("gives the view sheet's close button an accessible name", () => {
   const html = readFileSync(resolve(ROOT, "public/index.html"), "utf8");
-  const btn = html.match(/<button class="btn-close-icon" onclick="closeView\(\)"[^>]*>/)?.[0] ?? "";
+  const btn = html.match(/<button class="btn-close-icon" data-onclick="closeView\(\)"[^>]*>/)?.[0] ?? "";
   expect(btn).toContain('aria-label="Close"');
 });
 

@@ -148,12 +148,12 @@ const statusOf = (over: Record<string, any> = {}) => ({
 
 describe("the gear opens the popup", () => {
   it("the sidebar gear and the phone's topbar button open the popup directly, each keeping its icon", () => {
-    expect(HTML).toMatch(/<button class="sb-footer-btn" id="sb-settings-btn" onclick="openSettings\(\)"><i class="ti ti-settings"><\/i>/);
-    expect(HTML).toMatch(/<button class="topbar-menu" id="topbar-settings-btn" onclick="openSettings\(\)"[^>]*><i class="ti ti-dots"><\/i><\/button>/);
+    expect(HTML).toMatch(/<button class="sb-footer-btn" id="sb-settings-btn" data-onclick="openSettings\(\)"><i class="ti ti-settings"><\/i>/);
+    expect(HTML).toMatch(/<button class="topbar-menu" id="topbar-settings-btn" data-onclick="openSettings\(\)"[^>]*><i class="ti ti-dots"><\/i><\/button>/);
   });
 
   it("the gear and the popup read Settings (Impostazioni), and History and trash stays as the Data sub-label", () => {
-    expect(HTML).toContain('id="sb-settings-btn" onclick="openSettings()"><i class="ti ti-settings"></i><span data-i18n="nav.settings">Settings</span>');
+    expect(HTML).toContain('id="sb-settings-btn" data-onclick="openSettings()"><i class="ti ti-settings"></i><span data-i18n="nav.settings">Settings</span>');
     expect(HTML).toContain('id="settings-title" data-i18n="settingsPage.title">Settings</h2>');
     const { ctx } = load();
     expect(vm.runInContext("I18N_EN.nav.settings", ctx)).toBe("Settings");
@@ -368,7 +368,7 @@ describe("badges follow the status route", () => {
     await ctx.openSettings();
     expect(sent.find((r) => r.url.endsWith("/settings/secrets"))?.headers.Authorization).toBe("Bearer t");
     expect(el(ctx, "settings-badge-sign-in").hidden).toBe(false);
-    expect(el(ctx, "settings-badge-sign-in").textContent).toBe("Set up");
+    expect(el(ctx, "settings-badge-sign-in").textContent).toBe("To do");
     expect(el(ctx, "settings-badge-notifications").hidden).toBe(true);
     expect(el(ctx, "settings-general-status").textContent).toBe("Still to set up: Sign-in.");
   });
@@ -820,7 +820,7 @@ describe("Italian", () => {
   it("speaks Italian in the badges", async () => {
     const { ctx } = load({ locale: "it", teams: 1, status: statusOf() });
     await ctx.openSettings("teams");
-    expect(el(ctx, "settings-badge-sign-in").textContent).toBe("Da configurare");
+    expect(el(ctx, "settings-badge-sign-in").textContent).toBe("Da fare");
   });
 
   it("has every settingsPage string in both languages", () => {

@@ -14,7 +14,7 @@ import { TeamAdminError } from "../lib/team-admin";
  * allowed, being what the product is for, and it stops with codes, the confirmation or the account (resolveIdentityByUserId).
  */
 export const WRITES_WITH_A_CODE = [
-  "POST /capture", "POST /append", "POST /update", "POST /status", "POST /import", "POST /share", "POST /link", "POST /unlink", "POST /chat", "POST /recall",
+  "POST /capture", "POST /append", "POST /update", "POST /status", "POST /import", "POST /share", "POST /link", "POST /unlink", "POST /chat", "POST /recall", "POST /contradictions/answer",
   // To the trash only: deleting for good is refused where the body is read (src/routes/entries.ts).
   "POST /forget", "POST /restore", "POST /undo", "POST /undo/group",
   "POST /due/clear", "POST /due/snooze", "POST /stale/keep", "POST /standing/stop", "POST /loops/resolve", "POST /patterns/resolve", "POST /resurface/dismiss", "POST /decisions/outcome",

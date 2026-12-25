@@ -83,6 +83,9 @@ it("asks the limit per address first when there is one, and goes on without it w
   const res = await send("/oauth/register", app(), { "CF-Connecting-IP": "192.0.2.1" });
   expect([res.status, res.headers.get("Retry-After"), puts, await counted()]).toEqual([429, "60", [], undefined]);
   expect(limit).toHaveBeenCalledWith({ key: "192.0.2.1" });
+  // Inside its /64 a home can take a new IPv6 address for every request.
+  for (const at of ["2001:db8:1:2::5", "2001:DB8:1:2:ffff::9"]) await send("/oauth/register", app(), { "CF-Connecting-IP": at });
+  expect(limit.mock.calls.slice(1)).toEqual([[{ key: "2001:db8:1:2::/64" }], [{ key: "2001:db8:1:2::/64" }]]);
   limit.mockRejectedValue(new Error("down"));
   expect((await register()).status).toBe(201);
 });

@@ -18,8 +18,8 @@ import { adminEventStatement, IF_CHANGED, type AdminEvent } from "./admin-audit"
 import { besideSsoSql, domainSql, domainStandsSql } from "./sso-rules";
 import { TeamAdminError } from "./team-admin";
 import { OWNER_ID_SQL } from "./tenancy";
-import { METHOD_ROWS, type Method } from "./token-setting";
-import { ADMINS_MAY, adminsMay, changeEvenUnlogged, hasLinkSql, hasPasskeySql, holds, maySwitchSql, noNewRuleSql, orNotLogged, ownerSurelyKeeps, RULE_VISIBLE_MS, SSO_REQUIRED, waysIn, whyKept, type Condition } from "./token-sign-in";
+import { ADMINS_MAY, METHOD_ROWS, type Method } from "./token-setting";
+import { adminsMay, changeEvenUnlogged, hasLinkSql, hasPasskeySql, holds, maySwitchSql, noNewRuleSql, orNotLogged, ownerSurelyKeeps, RULE_VISIBLE_MS, SSO_REQUIRED, waysIn, whyKept, type Change, type Condition } from "./token-sign-in";
 
 type Value = "off" | "on";
 export type Switch = (typeof METHOD_ROWS)[Method] | typeof ADMINS_MAY;
@@ -83,11 +83,11 @@ export async function writeSignInSwitch(request: Request, env: Env, actorId: str
   throw new TeamAdminError(409, "This changed meanwhile. Load the page again.", "changed");
 }
 
-/** Whether each way opens the account on the users row `u` now: it works here, is switched on and allowed for them. The places take what worksArgs gives. */
-const worksSql = (host: string, google: string, ssoLinks: string, codes: string, sso: string) => {
+/** Whether each way opens the account on the users row `u` now: it works here, is switched on and allowed for them. The places take what worksArgs gives, and `but` a passkey that does not count. */
+const worksSql = (host: string, google: string, ssoLinks: string, codes: string, sso: string, but = "''") => {
   const domainAllowed = `${domainSql("i.issuer", "i.hd", "u.id")} IS NULL`;
   return {
-    passkey: hasPasskeySql("u.id", host, `AND ${besideSsoSql("passkey", "u.id", sso)}`),
+    passkey: hasPasskeySql("u.id", host, `AND k.id <> ${but} AND ${besideSsoSql("passkey", "u.id", sso)}`),
     google: hasLinkSql("u.id", google, `AND ${besideSsoSql("google", "u.id", sso)} AND ${domainAllowed}`),
     sso: hasLinkSql("u.id", ssoLinks, `AND ${domainAllowed}`),
     code: `(${codes} AND ${codeOpensSql("u", sso)})`,
@@ -98,15 +98,16 @@ function worksArgs(host: string, issuers: string, codes: boolean, sso: string | 
   return [host, JSON.stringify(links.filter((i) => i === GOOGLE_LINK)), JSON.stringify(links.filter((i) => i !== GOOGLE_LINK)), codes ? 1 : 0, sso];
 }
 
-/** That `userId` still has a way in once their Google is gone. A token is none, as with `only_way` below. */
-export async function keepsAWayIn(request: Request, env: Env, userId: string): Promise<Condition> {
-  const [{ host, issuers }, sso, codes] = await Promise.all([waysIn(env, request, ["google"]), ssoIssuerNow(env), codesOffered(env)]);
-  const works = worksSql("n.host", "n.google", "n.links", "n.codes", "n.sso");
+/** That `userId`, not the owner, still has a way in after they made this change themselves, for the write that makes it. A token is none, as with `only_way` below. */
+export async function keepsAWayIn(request: Request, env: Env, userId: string, { ways, passkey }: Pick<Change, "ways" | "passkey">): Promise<Condition> {
+  const [{ host, issuers }, sso, codes] = await Promise.all([waysIn(env, request, ways), ssoIssuerNow(env), codesOffered(env)]);
+  const works = worksSql("n.host", "n.google", "n.links", "n.codes", "n.sso", "n.but");
   return {
-    sql: `EXISTS (SELECT 1 FROM users u, (SELECT ? AS host, ? AS google, ? AS links, ? AS codes, ? AS sso) n WHERE u.id = ? AND (${works.passkey} OR ${works.sso} OR ${works.code}))`,
-    args: [...worksArgs(host, issuers, codes, sso), userId],
+    sql: `EXISTS (SELECT 1 FROM users u, (SELECT ? AS host, ? AS google, ? AS links, ? AS codes, ? AS sso, ? AS but) n WHERE u.id = ? AND u.id <> ${OWNER_ID_SQL} AND (${works.passkey} OR ${works.google} OR ${works.sso} OR ${works.code}))`,
+    args: [...worksArgs(host, issuers, codes, sso), passkey ?? "", userId],
   };
 }
+export const yourLastWayIn = () => new TeamAdminError(409, "This is your last way in. Make a passkey or connect single sign-on first.", "your_last_way_in");
 
 /**
  * How each way stands, for Settings > Sign-in. `only_way`: how many active people, the owner apart, could not get in without it: they have

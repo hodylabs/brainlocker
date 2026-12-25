@@ -24,7 +24,7 @@ function renderSsoRules() {
   if (box.hidden) return
   const list = orgAt('sso-rules-ways')
   if (!list.firstChild) {
-    list.innerHTML = Object.entries(SSO_ALSO).map(([way, icon]) => `<div class="team-open-row"><i class="ti ti-${icon}"></i><span id="sso-also-${way}-label"></span><label class="sb-switch"><input type="checkbox" class="sb-switch-input" id="sso-also-${way}" aria-labelledby="sso-also-${way}-label" aria-describedby="sso-rules-about" onchange="switchSsoAlso('${way}', this.checked)" /><span class="sb-switch-track"><span class="sb-switch-knob"></span></span></label></div>`).join('')
+    list.innerHTML = Object.entries(SSO_ALSO).map(([way, icon]) => `<div class="team-open-row"><i class="ti ti-${icon}"></i><span id="sso-also-${way}-label"></span><label class="sb-switch"><input type="checkbox" class="sb-switch-input" id="sso-also-${way}" aria-labelledby="sso-also-${way}-label" aria-describedby="sso-rules-about" data-onchange="switchSsoAlso('${way}', this.checked)" /><span class="sb-switch-track"><span class="sb-switch-knob"></span></span></label></div>`).join('')
   }
   const locked = !signInWays.may || ssoRulesBusy
   for (const way of Object.keys(SSO_ALSO)) {
@@ -51,6 +51,7 @@ function renderGoogleDomains(rules) {
 }
 
 function switchSsoAlso(way, on) {
+  if (!Object.hasOwn(SSO_ALSO, way)) return
   if (on) return saveSsoRule({ [way]: true }, `sso-also-${way}`)
   openDangerConfirm({
     title: t('ssoRules.offTitle', { way: ssoAlsoLabel(way) }),
