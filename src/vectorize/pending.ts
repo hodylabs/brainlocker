@@ -169,7 +169,8 @@ export async function runNightlyVectorizePending(
     const written = await env.DB.prepare(
       // versioning: exempt: vector bookkeeping
       `UPDATE entries SET vector_ids = ? WHERE id = ? AND content = ? AND workspace_id = ? AND vector_ids = '[]' AND ${INDEXABLE_SQL}`,
-    ).bind(JSON.stringify(vectorIds), row.id, row.content, row.workspace_id).run();
+    ).bind(JSON.stringify(vectorIds), row.id, row.content, row.workspace_id).run()
+      .catch(async (e) => { await discardUpload(env, row.id, vectorIds, true); throw e; });
     if (changedRows(written) > 0) { processed++; indexedIds.push(row.id); continue; }
     // Lost the CAS (content edited, row shared or moved, or another writer committed first): this
     // upload's ids are its own, so delete them; a still-pending row retries next night.

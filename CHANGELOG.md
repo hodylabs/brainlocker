@@ -2,6 +2,29 @@
 
 What is new in Brain Locker, newest first. A version number has two parts: ours, then the Second Brain release it is built on, as in `0.2.0.4.2.4`. To install a new version, see [Updating](docs/help/updating.md).
 
+## 0.8.0
+
+**Signing in**
+
+- **Guessing a short `AUTH_TOKEN` is slower.** After 10 different short tokens in a minute from one internet address, more of them wait for up to a minute, in the dashboard, for scripts and for AI apps. Passkeys, Google, single sign-on, connected apps and longer tokens are never held up, and the owner is not where they signed in with their token before. It slows a guesser down and does not stop one. See [Failed sign-ins](docs/reference.md#failed-sign-ins).
+- If your `AUTH_TOKEN` is short enough to be guessed, **Settings > Sign-in > Token sign-in** now tells you, with what to do. Only the owner sees it.
+- **The example value `your_memorable_token_here` no longer works as `AUTH_TOKEN`.** Second Brain's setup form could fill it in, so a Brain Locker that began as a Second Brain may still have it, and everybody can read it on GitHub. If that is yours, set a random value of your own in Cloudflare: it also ends what was made with the example. If token sign-in is off, a new value ends nothing: use a `SETUP_CODE` and tick "end everything else of mine". Your notes are kept. The idea comes from Second Brain 4.2.6.
+
+**People**
+
+- **Change email address** is now a button on a person's page. The question before it says what goes on and what stops, and offers a new sign-in link if they need one. An admin's address is only for the owner and that admin to change, as before.
+
+**Privacy**
+
+- Text of a note could stay in the search index after the note was changed or deleted: when that happened within a minute or two of saving it, when Cloudflare refused the delete, or when a rebuild of search was cut off halfway. The delete is now kept and tried again at night.
+- Older versions may have left such text behind, and Cloudflare gives Brain Locker no way to list it. The sure way to get rid of it is a new search index: see [Privacy](docs/help/privacy.md#delete-for-good). Nothing you have to do.
+- Optional: did you use **Start over** or a rebuild of search in an older version, and do you want to be certain? Then [rebuild search into a new index](docs/help/updating.md#rebuild-the-search-index) once. It uses AI units for every note.
+- The secret of an app you connected long ago is now encrypted also when a disconnect of it stopped halfway. All others already were.
+
+**Access log**
+
+- Every list that shows text of shared notes now names those notes, as search does: patterns, notes that may be out of date, open loops, what is due, decisions, most recalled notes, digests, the short brief an AI app gets, the titles in Activity, requests to approve, and the two previews for admins. Until now the log had only their number. A list of requests in which a note of the approver's own My Locker is linked still names none.
+
 ## 0.7.0
 
 Built on Second Brain 4.2.5. From that release come the clickable links and the idea of not paying for repeated failed sign-ins, both in our own form. The other parts were already here.

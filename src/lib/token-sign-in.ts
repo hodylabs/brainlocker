@@ -26,7 +26,7 @@ import { besideSsoSql, linkAllowedSql } from "./sso-rules";
 import { activeAdminSql, TeamAdminError } from "./team-admin";
 import { isOwnerNow, OWNER_BY_SECRET_SQL, OWNER_ID_SQL } from "./tenancy";
 import { settingsKeyLost } from "../settings/secrets";
-import { ADMINS_MAY, keepSpentCode, methodOnSql, rowOnSql, setupCode, spentCodeKept, tokensOff, type Method } from "./token-setting";
+import { ADMINS_MAY, keepSpentCode, LONG_ENOUGH, type Method, methodOnSql, rowOnSql, setupCode, spentCodeKept, tokensOff } from "./token-setting";
 
 const ACTIVE = "u.suspended = 0 AND (u.removed_at IS NULL OR u.removed_at = 0)";
 const DAY_MS = 86_400_000;
@@ -377,6 +377,8 @@ export async function tokenSignInStatus(request: Request, env: Env, ownerId: str
     toolsApprovedWithToken: await toolsApprovedWithToken(env),
     tokensUsedRecently: recent.results as { id: string; name: string; lastUsedAt: number }[],
     hasScriptKey: !!keys.results?.length,
+    // Only that it can be guessed: not the value, and not how long it is.
+    tokenShort: !off && !!ownerSecret(env) && ownerSecret(env)!.length < LONG_ENOUGH,
     setupCodeUnused: !!code && !usedHere && !kept,
     setupCodeNotKept: notKept,
     secretChangedWhileOff: !!changed.results?.length,

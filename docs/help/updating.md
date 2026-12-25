@@ -103,10 +103,17 @@ If something is wrong after an update, see [Troubleshooting](troubleshooting.md)
 
 An older version starts on the same database, and your notes are still there. But it does not know the rules that came after it. When you update again, those rules apply again, but what happened in between stays.
 
+**From 0.8.0 to 0.7.0:**
+
+- **Some text that waits to be deleted from the search index stays there.** The older version does not know the new list of what still has to go. Deleting that goes on only when you are back on 0.8.0. Brain Locker never shows that text.
+- Guessing a short `AUTH_TOKEN` is no longer slowed there, and the published example value works again if you still have it.
+
+If you go back further, what follows comes on top.
+
 **From 0.7.0 to 0.6.0:**
 
 - **An [encrypted backup](backup-and-restore.md#encrypt-the-files) stops there.** The older version cannot open the saved keys, says so, and sends nothing: never a file that is not encrypted. It goes on after you update again. If you enter the keys of your storage there, the older version writes files that are not encrypted. Turn encryption on again after the update.
-- **Notifications on your devices do not arrive there.** They come again after you update, but a device that missed five in a row is taken off the list, and turns them on again. A reminder that was due in between does not come later. No device can turn them on there.
+- **Notifications on your devices do not arrive there.** They come again after you update. But a device that missed five in a row is taken off the list and does not come back by itself: its owner turns notifications on again there, in **Settings > Notifications**. A reminder that was due in between does not come later. No device can turn them on there.
 - **Encrypted files cannot be restored there** with the button. Open them with [the script](backup-and-restore.md#encrypt-the-files) first.
 
 If you go back further, what follows comes on top.
@@ -171,15 +178,15 @@ You do not need this to update. It is for people who have to check software befo
 **The version.** GitHub signs each release: this version number belongs to exactly this commit, and nobody can move it later. This prints the commit:
 
 ```
-gh release verify v0.7.0 -R hodylabs/brainlocker
+gh release verify v0.8.0 -R hodylabs/brainlocker
 ```
 
-If you work with a copy made by `git clone`, `git rev-parse v0.7.0^{commit}` must show the same commit.
+If you work with a copy made by `git clone`, `git rev-parse v0.8.0^{commit}` must show the same commit.
 
 **The files.** Releases from 0.6.0 on come with two files: the code as an archive (`.tar.gz`), and a list of the parts it runs (`.cdx.json`). Download them from the [releases](https://github.com/hodylabs/brainlocker/releases) and check each one. In place of COMMIT, put the commit that the first command printed:
 
 ```
-gh attestation verify brainlocker-0.7.0.tar.gz -R hodylabs/brainlocker --signer-workflow hodylabs/brainlocker/.github/workflows/release-files.yml --source-ref refs/heads/main --source-digest COMMIT
+gh attestation verify brainlocker-0.8.0.tar.gz -R hodylabs/brainlocker --signer-workflow hodylabs/brainlocker/.github/workflows/release-files.yml --source-ref refs/heads/main --source-digest COMMIT
 ```
 
 It says that the check succeeded, or it ends with an error. Then do not use the file. "Source code" on the same page is an archive that GitHub makes itself, and this check does not work for it.
@@ -190,7 +197,7 @@ It says that the check succeeded, or it ends with an error. Then do not use the 
 
 ## Rebuild the search index
 
-You need this when Brain Locker says that the index has the wrong size, or after [going back to an earlier moment](backup-and-restore.md#go-back-to-an-earlier-moment). No note is lost, and search by words keeps working meanwhile. It uses AI units for every note. If **Settings > Upkeep** already says **Continue**, finish that rebuild before you change the index: it goes on from where it stopped, so a new index would miss the notes before that.
+You need this when Brain Locker says that the index has the wrong size, or after [going back to an earlier moment](backup-and-restore.md#go-back-to-an-earlier-moment). It is also the sure way to remove [text that an older version left in the index](privacy.md#delete-for-good). No note is lost, and search by words keeps working meanwhile. It uses AI units for every note. If **Settings > Upkeep** already says **Continue**, finish that rebuild before you change the index: it goes on from where it stopped, so a new index would miss the notes before that.
 
 1. Make a new, empty index. Use a new name:
 
@@ -207,6 +214,11 @@ npx wrangler vectorize list-metadata-index brainlocker-vectors-2
 
 3. In the file `wrangler.jsonc`, put the new name after `index_name`, then run `npm run deploy`.
 4. Sign in as the owner, open **Settings > Upkeep** and press **Rebuild search**. Leave the page open until it says that search is rebuilt. If you close it, press **Continue** there later: nothing is done twice. If it stops twice at the same memory, the page names it: edit that memory or move it to the trash, then press **Continue**. If the AI units of the day are used up, go on after 00:00 UTC. If the search model in your settings does not fit the new index, the button goes back to the one Brain Locker comes with.
-5. When search works, delete the old index: `npx wrangler vectorize delete OLD-NAME`. It still holds text of your notes.
+5. When search works, delete the old index, because it still holds text of your notes. The first line shows the names of your indexes. `OLD-NAME` is the one that was in `wrangler.jsonc` before step 3, never the new one:
+
+```
+npx wrangler vectorize list
+npx wrangler vectorize delete OLD-NAME
+```
 
 Upkeep is only listed when there is something to do, and only the owner sees this button.

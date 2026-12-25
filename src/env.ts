@@ -38,8 +38,8 @@ interface OptionalEnv {
 export const SB_VERSION = "4.2.5";
 
 // Brain Locker's own version, bumped by hand for each release of ours. People and AI apps see
-// both in one, ours first: 0.7.0.4.2.5 is Brain Locker 0.7.0 on upstream 4.2.5. The desktop
+// both in one, ours first: 0.8.0.4.2.5 is Brain Locker 0.8.0 on upstream 4.2.5. The desktop
 // app and the dashboard compare it to offer an update. Hooks compare `version` with upstream
 // releases, so /health sends this one separately, as `product_version`.
-export const BRAINLOCKER_VERSION = "0.7.0";
+export const BRAINLOCKER_VERSION = "0.8.0";
 export const FULL_VERSION = `${BRAINLOCKER_VERSION}.${SB_VERSION}`;

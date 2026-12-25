@@ -13,6 +13,8 @@ import { ENTRY_TEXT_CHANGED_TRIGGER_DDL } from "../memory/entry-columns";
 // Deliberately not routed through ensureDbReady (src/runtime/state.ts), which lets a request go on after a failed
 // pass: the nightly jobs must not begin querying before the schema exists. They await this directly and must keep doing so.
 let done = false;
+/** The requests (their env object) that had to make tables here, as the first after an update. They have no database call to spare. */
+export const madeTables = new WeakSet<object>();
 
 export async function initializeDatabase(env: Env): Promise<void> {
   if (done) return;
@@ -901,6 +903,7 @@ async function applySchema(env: Env): Promise<boolean> {
     // we need and the CREATE has to be issued so SQLite raises the collision, which is
     // what it did before the probe existed.
     if (existing?.objects.get(name) === kindOf(ddl)) continue;
+    madeTables.add(env);
     await env.DB.exec(ddl);
   }
 

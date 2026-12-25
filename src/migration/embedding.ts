@@ -45,7 +45,7 @@ import { isAiAllowanceError } from "../lib/ai-budget";
 import { INDEXABLE_SQL } from "../capture/lifecycle";
 import { buildStandingCache, type KnownVector } from "../standing/cache";
 import { chunkText } from "../text/chunk";
-import { deleteOrQueueEntryVectors, type OwnedVectors } from "../vectorize/batch";
+import { deleteOrQueueEntryVectors, rebuildLastWrote, rebuildReplaced, rebuildReplaces, vectorIdsOf, type OwnedVectors } from "../vectorize/batch";
 import { checkVectorizeHealth } from "../vectorize/health";
 import {
   MIGRATION_CHUNK_BUDGET,
@@ -82,6 +82,8 @@ export interface MigrationState {
   finishedAt?: number;
   /** Workspaces whose standing cache still has to be rebuilt. The run is not done while any is left. */
   standingOwed?: string[];
+  /** When an earlier rebuild last wrote, as known when this one began. */
+  after?: number;
 }
 
 export interface BatchResult {
@@ -236,7 +238,7 @@ function pageSql(hasCursor: boolean): string {
     ? `AND (created_at > ? OR (created_at = ? AND id > ?))`
     : "";
   // scope-exempt: one-time re-embed migration: admin-triggered and deployment-wide; the rows it selects go to the embedder, and only counts reach the response
-  return `SELECT id, content, tags, source, created_at, workspace_id, actor_id, vector_ids
+  return `SELECT id, content, tags, source, created_at, COALESCE(updated_at, created_at) AS touched_at, workspace_id, actor_id, vector_ids
             FROM entries
            WHERE ${NOT_DEPRECATED} ${after}
            ORDER BY created_at ASC, id ASC
@@ -300,7 +302,9 @@ export function looksLikeBudgetError(e: unknown): boolean {
  * The vectors a row listed before are deleted from the bound index. After a model
  * change they are in the index being abandoned, and one lookup per batch finds
  * nothing. On a repeat over the same index they would otherwise stay for good,
- * with their text, because no row lists them any more.
+ * with their text, because no row lists them any more. So they are written down
+ * before the first row changes: a run that ends halfway has then lost none. The
+ * night leaves those whose row was not reached.
  *
  * `restart` ignores the ledger and begins at the first entry.
  */
@@ -332,6 +336,7 @@ export async function runBatch(
           processed: 0,
           failed: 0,
           totalAtStart: await countRemaining(env, null, null),
+          after: await rebuildLastWrote(env),
         };
 
   const page = state.cursorCreatedAt === null
@@ -364,6 +369,7 @@ export async function runBatch(
   // Seeded with what an earlier batch could not rebuild.
   const standing = new Map<string, KnownVector[]>((state.standingOwed ?? []).map(id => [id, []]));
 
+  const afterHalfOne = rows.length > 0 && await rebuildReplaces(env, rows.map((r) => ({ entryId: r.id as string, vectorIds: vectorIdsOf(r.vector_ids as string) })));
   for (const row of rows) {
     const content = row.content as string;
     const cost = chunkText(content).length;
@@ -416,7 +422,10 @@ export async function runBatch(
     if (chunkBudget <= 0) break;
   }
 
-  await deleteOrQueueEntryVectors(env, replaced);
+  // Not in the index: gone, or in another one, unless a note of this batch, or a rebuild that this one starts over, or a
+  // batch that ended halfway, was written so recently that it does not show yet.
+  const recent = afterHalfOne || Date.now() - Math.max(state.after ?? 0, ...rows.map((r) => Number(r.touched_at))) < SETTLE_MS;
+  const left = new Set(replaced.flatMap((o) => o.vectorIds)).size - await deleteOrQueueEntryVectors(env, replaced, { unseenIsGone: !recent });
 
   // A standing cache built with the previous model reads as absent, and a read never rebuilds an absent one, so standing
   // memories would stay silent until the next edit of one. A failure is kept for the next batch, never counted as finished.
@@ -465,6 +474,8 @@ export async function runBatch(
     env,
     done ? { ...next, finishedAt: Date.now() } : next,
   );
+  // Neither deleted nor queued, or a note whose save may have landed all the same: then the night looks at all of them.
+  if (rows.length && !failed && !left) await rebuildReplaced(env);
 
   return {
     processed,

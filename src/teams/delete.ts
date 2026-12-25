@@ -4,7 +4,7 @@ import type { Env } from "../env";
 import { moveStatements, RESTAMP_PARENTS_PER_READ, restampVectors } from "../capture/share";
 import { resolveConfig } from "../config";
 import {
-  MERGE_HISTORY_BYTES, MERGE_HISTORY_READS, VECTORIZE_DELETE_MAX_IDS_PER_CALL,
+  MERGE_HISTORY_BYTES, MERGE_HISTORY_READS,
   TEAM_DELETE_CHUNK, TEAM_DELETE_CHUNK_SUBREQUESTS, TEAM_DELETE_TRASH_CHUNK, TEAM_DELETE_VERSION_ROWS, VECTORIZE_GET_BY_IDS_BATCH,
 } from "../constants";
 import { INTEGRATION_PROVIDERS, loadIntegration } from "../integrations";
@@ -14,7 +14,7 @@ import { standingKvKey, standingTouched } from "../standing/cache";
 import { tagVocabularyKey } from "../tags/vocabulary";
 import { findSecret, writableLabel } from "../secrets/guard";
 import { findSensitive } from "../secrets/sensitive";
-import { deleteEntryVectors, persistPendingVectorDeletes, queueVectorsAhead, vectorIdsOf } from "../vectorize/batch";
+import { deleteOrQueueEntryVectors, persistPendingVectorDeletes, queueVectorsAhead, vectorIdsOf } from "../vectorize/batch";
 import { narrowMirrorTeam } from "../integrations/framework";
 import type { Identity } from "../lib/identity";
 import { organizationSettings } from "../lib/organization-settings";
@@ -535,12 +535,7 @@ export async function drainTeamDeletion(
     // Awaited, so a finished deletion never claims memories recall cannot find yet.
     // One that went to the trash because the other locker had it already: its vectors go, as when a note is forgotten.
     const doubled = landed.filter((r) => gone.has(r.id) && changedRows(results[gone.get(r.id)!]) > 0);
-    try {
-      const { done } = await deleteEntryVectors(env, doubled.map((r) => ({ entryId: r.id, vectorIds: vectorIdsOf(r.vector_ids) })), { maxIds: VECTORIZE_DELETE_MAX_IDS_PER_CALL });
-      if (queued && done) await env.OAUTH_KV.delete(queued);
-    } catch (e) {
-      console.error("Deleting the vectors of doubled notes failed; the nightly run tries again (non-fatal):", e);
-    }
+    await deleteOrQueueEntryVectors(env, doubled.map((r) => ({ entryId: r.id, vectorIds: vectorIdsOf(r.vector_ids) })), { queued });
     const landedIds = new Set(landed.filter((r) => !doubled.includes(r)).map((r) => r.id));
     // A Vectorize call that threw keeps the note: the next call's settleOwed retries it.
     const retry = await restampOwed(env, owed.filter((o) => landedIds.has(o.id)), budget >= 0);

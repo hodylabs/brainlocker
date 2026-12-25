@@ -6,7 +6,7 @@ import { aiPauseFrom } from "../lib/ai-budget";
 import { inferEdgesOnWrite } from "../graph/edges";
 import { neighborsFromVectorQuery } from "../graph/traverse";
 import { chunkText } from "../text/chunk";
-import { deleteEntryVectors, deleteOrQueueEntryVectors } from "../vectorize/batch";
+import { deleteOrQueueEntryVectors } from "../vectorize/batch";
 import { newVectorIds as mintVectorIds } from "../vectorize/ids";
 import { rememberTags } from "../tags/vocabulary";
 import { applyTagReplacement, isWorkerOwnedTag, MAX_INPUT_TAGS, withUserEditMarker } from "../tags/system";
@@ -172,7 +172,8 @@ export async function storeEntry(
   // versioning: exempt: vector bookkeeping
   const result = await env.DB.prepare(
     `UPDATE entries SET vector_ids = ? WHERE id = ? AND content = ? AND workspace_id = ? AND vector_ids = ? AND ${INDEXABLE_SQL}`
-  ).bind(JSON.stringify(stored.vectorIds), id, content, writeCtx.workspaceId, commit.expectedVectorIds).run();
+  ).bind(JSON.stringify(stored.vectorIds), id, content, writeCtx.workspaceId, commit.expectedVectorIds).run()
+    .catch(async (e) => { await discardUpload(env, id, stored.vectorIds, true); throw e; });
 
   if (changesOf(result) === 0) {
     await discardUpload(env, id, stored.vectorIds);
@@ -186,10 +187,10 @@ export async function storeEntry(
  * An upload that did not become the row's vector_ids (a lost compare-and-set, a thrown batch, a
  * superseded attempt). Its ids were minted for this upload alone (newVectorIds), so deleting them can
  * never touch another writer's vectors, and the row's own listed vectors were never overwritten.
+ * `threw`: the write threw, but it may be done and only its answer lost. What the note lists then stays.
  */
-export async function discardUpload(env: Env, entryId: string, uploadedIds: string[] | null | undefined): Promise<void> {
-  if (!uploadedIds?.length) return;
-  try { await deleteEntryVectors(env, [{ entryId, vectorIds: uploadedIds }]); } catch (e) { console.error("Deleting a discarded vector upload failed (non-fatal):", e); }
+export async function discardUpload(env: Env, entryId: string, uploadedIds: string[] | null | undefined, threw = false): Promise<void> {
+  if (uploadedIds?.length) await deleteOrQueueEntryVectors(env, [{ entryId, vectorIds: uploadedIds }], { keepListed: threw });
 }
 
 /**
@@ -285,7 +286,7 @@ export async function deleteStaleVectors(env: Env, entryId: string, oldIds: stri
   if (!newIds.length) return;
   const keep = new Set(newIds);
   const stale = oldIds.filter(v => !keep.has(v));
-  if (stale.length) await deleteEntryVectors(env, [{ entryId, vectorIds: stale }]);
+  if (stale.length) await deleteOrQueueEntryVectors(env, [{ entryId, vectorIds: stale }]);
 }
 
 /**
@@ -440,8 +441,8 @@ export async function updateEntryContent(
   let last: { row: Record<string, any>; vectorIds: string[]; embedCtx: WriteContext } | null = null;
   // A lost, failed or superseded attempt's own upload: its ids are this attempt's alone (round 6),
   // so it is deleted outright; the row's own listed vectors were never overwritten by it.
-  const recoverFromLostAttempt = async () => {
-    await discardUpload(env, id, reembedded?.vectorIds);
+  const recoverFromLostAttempt = async (threw = false) => {
+    await discardUpload(env, id, reembedded?.vectorIds, threw);
     reembedded = null;
     embeddedFrom = null;
   };
@@ -607,10 +608,8 @@ export async function updateEntryContent(
         }) : []),
       ]);
     } catch (e) {
-      // The batch never landed, but the embed above already committed vector_ids-shaped ids
-      // describing text that was never saved (U6): re-embed the row as it now stands before
-      // the caller sees the error, so a thrown batch cannot leave the index ahead of D1.
-      await recoverFromLostAttempt();
+      // The upload describes text that was not saved (U6), unless only the answer was lost: then the row lists it.
+      await recoverFromLostAttempt(true);
       throw e;
     }
     if (changesOf(committed[1]) === 0) continue;
@@ -625,13 +624,7 @@ export async function updateEntryContent(
       // No new upload to compare stale ids against (deleteStaleVectors no-ops when newIds is
       // empty, by design — held is the one caller that means it): delete the row's PRIOR
       // vectors directly, after commit, same as deprecateEntry (5.3 point 1).
-      if (oldVectorIds.length) {
-        try {
-          await deleteEntryVectors(env, [{ entryId: id, vectorIds: oldVectorIds }]);
-        } catch (e) {
-          console.error("Vectorize delete failed after a held update (non-fatal):", e);
-        }
-      }
+      await deleteOrQueueEntryVectors(env, [{ entryId: id, vectorIds: oldVectorIds }]);
       await touchStandingIfNeeded(env, ctx, config, embedCtx.workspaceId, existingTags, committedTags);
       await recordSavedAnyway(env, ctx, change.actorId, pinnedWorkspaceId, confirmed);
       return { status: "updated", vectorIds: null, held: decision.hold ? { reasons: decision.reasons, score: decision.score } : undefined, wasCanonical, capsuleChanged, eventId };
@@ -790,10 +783,8 @@ export async function appendToEntry(
   // The daily AI allowance is used up or the index refused the addition, so it has no vector: take the long
   // branch, which leaves the whole entry waiting to be indexed instead of leaving the addition out for good.
   let indexLater = false;
-  const retireChunk = async () => {
-    if (chunk?.indexed) {
-      try { await deleteEntryVectors(env, [{ entryId: id, vectorIds: [chunk.id] }]); } catch (e) { console.error("Append chunk cleanup failed (non-fatal):", e); }
-    }
+  const retireChunk = async (threw = false) => {
+    if (chunk?.indexed) await discardUpload(env, id, [chunk.id], threw);
   };
 
   // A lost attempt's own upload: its ids are this attempt's alone (round 6), so it is deleted outright.
@@ -923,9 +914,8 @@ export async function appendToEntry(
           }) : []),
         ]);
       } catch (e) {
-        // U6: the batch never landed, but the embed above already committed vector_ids-shaped ids
-        // describing text that was never saved.
-        await recoverFromLostAttempt(existingVectorIds, source, embedCtx, newVectorIds);
+        // U6: the upload describes text that was not saved, unless only the answer was lost.
+        await discardUpload(env, id, newVectorIds, true);
         // A chunk an earlier short attempt embedded is referenced by no row either: retire it, as
         // every other exit of this loop does.
         await retireChunk();
@@ -948,13 +938,7 @@ export async function appendToEntry(
       if (heldTags) {
         // No new upload to compare stale ids against: delete the row's PRIOR vectors directly,
         // after commit, same as deprecateEntry (5.3 point 1).
-        if (existingVectorIds.length) {
-          try {
-            await deleteEntryVectors(env, [{ entryId: id, vectorIds: existingVectorIds }]);
-          } catch (e) {
-            console.error("Vectorize delete failed after a held append (non-fatal):", e);
-          }
-        }
+        await deleteOrQueueEntryVectors(env, [{ entryId: id, vectorIds: existingVectorIds }]);
         await touchStandingIfNeeded(env, ctx, config, embedCtx.workspaceId, rowTags, refreshedTags);
         return { indexed: false, held: decision.hold ? { reasons: decision.reasons, score: decision.score } : undefined, wasCanonical, eventId };
       }
@@ -1059,7 +1043,7 @@ export async function appendToEntry(
         }) : []),
       ]);
     } catch (e) {
-      await retireChunk();
+      await retireChunk(true);
       throw e;
     }
     if (changesOf(committed[1]) === 0) {
@@ -1073,13 +1057,7 @@ export async function appendToEntry(
       // The short branch never touches the row's EXISTING chunks — but held means vector_ids
       // ends at '[]', so every chunk the row had going in must go too, not just a new one. The
       // held commit compared-and-set on vector_ids, so these are exactly the ids it unreferenced.
-      if (existingVectorIds.length) {
-        try {
-          await deleteEntryVectors(env, [{ entryId: id, vectorIds: existingVectorIds }]);
-        } catch (e) {
-          console.error("Vectorize delete failed after a held append (non-fatal):", e);
-        }
-      }
+      await deleteOrQueueEntryVectors(env, [{ entryId: id, vectorIds: existingVectorIds }]);
       await touchStandingIfNeeded(env, ctx, config, embedCtx.workspaceId, rowTags, refreshedTags);
       return { indexed: false, held: decision.hold ? { reasons: decision.reasons, score: decision.score } : undefined, wasCanonical, eventId };
     }

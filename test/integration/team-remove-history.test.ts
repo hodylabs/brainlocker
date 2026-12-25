@@ -184,6 +184,7 @@ describe("member removal keeps history consistent", () => {
     // counts 1, final batch 1. A full 10-chunk night is 17.
     // MOVED 11 -> 12: the sign-in cleanup reads the saved settings to learn single sign-on is off (src/settings/secrets.ts).
     // MOVED 12 -> 11: member_removed is written in the final batch.
-    expect(executions).toBe(11);
+    // MOVED 11 -> 12: one read of the vectors that wait for the index to show them (src/vectorize/batch.ts).
+    expect(executions).toBe(12);
   });
 });

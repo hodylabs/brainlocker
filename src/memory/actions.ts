@@ -12,13 +12,13 @@ import { refuseSecrets } from "../secrets/guard";
 import { findSensitiveInAppend, recordSavedAnyway, refuseSensitive } from "../secrets/sensitive";
 import { withStatus, getStatus } from "./status";
 import { withKind } from "./kind";
-import { deleteEntryVectors, type OwnedVectors } from "../vectorize/batch";
+import { deleteOrQueueEntryVectors, type OwnedVectors } from "../vectorize/batch";
 import { buildCasGuard, changesOf, Params, pruneManyStatement, pruneStatement, snapshotStatement, type WhenChange } from "./versions";
 import { LEDGER_TAG, STANDING_TAG } from "../tags/t7";
 import { OWED_TO_ME_TAG } from "../commitments/direction";
 import { standingTouched, type StandingCacheConfig } from "../standing/cache";
 import { buildOutcomeUpdate, isLedgerDecision, outcomeNoteText, type DecisionOutcomeResult } from "../decisions/outcome";
-import { auditValidity, retractionHook, RETRACTED_SOURCE_TAG, type ValidityHook } from "./validity";
+import { auditValidity, retractionHook, RETRACTED_SOURCE_TAG, wroteVersion, type ValidityHook } from "./validity";
 import { isHeld } from "../quarantine/tags";
 
 export type ResolveAction = "done" | "not_a_task" | "snooze" | "clear_date" | "still_true" | "received" | "stop_standing";
@@ -288,6 +288,7 @@ export async function applyInsightResolution(
 ): Promise<InsightResolution> {
   const cfg = await resolveConfig(env);
   const now = Date.now();
+  const nonce = crypto.randomUUID();
   const statements: D1PreparedStatement[] = [];
   // Each row's own guard equals its own snapshot's guard (buildCasGuard, spec P3, ADV-1) and pins
   // workspace_id (ADV-2): a row moved out of scope since the caller's own read misses both, instead
@@ -312,7 +313,7 @@ export async function applyInsightResolution(
       // validity: retraction-hooked
       const deprecated = withStatus(tags, "deprecated");
       statements.push(snapshotStatement(env, {
-        entryId: row.id, reason: "status", change, content: { kind: "unchanged" }, nextTags: deprecated, meta: { insight_action: action }, now,
+        entryId: row.id, reason: "status", change, content: { kind: "unchanged" }, nextTags: deprecated, meta: { insight_action: action, nonce }, now,
         guard: p => buildCasGuard(p, casColumns),
       }));
       const p = new Params();
@@ -330,10 +331,10 @@ export async function applyInsightResolution(
   let hookOffset = 0;
   if (statements.length) {
     statements.push(pruneManyStatement(env, rows.map(r => r.id), cfg.VERSION_KEEP));
-    // D-RET: a dismissed insight that had replaced an older one hands it back; lands per row once it reads deprecated.
+    // D-RET: a dismissed insight that had replaced an older one hands it back; lands for each row that this batch wrote.
     if (action === "dismiss") {
       hook = retractionHook(env, found.filter(r => rows.some(x => x.id === r.id)).map(r => ({ id: r.id as string, workspaceId: (r.workspace_id ?? "") as string })),
-        () => `x.tags LIKE '%"status:deprecated"%'`, change, cfg, now, { cascade: true });
+        wroteVersion(nonce), change, cfg, now, { cascade: true });
       hookOffset = statements.length;
       statements.push(...hook.statements);
     }
@@ -347,9 +348,6 @@ export async function applyInsightResolution(
     }
   }
   auditEvents(env, ctx, auditRows);
-  if (vectorsToDrop.length) {
-    try { await deleteEntryVectors(env, vectorsToDrop); }
-    catch (e) { console.error("Vectorize deleteByIds failed during bulk dismiss (non-fatal):", e); }
-  }
+  await deleteOrQueueEntryVectors(env, vectorsToDrop);
   return { resolved, skipped: requestedCount - resolved.length };
 }

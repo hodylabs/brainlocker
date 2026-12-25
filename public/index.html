@@ -673,6 +673,12 @@
           <p class="integration-error" id="team-delete-error" role="alert"></p>
           <p class="digest-note" id="team-delete-note" role="status"></p>
         </div>
+        <!-- Only for another email address of somebody (askPersonEmail() in js/people.js), which hides it again on close. -->
+        <div class="confirm-extra" id="person-email-extra" style="display: none">
+          <label for="person-email-new" data-i18n="person.makeEmail">Email address</label>
+          <input class="filter-field" id="person-email-new" type="email" maxlength="254" autocomplete="off" autocapitalize="none" data-1p-ignore data-lpignore="true" spellcheck="false" aria-describedby="person-email-error" />
+          <p class="integration-error" id="person-email-error" role="alert"></p>
+        </div>
         <!-- Only for an encrypted backup file (askBackupKey() in js/backup-key.js), which hides it again on close. -->
         <div class="confirm-extra" id="backup-key-extra" style="display: none">
           <label for="backup-key" data-i18n="backupKey.label">Key</label>
@@ -1064,6 +1070,7 @@
                     </div>
                     <p class="digest-note" id="token-sign-in-note" role="status"></p>
                     <p class="digest-note" id="token-sign-in-why" hidden></p>
+                    <p class="inline-error" id="token-sign-in-short" data-i18n="tokenSignIn.short" hidden>The AUTH_TOKEN of this Brain Locker is short enough that it can be guessed, and whoever has it signs in as you. The best cure: add a passkey, then turn token sign-in off here. If you want to keep tokens: set AUTH_TOKEN in your Cloudflare account to a new, random value of at least 32 characters. That ends your passkeys, sign-in links, sessions, script keys and backup tokens, so sign in with the new value and set them up again.</p>
                     <p class="inline-error" id="token-sign-in-setup-code" data-i18n="tokenSignIn.setupCode" hidden>A setup code is set and not used yet. Whoever has it can sign in as the owner. Delete the SETUP_CODE secret in your Cloudflare account if you do not need it.</p>
                     <p class="inline-error" id="token-sign-in-setup-code-not-kept" data-i18n="tokenSignIn.setupCodeNotKept" hidden>The setup code you used could not be written down outside the database. Before you take the database back to an earlier moment, delete the SETUP_CODE secret in your Cloudflare account, or the code would work again.</p>
                     <p class="digest-note" id="token-sign-in-secret" data-i18n="tokenSignIn.secretChanged" hidden>Changing or adding AUTH_TOKEN while token sign-in is off signs nobody out. Only if someone else may have got in: set a new SETUP_CODE in your Cloudflare account, open /setup and tick “Somebody else may have got in: end everything else of mine”. What the box does to it: AUTH_TOKEN already opens nothing, and the value you have now can never be used again; to turn tokens on later, first set a value never used here before.</p>

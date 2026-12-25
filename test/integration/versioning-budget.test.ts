@@ -387,13 +387,14 @@ describe("member removal: cleanupMemberData", () => {
 });
 
 describe("nightly cron: ordinary and worst night", () => {
-  it("an ordinary night's purge-and-removal-probe plus the saved-settings read costs 3 executions, matching test/integration/trash-purge.test.ts", async () => {
+  it("an ordinary night's purge-and-removal-probe plus the saved-settings read and the waiting vectors cost 4 executions, matching test/integration/trash-purge.test.ts", async () => {
     t = await makeTrashEnv();
     t.sqlite.issued.length = 0;
     const night = await runNightlyCleanup(t.env);
     expect(night.purged).toBe(0);
     // MOVED 2 -> 3: the sign-in cleanup reads the saved settings to learn single sign-on is off (src/settings/secrets.ts).
-    expect(t.sqlite.issued).toHaveLength(3); // the purge candidate read, the pending-removal probe, the saved settings
+    // MOVED 3 -> 4: one read of the vectors that wait for the index to show them (src/vectorize/batch.ts).
+    expect(t.sqlite.issued).toHaveLength(4); // the waiting vectors, the purge candidate read, the pending-removal probe, the saved settings
   });
 
   // The whole nightly cron (all four jobs, not just versioning/trash) is pinned at

@@ -86,7 +86,9 @@ async function readAccessLog(request: Request, url: URL, env: Env): Promise<Resp
     const shown = lockers.map((id, i) => ({ id, notes: notes?.[i] ?? [] })).filter(({ id }) => id !== MY_LOCKER && (owner || auth.companyWorkspaceIds.includes(id)));
     const ids = shown.flatMap((locker) => locker.notes);
     const all = owner || shown.length === lockers.length;
-    return { row, lockers: shown.map(({ id }) => id), ids, all, count: all ? row.count : notes ? ids.length : null, myLocker: owner && lockers.includes(MY_LOCKER) };
+    // Fewer names than the count, and not because of a My Locker: which locker the others are for is not kept.
+    const whole = lockers.includes(MY_LOCKER) || notes?.flat().length === row.count;
+    return { row, lockers: shown.map(({ id }) => id), ids, all, count: all ? row.count : notes && whole ? ids.length : null, myLocker: owner && lockers.includes(MY_LOCKER) };
   });
   const [people, lockerNames, takenBack] = await Promise.all([
     lookupAuditNames(env, page.map((row) => row.actor_id)),

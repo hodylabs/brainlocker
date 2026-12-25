@@ -114,7 +114,8 @@ const SHARED_FILE_EXEMPT_LINES: Record<string, number[]> = {
   // MOVED (merge of release/v4 c870e5ac into v4/t34-w, T-0089.4.2): v4/t34-w's own class E
   // held-row exclusions and release/v4's own Track 2 lane B deltas shifted these; recomputed
   // against the real scanner output on the merged tree.
-  "src/compression/digest.ts": [152, 190, 266, 295, 305],
+  // MOVED +1/+1 (access log): compressTag says in which locker it saved the digest.
+  "src/compression/digest.ts": [152, 190, 266, 296, 306],
   "src/insight/weekly.ts": [414],
   // REMOVED mcp/server.ts:489 (T-0089.2.1 fix round, release/v4 d3b5b25c): the digest tool's read
   // now carries its own `validity: current` marker and predicate.
@@ -140,7 +141,7 @@ const SHARED_FILE_EXEMPT_LINES: Record<string, number[]> = {
   // MOVED +3 (codes by email): an import, and GET /team/me says byCode.
   // MOVED +2 (confirmed addresses): an import, and POST /team/profile tells the old address.
   // MOVED -19 (settings in the activity log): the routes no longer write lines the change itself writes.
-  "src/routes/admin.ts": [943, 956, 968, 993, 1066, 1091, 1140, 1189, 1194, 1327, 1334, 1459, 1465, 1821, 1928, 1961, 2077],
+  "src/routes/admin.ts": [943, 956, 968, 993, 1066, 1091, 1140, 1189, 1194, 1327, 1334, 1460, 1466, 1822, 1929, 1962, 2078],
   // MOVED +1 (R16): entries.ts imports supersededBySql.
   // MOVED +1/+1/+6 (export teams): entries.ts imports the team helpers and GET /export reads
   // ?workspace=/?team=. ADDED 109: GET /export's edge query selects ids FROM entries (a CTE) only to keep

@@ -5,7 +5,8 @@ import { MANY_FAILED } from "../warnings/known";
  * after REFUSALS in a minute the same no comes from memory, for a minute; then one look at the database decides again.
  *
  * It is about one key on one address of this Worker, never about where a request comes from: many people share an
- * internet address, and a key that is good must work whatever a neighbour does. Nothing is written anywhere, and
+ * internet address, and a key that is good must work whatever a neighbour does. Many different keys from one place are
+ * slowed in guesses.ts, short ones only. Nothing is written anywhere, and
  * each running copy of the Worker counts by itself. A key that becomes good again waits a minute at most.
  */
 /** What is answered from memory is not counted as a failed sign-in, so this waits until the warning about those has its number. */

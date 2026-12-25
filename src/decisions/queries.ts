@@ -109,7 +109,7 @@ export function decisionsListQuery(
   const bounded = boundedScope(scope);
   // scope-exempt: by-id: correlated to entries.id, which the outer WHERE below already scopes —
   // same shape as memory/versions.ts's NEWEST_SEQ.
-  const sql = `SELECT id, substr(content, 1, 200) AS content, created_at, tags, when_at,
+  const sql = `SELECT id, substr(content, 1, 200) AS content, created_at, tags, when_at, workspace_id,
       EXISTS(SELECT 1 FROM entry_versions v WHERE v.entry_id = entries.id) AS edited_since_recorded
     FROM entries
     WHERE ${LEDGER_INDEXED} AND tags NOT LIKE '%"status:deprecated"%' ${decisionStateFilter(opts.state)}

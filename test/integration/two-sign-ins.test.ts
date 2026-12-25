@@ -200,6 +200,24 @@ describe("taking over an account", () => {
     expect(mails).toEqual([]);
   });
 
+  it("another address moves no link: the person still gets in, and who holds the old or the new address does not", async () => {
+    await both();
+    await confirmed(dana, "dana@example.com");
+    const open = [await holding(dana, "google"), await holding(dana, "oidc")];
+    expect((await asOwner("POST", "/team/profile", { id: dana, email: "new@example.com" })).status).toBe(200);
+    for (const b of open) expect(await b.me()).toBe(dana);
+    for (const way of ["google", "sso"] as const) {
+      const { b } = await signIn(way); // the provider still says the old address
+      expect([way, await b.me()]).toEqual([way, dana]);
+      for (const email of ["dana@example.com", "new@example.com"]) {
+        const stranger = await signIn(way, { sub: `stranger-${way}-${email}`, email });
+        expect([way, email, stranger.status, await stranger.b.me()]).toEqual([way, email, 403, 401]);
+      }
+    }
+    expect(await links(dana)).toEqual([{ issuer: "google", subject: GMAIL.sub }, { issuer: ISSUER, subject: WORK.sub }].sort((a, b) => (a.issuer < b.issuer ? -1 : 1)));
+    expect(await w.rows(`SELECT 1 FROM user_identities WHERE user_id <> ?`, dana)).toEqual([]);
+  });
+
   it("nothing is linked with a session that ended while the link was being made", async () => {
     await link(dana, "google", GMAIL.sub);
     const { b } = await signIn("google");
@@ -915,6 +933,7 @@ describe("what a rule refused does not come back by itself", () => {
       Object.assign(w.env.DB, { batch, prepare });
       return n;
     };
+    await rule({ google: true }); // The first request of a day also writes down where the owner is (src/lib/guesses.ts).
     const few = await calls({ google: false });
     await rule({ google: true });
     for (let i = 0; i < 500; i++) {

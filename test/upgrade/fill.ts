@@ -103,7 +103,8 @@ export async function fill(install: Install, v: Version, tokens = false) {
   await post(owner, "/integrations/notion/connect", { token: "ntn_test", workspace: "personal" });
 
   // ── Settings ──
-  await post(owner, "/config", { LOCKER_WORDS: "family" }, "PATCH");
+  // Since 0.6.0 account sync is for companies, so nobody has it there as a family.
+  await post(owner, "/config", { LOCKER_WORDS: v.name === "r060" ? "work" : "family" }, "PATCH");
   await post(owner, "/config", { TEAM_INSIGHTS: "on", TIMEZONE: "Europe/Rome", EMAIL_FROM: "brain@example.com" }, "PATCH");
   await post(owner, "/settings/secrets/RESEND_API_KEY", { value: "re_test" }, "PUT");
   await post(owner, "/config", { EMAIL_PROVIDER: "resend" }, "PATCH");

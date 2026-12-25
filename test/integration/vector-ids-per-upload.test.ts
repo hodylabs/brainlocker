@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeTrashEnv, type TrashEnv } from "../helpers/trash-env";
 import { storeEntry } from "../../src/capture/store";
 import { runNightlyVectorizePending } from "../../src/vectorize/pending";
-import { newVectorIds, parentIdOfVectorId } from "../../src/vectorize/ids";
+import { isMintedFor, newVectorIds, parentIdOfVectorId } from "../../src/vectorize/ids";
 import { DEFAULTS } from "../../src/config";
 import { writerSpans } from "../../scripts/check-scope.mjs";
 
@@ -78,6 +78,11 @@ describe("structural", () => {
     return statSync(p).isDirectory() ? files(p) : p.endsWith(".ts") ? [p] : [];
   });
   const all = files(SRC).map((p) => ({ file: p.slice(SRC.length + 1).replace(/\\/g, "/"), src: readFileSync(p, "utf8") }));
+
+  it("knows the ids it made for a note, of any length and form, and no others", () => {
+    for (const id of ["e1", "a:b", "x".repeat(200), "é".repeat(30)]) expect(isMintedFor(id, newVectorIds(id, 12)[11])).toBe(true);
+    for (const v of ["e1", "e1-chunk-0", "e1-update-5", newVectorIds("e2", 1)[0], newVectorIds("e1:e1", 1)[0]]) expect(isMintedFor("e1", v)).toBe(false);
+  });
 
   it("no writer builds a deterministic vector id; uploads mint theirs through newVectorIds", () => {
     for (const f of all) {

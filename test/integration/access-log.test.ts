@@ -58,6 +58,9 @@ const NOT_LOGGED: Record<string, string> = {
 };
 /** Not a GET, so not in the scan: POST /chat answers from text the page sent it, which an earlier search logged. POST /recall is under "search words". */
 
+/** The row counts and does not name: the file of an export holds every note (one row, no IDs). */
+const NOT_NAMED = ["GET /export"];
+
 async function toolNames(register?: (server: ReturnType<typeof buildMcpServer>) => void): Promise<string[]> {
   const server = buildMcpServer(makeTestEnv(), { waitUntil() {} } as unknown as ExecutionContext, makeIdentity());
   register?.(server);
@@ -103,6 +106,8 @@ let company: string;
 let platform: string;
 let dana: Person; // a member of Company and Platform
 let ada: Person; // an admin, in Company only
+
+const named = (row: Event) => (JSON.parse(row.entry_ids) as (string | null)[]).filter(Boolean) as string[];
 
 const all = async <T = any>(sql: string, ...args: unknown[]) => (await env.DB.prepare(sql).bind(...args).all()).results as T[];
 const run = (sql: string, ...args: unknown[]) => env.DB.prepare(sql).bind(...args).run();
@@ -194,19 +199,51 @@ describe("every one listed as logged leaves one row a call", () => {
     await run(`DELETE FROM access_events`);
   });
 
-  it.each(Object.keys(LOGGED))("%s", async (key) => {
+  /** The shared notes with text in this answer. */
+  const shownIn = async (text: string) =>
+    (await all<{ id: string; content: string }>(`SELECT id, content FROM entries WHERE workspace_id = ?`, company))
+      .filter(({ content }) => new RegExp(`${content.replace(/[^\w ]/g, "\\$&")}(?![\\w:-])`).test(text)).map(({ id }) => id);
+
+  it.each(Object.keys(LOGGED))("%s, and names every shared note with text in the answer", async (key) => {
     const tool = key.startsWith("mcp ") ? key.slice(4) : "";
     const calls = LOGGED[key] === true ? (tool ? READ_TOOLS[tool]("n1") : READ_ROUTES[key]("n1")) : LOGGED[key] as string[];
     for (const call of calls) {
       const before = (await events()).length;
-      if (tool) expect((await mcp([[tool, call as Record<string, unknown>]], "test-token"))[0].isError).toBeFalsy();
-      else expect((await rest(call as string, "test-token")).status, String(call)).toBe(200);
+      let text: string;
+      if (tool) {
+        const [answer] = await mcp([[tool, call as Record<string, unknown>]], "test-token");
+        expect(answer.isError).toBeFalsy();
+        text = answer.content.map(c => c.text).join("\n");
+      } else {
+        const answer = await rest(call as string, "test-token");
+        expect(answer.status, String(call)).toBe(200);
+        text = answer.text;
+      }
       const added = (await events()).slice(before);
       expect(added, JSON.stringify(call)).toHaveLength(1);
       expect(added[0]).toMatchObject({ actor_id: owner, channel: tool ? "mcp" : "dashboard", client: tool ? "Some App" : "" });
       if (key !== "GET /recall") expect(added[0].count, JSON.stringify(call)).toBeGreaterThan(0);
       expect(JSON.parse(added[0].workspace_ids)).toContain(company);
+      if (!NOT_NAMED.includes(key)) expect((await shownIn(text)).filter(id => !named(added[0]).includes(id)), JSON.stringify(call)).toEqual([]);
     }
+  });
+
+  // A route that is put on the wrong list: it says it shows no note's text, and does.
+  it("none listed as not logged shows the text of a shared note", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("no network in this test"); }));
+    try {
+      expect(await shownIn((await rest("/list?n=50", "test-token")).text)).toContain("n2"); // the search for text finds something
+      const wrong: string[] = [];
+      for (const key of Object.keys(NOT_LOGGED).filter(k => k.startsWith("GET "))) {
+        for (const path of READ_ROUTES[key]?.("n1") ?? [key.slice(4).replace(/:\w+/g, "n1")]) {
+          if ((await shownIn((await rest(path, "test-token")).text)).length) wrong.push(path);
+        }
+      }
+      for (const [tool, calls] of Object.entries(READ_TOOLS).filter(([t]) => NOT_LOGGED[`mcp ${t}`])) {
+        for (const args of calls("n1")) if ((await shownIn(JSON.stringify(await mcp([[tool, args]], "test-token")))).length) wrong.push(tool);
+      }
+      expect(wrong).toEqual([]);
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it("asking whether a capsule changed is no read", async () => {
@@ -262,6 +299,131 @@ describe("My Locker stays private", () => {
     await rest("/entry?id=nothing");
     await mcp([["get", { id: "own" }]], ada.token);
     expect(await events()).toEqual([]);
+  });
+});
+
+describe("the lists for review name the shared notes they showed, and only those", () => {
+  it.each([
+    ["/stale", "stale:as-of", {}],
+    ["/loops", "task", {}],
+    ["/patterns", "auto-insight", { actor_id: "", source: "system" }],
+  ])("%s", async (path, tag, extra) => {
+    await insert("shared", company, [tag], extra);
+    await insert("own", dana.personal, [tag], extra);
+    const { body } = await rest(path);
+    expect((body.entries ?? body.patterns).map((e: any) => e.id).sort()).toEqual(["own", "shared"]);
+    const row = await last();
+    expect(row).toMatchObject({ action: "read", count: 2 });
+    expect((JSON.parse(row.entry_ids) as (string | null)[]).filter(Boolean)).toEqual(["shared"]);
+    // The answer itself says no more about where a note is than before.
+    if (path !== "/patterns") expect(JSON.stringify(body)).not.toContain("workspace_id");
+  });
+
+  it("/patterns names the notes a pattern came from too, and not one that is gone or that the reader cannot open", async () => {
+    await insert("pattern", company, ["auto-insight"], { actor_id: "", source: "system" });
+    await insert("from-shared", platform);
+    await insert("from-own", dana.personal);
+    await insert("from-ada", ada.personal);
+    for (const target of ["from-shared", "from-own", "from-ada", "deleted"]) {
+      await run(`INSERT INTO edges (id, source_id, target_id, type, weight, provenance, metadata, created_at, updated_at, workspace_id) VALUES (?, 'pattern', ?, 'drawn_from', 1, 'explicit', '{}', 1, 1, ?)`, `e-${target}`, target, company);
+    }
+    const { body } = await rest("/patterns");
+    expect(body.patterns[0].sources).toHaveLength(4);
+    expect(body.patterns[0].sources.every((s: any) => !("workspace_id" in s))).toBe(true);
+    const row = await last();
+    expect(row.count).toBe(3);
+    expect((JSON.parse(row.entry_ids) as (string | null)[]).filter(Boolean).sort()).toEqual(["from-shared", "pattern"]);
+  });
+});
+
+describe("the other lists name shared notes too, and never one in My Locker", () => {
+  const when = { when_at: 1_700_000_000_000, when_kind: "due", when_source: "explicit" };
+  it.each([
+    ["/due", [], when],
+    ["/decisions?state=all", ["ledger:decision"], {}],
+    ["/stats/recalled", [], {}],
+    ["/extract/dry-run", ["task"], {}],
+    ["/brief?lean=1", ["task"], {}],
+  ])("%s", async (path, tags, extra) => {
+    await insert("shared", company, tags, { actor_id: ada.userId, ...extra });
+    await insert("own", ada.personal, tags, { actor_id: ada.userId, ...extra });
+    const { status, text } = await rest(path, ada.token);
+    expect(status).toBe(200);
+    expect(text).toContain("A zebra note, own");
+    expect(text).toContain("A zebra note, shared");
+    expect(text).not.toContain("workspace_id");
+    expect(await last()).toMatchObject({ action: "read", count: 2 });
+    expect(named(await last())).toEqual(["shared"]);
+  });
+});
+
+describe("requests to approve", () => {
+  const request = (id: string, kind: string, entry: string, team: string) =>
+    run(`INSERT INTO share_requests (id, kind, entry_id, team_id, requester_id, content, base_hash, created_at) VALUES (?, ?, ?, ?, ?, 'New text', 'h', 1)`, id, kind, entry, team, dana.userId);
+  beforeEach(async () => {
+    await rest("/config", "test-token", { method: "PATCH", body: JSON.stringify({ APPROVALS_WITHOUT_SSO: "on" }) });
+    await run(`UPDATE workspaces SET share_mode = 'approval' WHERE id IN (?, ?)`, company, platform);
+    await insert("shared", company);
+    await insert("linked", company);
+    await insert("own", dana.personal);
+    await run(`INSERT INTO edges (id, source_id, target_id, type, weight, provenance, metadata, created_at, updated_at, workspace_id) VALUES ('l', 'own', 'linked', 'relates_to', 1, 'explicit', '{}', 1, 1, ?)`, dana.personal);
+    await request("r1", "edit", "shared", company);
+    await request("r2", "share", "own", company);
+    await run(`DELETE FROM access_events`);
+  });
+
+  it("name the shared notes in them, and only count the note that is still in its author's My Locker", async () => {
+    const { text } = await rest("/approvals", "test-token");
+    expect(text).toContain("A zebra note, shared");
+    expect(text).toContain("A zebra note, linked");
+    expect(named(await last()).sort()).toEqual(["linked", "shared"]);
+    expect(await last()).toMatchObject({ count: 3, workspace_ids: JSON.stringify([company]) });
+    expect((await rest("/access-log", ada.token)).body.events[0]).toMatchObject({ count: 3, notes: expect.arrayContaining(["linked", "shared"]) });
+  });
+
+  it("an admin who is not in every one of those lockers is not told a number that leaves some out", async () => {
+    await insert("own2", dana.personal);
+    await request("r3", "share", "own2", platform);
+    await rest("/approvals", "test-token");
+    expect((await last()).count).toBe(4);
+    expect((await rest("/access-log", ada.token)).body.events[0]).toMatchObject({ count: null, notes: expect.arrayContaining(["shared"]) });
+  });
+
+  it("the person's own list names the shared note they want to change, and not the one in My Locker", async () => {
+    await rest("/approvals?view=mine");
+    expect(named(await last())).toEqual(["shared"]);
+    expect((await last()).count).toBe(2);
+  });
+});
+
+describe("text that was made from notes", () => {
+  it("/insights/dry-run names both notes of a pair it wrote a sentence about, and not a pair without one", async () => {
+    for (const [id, actor] of [["a1", dana.userId], ["b1", dana.userId]] as const) await insert(id, company, [], { actor_id: actor, content: `Something about ${id}` });
+    await insert("own", ada.personal, [], { actor_id: ada.userId, content: "Something about own" });
+    for (const [id, a, b] of [["c1", "a1", "b1"], ["c2", "a1", "own"]]) {
+      await run(`INSERT INTO insight_candidates (id, a_id, b_id, similarity, gap_ms, score, created_at) VALUES (?, ?, ?, 0.8, 1, 1, 1)`, id, a, b);
+    }
+    const { body } = await rest("/insights/dry-run", ada.token);
+    expect(body.candidates.map((c: any) => c.text)).toEqual([INSIGHT, INSIGHT]);
+    expect(named(await last()).sort()).toEqual(["a1", "b1"]);
+    expect((await last()).count).toBe(3);
+    expect(JSON.stringify(body)).not.toContain("workspace");
+    vi.mocked(env.AI.run).mockRejectedValue(new Error("no answer"));
+    await rest("/insights/dry-run", ada.token);
+    expect(await events()).toHaveLength(1); // no sentence, so no note was shown
+  });
+
+  it("GET /digest names the digest it saved, and not one in My Locker", async () => {
+    for (const [tag, workspace] of [["weekly-sync", company], ["diary", dana.personal]] as const) {
+      for (let i = 0; i < 12; i++) await insert(`${tag}-${i}`, workspace, [tag]);
+    }
+    const shared = (await rest("/digest?tag=weekly-sync")).body;
+    expect(shared.entry_id).toBeTruthy();
+    expect(named(await last())).toEqual([shared.entry_id]);
+    const own = (await rest("/digest?tag=diary")).body;
+    expect(own.entry_id).toBeTruthy();
+    expect(await last()).toMatchObject({ count: 1 });
+    expect(JSON.stringify(await last())).not.toContain(own.entry_id);
   });
 });
 

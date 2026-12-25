@@ -296,6 +296,35 @@ describe("switching off", () => {
   });
 });
 
+describe("an address changed here", () => {
+  const change = async (id: string, email: string) => expect((await call("POST", "/team/profile", OWNER, { id, email })).status).toBe(200);
+  const waysIn = async (id: string) => [await rows(`SELECT 1 FROM user_identities WHERE user_id = ?`, id), await rows(`SELECT 1 FROM passkeys WHERE user_id = ?`, id), (await rows(`SELECT email_confirmed AS e FROM users WHERE id = ?`, id))[0].e];
+  const byName = async (name: string) => (await jsonOf(await scim("GET", `/Users?filter=${encodeURIComponent(`userName eq "${name}"`)}`))).Resources.map((r: any) => r.id);
+
+  it("leaves somebody the directory sent the same person, under both addresses, and is not undone by the next sync", async () => {
+    const { id } = await add("bea");
+    await change(id, "bea.new@x.test");
+    expect(await byName("bea@x.test")).toEqual([id]);
+    expect((await scim("PUT", `/Users/${id}`, user("bea"))).status).toBe(200);
+    expect((await account(id)).email).toBe("bea.new@x.test");
+    for (const name of ["bea", "bea.new"]) expect([name, (await scim("POST", "/Users", user(name, { externalId: "other" }))).status]).toEqual([name, 409]);
+    expect(await waysIn(id)).toEqual([[], [], ""]);
+  });
+  it("makes the old address somebody new, without a way in, where the directory never sent this person", async () => {
+    const { member } = await createMember(env, { name: "Cy", email: "cy@x.test" });
+    await run(`UPDATE users SET email_confirmed = 'cy@x.test' WHERE id = ?`, member.userId);
+    await change(member.userId, "cy.new@x.test");
+    expect([await byName("cy@x.test"), await byName("cy.new@x.test")]).toEqual([[], [member.userId]]);
+    const res = await scim("POST", "/Users", user("cy"));
+    const { id } = await jsonOf(res);
+    expect([res.status, id === member.userId]).toEqual([201, false]);
+    for (const who of [id, member.userId]) expect(await waysIn(who)).toEqual([[], [], ""]);
+    // The new one is the account that is here, and the sync adds no way in to it.
+    expect((await scim("PUT", `/Users/${member.userId}`, user("cy.new"))).status).toBe(200);
+    expect(await waysIn(member.userId)).toEqual([[], [], ""]);
+  });
+});
+
 describe("an address the directory changes", () => {
   const open = (id: string, secret = "i") => run(`INSERT INTO sign_in_invites (token_hash, user_id, created_by, expires_at) VALUES (?, ?, ?, 9999999999999)`, secret, id, owner);
   const left = async () => (await rows(`SELECT token_hash AS t FROM sign_in_invites ORDER BY 1`)).map((r) => r.t);

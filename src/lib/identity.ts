@@ -2,7 +2,7 @@ import { APPS_SELECT, appsFrom, type Apps } from "../app-rules/apps";
 import type { Env } from "../env";
 import { requireNetwork } from "../networks/check";
 import { NETWORKS_SELECT } from "../networks/sql";
-import { isAuthorized, json, ownerSecret } from "./http";
+import { isAuthorized, isExampleToken, json, ownerSecret } from "./http";
 import { isForAnotherPerson, isFromDashboard, sessionHash, sessionOf, type SessionMethod } from "./session";
 import { GOOGLE_LINK, ssoIssuerNow } from "../oidc/client";
 import { googleSetUp } from "../oidc/google";
@@ -19,6 +19,7 @@ import { canAsk, hangsOnPermission, isOrgRole, type OrgRole } from "./permission
 import { SCRIPT_KEY_PREFIX, scriptKeyScopeFor } from "./script-key-routes";
 import { noteSign } from "../warnings/signs";
 import { noteRefusal, refusedLately, type Refusal } from "./refused-lately";
+import { rememberPlace } from "./guesses";
 import { cappedForKey, teamRoleOf, toShareMode, toTeamRole, type ShareMode, type TeamRole } from "./team-policy";
 
 /** Request identity resolved at the edge and passed into domain code. */
@@ -85,11 +86,12 @@ export async function hashToken(token: string): Promise<string> {
  * every third-party origin a page loads. A bearer token here grants full
  * read/write access to someone's memory, so it must not travel anywhere that
  * copies it by default. A header is not logged by any of those.
+ *
+ * The one reader of that header here. The OAuth library has its own for /mcp: "bearer" in any letters, then spaces or tabs. This one
+ * takes all that it does, or a key could be tried there that nothing here has counted or refused (test/integration/guesses.test.ts).
  */
 export function extractToken(request: Request): string | null {
-  const header = request.headers.get("Authorization");
-  if (header?.startsWith("Bearer ")) return header.slice("Bearer ".length).trim() || null;
-  return null;
+  return /^Bearer[\t ]+(.+)$/i.exec(request.headers.get("Authorization") ?? "")?.[1].trim() || null;
 }
 
 // Aggregate company memberships into the single identity query. The personal
@@ -258,7 +260,8 @@ export async function ensureIdentityReady(env: Env): Promise<void> {
 
 /** Resolve identity from a bearer token string (no Request wrapper). */
 export async function resolveIdentityFromToken(token: string, env: Env): Promise<Identity | null> {
-  if (!token) return null;
+  // The example too when AUTH_TOKEN is another by now or gone: its hash may still be the owner's stored token.
+  if (!token || isExampleToken(token)) return null;
   const identity = await resolveIdentityByTokenHash(token, env);
   if (identity || token !== ownerSecret(env)) return identity;
   // The owner's password, but their stored token is another, because an admin reset it.
@@ -454,6 +457,7 @@ export async function resolveIdentity(request: Request, env: Env): Promise<Ident
   const identity = await (token?.startsWith(SCRIPT_KEY_PREFIX) ? resolveIdentityFromKey(token, request, env)
     : token ? resolveIdentityFromToken(token, env) : resolveIdentityFromSession(request, env));
   if (identity) requireNetwork(request, env, identity.networks);
+  if (identity) await rememberPlace(request, env, identity);
   if (identity?.orgRole) rolesUsed.set(request, identity.orgRole);
   else rolesUsed.delete(request);
   return identity;
@@ -519,6 +523,9 @@ const AUTH_FAILURE_MESSAGE: Record<AuthFailureCode, string> = {
 export const AUTH_TOKEN_OPENS_NOBODY =
   "This is the AUTH_TOKEN this Brain Locker runs with, but it opens no account: it was replaced here before, or the owner it belonged to has left. " +
   "Set a value never used here before with `npx wrangler secret put AUTH_TOKEN`. Nothing is lost.";
+
+/** Said to whoever sends the published example, before anything is looked up: the same whatever AUTH_TOKEN is, so it tells a stranger nothing. */
+export const EXAMPLE_NO_LONGER_WORKS = "This is the published example value and no longer works. Set your own AUTH_TOKEN.";
 
 const CLASSIFY_FAILURE_SQL = `SELECT suspended, removed_at FROM users WHERE token_hash = ?`;
 const CLASSIFY_FAILURE_BY_ID_SQL = `SELECT suspended, removed_at FROM users WHERE id = ?`;
@@ -607,6 +614,7 @@ async function whyRefused(token: string, env: Env): Promise<Response> {
   await noteSign(env, "failed_sign_ins");
   const off = await refuseWhileOff(token, env);
   if (off) return off;
+  if (isExampleToken(token)) return json({ ok: false, error: EXAMPLE_NO_LONGER_WORKS, code: "example_token" }, 401);
   const code = await classifyAuthFailure(token, env);
   return code === "invalid_token" ? unknownToken(token, env) : authFailureResponse(code);
 }

@@ -727,7 +727,7 @@ export async function cleanupMemberData(
       UNION ALL SELECT id, vector_ids FROM entries_trash WHERE workspace_id = ?1 AND vector_ids != '[]'`,
   ).bind(personalWid).all<{ id: string; vector_ids: string }>();
   const owned: OwnedVectors[] = vectorRows.map((r) => ({ entryId: r.id, vectorIds: vectorIdsOf(r.vector_ids) }));
-  const removedVectors = await deleteOrQueueEntryVectors(env, owned, opts.maxVectors);
+  const removedVectors = await deleteOrQueueEntryVectors(env, owned, { maxIds: opts.maxVectors });
 
   const offboardNow = Date.now();
   await env.DB.batch([

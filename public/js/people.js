@@ -197,6 +197,7 @@ function renderPerson(m) {
     if (m.suspended && !adminLocked) actions.push(restoreButton(m))
     if (!locked) {
       if (!adminLocked) actions.push(personButton('reset', TOKEN_SIGN_IN ? t('team.rotateToken') : t('signIn.takeBack'), 'ti-key', `rotateTeamToken('${id}')`))
+      if (!adminLocked) actions.push(personButton('email', t('person.email'), 'ti-mail', `askPersonEmail('${id}')`))
       if (!m.suspended) ends.push(personButton('suspend', t('team.suspend'), 'ti-user-pause', `setTeamSuspended('${id}', true)`, true))
       ends.push(personButton('remove', t('people.remove'), 'ti-trash', `removeTeamMember('${id}')`, true))
     }
@@ -373,6 +374,63 @@ async function askPersonRole(id, role) {
       else showToast(said)
     },
   })
+}
+
+/** Another address for somebody else. Your own is in Settings > General. What goes on and what ends: src/email-codes/address.ts. */
+function askPersonEmail(id) {
+  const m = personById(id)
+  if (!m) return
+  const [extra, field, error] = ['person-email-extra', 'person-email-new', 'person-email-error'].map((x) => document.getElementById(x))
+  const name = teamMemberLabel(m)
+  const has = !!(m.passkeys || (m.signIn && m.signIn.linked))
+  // A confirmed address may have been their only way in, with a code. While tokens are on, somebody without one may have a token.
+  const stuck = !m.suspended && !has && (!TOKEN_SIGN_IN || m.emailConfirmed === true)
+  const same = orgSamePerson()
+  let open = true
+  openDangerConfirm({
+    title: t('person.emailTitle', { name }),
+    body: t('person.emailBody'),
+    confirmLabel: t('accountNote.save'),
+    tone: 'primary',
+    ...(has || stuck ? { facts: [{ text: has ? t('person.emailKeeps') : t('person.makeNoSignIn') }] } : {}),
+    onConfirm: async (_checked, done) => {
+      const say = (message) => {
+        if (!open) return
+        error.textContent = message
+        document.getElementById('confirm-accept-btn').disabled = false
+        field.focus()
+      }
+      const email = field.value.trim()
+      if (!email && !m.child) return say(t('team.needEmail'))
+      if (email === (m.email || '')) return done()
+      const r = await postTeam('/team/profile', { id, email: email || null }).catch(() => null)
+      if (!same()) return
+      if (!r || !r.ok || !r.data.ok) {
+        const { code, error: words } = r ? r.data : {}
+        return say(code === 'email_taken' ? t('team.duplicateEmail') : code === 'email_invalid' ? t('person.emailInvalid') : signInRefusal(code, words) || t('team.actionFailed'))
+      }
+      await loadTeam()
+      if (!same()) return
+      done()
+      keepPersonFocus()
+      const needsInvite = r.data.needs_invite === true || stuck
+      const said = [t('accountNote.saved'), r.data.invites_ended ? tPlural('person.oldInvitesEnded', r.data.invites_ended) : '', needsInvite ? t('person.needsInvite') : ''].filter(Boolean)
+      if (needsInvite) showToast(said.map((x) => x.replace(/\.?$/, '.')).join(' '), { action: t('signIn.invite'), duration: 30000, onAction: () => copySignInInvite(id) })
+      else showToast(said.join('. '))
+    },
+    onClose: () => {
+      open = false
+      field.value = error.textContent = ''
+      extra.style.display = 'none'
+    },
+  })
+  field.value = m.email || ''
+  error.textContent = ''
+  extra.style.display = ''
+  field.onkeydown = (event) => {
+    if (event.key === 'Enter' && !event.isComposing) return runConfirmAction()
+  }
+  field.focus()
 }
 
 // ── People who were removed ───────────────────────────────────────────────

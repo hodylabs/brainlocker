@@ -422,7 +422,7 @@ Be specific and complete. Concision means leaving out filler, never leaving out 
       if (!projectResult.synthesizedId) {
         return json({ project: slug, error: "Could not create digest: the project may have fewer than 10 eligible entries, or it was recently compressed.", code: "digest_empty", source_count: projectResult.entriesUsed, ...note });
       }
-      noteRead(identity, 1, { covered: workspaceIds });
+      noteRead(identity, [{ id: projectResult.synthesizedId, workspace_id: projectResult.workspaceId }], { covered: workspaceIds });
       return json({ project: slug, synthesis: projectResult.text, entry_id: projectResult.synthesizedId, source_count: projectResult.entriesUsed, ...note });
     }
 
@@ -434,7 +434,7 @@ Be specific and complete. Concision means leaving out filler, never leaving out 
       return json({ tag, error: "Could not create digest: the tag may have fewer than 10 eligible entries, or it was recently compressed.", code: "digest_empty", source_count: result.entriesUsed, ...note });
     }
 
-    noteRead(identity, 1, { covered: workspaceIds });
+    noteRead(identity, [{ id: result.synthesizedId, workspace_id: result.workspaceId }], { covered: workspaceIds });
     return json({ tag, synthesis: result.text, entry_id: result.synthesizedId, source_count: result.entriesUsed, ...note });
   }
 

@@ -63,6 +63,13 @@ function makeAI(opts: { failFrom?: number; error?: string } = {}) {
   };
 }
 
+/** schema.sql has no `updated_at`: the first request adds it (src/db/init.ts), before any rebuild. */
+async function openD1(): Promise<SqliteD1> {
+  const d1 = makeSqliteD1();
+  await d1.db.prepare(`ALTER TABLE entries ADD COLUMN updated_at INTEGER`).run();
+  return d1;
+}
+
 function makeEnv(d1: SqliteD1, ai: ReturnType<typeof makeAI>, kv = makeMemoryKV()) {
   const upserted: { id: string }[][] = [];
   const env = {
@@ -83,8 +90,8 @@ const cfg = { ...DEFAULTS, EMBEDDING_MODEL: NEW_MODEL };
 
 describe("migration estimate", () => {
   let d1: SqliteD1;
-  beforeEach(() => {
-    d1 = makeSqliteD1();
+  beforeEach(async () => {
+    d1 = await openD1();
   });
 
   it("counts entries and projects at least as many chunks as the chunker makes", async () => {
@@ -124,8 +131,8 @@ describe("migration estimate", () => {
 
 describe("migration batches", () => {
   let d1: SqliteD1;
-  beforeEach(() => {
-    d1 = makeSqliteD1();
+  beforeEach(async () => {
+    d1 = await openD1();
   });
 
   it("re-embeds with the configured model, not the shipped default", async () => {
@@ -341,8 +348,8 @@ describe("migration batches", () => {
 
 describe("migration under failure", () => {
   let d1: SqliteD1;
-  beforeEach(() => {
-    d1 = makeSqliteD1();
+  beforeEach(async () => {
+    d1 = await openD1();
     vi.spyOn(console, "error").mockImplementation(() => {});
   });
 

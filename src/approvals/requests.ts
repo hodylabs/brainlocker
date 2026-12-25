@@ -12,6 +12,7 @@
  */
 import { cameWithCode } from "../email-codes/limits";
 import { lockerClosedSql } from "../lib/lockers";
+import { noteRead } from "../access-log/log";
 import type { Env } from "../env";
 import { resolveConfig, type Config } from "../config";
 import { MAX_PENDING_PER_PERSON, MAX_PENDING_PER_TEAM, WRITE_CAS_ATTEMPTS } from "../constants";
@@ -419,6 +420,11 @@ export async function listRequests(
   const rows = results ?? [];
   const names = await firstLines(env, identity, [...new Set(rows.flatMap(row => linksOf(row).map(l => l[3])))]);
   const cfg = await resolveConfig(env);
+  // A note to share goes by the locker it would join, without its ID: until somebody approves it, it is in the author's My Locker.
+  noteRead(identity, [
+    ...rows.map(r => (r.kind === "edit" ? { id: r.entry_id, workspace_id: r.team_id } : { workspace_id: r.team_id })),
+    ...rows.flatMap(linksOf).filter(l => names.has(l[3])).map(l => ({ id: l[3], workspace_id: l[4] })),
+  ]);
   return { requests: await Promise.all(rows.map(row => reviewView(cfg, row, names))), waiting };
 }
 
@@ -426,7 +432,7 @@ async function ownRequests(env: Env, identity: Identity): Promise<OwnView[]> {
   const scope = scopeWhere(identity, undefined, "e.workspace_id");
   const { results } = await env.DB.prepare(
     // scope-outer-join: every row is the caller's own request. The clause is in the ON, so a memory they can no longer read only empties `text`
-    `SELECT r.id, r.kind, r.status, r.entry_id, r.team_id, w.name AS team_name, r.created_at, r.decided_at, r.reason, r.decided_by, d.name AS decider,
+    `SELECT r.id, r.kind, r.status, r.entry_id, r.team_id, e.workspace_id AS note_locker, w.name AS team_name, r.created_at, r.decided_at, r.reason, r.decided_by, d.name AS decider,
             r.status <> 'pending' AND r.content <> '' AND e.workspace_id = r.team_id AS kept,
             CASE WHEN r.kind = 'edit' AND ${lockerClosedSql("r.team_id")} THEN NULL WHEN r.status = 'pending' OR (r.content <> '' AND e.workspace_id = r.team_id) THEN r.content ELSE substr(e.content, 1, 300) END AS text
        FROM share_requests r LEFT JOIN workspaces w ON w.id = r.team_id LEFT JOIN users d ON d.id = r.decided_by
@@ -434,6 +440,7 @@ async function ownRequests(env: Env, identity: Identity): Promise<OwnView[]> {
       WHERE r.requester_id = ? AND (r.status = 'pending' OR r.decided_at > ?)
       ORDER BY r.status = 'pending' DESC, r.created_at DESC, r.id LIMIT 100`,
   ).bind(...scope.bindings, identity.userId, Date.now() - DECIDED_KEPT_MS).all<any>();
+  noteRead(identity, (results ?? []).filter(r => r.text !== null).map(r => ({ id: r.entry_id, workspace_id: r.note_locker })), { covered: [identity.personalWorkspaceId] });
   return (results ?? []).map(r => ({
     id: r.id, kind: r.kind, status: r.status, team: { id: r.team_id, name: r.team_name ?? "" }, created_at: r.created_at, decided_at: r.decided_at,
     memory_id: r.entry_id, text: r.text, reason: r.reason, decided_by: r.decided_by === identity.userId ? null : r.decider,
@@ -557,7 +564,7 @@ export async function approveRequest(env: Env, ctx: ExecutionContext, identity: 
       ...record,
     ]);
   } catch (e) {
-    await discardUpload(env, row.entry_id, stored?.vectorIds);
+    await discardUpload(env, row.entry_id, stored?.vectorIds, true);
     throw e;
   }
   if (!changedRows(claimed)) {

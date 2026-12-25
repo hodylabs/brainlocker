@@ -10,7 +10,7 @@
  *   workspace_ids  ["team-1", "personal"]: the lockers it covered. MY_LOCKER stands for anybody's My Locker, never its ID.
  *   entry_ids      ["a", "b", null, "c"]: the notes of each of those lockers in the same order, a null between two lockers,
  *                  and always none for My Locker. [] with a count when only the number is known or kept: an export, skills,
- *                  the brief of an AI app, a digest of many, more than MAX_IDS.
+ *                  more than MAX_IDS. Fewer than the count: the others are requests to share a note that is still private.
  *   count          every note in the answer, those in My Locker too.
  *   words          the search words, or "": only when the owner asked for them and My Locker was not searched.
  * The locker is the one the note was in when it was read. A note shared later stays out of the rows from before.
@@ -101,7 +101,7 @@ async function write(env: Env, reading: Reading, channel: Channel, at: number, a
   const lockers = [...reading.lockers];
   const shared = lockers.flatMap(([locker, notes]) => (locker === MY_LOCKER ? [] : [...notes]));
   const count = lockers.reduce((sum, [, notes]) => sum + notes.size, reading.unnamed);
-  const named = !reading.unnamed && shared.length <= MAX_IDS;
+  const named = shared.length <= MAX_IDS && (!reading.unnamed || (shared.length > 0 && !reading.lockers.has(MY_LOCKER)));
   const words = settings.ACCESS_LOG_WORDS === "on" && !reading.lockers.has(MY_LOCKER) && !detectSecret(reading.words)
     ? reading.words.slice(0, MAX_WORDS) : "";
   await env.DB.prepare(

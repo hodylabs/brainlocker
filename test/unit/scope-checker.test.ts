@@ -1271,7 +1271,7 @@ describe("the checker over the real source tree", () => {
   // +2 queries, +1 exempt, +1 scope-checked: two conditions inside writes to note_clashes (src/contradictions/pairs.ts). Neither
   // returns anything of a note: whether one of the pair was edited since the night began (cron, by id), and whether the texts are
   // still those the person answered about, on a pair answerPair has just read within what they may decide.
-  it("reports the checker's pinned totals (354 queries, 183 exceptions, 45 scope-checked, 2 outer-join)", () => {
+  it("reports the checker's pinned totals (355 queries, 184 exceptions, 45 scope-checked, 2 outer-join)", () => {
     const run = spawnSync("node", [resolve(ROOT, "scripts/check-scope.mjs")], {
       cwd: ROOT,
       encoding: "utf8",
@@ -1648,7 +1648,9 @@ describe("the checker over the real source tree", () => {
     // the night's read of every locker's pairs and whether a note still exists, by id; and the pair itself, Home's list and the answer,
     // whose locker clause is put together in decidable().
     // Deliberate: +1 query, +1 exception (351/181 -> 352/182): whether a hold covers something a removed person wrote (src/people/erase.ts), by author and existence only.
-    ).toEqual({ queries: 354, exempt: 183, checked: 45, outerJoin: 2 });
+    // Deliberate: +1 query, +1 exception (354/183 -> 355/184): whether the version a retirement writes is there (wroteVersion in
+    // src/memory/validity.ts), by the id of a row the statement around it pinned, and existence only.
+    ).toEqual({ queries: 355, exempt: 184, checked: 45, outerJoin: 2 });
   });
 
   it("is wired into package.json and CI, or nothing runs it", () => {

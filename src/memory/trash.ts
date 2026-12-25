@@ -11,7 +11,7 @@ import {
 import type { Identity } from "../lib/identity";
 import { scopeWhere } from "../lib/scope";
 import { assertCanMutateEntry } from "../lib/entry-access";
-import { deleteEntryVectors, deleteOrQueueEntryVectors, queueVectorsAhead, vectorIdsOf } from "../vectorize/batch";
+import { deleteOrQueueEntryVectors, queueVectorsAhead, vectorIdsOf } from "../vectorize/batch";
 import { edgeEndpointsReadableSql } from "../graph/edges";
 import { EDGE_ROW_COLUMNS, edgesJsonSql, restoreColumnsSql, rowJsonSql } from "./entry-columns";
 import { upsertEntryVectors, deleteStaleVectors, discardUpload, savedForLater } from "../capture/store";
@@ -436,12 +436,10 @@ export async function trashMirroredEntries(
     purged += done.length;
     skipped += allowed.length - done.length;
 
-    try {
-      await deleteEntryVectors(env, done.map((r) => ({ entryId: r.id, vectorIds: vectorIdsOf(r.vector_ids) })));
-      if (queued) await env.OAUTH_KV.delete(queued);
-    } catch (e) {
-      console.error("Vectorize delete failed during disconnect purge (non-fatal):", e);
-    }
+    const vectorsOf = (rows: typeof done) => rows.map((r) => ({ entryId: r.id, vectorIds: vectorIdsOf(r.vector_ids) }));
+    await deleteOrQueueEntryVectors(env, vectorsOf(done.filter((r) => !plan.tier3.includes(r.id))));
+    // Only these were queued ahead.
+    await deleteOrQueueEntryVectors(env, vectorsOf(done.filter((r) => plan.tier3.includes(r.id))), { queued });
 
     // Bulk: once per workspace this chunk touched, not per row (spec 15 2.6).
     if (ctx) {
@@ -605,12 +603,7 @@ export async function purgeTrash(
   const estimate = 6 * changedRows(results3[0]) + 2 * changedRows(results3[1]) + 3 * purged;
   // Only of the rows that went: one can have been restored, or put under a hold, since they were read.
   const gone = new Set((results3[2].results as { id: string }[] ?? []).map(r => r.id));
-  try {
-    await deleteEntryVectors(env, owned.filter(o => gone.has(o.entryId)));
-    if (queued) await env.OAUTH_KV.delete(queued);
-  } catch (e) {
-    console.error("Purge vector cleanup failed; the nightly run tries again (non-fatal):", e);
-  }
+  await deleteOrQueueEntryVectors(env, owned.filter(o => gone.has(o.entryId)), { queued, unseenIsGone: true });
   return {
     read: candidates.length, purged, trimmed: 0, rowsWritten: rowsWrittenOf(results3, estimate),
     budgetCut: chosen.length < candidates.length, from,
@@ -733,6 +726,8 @@ export async function restoreEntry(
   }
   const confirmed = await refuseSensitive(env, trashed.workspace_id, findSensitive(trashed.content, tags, source), change.confirmSensitive, "restore");
   const writeCtx = { workspaceId: trashed.workspace_id, actorId: trashed.actor_id };
+  // Before the upload, so that nothing is read between that and the write.
+  const { names, exprs } = restoreColumnsSql("t", writableLabel(cfg, row.when_label) === null || await labelIsSensitive(env, trashed.workspace_id, row.when_label) ? ["when_label"] : []);
   let vectorIds: string[] = [];
   if (!deprecated && !heldRow) {
     try {
@@ -750,7 +745,6 @@ export async function restoreEntry(
   // restoring it is not a release, and the next nightly rescan (or an explicit undo) still owns
   // that decision.
 
-  const { names, exprs } = restoreColumnsSql("t", writableLabel(cfg, row.when_label) === null || await labelIsSensitive(env, trashed.workspace_id, row.when_label) ? ["when_label"] : []);
   // workspace_id comes from the restored entry, not the trashed edge's own snapshot (spec: "taken from the source entry").
   const edgeCols = EDGE_ROW_COLUMNS.map((c) => c === "workspace_id" ? "t.workspace_id" : `json_extract(j.value, '$.${c}')`).join(", ");
   // Each statement gets its own dense Params: D1 rejects a bound value with no matching placeholder in that statement.
@@ -807,9 +801,8 @@ export async function restoreEntry(
       ...hook.statements,
     ]);
   } catch (e) {
-    // This attempt's upload never became the row's: its ids are per upload (T-0089.1.1), so deleting
-    // them can never touch a winning restore's vectors.
-    await deleteOrphanedRestoreVectors(env, trashed.id, vectorIds, source, cfg, writeCtx);
+    // Its ids are per upload (T-0089.1.1), so deleting them can never touch a winning restore's vectors.
+    await discardUpload(env, trashed.id, vectorIds, true);
     if (isPrimaryKeyConflict(e)) return { status: "conflict" };
     throw e;
   }
@@ -917,7 +910,7 @@ export async function deleteForever(
   const row = await byId((bid, p) => `SELECT content, json_extract(row_json, '$.source') AS source, vector_ids FROM entries_trash
       WHERE id = ${bid} AND ${trashRow(p, bid)} AND ${noLiveRow(bid)}`).first<{ content: string; source: string | null; vector_ids: string }>();
   const vectorIds = row ? [...new Set([...vectorIdsOf(row.vector_ids), ...deterministicVectorIds(id, row.content, row.source ?? "api")])] : [];
-  await deleteOrQueueEntryVectors(env, [{ entryId: id, vectorIds }]);
+  await deleteOrQueueEntryVectors(env, [{ entryId: id, vectorIds }], { unseenIsGone: true });
 
   const results = await env.DB.batch([
     // scope-exempt: by-id, pinned to the authorized trash row's nonce

@@ -566,6 +566,6 @@ it("the page uses AUTH_TOKEN only as a bearer token or to ask whether anyone is 
     .filter((line) => /AUTH_TOKEN/.test(line.replace(/Authorization: `Bearer \$\{AUTH_TOKEN\}`/g, "").replace(/!AUTH_TOKEN\b/g, "")))
     .map((line) => `${f}: ${line.trim()}`));
   // Declared, assigned, or compared. Anything that shows, copies or links it would be a new line here.
-  // Five texts name the Cloudflare secret, in plain quotes, which cannot hold the value.
-  expect(other.filter((line) => !/AUTH_TOKEN = |teamsToken ={1,3} AUTH_TOKEN|AUTH_TOKEN [!=]== SESSION_AUTH|^js\/i18n\.js: (secretChanged|noKnownToken|ownerTurnsOn|adminsAbout|ownerLast): '[^']*',$/.test(line))).toEqual([]);
+  // Seven texts name the Cloudflare secret, in plain quotes, which cannot hold the value.
+  expect(other.filter((line) => !/AUTH_TOKEN = |teamsToken ={1,3} AUTH_TOKEN|AUTH_TOKEN [!=]== SESSION_AUTH|^js\/i18n\.js: (exampleToken|secretChanged|noKnownToken|ownerTurnsOn|adminsAbout|ownerLast|short): '[^']*',$/.test(line))).toEqual([]);
 });

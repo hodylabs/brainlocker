@@ -190,6 +190,61 @@ const signInRows = async () => JSON.stringify(await Promise.all(
   ["users", "owner_secrets", "export_tokens", "user_identities", "passkeys", "sessions", "sign_in_invites"].map((t) => rows(`SELECT * FROM ${t} ORDER BY 1`)),
 ));
 
+describe("the secret is the example upstream published", () => {
+  const EXAMPLE = "your_memorable_token_here";
+  const all = async (e: Env, token: string) => [await rest(e, token), await mcp(e, token), await approve(e, token)];
+  // Both have run on it before: here, or on an upstream install that has just moved over and has no owner_secrets yet.
+  it.each([["here", EXAMPLE, true], ["on upstream", EXAMPLE, false], ["with spaces", ` ${EXAMPLE} `, true]])("used before %s: opens nothing and says why, and a real one ends what was made with it", async (_, secret, recorded) => {
+    await env.DB.prepare(`UPDATE users SET token_hash = ? WHERE id = ?`).bind(await hashToken(EXAMPLE), owner).run();
+    await env.DB.prepare(`DELETE FROM owner_secrets`).run();
+    if (recorded) await env.DB.prepare(`INSERT INTO owner_secrets (hash, user_id, created_at) VALUES (?, ?, 1)`).bind(await hashToken(EXAMPLE), owner).run();
+    await everythingOfTheOwner();
+    const log = vi.mocked(console.error);
+    log.mockClear();
+    const now = await restart(secret);
+    expect(await all(now, EXAMPLE)).toEqual([401, 401, 401]);
+    expect(log.mock.calls.join()).toContain("AUTH_TOKEN counts as not set");
+    expect(await rows(`SELECT expires_at FROM sessions`)).toEqual([{ expires_at: 99999999999999 }]);
+    const real = await restart(NEW);
+    expect(await rest(real, NEW)).toBe(owner);
+    expect(await all(real, EXAMPLE)).toEqual([401, 401, 401]);
+    expect(await rows(`SELECT expires_at FROM sessions`)).toEqual([{ expires_at: 0 }]);
+  });
+
+  it("whoever types it is told so, in the same words whatever the real one is and whoever it was stored for", async () => {
+    const told = async (e: Env) => {
+      const { query } = await tool(e);
+      const page = await send(e, "POST", `/oauth/authorize?${query}`, { headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ password: EXAMPLE }) });
+      const said = /This is the published example value[^<]*/.exec(await page.text())?.[0];
+      const api = await send(e, "GET", "/team/me", { headers: bearer(EXAMPLE) });
+      return [page.status, said, api.status, await api.json()];
+    };
+    const text = "This is the published example value and no longer works. Set your own AUTH_TOKEN.";
+    const answer = [401, text, 401, { ok: false, error: text, code: "example_token" }];
+    expect(await told(await restart(NEW))).toEqual(answer);
+    expect(await told(await restart(EXAMPLE))).toEqual(answer);
+    expect(await told(await restart(undefined))).toEqual(answer);
+    // Not "suspended": that would say whose it was.
+    await env.DB.prepare(`UPDATE users SET token_hash = ?, suspended = 1 WHERE id = ?`).bind(await hashToken(EXAMPLE), ada.id).run();
+    expect(await told(await restart(NEW))).toEqual(answer);
+  });
+
+  it("counts as a guess like any other short key", async () => {
+    const now = await restart(NEW);
+    const from = async (token: string) => (await send(now, "GET", "/team/me", { headers: { ...bearer(token), "CF-Connecting-IP": "192.0.2.77" } })).status;
+    for (let i = 0; i < 10; i++) expect(await from(`guess-${i}`)).toBe(401);
+    expect(await from(EXAMPLE)).toBe(429);
+  });
+
+  it("put in place of a real one: ends nothing, as an empty one", async () => {
+    await everythingOfTheOwner();
+    const before = await signInRows();
+    expect(await all(await restart(EXAMPLE), EXAMPLE)).toEqual([401, 401, 401]);
+    expect(await rows(`SELECT hash FROM owner_secrets`)).toEqual([{ hash: await hashToken(OLD) }]);
+    expect(await signInRows()).toBe(before);
+  });
+});
+
 describe("the secret is missing", () => {
   it.each([["deleted", undefined], ["empty", ""], ["only spaces", "   "]])("%s: ends nothing, and is nobody's password", async (_, secret) => {
     await everythingOfTheOwner();

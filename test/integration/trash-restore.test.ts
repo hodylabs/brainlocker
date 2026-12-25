@@ -41,6 +41,26 @@ const restore = async (id: string, cfgOverride?: any) => {
   return restoreEntry(t.env, trashed, { actorId: "u", channel: "rest" }, cfgOverride ?? await resolveConfig(t.env));
 };
 
+it("a restore reads nothing between the upload and its write, where the run could end or the note could change", async () => {
+  t = await makeTrashEnv();
+  // Shared, because only there a label is looked at.
+  const { companyWorkspaceId } = t.roots;
+  t.seed("label", { content: "Dentist", when_label: "card 4111 1111 1111 1111", workspace_id: companyWorkspaceId });
+  const cfg = await resolveConfig(t.env);
+  await forgetEntry("label", t.env, { actorId: "u", channel: "rest" }, { reason: "forget", config: cfg, purge: false }, companyWorkspaceId);
+  const { index } = statefulVectorize();
+  t.env.VECTORIZE = index;
+  const steps: string[] = [];
+  const { prepare, batch } = t.env.DB;
+  vi.spyOn(t.env.DB, "prepare").mockImplementation((sql) => { if (sql.includes("'SENSITIVE_CHECK'")) steps.push("check"); return prepare.call(t.env.DB, sql); });
+  vi.spyOn(t.env.DB, "batch").mockImplementation((s) => { steps.push("write"); return batch.call(t.env.DB, s) as any; });
+  for (const m of ["insert", "upsert"] as const) { const put = index[m].bind(index); (index as any)[m] = (v: any) => { steps.push("upload"); return put(v); }; }
+  expect((await restore("label", cfg)).status).toBe("restored");
+  const upload = steps.indexOf("upload");
+  expect(steps.slice(0, upload)).toContain("check");
+  expect(steps[upload + 1]).toBe("write");
+});
+
 describe("quarantine restore boundary", () => {
   it("restoring a held trash row never embeds its content", async () => {
     t = await makeTrashEnv();
