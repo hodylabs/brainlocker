@@ -106,7 +106,7 @@ An older version starts on the same database, and your notes are still there. Bu
 **From 0.7.0 to 0.6.0:**
 
 - **An [encrypted backup](backup-and-restore.md#encrypt-the-files) stops there.** The older version cannot open the saved keys, says so, and sends nothing: never a file that is not encrypted. It goes on after you update again. If you enter the keys of your storage there, the older version writes files that are not encrypted. Turn encryption on again after the update.
-- **Notifications on your devices do not arrive there.** They come again after you update, but a device that missed five in a row is taken off the list, and turns them on again. No device can turn them on there.
+- **Notifications on your devices do not arrive there.** They come again after you update, but a device that missed five in a row is taken off the list, and turns them on again. A reminder that was due in between does not come later. No device can turn them on there.
 - **Encrypted files cannot be restored there** with the button. Open them with [the script](backup-and-restore.md#encrypt-the-files) first.
 
 If you go back further, what follows comes on top.

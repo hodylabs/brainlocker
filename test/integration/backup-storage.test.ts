@@ -648,7 +648,7 @@ it("the most parts one run takes, and the manifest, stay below them too", async 
   w.sqlite.issued.length = w.sqlite.batches.length = 0;
   await runBackup(w.env, { fetchesLeft: 50 });
   expect(lastBackup().manifest.parts).toHaveLength(6);
-  expect(w.sqlite.issued.filter(sql => sql !== "BATCH").length + w.sqlite.batches.flat().length).toBeLessThanOrEqual(34);
+  expect(w.sqlite.issued.filter(sql => sql !== "BATCH").length + w.sqlite.batches.flat().length).toBeLessThanOrEqual(40);
 });
 
 describe("encrypted", () => {
@@ -796,6 +796,27 @@ describe("encrypted", () => {
     });
     expect(await call("PUT", "/backup-storage", settings({ key_id: "OTHER", secret_key: "OTHERSECRET" }))).toMatchObject({ status: 409, body: { code: "changed_meanwhile" } });
     expect((await call("GET", "/backup-storage")).body.encrypted).toBe(KEY_ID);
+  });
+
+  it("a part that was read before encryption was turned on does not leave as a plain file", async () => {
+    await note("n1", company);
+    await save();
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    let before = -1;
+    const spy = vi.spyOn(crypto.subtle, "digest").mockImplementation(async (how, data) => {
+      if (new TextDecoder().decode(data as Uint8Array).includes(`"entries"`)) {
+        spy.mockRestore();
+        expect((await again(on())).status).toBe(200);
+        before = bucket.asked.length;
+      }
+      return digest(how, data);
+    });
+    await runBackup(w.env, { fetchesLeft: 50 });
+    expect(before).toBeGreaterThanOrEqual(0);
+    expect([bucket.asked.length, names()]).toEqual([before, []]);
+    await hour(2);
+    expect(names().length).toBeGreaterThan(1);
+    expect(names().every(name => name.endsWith(".enc"))).toBe(true);
   });
 
   it("sends nothing at all when the key cannot be opened, and never a plain file", async () => {

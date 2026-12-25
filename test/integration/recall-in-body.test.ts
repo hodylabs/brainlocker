@@ -1,5 +1,5 @@
 /** POST /recall: the search in the body, so that it is in no address and no log of addresses. It is GET /recall in everything else. */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../../src/index";
 import type { Env } from "../../src/env";
 import { makeTestDb, makeTestEnv, makeVectorizeMock } from "../helpers/make-env";
@@ -12,12 +12,15 @@ const get = (params: Record<string, string>) => worker.fetch(req("GET", `/recall
 const said = async (res: Response) => [res.status, await res.json()];
 
 beforeEach(() => {
+  // The receipt holds the time, so two requests are compared at one and the same moment.
+  vi.useFakeTimers({ toFake: ["Date"] });
   const db = makeTestDb();
   for (const [id, tag] of [["e1", "home"], ["e2", "work"]]) db.entries.push({ id, content: `memory ${id} about the topic. ${"Long. ".repeat(200)}`, tags: JSON.stringify([tag]), source: "api", created_at: 1000, vector_ids: "[]" });
   env = makeTestEnv(db, {
     VECTORIZE: makeVectorizeMock({ query: vi.fn().mockResolvedValue({ matches: ["e1", "e2"].map((id) => ({ id, score: 0.9, metadata: { parentId: id, isUpdate: false } })) }) }),
   });
 });
+afterEach(() => { vi.useRealTimers(); });
 
 describe("POST /recall", () => {
   it.each([

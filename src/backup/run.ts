@@ -37,7 +37,7 @@ export const FIRST_ROOM = 512 * 1024;
 const MIN_ROOM = 64 * 1024;
 const MAX_ROOM = 12 * 1024 * 1024;
 const MAX_PART = 2 * 1024 * 1024;
-/** Three statements each, and nine in the part where the notes end and links, projects and skills follow: 34 in a run that writes them all, of the 50 D1 allows on the free plan. */
+/** Four statements each, and ten in the part where the notes end and links, projects and skills follow: 40 in a run that writes them all, of the 50 D1 allows on the free plan. */
 const MAX_PARTS_PER_RUN = 6;
 const DEATHS_BEFORE_SAYING = 3;
 const MISSED_BEFORE_TELLING = 2;
@@ -164,7 +164,7 @@ async function keysOf(env: Env, sealed: string): Promise<{ keys: Keys; encrypt: 
 
 /** `ask` comes last, right before the upload: one that is under way cannot be called back. Size and hash are those of the file as it is stored. */
 async function send(
-  row: Row, { keys, encrypt }: { keys: Keys; encrypt: FileKey | null }, budget: { fetchesLeft: number }, plainName: string, content: unknown, ask?: () => Promise<unknown>,
+  row: Row, { keys, encrypt }: { keys: Keys; encrypt: FileKey | null }, budget: { fetchesLeft: number }, plainName: string, content: unknown, ask: () => Promise<unknown>,
 ): Promise<{ name: string; bytes: number; sha256: string }> {
   if (budget.fetchesLeft < 1) throw new Stopped("busy");
   budget.fetchesLeft--;
@@ -172,7 +172,7 @@ async function send(
   const text = new TextEncoder().encode(JSON.stringify(content));
   const body = encrypt ? await encryptFile(encrypt, row.run_id, name, text) : text;
   const hash = await sha256(body);
-  await ask?.();
+  await ask();
   const problem = problemOf(await put(row, keys, `${row.run_id}/${name}`, body, hash));
   if (problem) throw new Stopped(problem);
   return { name, bytes: body.byteLength, sha256: hash };
@@ -189,6 +189,8 @@ async function work(env: Env, row: Row, lease: number, budget: { fetchesLeft: nu
   // Reads as an export token does: no drafts, and no text that nobody approved.
   const who = exportTokenIdentity(teamIds, []);
 
+  // Saved again meanwhile, perhaps to encrypt from now on: then nothing more leaves with the old settings.
+  const ask = () => readAllowed(env, lease, []);
   let room = row.room;
   for (let n = 0; n < MAX_PARTS_PER_RUN && room > 0 && row.phase !== "manifest" && budget.fetchesLeft > 0; n++) {
     const { part, used } = await nextPart(env, row, lease, who, lockers, Math.min(room, MAX_PART));
@@ -197,7 +199,7 @@ async function work(env: Env, row: Row, lease: number, budget: { fetchesLeft: nu
     let written: Part[] = [];
     if (Object.values(counts).some(Boolean)) {
       const name = `part-${String(row.part_count + 1).padStart(4, "0")}.json`;
-      written = [{ ...await send(row, keys, budget, name, { ok: true, exported_at: Date.now(), version: 3, ...part, teams }), ...counts }];
+      written = [{ ...await send(row, keys, budget, name, { ok: true, exported_at: Date.now(), version: 3, ...part, teams }, ask), ...counts }];
     }
     await save(env, lease, `phase = ?, place = ?, progress_at = ?, deaths = 0, problem = '', problem_at = NULL${written.length ? ", parts = json_insert(parts, '$[#]', json(?))" : ""}`,
       [row.phase, row.place, Date.now(), ...written.map(p => JSON.stringify(p))]);
@@ -214,7 +216,7 @@ async function work(env: Env, row: Row, lease: number, budget: { fetchesLeft: nu
   const totals = { bytes: sum("bytes"), notes: sum("notes"), links: sum("links"), projects: sum("projects"), skills: sum("skills") };
   await send(row, keys, budget, "manifest.json", {
     brainlocker_backup: 1, started_at: row.run_started_at, finished_at: finishedAt, lockers: teams.map(({ id, name }) => ({ id, name })), my_locker: !!row.my_locker, ...totals, parts,
-  }, () => readAllowed(env, lease, []));
+  }, ask);
   await save(env, lease, "lease_until = NULL, room = ?, run_id = '', parts = '[]', last_backup = ?, missed = 0, told = 0, deaths = 0, problem = '', problem_at = NULL",
     [roomNow, JSON.stringify({ at: finishedAt, name: row.run_id, parts: parts.length, ...totals })]);
 }

@@ -292,6 +292,7 @@ async function answerClash(id, answer, btn) {
     if (typeof refreshAll === 'function') refreshAll()
   }
   const same = orgSamePerson()
+  const drawn = briefData
   card.querySelectorAll('button').forEach((b) => (b.disabled = true))
   btn.classList.add('digest-btn--loading')
   btn.innerHTML = `<i class="ti ti-loader-2"></i> ${escHtml(t('upkeep.working'))}`
@@ -307,7 +308,8 @@ async function answerClash(id, answer, btn) {
       fresh.innerHTML = buildClashStop(data.pair)
       const next = fresh.firstElementChild
       card.replaceWith(next)
-      keepClash(id, data.pair)
+      // Loaded again meanwhile: that one may be newer than this answer.
+      if (briefData === drawn) keepClash(id, data.pair)
       next.querySelector('.clash-text').focus()
       const body = next.closest('.panel-body')
       if (body && typeof refitThread === 'function') refitThread(body)

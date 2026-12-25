@@ -106,6 +106,13 @@ it("Home drawn again after an answer has not the old pair: it is gone, or as it 
   made.replaceWith = () => {};
   await d.ctx.answerClash(7, "newer", btn);
   expect(home()).toEqual({ total: 4, items: [now, { ...pair, id: 8 }] });
+  // Loaded again while the answer was on its way: what is newer stays.
+  start();
+  const late = d.ctx.answerClash(7, "newer", btn);
+  d.ctx.given = { ok: true, contradictions: { total: 2, items: [{ ...pair, version: "9-9" }] } };
+  d.run("briefData = given");
+  await late;
+  expect(home()).toEqual({ total: 2, items: [{ ...pair, version: "9-9" }] });
 });
 
 describe("the switch", () => {
