@@ -1179,13 +1179,25 @@ printf 'console.log(1)\n' > "$dir/dist/index.js"
         // End to end through the shell: the launcher execs the runtime's node
         // on the package's entry script, passing the arguments on.
         use std::os::unix::fs::PermissionsExt;
+        // Another test that starts a program at this moment holds our new files open for some milliseconds, and Linux then
+        // refuses to run them: "text file busy" here, or exit code 126 from the shell.
+        let run = |command: &mut std::process::Command| {
+            for _ in 0..50 {
+                match command.output() {
+                    Ok(out) if out.status.code() != Some(126) => return out,
+                    Err(e) if e.kind() != std::io::ErrorKind::ExecutableFileBusy => panic!("{e}"),
+                    _ => std::thread::sleep(std::time::Duration::from_millis(20)),
+                }
+            }
+            panic!("the launcher stayed busy for a second");
+        };
         let home = temp_dir("launch");
         let node = home.join("node");
         fs::write(&node, "#!/bin/sh\necho \"node ran $*\"\n").unwrap();
         fs::set_permissions(&node, fs::Permissions::from_mode(0o755)).unwrap();
         let launcher = home.join("brain");
         write_launcher(&launcher, &launcher_text(Platform::Unix, Some(&node), Path::new("/pkg/dist/index.js")).unwrap()).unwrap();
-        let out = std::process::Command::new(&launcher).args(["recall", "x y"]).output().unwrap();
+        let out = run(std::process::Command::new(&launcher).args(["recall", "x y"]));
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "node ran /pkg/dist/index.js recall x y");
         // The runtime is gone (an old version cleaned up): it falls back to PATH.
         fs::remove_file(&node).unwrap();
@@ -1193,7 +1205,7 @@ printf 'console.log(1)\n' > "$dir/dist/index.js"
         fs::create_dir_all(&bin).unwrap();
         fs::write(bin.join("node"), "#!/bin/sh\necho \"path node $1\"\n").unwrap();
         fs::set_permissions(bin.join("node"), fs::Permissions::from_mode(0o755)).unwrap();
-        let out = std::process::Command::new(&launcher).env("PATH", &bin).output().unwrap();
+        let out = run(std::process::Command::new(&launcher).env("PATH", &bin));
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "path node /pkg/dist/index.js");
     }
 
