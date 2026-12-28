@@ -2,6 +2,10 @@
 
 What is new in Brain Locker, newest first. A version number has two parts: ours, then the Second Brain release it is built on, as in `0.2.0.4.2.4`. To install a new version, see [Updating](docs/help/updating.md).
 
+## 0.9.0
+
+- **Connect [Macro](https://macro.com).** Brain Locker keeps copies of the documents you own there and looks for changes about once an hour, as it does for Notion. Tasks, email and chat are not copied, and nothing is written back. You make a key in Macro under **Settings > API Keys**. It can do everything you can do in Macro, so delete it there when you disconnect. See [Connected apps](docs/help/connected-apps.md#macro).
+
 ## 0.8.2
 
 - **Signing in with a passkey opens Brain Locker again.** Since 0.6.0 the page could say "That did not work. Try again." although the sign-in had worked, and you had to reload it.

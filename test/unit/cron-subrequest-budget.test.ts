@@ -97,6 +97,8 @@ import { drainPendingVectorDeletes } from "../../src/vectorize/batch";
 // recent notes that still need sorting, and one batch that saves the AI use at the end. The integration sync
 // pays the first and the last.
 const NIGHTLY_D1_STATEMENT_BUDGET = 64;
+/** Macro (0.9.0): the hourly run reads the record of each app there is to see whose turn it is, one KV read more. */
+const MACRO_RECORD_READS = 1;
 // What a night pays so that one that is ended goes on where it was (src/runtime/night.ts): its place read once, written
 // before each of its 11 parts, and deleted at the end.
 const NIGHT_PLACE_STATEMENTS = 13;
@@ -605,7 +607,7 @@ describe("nightly cron D1 subrequest cost", () => {
       await runCron(env, INTEGRATION_SYNC_CRON);
 
       expect(db.entries.filter(e => e.source === "calendar-google")).toHaveLength(SYNC_EVENT_BATCH);
-      expect(statements.length).toBeLessThanOrEqual(NIGHTLY_D1_STATEMENT_BUDGET + SECRET_MOVE_STATEMENTS + SYNC_PROGRESS_STATEMENTS);
+      expect(statements.length).toBeLessThanOrEqual(NIGHTLY_D1_STATEMENT_BUDGET + SECRET_MOVE_STATEMENTS + SYNC_PROGRESS_STATEMENTS + MACRO_RECORD_READS);
 
       // The next night: moved, and a new isolate, so the key comes from KV again.
       resetSettingsKeyCache();
@@ -637,7 +639,7 @@ describe("nightly cron D1 subrequest cost", () => {
 
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(db.entries.filter(e => e.source.startsWith("calendar-"))).toHaveLength(SYNC_EVENT_BATCH);
-      expect(statements.length).toBeLessThanOrEqual(NIGHTLY_D1_STATEMENT_BUDGET + SECRET_MOVE_STATEMENTS + SYNC_PROGRESS_STATEMENTS + SYNC_TURN_STATEMENTS);
+      expect(statements.length).toBeLessThanOrEqual(NIGHTLY_D1_STATEMENT_BUDGET + SECRET_MOVE_STATEMENTS + SYNC_PROGRESS_STATEMENTS + MACRO_RECORD_READS + SYNC_TURN_STATEMENTS);
     });
 
     it("rotates to the least recently attempted provider on the next run", async () => {

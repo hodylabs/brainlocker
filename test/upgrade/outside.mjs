@@ -64,6 +64,7 @@ export class Internet extends WorkerEntrypoint {
     await this.db.exec("CREATE TABLE IF NOT EXISTS sent (at INTEGER, url TEXT, body TEXT)");
     await this.db.prepare("INSERT INTO sent VALUES (?, ?, ?)").bind(Date.now(), url.href, body).run();
     if (url.host === "api.notion.com" && url.pathname.endsWith("/users/me")) return Response.json({ object: "user", id: "bot", type: "bot", bot: { workspace_name: "Notion" } });
+    if (url.host === "gateway.macro.com") return Response.json(url.pathname === "/auth/user/me" ? { user_id: "macro|a@example.com", permissions: [] } : { error: false, data: { documents: [], total: 0, next_offset: null } });
     if (url.host === "api.notion.com") return Response.json({ results: [], has_more: false, next_cursor: null });
     if (ISSUERS[url.host]) return provider(url, body);
     if (url.host === "api.resend.com") return Response.json({ id: "mail" });

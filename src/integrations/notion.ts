@@ -228,19 +228,28 @@ export function computeSyncPlan(
 
 // ─── Sync loop ────────────────────────────────────────────────────────────────
 
-async function runNotionSync(env: IntegrationEnv, store: MirrorStore): Promise<SyncOutcome> {
-  const record = await loadIntegration(env, notionProvider.id);
-  if (!record) return { ok: false, error: "Notion is not connected" };
+/** An app whose documents are listed with a change marker and read one by one. */
+export interface PageSource {
+  id: string;
+  name: string;
+  /** Every page there is. `complete` only when none can be missing: a page that is not on a complete list is removed here. */
+  list(token: string): Promise<{ pages: NotionPageMeta[]; complete: boolean }>;
+  text(token: string, id: string): Promise<string>;
+}
+
+export async function runPageSync(env: IntegrationEnv, store: MirrorStore, source: PageSource): Promise<SyncOutcome> {
+  const record = await loadIntegration(env, source.id);
+  if (!record) return { ok: false, error: `${source.name} is not connected` };
 
   let pages: NotionPageMeta[];
   let complete: boolean;
   let token: string;
   try {
-    token = await tokenOf(env, notionProvider.id, record);
-    ({ pages, complete } = await notionListPages(token));
+    token = await tokenOf(env, source.id, record);
+    ({ pages, complete } = await source.list(token));
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);
-    await updateIntegration(env, notionProvider.id, (r) => {
+    await updateIntegration(env, source.id, (r) => {
       r.status = "error";
       r.lastSyncError = error;
       r.updatedAt = Date.now();
@@ -260,7 +269,7 @@ async function runNotionSync(env: IntegrationEnv, store: MirrorStore): Promise<S
   for (const page of batch) {
     const item = { key: page.id, version: page.lastEdited };
     try {
-      const text = await notionFetchPageText(token, page.id);
+      const text = await source.text(token, page.id);
       const content = buildPageContent(page.title, page.url, text);
       const existing = delta.get(page.id);
       const result = existing ? await store.updateEntry(existing.entryId, content, item) : "not_found";
@@ -274,7 +283,7 @@ async function runNotionSync(env: IntegrationEnv, store: MirrorStore): Promise<S
         failed++;
       } else {
         // New page — or its mirror was deleted out-of-band; (re-)create it.
-        const entryId = await store.createEntry(content, [notionProvider.id], notionProvider.id, item);
+        const entryId = await store.createEntry(content, [source.id], source.id, item);
         // "" is a page whose text holds a credential: recorded with no entry, so it waits for an edit.
         delta.put(page.id, { entryId, version: page.lastEdited });
         if (entryId) created++; else skipped++;
@@ -282,7 +291,7 @@ async function runNotionSync(env: IntegrationEnv, store: MirrorStore): Promise<S
     } catch (e) {
       // Per-page failure is non-fatal: the itemMap doesn't advance for this
       // page, so the next sync retries it.
-      console.error(`Notion sync failed for page ${page.id} (non-fatal):`, e);
+      console.error(`${source.name} sync failed for page ${page.id} (non-fatal):`, e);
       failed++;
     }
   }
@@ -296,12 +305,12 @@ async function runNotionSync(env: IntegrationEnv, store: MirrorStore): Promise<S
       delta.delete(pageId);
       deleted++;
     } catch (e) {
-      console.error(`Notion mirror delete failed for page ${pageId} (non-fatal):`, e);
+      console.error(`${source.name} mirror delete failed for page ${pageId} (non-fatal):`, e);
     }
   }
 
   const savedSensitive = store.takeSavedSensitive?.() ?? 0;
-  const saved = await updateIntegration(env, notionProvider.id, (r) => {
+  const saved = await updateIntegration(env, source.id, (r) => {
     delta.applyTo(r.itemMap);
     r.lastSkipped = countSkippedItems(r.itemMap);
     if (savedSensitive) r.savedSensitive = (r.savedSensitive ?? 0) + savedSensitive;
@@ -331,5 +340,5 @@ export const notionProvider: IntegrationProvider = {
   name: "Notion",
   category: "knowledge",
   validateToken: notionValidateToken,
-  sync: runNotionSync,
+  sync: (env, store) => runPageSync(env, store, { id: "notion", name: "Notion", list: notionListPages, text: notionFetchPageText }),
 };

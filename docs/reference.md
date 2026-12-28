@@ -84,7 +84,7 @@ The button copies the code into a repository of your own. Cloudflare deploys eve
 On GitLab, or if you like a terminal better, do the same with commands. You need git and Node.js 22.19 or newer. Download a backup first, in **Settings > Backup > Download everything**. Then, in a folder with your copy (`git clone`), with the number of the [newest release](https://github.com/hodylabs/brainlocker/releases) in the first line:
 
 ```bash
-TAG=v0.8.2
+TAG=v0.9.0
 git fetch --no-tags https://github.com/hodylabs/brainlocker.git "+refs/tags/$TAG:refs/brainlocker/release" +refs/heads/main:refs/brainlocker/main &&
 RELEASE=$(git rev-parse --verify "refs/brainlocker/release^{commit}") &&
 git merge-base --is-ancestor "$RELEASE" refs/brainlocker/main &&
@@ -858,7 +858,7 @@ For your own service (`generic`) the answer holds a `signing_key`, once. Each re
 
 ## Connected apps
 
-[Connected apps](help/connected-apps.md) explains how to connect Notion, calendars and mail. In the API their names are `notion`, `calendar-google`, `calendar-outlook`, `calendar-icloud`, `email-gmail` and `email-icloud`. Everyone may read `GET /integrations`. The rest needs an admin:
+[Connected apps](help/connected-apps.md) explains how to connect Notion, Macro, calendars and mail. In the API their names are `notion`, `macro`, `calendar-google`, `calendar-outlook`, `calendar-icloud`, `email-gmail` and `email-icloud`. Everyone may read `GET /integrations`. The rest needs an admin:
 
 | Request | What it does |
 | --- | --- |

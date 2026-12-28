@@ -1740,6 +1740,12 @@ const I18N_EN = {
     nounItem: { one: 'item', other: 'items' },
     nounMemory: { one: 'memory', other: 'memories' },
     connect: {
+      macro: {
+        label: 'Paste your Macro API key',
+        placeholder: 'mak_…',
+        hint:
+          'In Macro: Settings → <b>API Keys</b>, make a key and paste it here. Every document you own is copied, but no tasks. The key can do all you can do in Macro, so delete it there when you disconnect.',
+      },
       'calendar-google': {
         label: 'Paste your Google Calendar secret iCal URL',
         placeholder: 'https://calendar.google.com/calendar/ical/…/basic.ics',
@@ -5213,6 +5219,12 @@ const I18N_IT = {
     nounItem: { one: 'elemento', other: 'elementi' },
     nounMemory: { one: 'ricordo', other: 'ricordi' },
     connect: {
+      macro: {
+        label: 'Incolla la tua chiave API di Macro',
+        placeholder: 'mak_…',
+        hint:
+          'In Macro: Impostazioni → <b>API Keys</b>, crea una chiave e incollala qui. Vengono copiati tutti i documenti che possiedi, ma non le attività. La chiave può fare tutto ciò che puoi fare tu in Macro: eliminala lì quando ti disconnetti.',
+      },
       'calendar-google': {
         label: 'Incolla l’URL iCal segreto di Google Calendar',
         placeholder: 'https://calendar.google.com/calendar/ical/…/basic.ics',

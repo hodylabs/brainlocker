@@ -11,6 +11,7 @@ const CATEGORY_META = [
 
 const INTEGRATION_ICONS = {
   notion: 'ti-brand-notion',
+  macro: 'ti-file-text',
   'calendar-google': 'ti-brand-google',
   'calendar-outlook': 'ti-brand-windows',
   'calendar-icloud': 'ti-brand-apple',

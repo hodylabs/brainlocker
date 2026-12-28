@@ -1,6 +1,6 @@
 # Connected apps
 
-Brain Locker can keep copies of what is in Notion, a calendar or a mailbox, so you find it next to your own notes.
+Brain Locker can keep copies of what is in Notion, Macro, a calendar or a mailbox, so you find it next to your own notes.
 
 An admin connects them in **Settings > Integrations**. Each app can be connected once for the whole Brain Locker. Choose where its notes go before the first sync: a shared locker shows them to everyone who can open it. While that locker is off, the app pauses.
 
@@ -9,6 +9,17 @@ An admin connects them in **Settings > Integrations**. Each app can be connected
 1. Create an internal connection at [app.notion.com/developers/connections](https://app.notion.com/developers/connections).
 2. In Notion, share the pages you want with that connection. Nothing else is read.
 3. Paste its secret in Brain Locker.
+
+## Macro
+
+1. In [Macro](https://macro.com), open **Settings > API Keys** and make a key.
+2. Paste it in Brain Locker.
+
+Every document you own is copied. Tasks, email, chat and documents that others shared with you are not. Macro cannot limit this to some documents, so think twice before you choose a shared locker.
+
+The key can do everything you can do in Macro. Brain Locker only reads with it and keeps it encrypted, but after **Disconnect** also delete the key in Macro.
+
+With more than 2,000 documents and tasks together, the newest are copied, and a document you delete in Macro stays here.
 
 ## Calendars
 

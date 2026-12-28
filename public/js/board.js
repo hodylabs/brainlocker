@@ -447,6 +447,7 @@ const SOURCE_DISPLAY_NAMES = {
   gmail: 'Gmail',
   icloud: 'iCloud',
   notion: 'Notion',
+  macro: 'Macro',
   'web-ui': 'Dashboard',
   dashboard: 'Dashboard',
   ios: 'Phone',
@@ -1018,6 +1019,7 @@ function integrationIcon(provider) {
   if (/^email-/.test(provider)) return 'ti-mail'
   if (/^calendar-/.test(provider)) return 'ti-calendar'
   if (provider === 'notion') return 'ti-brand-notion'
+  if (provider === 'macro') return 'ti-file-text'
   return 'ti-plug'
 }
 

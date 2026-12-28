@@ -234,6 +234,7 @@ const SOURCE_BADGES = [
   [/conversation|^chat$/, 'ti-message-2', 'chat'],
   // Surfaces.
   [/notion/, 'ti-brand-notion', 'notion'],
+  [/^macro$/, 'ti-file-text', 'macro'],
   [/obsidian/, 'ti-notes', 'obsidian'],
   [/extension|browser/, 'ti-browser', 'browser'],
   [/web-ui|dashboard/, 'ti-browser', 'dashboard'],
@@ -278,6 +279,7 @@ function sourceBadge(source) {
  */
 const PROVIDER_NAMES = {
   notion: 'Notion',
+  macro: 'Macro',
   'calendar-google': 'Google Calendar',
   'calendar-outlook': 'Outlook Calendar',
   'calendar-icloud': 'iCloud Calendar',

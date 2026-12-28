@@ -456,6 +456,8 @@ describe("dashboard i18n", () => {
   const IDENTICAL_BY_DESIGN = [
     // The same word in Italian.
     "family.no",
+    // How a Macro key begins.
+    "integrations.connect.macro.placeholder",
     "team.emailPlaceholder",
     // A role of the whole organization. "Revisore" is the approver of a locker.
     "team.roleAuditor",
