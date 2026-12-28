@@ -605,4 +605,108 @@ describe("a connected app's secret", () => {
     await expect(saveAppSecret(env, "notion", "ntn_new_2", "u")).rejects.toMatchObject({ status: 409 });
     expect(await rows()).toEqual([]);
   });
+
+  describe("an old plain secret moves while the app is disconnected: the disconnect wins", () => {
+    /** Connected by an earlier version, and a purge of it stopped halfway: only the hourly run still writes this record. */
+    const stopped = async () => {
+      await connect();
+      await asBefore();
+      await env.OAUTH_KV.put(KEY, JSON.stringify({ ...JSON.parse(await kvText()), disconnecting: { purged: 1, skipped: 0 } }));
+    };
+    const hourly = () => runScheduledIntegrationSync(env);
+    const disconnect = async () => expect(await call("/notion/disconnect", {})).toMatchObject({ status: 200, data: { done: true } });
+    const nothingLeft = async () => expect([await kvText(), await rows()]).toEqual([null, []]);
+    /** Runs `then` once, just before the disconnect blanks the secrets: it began, and has read the record. */
+    const beforeRetire = (then: () => Promise<unknown>) => {
+      const { prepare, batch } = env.DB;
+      let retiring = false;
+      env.DB.prepare = ((sql: string) => { retiring ||= /UPDATE app_secrets SET ciphertext = ''/.test(sql); return prepare.call(env.DB, sql); }) as any;
+      env.DB.batch = (async (statements: any) => {
+        if (retiring) { Object.assign(env.DB, { prepare, batch }); await then(); }
+        return batch.call(env.DB, statements);
+      }) as any;
+    };
+    /** Every reading of the clock is later than the one before, as between two requests. */
+    const ticking = () => { let clock = Date.now(); vi.spyOn(Date, "now").mockImplementation(() => ++clock); };
+
+    it("disconnected before the secret is sealed", async () => {
+      await stopped();
+      beforeSeal(disconnect);
+      await hourly();
+      await nothingLeft();
+    });
+
+    it("disconnected after it was sealed and before the record is written", async () => {
+      await stopped();
+      ticking();
+      beforeRecord(disconnect);
+      await hourly();
+      await nothingLeft();
+    });
+
+    it("the whole move happens inside the disconnect", async () => {
+      await stopped();
+      ticking();
+      let moved = "";
+      beforeRetire(async () => { await hourly(); moved = await kvText(); });
+      await disconnect();
+      expect(moved).toContain("secretId");
+      await nothingLeft();
+    });
+
+    it("the disconnect began first, and ends between the seal and the record", async () => {
+      await stopped();
+      ticking();
+      let sealed!: () => void, go!: () => void;
+      const isSealed = new Promise<void>((r) => { sealed = r; }), mayGo = new Promise<void>((r) => { go = r; });
+      let move!: Promise<void>;
+      beforeRetire(async () => { beforeRecord(async () => { sealed(); await mayGo; }); move = hourly(); await isSealed; });
+      await disconnect();
+      expect(move).toBeDefined();
+      go();
+      await move;
+      await nothingLeft();
+    });
+
+    it("the secret cannot be sealed, and the disconnect comes before the record is written: the plain one does not come back", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      await stopped();
+      const mend = breakD1(/INSERT INTO app_secrets[^;]*SELECT/);
+      beforeRecord(async () => { mend(); await disconnect(); });
+      await hourly();
+      await nothingLeft();
+    });
+
+    it.each([["the hourly run", hourly], ["a sync", sync], ["another write", () => updateIntegration(env, "notion", (r) => { r.updatedAt = Date.now(); })]])("the disconnect was cut off before the record went: %s long after seals nothing and uses nothing, and the card asks to connect again", async (_name, then) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      await connect();
+      await sync();
+      await asBefore();
+      if (then === hourly) await env.OAUTH_KV.put(KEY, JSON.stringify({ ...JSON.parse(await kvText()), disconnecting: { purged: 1, skipped: 0 } }));
+      const { delete: remove } = env.OAUTH_KV;
+      env.OAUTH_KV.delete = (async () => { throw new Error("cut off"); }) as any;
+      await call("/notion/disconnect", {}).catch(() => {});
+      env.OAUTH_KV.delete = remove;
+      expect(await kvText()).toContain(TOKEN);
+      minutesLater(120);
+      fetched = [];
+      await then();
+      expect(fetched).toEqual([]);
+      expect(await kvText()).not.toContain(TOKEN);
+      expect(await rows()).toEqual([]);
+      expect(await card()).toMatchObject({ connected: true, connectAgain: true, itemCount: 2 });
+      await disconnect();
+      await nothingLeft();
+    });
+
+    // shortcut: KV has no compare-and-set, so the record written here is still the old one: the person connects once more.
+    it("the secret of a new connect that comes at the very write of the record is not removed", async () => {
+      await connect();
+      await asBefore();
+      beforeRecord(() => connect("ntn_new_2"));
+      await updateIntegration(env, "notion", () => {});
+      expect(await kvText()).not.toBeNull();
+      expect((await rows()).length).toBe(2);
+    });
+  });
 });

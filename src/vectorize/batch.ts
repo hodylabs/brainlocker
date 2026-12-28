@@ -111,9 +111,9 @@ const WAITING = "VECTORS_TO_DELETE:";
 const REBUILD_ROW = `${WAITING}rebuild`;
 const WAITING_ROWS_PER_DRAIN = 200;
 
-const waitingRow = (env: Env, name: string, owned: readonly OwnedVectors[]) => env.DB.prepare(
-  `INSERT INTO sign_in_state (name, value, updated_by, updated_at) VALUES (?, ?, '', ?)
-   ON CONFLICT(name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`).bind(name, JSON.stringify(owned), Date.now());
+const waitingRow = (env: Env, name: string, owned: readonly OwnedVectors[], mark = "") => env.DB.prepare(
+  `INSERT INTO sign_in_state (name, value, updated_by, updated_at) VALUES (?, ?, ?, ?)
+   ON CONFLICT(name) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at`).bind(name, JSON.stringify(owned), mark, Date.now());
 
 /** When a rebuild last wrote to the index. Not known any more once a night took the row. */
 export const rebuildLastWrote = async (env: Env): Promise<number | undefined> =>
@@ -121,14 +121,23 @@ export const rebuildLastWrote = async (env: Env): Promise<number | undefined> =>
 
 /**
  * What a batch of a rebuild is about to replace, before it does. What a batch that ended halfway left there is kept for the night.
- * True when there was one: what it uploaded may be what this one replaces, and the index may not show it yet.
+ * `afterHalfOne` when there was one: what it uploaded may be what this one replaces, and the index may not show it yet.
+ * `mark` says whose list it is: two batches can run at once.
  */
-export const rebuildReplaces = async (env: Env, owned: readonly OwnedVectors[]): Promise<boolean> => changesOf((await env.DB.batch([
-  env.DB.prepare(`UPDATE sign_in_state SET name = ? WHERE name = ? AND value <> '[]'`).bind(WAITING + crypto.randomUUID(), REBUILD_ROW),
-  waitingRow(env, REBUILD_ROW, owned),
-]))[0]) > 0;
-/** The batch deleted them, and its place is saved: not before, or the next one would not know that it ended halfway. The row stays, for its time. */
-export const rebuildReplaced = (env: Env): Promise<unknown> => waitingRow(env, REBUILD_ROW, []).run();
+export async function rebuildReplaces(env: Env, owned: readonly OwnedVectors[]): Promise<{ mark: string; afterHalfOne: boolean }> {
+  const mark = crypto.randomUUID();
+  const [kept] = await env.DB.batch([
+    env.DB.prepare(`UPDATE sign_in_state SET name = ? WHERE name = ? AND value <> '[]'`).bind(WAITING + crypto.randomUUID(), REBUILD_ROW),
+    waitingRow(env, REBUILD_ROW, owned, mark),
+  ]);
+  return { mark, afterHalfOne: changesOf(kept) > 0 };
+}
+/**
+ * The batch deleted them, and its place is saved: not before, or the next one would not know that it ended halfway. The row stays, for its time.
+ * Only its own list: by now another batch may have put its there.
+ */
+export const rebuildReplaced = (env: Env, mark: string): Promise<unknown> =>
+  env.DB.prepare(`UPDATE sign_in_state SET value = '[]', updated_at = ? WHERE name = ? AND updated_by = ?`).bind(Date.now(), REBUILD_ROW, mark).run();
 
 const uniqueIds = (owned: readonly OwnedVectors[]) => new Set(owned.flatMap((o) => o.vectorIds)).size;
 const isOwnedVectorsList = (v: unknown): v is OwnedVectors[] => Array.isArray(v) && v.every((o) =>

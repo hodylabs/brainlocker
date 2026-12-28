@@ -109,6 +109,11 @@ export function zonedMsFromBareIso(raw: string, timezone: string): number | null
   const m = BARE_DATE_TIME_RE.exec(raw);
   if (!m) return null;
   const [, y, mo, d, h, mi, s] = m;
+  // Date.UTC carries what is out of range on to the next day or month, which moved reminders in silence.
+  // The day is checked by itself, so that 24:00 stays the end of a day.
+  const date = `${y}-${mo}-${d}`;
+  if (new Date(`${date}T00:00:00Z`).getUTCDate() !== Number(d)) return null;
+  if (h && Number.isNaN(Date.parse(`${date}T${h}:${mi}:${s ?? "00"}Z`))) return null;
   return zonedTimeMs(
     Number(y), Number(mo) - 1, Number(d),
     h ? Number(h) : 0, mi ? Number(mi) : 0, s ? Number(s) : 0,

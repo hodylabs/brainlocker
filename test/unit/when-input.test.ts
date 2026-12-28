@@ -35,6 +35,17 @@ describe("parseExplicitWhen", () => {
     expect(result.value).toBeUndefined();
   });
 
+  it.each(["2026-02-29", "2026-13-01", "2026-06-00", "2026-06-15T25:00", "2026-06-15 09:60:00"])("refuses a date or time that does not exist instead of moving it: %s", (when) => {
+    const result = parseExplicitWhen(when, "due", NOW, "America/New_York");
+    expect(result.error).toMatch(/parseable/);
+    expect(result.value).toBeUndefined();
+  });
+
+  it("keeps the last day of February in a leap year, and 24:00 as the end of a day", () => {
+    expect(parseExplicitWhen("2028-02-29", "due", NOW, "UTC").value?.at).toBe(Date.UTC(2028, 1, 29));
+    expect(parseExplicitWhen("2026-06-15T24:00", "due", NOW, "UTC").value?.at).toBe(Date.UTC(2026, 5, 16));
+  });
+
   it("rejects an empty string", () => {
     const result = parseExplicitWhen("   ", undefined, NOW);
     expect(result.error).toMatch(/parseable/);

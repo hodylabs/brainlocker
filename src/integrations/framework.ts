@@ -26,7 +26,7 @@
  */
 
 import type { Env } from "../env";
-import { dropAppSecret, retireAppSecrets } from "../settings/secrets";
+import { disconnectedSince, dropAppSecret, retireAppSecrets } from "../settings/secrets";
 import { beforeWrite } from "./app-secret";
 
 export interface IntegrationEnv {
@@ -186,6 +186,8 @@ export async function updateIntegration(
   let record = await loadIntegration(env, provider);
   if (!record) return null;
   let movedTo: string | undefined;
+  /** When the record was last written, if it came with a plain secret that still counts. */
+  let plainFrom: number | undefined;
   const db = (env as Partial<Env>).DB ? env as Env : null;
   if (db) {
     const { credentials, updatedAt } = record;
@@ -193,8 +195,11 @@ export async function updateIntegration(
     // That took time, so read again. A secret of another revision is not the one that was moved.
     record = before.state === "replaced" ? null : await loadIntegration(env, provider);
     if (before.state === "unknown" && !(proved && !!of?.credentials.secretId && record?.credentials.secretId === of.credentials.secretId)) return null;
+    const same = !!record && record.credentials.token === credentials.token && record.updatedAt === updatedAt;
+    if (same && before.state === "ended") record!.credentials = { token: "" };
+    else if (record?.credentials.token) plainFrom = record.updatedAt ?? 0;
     if (before.movedTo) {
-      if (record && record.credentials.token === credentials.token && record.updatedAt === updatedAt) {
+      if (record && same) {
         record.credentials = { token: "", secretId: (movedTo = before.movedTo) };
       } else {
         await dropAppSecret(db, provider, before.movedTo).catch((e) => console.error(`An unused secret of ${provider} was not removed:`, e));
@@ -204,6 +209,15 @@ export async function updateIntegration(
   if (!record || (of && record.createdAt !== of.createdAt)) return null;
   mutate(record);
   await saveIntegration(env, record);
+  // A disconnect that ended just before that write did not see it: it wins, and the record goes again. One that comes later removes it itself.
+  if (plainFrom !== undefined) {
+    const ask = () => disconnectedSince(db!, provider, plainFrom!);
+    if (await ask().catch(ask).catch((e) => { console.error(`Whether ${provider} was disconnected meanwhile is not known:`, e); return false; })) {
+      const live = await loadIntegration(env, provider);
+      if (live?.createdAt === record.createdAt && live.credentials.secretId === movedTo) await deleteIntegration(env, provider);
+      return null;
+    }
+  }
   if (movedTo) await retireAppSecrets(db!, provider, { keep: movedTo }).catch((e) => console.error(`Old secrets of ${provider} were not removed:`, e));
   return record;
 }

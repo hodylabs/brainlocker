@@ -121,7 +121,7 @@ export function rolledUpStatements(
   // versioning: snapshot
   const mark = env.DB.prepare(
     `UPDATE entries SET tags = json_insert(tags, '$[#]', 'rolled-up'), content = content || ${notep}, updated_at = ${nowp}
-     WHERE workspace_id = ${ws}
+     WHERE id IN (SELECT json_extract(k.value, '$[0]') FROM json_each(${tuples}) k) AND +workspace_id = ${ws}
        AND EXISTS (
          SELECT 1 FROM json_each(${tuples}) t
          WHERE json_extract(t.value, '$[0]') = entries.id

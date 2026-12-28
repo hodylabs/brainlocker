@@ -54,7 +54,7 @@ The `identity` job in CI checks our pull requests and each merge on `main`. It l
 
 ## Version numbers
 
-People see one number: Brain Locker's version, then the Second Brain release it is built on. `0.8.0.4.2.5` is Brain Locker 0.8.0 on Second Brain 4.2.5, the one we are on. In `src/env.ts`, `SB_VERSION` is upstream's: a sync brings it, never edit it. `BRAINLOCKER_VERSION` is ours: raise it for each release, together with `package.json`, `package-lock.json` (two places) and `server.json` (`test/unit/version-consistency.test.ts` compares them). `/health` sends upstream's as `version`, which the hooks compare, and the whole number as `product_version`, which the installer and the dashboard's update notice compare.
+People see one number: Brain Locker's version, then the Second Brain release it is built on. `0.8.1.4.2.5` is Brain Locker 0.8.1 on Second Brain 4.2.5, the one we are on. In `src/env.ts`, `SB_VERSION` is upstream's: a sync brings it, never edit it. `BRAINLOCKER_VERSION` is ours: raise it for each release, together with `package.json`, `package-lock.json` (two places) and `server.json` (`test/unit/version-consistency.test.ts` compares them). `/health` sends upstream's as `version`, which the hooks compare, and the whole number as `product_version`, which the installer and the dashboard's update notice compare.
 
 ## Making a release
 
@@ -74,10 +74,10 @@ gh run download RUN-ID -R hodylabs/brainlocker -n release-files -D release-files
 (for f in release-files/*; do
   gh attestation verify "$f" -R hodylabs/brainlocker --signer-workflow hodylabs/brainlocker/.github/workflows/release-files.yml --source-ref refs/heads/main --source-digest COMMIT || exit 1
 done) &&
-gh release create v0.8.0 release-files/* -R hodylabs/brainlocker --target COMMIT --title v0.8.0 --notes-file NOTES.md
+gh release create v0.8.1 release-files/* -R hodylabs/brainlocker --target COMMIT --title v0.8.1 --notes-file NOTES.md
 ```
 
-3. Look at it as everybody can: `gh release verify v0.8.0 -R hodylabs/brainlocker` prints COMMIT. Do not make the tag yourself. `gh` makes it, at COMMIT.
+3. Look at it as everybody can: `gh release verify v0.8.1 -R hodylabs/brainlocker` prints COMMIT. Do not make the tag yourself. `gh` makes it, at COMMIT.
 
 The workflow cannot start from the published release, because that is too late for the files. It has no right to change the code, a tag or a release. A signature stays in a public log for good, also when no release follows.
 
@@ -181,7 +181,7 @@ These are ours and will show up as conflicts if upstream touches the same lines.
 | `CHANGELOG.md` | Ours, from 0.2.0 on. Upstream's is linked |
 | `src/oauth/pages.ts`, `src/oauth/authorize.ts`, `src/routes/sign-in.ts` | The token page for an AI tool says which tool asks and where it leads, as the confirm page does, and always has the sign-in headers. An address with a user name in it is refused everywhere |
 | `src/oauth/register.ts`, `src/index.ts`, `src/oauth/authorize.ts`, `src/oauth/no-expiry-migration.ts` | Upstream's 4.2.5 has `src/lib/auth-rate-limit.ts` with a required binding and the table `oauth_registration_count`: do not take them over. Registering an AI app is limited here: 16 KB, 200 a day (one row in `sign_in_state`), and 7 days until an app nobody approved is forgotten. `approveTool` keeps the others, and the pass that makes old records permanent leaves an unapproved one alone. If the library ever stores an app with more than one KV `put`, `test/integration/register-limits.test.ts` fails |
-| `src/lib/http.ts`, `src/lib/identity.ts`, `src/lib/tenancy.ts` | Of upstream's 4.2.6 only the refusal of the published example password is here, in our own form: `isExampleToken` in `src/lib/http.ts`, so do not take `src/lib/owner-password.ts` over. An empty `AUTH_TOKEN` and one that was replaced already opened nothing here (`owner_secrets`), and the owner's stored token stays apart from `AUTH_TOKEN`, so an owner's token reset still works. None of our releases from 0.2.0 on has `AUTH_TOKEN` in `.dev.vars.example`. The Kanban tab (`public/js/kanban.js`, `POST /loops/move`) is not taken. `SB_VERSION` stays 4.2.5 until a whole sync |
+| `src/lib/http.ts`, `src/lib/identity.ts`, `src/lib/tenancy.ts` | Of upstream's 4.2.6 only the refusal of the published example password is here, in our own form: `isExampleToken` in `src/lib/http.ts`, so do not take `src/lib/owner-password.ts` over. An empty `AUTH_TOKEN` and one that was replaced already opened nothing here (`owner_secrets`), and the owner's stored token stays apart from `AUTH_TOKEN`, so an owner's token reset still works. None of our releases from 0.2.0 on has `AUTH_TOKEN` in `.dev.vars.example`. The Kanban tab (`public/js/kanban.js`, `POST /loops/move`) is not taken. Of 4.2.7 two repairs are here: dates that do not exist (`src/when/timezone.ts`), and marking the sources of a digest by ID (`src/compression/digest.ts`, `src/memory/versions.ts`). Its Spanish texts are not, and not yet its change to `src/text/chunk.ts`: it moves the ranking of long notes, so it needs new recordings for `test/eval`. `SB_VERSION` stays 4.2.5 until a whole sync |
 | `src/index.ts` | After a request, `keepEarlierSpentCodes` (`src/passkeys/setup.ts`) writes the setup codes used before 0.3.0 down in KV too, once per install |
 | `src/index.ts` | The hourly run reads what is due and what is switched on (`readAhead`) before push, and push leaves a few of the 50 outside requests for the notices, the activity log and the backup, so a sync and push that are busy every hour do not leave them without a turn |
 | `src/memory/cleanup.ts` | Of the night's rows, 1,200 stay for notes past their locker's time when a locker has one, also when a removal or a locker's deletion uses or fails on the rest. When the read for a removal fails, the locker's deletion and those notes are read on their own, and the removal is read without them |

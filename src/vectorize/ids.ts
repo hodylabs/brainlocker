@@ -43,21 +43,21 @@ export async function boundedEntryId(id: string): Promise<string> {
   return "i" + Array.from(digest.slice(0, 16), b => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** The entry a vector id belongs to, for either form. */
+/** The entry a vector id belongs to, for either form. The patterns here have the s flag: an imported note's id may hold a line break. */
 export function parentIdOfVectorId(vectorId: string): string {
-  const m = /^(.*):[0-9a-f]{8}:\d+$/.exec(vectorId) ?? /^(.*)-(?:chunk|update)-\d+$/.exec(vectorId);
+  const m = /^(.*):[0-9a-f]{8}:\d+$/s.exec(vectorId) ?? /^(.*)-(?:chunk|update)-\d+$/s.exec(vectorId);
   return m ? m[1] : vectorId;
 }
 
 /** Whether `vectorId` has the form newVectorIds gives this entry's vectors. */
 export function isMintedFor(entryId: string, vectorId: string): boolean {
-  const m = /^(.*):[0-9a-f]{8}:\d+$/.exec(vectorId);
+  const m = /^(.*):[0-9a-f]{8}:\d+$/s.exec(vectorId);
   return !!m && m[1] === (byteLength(entryId) > MAX_ENTRY_ID_BYTES ? bytePrefix(entryId, MAX_ENTRY_ID_BYTES) : entryId);
 }
 
 /** A sort key for tie-breaks between matches that is the same for every upload of a chunk: the
  * entry id and chunk index, without the random per-upload suffix, so recall ordering stays stable. */
 export function vectorSortKey(vectorId: string): string {
-  const m = /^(.*):[0-9a-f]{8}:(\d+)$/.exec(vectorId);
+  const m = /^(.*):[0-9a-f]{8}:(\d+)$/s.exec(vectorId);
   return m ? `${m[1]}:${m[2].padStart(6, "0")}` : vectorId;
 }

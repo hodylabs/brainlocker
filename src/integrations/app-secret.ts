@@ -15,6 +15,7 @@ export const JUST_CHANGED = "This connection was changed a moment ago. Try again
 export const secretRef = (provider: string, record: IntegrationRecord): AppSecretRef =>
   ({ provider, id: record.credentials?.secretId, updatedAt: record.updatedAt });
 const hasDb = (env: IntegrationEnv): env is Env => !!(env as Partial<Env>).DB;
+const isEnded = (secret: unknown) => typeof secret === "object" && secret !== null && "ended" in secret;
 const isReplaced = (secret: unknown) => typeof secret === "object" && secret !== null && "replaced" in secret;
 
 /** Throws a message for the connection's own error line. `provider` is the caller's, never the record's word for it. */
@@ -23,7 +24,7 @@ export async function tokenOf(env: IntegrationEnv, provider: string, record: Int
   if (!hasDb(env)) return token;
   const [secret] = await readAppSecrets(env, [secretRef(provider, record)]).catch(() => { throw new Error(NOT_NOW); });
   if (isReplaced(secret)) throw new Error(JUST_CHANGED);
-  if (token) return token;
+  if (token && !isEnded(secret)) return token;
   if (typeof secret === "string") return secret;
   throw new Error(secret ? CONNECT_AGAIN : NOT_NOW);
 }
@@ -35,13 +36,13 @@ export const isCurrent = (env: Env, provider: string, record: IntegrationRecord)
 /**
  * Before a record is written back: whether it is the current one (`unknown`: D1 could not be read, twice), and the id
  * its plain secret was sealed under, if it had one. One that cannot be sealed now stays in the record: losing the write
- * would lose the item map.
+ * would lose the item map. `ended`: a disconnect took its plain secret away and was cut off before the record went.
  */
-export async function beforeWrite(env: Env, provider: string, record: IntegrationRecord): Promise<{ state: "current" | "replaced" | "unknown"; movedTo?: string }> {
+export async function beforeWrite(env: Env, provider: string, record: IntegrationRecord): Promise<{ state: "current" | "replaced" | "ended" | "unknown"; movedTo?: string }> {
   const token = record.credentials?.token;
   let movedTo: string | undefined;
   if (token) try {
-    movedTo = await saveAppSecret(env, provider, token, String(record.config?.connectedByUserId ?? ""));
+    movedTo = await saveAppSecret(env, provider, token, String(record.config?.connectedByUserId ?? ""), [], record.updatedAt ?? 0);
   } catch (e) {
     console.error(`The secret of ${provider} could not be encrypted yet; the next write tries again:`, e);
   }
@@ -51,5 +52,5 @@ export async function beforeWrite(env: Env, provider: string, record: Integratio
     await dropAppSecret(env, provider, movedTo).catch((e) => console.error(`An unused secret of ${provider} was not removed:`, e));
     movedTo = undefined;
   }
-  return { state: !read ? "unknown" : isReplaced(read[0]) ? "replaced" : "current", movedTo };
+  return { state: !read ? "unknown" : isReplaced(read[0]) ? "replaced" : token && isEnded(read[0]) ? "ended" : "current", movedTo };
 }
