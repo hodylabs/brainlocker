@@ -101,7 +101,7 @@ Having connection issues? See [Connecting your AI apps: troubleshooting](docs/he
 
 ## Save from elsewhere
 
-- **Notion, calendars, Gmail and iCloud Mail:** copies of them, next to your own notes. See [Connected apps](docs/help/connected-apps.md).
+- **Notion, Macro, calendars, Gmail and iCloud Mail:** copies of them, next to your own notes. See [Connected apps](docs/help/connected-apps.md).
 - **Your browser:** a [bookmark](integrations/bookmarklet.js) that saves the page you are on, or the text you selected.
 - **iPhone and iPad:** [a shortcut you make yourself](integrations/ios-shortcuts/README.md), for typing, dictating or sharing.
 - **Coding tools:** these look up your project when a session starts. The first five can also save the conversation at the end: [Claude Code](integrations/claude-code-hooks/), [Codex CLI](integrations/codex-cli-hooks/), [Grok Build, was Cursor](integrations/cursor-hooks/), [Devin](integrations/devin-hooks/), [OpenCode](integrations/opencode-plugin/), [VS Code Copilot](integrations/vscode-copilot-hooks/) and [Gemini CLI](integrations/gemini-cli-hooks/).

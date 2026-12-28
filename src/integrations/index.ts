@@ -4,12 +4,14 @@
  * Adding a provider: create src/integrations/<provider>.ts exporting an
  * IntegrationProvider (see framework.ts for the contract), and register it
  * here. The Worker's routes (/integrations/:provider/…), the nightly cron, the
- * mirror edit guard, and the settings UI all iterate this registry — no other
- * code changes needed.
+ * mirror edit guard, and the settings UI all iterate this registry. Its name and
+ * icon also belong beside Notion's in constants.ts, recall/source-trust.ts and
+ * public/ (utils.js, js/board.js, js/integrations.js, js/i18n.js).
  */
 
 import type { IntegrationProvider } from "./framework";
 import { notionProvider } from "./notion";
+import { macroProvider } from "./macro";
 import { makeCalendarProvider } from "./calendar";
 import { makeEmailProvider } from "./email";
 
@@ -67,6 +69,8 @@ export const INTEGRATION_PROVIDERS: Record<string, IntegrationProvider> = {
   [calendarIcloud.id]: calendarIcloud,
   [emailGmail.id]: emailGmail,
   [emailIcloud.id]: emailIcloud,
+  // A new one goes last: scripts may read the list of GET /integrations by its place.
+  [macroProvider.id]: macroProvider,
 };
 
 export function getProvider(id: string): IntegrationProvider | null {
