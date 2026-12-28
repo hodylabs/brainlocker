@@ -54,7 +54,7 @@ The `identity` job in CI checks our pull requests and each merge on `main`. It l
 
 ## Version numbers
 
-People see one number: Brain Locker's version, then the Second Brain release it is built on. `0.8.1.4.2.5` is Brain Locker 0.8.1 on Second Brain 4.2.5, the one we are on. In `src/env.ts`, `SB_VERSION` is upstream's: a sync brings it, never edit it. `BRAINLOCKER_VERSION` is ours: raise it for each release, together with `package.json`, `package-lock.json` (two places) and `server.json` (`test/unit/version-consistency.test.ts` compares them). `/health` sends upstream's as `version`, which the hooks compare, and the whole number as `product_version`, which the installer and the dashboard's update notice compare.
+People see one number: Brain Locker's version, then the Second Brain release it is built on. `0.8.2.4.2.5` is Brain Locker 0.8.2 on Second Brain 4.2.5, the one we are on. In `src/env.ts`, `SB_VERSION` is upstream's: a sync brings it, never edit it. `BRAINLOCKER_VERSION` is ours: raise it for each release, together with `package.json`, `package-lock.json` (two places) and `server.json` (`test/unit/version-consistency.test.ts` compares them). `/health` sends upstream's as `version`, which the hooks compare, and the whole number as `product_version`, which the installer and the dashboard's update notice compare.
 
 ## Making a release
 
@@ -74,10 +74,10 @@ gh run download RUN-ID -R hodylabs/brainlocker -n release-files -D release-files
 (for f in release-files/*; do
   gh attestation verify "$f" -R hodylabs/brainlocker --signer-workflow hodylabs/brainlocker/.github/workflows/release-files.yml --source-ref refs/heads/main --source-digest COMMIT || exit 1
 done) &&
-gh release create v0.8.1 release-files/* -R hodylabs/brainlocker --target COMMIT --title v0.8.1 --notes-file NOTES.md
+gh release create v0.8.2 release-files/* -R hodylabs/brainlocker --target COMMIT --title v0.8.2 --notes-file NOTES.md
 ```
 
-3. Look at it as everybody can: `gh release verify v0.8.1 -R hodylabs/brainlocker` prints COMMIT. Do not make the tag yourself. `gh` makes it, at COMMIT.
+3. Look at it as everybody can: `gh release verify v0.8.2 -R hodylabs/brainlocker` prints COMMIT. Do not make the tag yourself. `gh` makes it, at COMMIT.
 
 The workflow cannot start from the published release, because that is too late for the files. It has no right to change the code, a tag or a release. A signature stays in a public log for good, also when no release follows.
 
