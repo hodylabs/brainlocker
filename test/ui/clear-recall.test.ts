@@ -17,13 +17,14 @@ import { describe, it, expect } from "vitest";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 
-/** A container holding home, the board, the brief, and one exchange after them. */
+/** What index.html itself puts in the container, by its indentation. A part the clean-up drops makes the next script that draws it throw. */
+const PAGE = readFileSync(resolve(ROOT, "public/index.html"), "utf8");
+const FURNITURE = [...PAGE.slice(PAGE.indexOf('id="recall-messages"'), PAGE.indexOf("Answers append after this point")).matchAll(/^ {14}<\w+\b[^>]*?\bid="([^"]+)"/gm)].map((m) => m[1]);
+
+/** A container holding everything the page puts there, and one exchange after it. */
 function load() {
   const children = [
-    { id: "home", style: { display: "none" } },
-    { id: "board-tiles", style: {} },
-    { id: "board", style: {} },
-    { id: "brief", style: {} },
+    ...FURNITURE.map((id) => ({ id, style: {} })),
     { id: "", style: {} }, // the question bubble
     { id: "", style: {} }, // the answer
   ];
@@ -64,10 +65,11 @@ describe("clearing the conversation", () => {
     expect(ctx.children.filter((c: any) => !c.id)).toHaveLength(0);
   });
 
-  it("keeps home, the board and the brief", () => {
+  it("keeps every part of the page, also what the license shows", () => {
     const ctx = load();
     ctx.clearRecall();
-    expect(ctx.children.map((c: any) => c.id)).toEqual(["home", "board-tiles", "board", "brief"]);
+    expect(FURNITURE).toEqual(expect.arrayContaining(["home", "who-uses", "license-line", "board-tiles", "board", "brief"]));
+    expect(ctx.children.map((c: any) => c.id)).toEqual(FURNITURE);
   });
 
   it("returns to home rather than to an empty column", () => {

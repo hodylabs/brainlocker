@@ -2,6 +2,12 @@
 
 What is new in Brain Locker, newest first. A version number has two parts: ours, then the Second Brain release it is built on, as in `0.2.0.4.2.4`. To install a new version, see [Updating](docs/help/updating.md).
 
+## 0.8.2
+
+- **Signing in with a passkey opens Brain Locker again.** Since 0.6.0 the page could say "That did not work. Try again." although the sign-in had worked, and you had to reload it.
+- **Signing out clears the page again.** Your session did end, but the page was not loaded anew, so text from before could stay in it, out of sight, until it was closed or reloaded.
+- **Back to home** on the Home screen no longer removes the line about the license.
+
 ## 0.8.1
 
 - **A disconnected app stays disconnected.** The secret of an app you connected long ago could stay saved when the hourly run encrypted it at the very moment you disconnected the app, or after a disconnect that was cut off. Now the disconnect always wins. After one that was cut off, the app asks you to connect again.
