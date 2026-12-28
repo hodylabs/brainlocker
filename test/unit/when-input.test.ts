@@ -35,7 +35,8 @@ describe("parseExplicitWhen", () => {
     expect(result.value).toBeUndefined();
   });
 
-  it.each(["2026-02-29", "2026-13-01", "2026-06-00", "2026-06-15T25:00", "2026-06-15 09:60:00"])("refuses a date or time that does not exist instead of moving it: %s", (when) => {
+  it.each(["2026-02-29", "2026-13-01", "2026-06-00", "2026-06-15T25:00", "2026-06-15 09:60:00",
+    "2027-02-29T09:00:00Z", "2026-02-30T09:00:00+01:00", "2026-04-31T09:00Z", "2026-13-01T00:00Z"])("refuses a date or time that does not exist instead of moving it: %s", (when) => {
     const result = parseExplicitWhen(when, "due", NOW, "America/New_York");
     expect(result.error).toMatch(/parseable/);
     expect(result.value).toBeUndefined();
