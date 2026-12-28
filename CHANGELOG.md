@@ -2,6 +2,15 @@
 
 What is new in Brain Locker, newest first. A version number has two parts: ours, then the Second Brain release it is built on, as in `0.2.0.4.2.4`. To install a new version, see [Updating](docs/help/updating.md).
 
+## 0.8.1
+
+- **A disconnected app stays disconnected.** The secret of an app you connected long ago could stay saved when the hourly run encrypted it at the very moment you disconnected the app, or after a disconnect that was cut off. Now the disconnect always wins. After one that was cut off, the app asks you to connect again.
+- **A reminder with a date that does not exist is refused.** February 29 in a year without one, month 13 or 25:00 moved to another day without a word. Now whoever wrote it is told, and nothing is saved with the wrong date.
+- A digest reads only the notes it was made from when it marks them, instead of the whole locker for each. That saves reads on Cloudflare's free plan.
+- A rebuild of search that ran twice at once could forget to delete old text, and so could the clean-up for an imported note whose ID holds a line break.
+
+The refused dates and the cheaper digest come from Second Brain 4.2.7.
+
 ## 0.8.0
 
 **Signing in**

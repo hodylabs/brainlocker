@@ -18,7 +18,7 @@
  * the string is honoured as given and never reinterpreted in the configured
  * zone.
  */
-import { zonedMsFromBareIso } from "./timezone";
+import { dayExists, zonedMsFromBareIso } from "./timezone";
 
 export const WHEN_KIND_VALUES = ["due", "event", "wake"] as const;
 export type WhenKind = (typeof WHEN_KIND_VALUES)[number];
@@ -88,7 +88,7 @@ export function parseExplicitWhen(
   timezone: string = "UTC",
 ): { value?: ExplicitWhen; error?: string } {
   const trimmed = rawWhen.trim();
-  const at = trimmed
+  const at = trimmed && dayExists(trimmed)
     ? (HAS_TIMEZONE_RE.test(trimmed) ? Date.parse(trimmed) : zonedMsFromBareIso(trimmed, timezone) ?? NaN)
     : NaN;
   if (!trimmed || Number.isNaN(at)) {

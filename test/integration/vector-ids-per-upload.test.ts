@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeTrashEnv, type TrashEnv } from "../helpers/trash-env";
 import { storeEntry } from "../../src/capture/store";
 import { runNightlyVectorizePending } from "../../src/vectorize/pending";
-import { isMintedFor, newVectorIds, parentIdOfVectorId } from "../../src/vectorize/ids";
+import { isMintedFor, newVectorIds, parentIdOfVectorId, vectorSortKey } from "../../src/vectorize/ids";
 import { DEFAULTS } from "../../src/config";
 import { writerSpans } from "../../scripts/check-scope.mjs";
 
@@ -80,7 +80,13 @@ describe("structural", () => {
   const all = files(SRC).map((p) => ({ file: p.slice(SRC.length + 1).replace(/\\/g, "/"), src: readFileSync(p, "utf8") }));
 
   it("knows the ids it made for a note, of any length and form, and no others", () => {
-    for (const id of ["e1", "a:b", "x".repeat(200), "é".repeat(30)]) expect(isMintedFor(id, newVectorIds(id, 12)[11])).toBe(true);
+    for (const id of ["e1", "a:b", "x".repeat(200), "é".repeat(30), "a\nb", "\r\n", "a\u2028b\n", "line\n".repeat(30)]) {
+      const minted = newVectorIds(id, 12)[11];
+      expect(isMintedFor(id, minted), JSON.stringify(id)).toBe(true);
+      expect(id.startsWith(parentIdOfVectorId(minted)), JSON.stringify(id)).toBe(true);
+      expect(vectorSortKey(minted), JSON.stringify(id)).toBe(`${parentIdOfVectorId(minted)}:000011`);
+    }
+    expect(parentIdOfVectorId("a\nb-chunk-4")).toBe("a\nb");
     for (const v of ["e1", "e1-chunk-0", "e1-update-5", newVectorIds("e2", 1)[0], newVectorIds("e1:e1", 1)[0]]) expect(isMintedFor("e1", v)).toBe(false);
   });
 

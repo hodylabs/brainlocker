@@ -369,7 +369,7 @@ export async function runBatch(
   // Seeded with what an earlier batch could not rebuild.
   const standing = new Map<string, KnownVector[]>((state.standingOwed ?? []).map(id => [id, []]));
 
-  const afterHalfOne = rows.length > 0 && await rebuildReplaces(env, rows.map((r) => ({ entryId: r.id as string, vectorIds: vectorIdsOf(r.vector_ids as string) })));
+  const listed = rows.length ? await rebuildReplaces(env, rows.map((r) => ({ entryId: r.id as string, vectorIds: vectorIdsOf(r.vector_ids as string) }))) : undefined;
   for (const row of rows) {
     const content = row.content as string;
     const cost = chunkText(content).length;
@@ -424,7 +424,7 @@ export async function runBatch(
 
   // Not in the index: gone, or in another one, unless a note of this batch, or a rebuild that this one starts over, or a
   // batch that ended halfway, was written so recently that it does not show yet.
-  const recent = afterHalfOne || Date.now() - Math.max(state.after ?? 0, ...rows.map((r) => Number(r.touched_at))) < SETTLE_MS;
+  const recent = listed?.afterHalfOne || Date.now() - Math.max(state.after ?? 0, ...rows.map((r) => Number(r.touched_at))) < SETTLE_MS;
   const left = new Set(replaced.flatMap((o) => o.vectorIds)).size - await deleteOrQueueEntryVectors(env, replaced, { unseenIsGone: !recent });
 
   // A standing cache built with the previous model reads as absent, and a read never rebuilds an absent one, so standing
@@ -475,7 +475,7 @@ export async function runBatch(
     done ? { ...next, finishedAt: Date.now() } : next,
   );
   // Neither deleted nor queued, or a note whose save may have landed all the same: then the night looks at all of them.
-  if (rows.length && !failed && !left) await rebuildReplaced(env);
+  if (listed && !failed && !left) await rebuildReplaced(env, listed.mark);
 
   return {
     processed,

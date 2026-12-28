@@ -9,7 +9,7 @@ import { deleteForever, restoreEntry } from "../../src/memory/trash";
 import { createMember } from "../../src/lib/team-admin";
 import { discardUpload } from "../../src/capture/store";
 import { MIGRATION_KEY, runBatch } from "../../src/migration/embedding";
-import { deleteOrQueueEntryVectors, drainPendingVectorDeletes, persistPendingVectorDeletes } from "../../src/vectorize/batch";
+import { deleteOrQueueEntryVectors, drainPendingVectorDeletes, persistPendingVectorDeletes, rebuildReplaced, rebuildReplaces } from "../../src/vectorize/batch";
 import { newVectorIds } from "../../src/vectorize/ids";
 import { endedAfter } from "../helpers/ended";
 import { makeTrashEnv, type TrashEnv } from "../helpers/trash-env";
@@ -174,6 +174,37 @@ describe("a rebuild of search into the same index", () => {
       t.close();
       if (!ended) { expect(n).toBeGreaterThan(5); break; }
     }
+  });
+
+  it("two batches at once: the one that ends first keeps the list of the one that began after it saved its place", async () => {
+    const w = await world();
+    for (const id of ["a", "b"]) t.seed(id, { vector_ids: w.vectors(id) });
+    // The other one began, and ended halfway: these are in the index and on no note.
+    const theirs = JSON.parse(w.vectors("b")) as string[];
+    const { put } = t.env.OAUTH_KV;
+    t.env.OAUTH_KV.put = (async (k: string, ...rest: [any]) => {
+      await put.call(t.env.OAUTH_KV, k, ...rest);
+      if (k !== MIGRATION_KEY) return;
+      t.env.OAUTH_KV.put = put;
+      await rebuildReplaces(t.env, [{ entryId: "b", vectorIds: theirs }]);
+    }) as any;
+    await runBatch(t.env);
+    expect(await t.all(`SELECT value FROM sign_in_state WHERE name = 'VECTORS_TO_DELETE:rebuild'`)).toEqual([{ value: JSON.stringify([{ entryId: "b", vectorIds: theirs }]) }]);
+    await later(2);
+    expect(await orphans(w.index)).toEqual([]);
+    expect(await waiting()).toBe(0);
+  });
+
+  it("a batch clears its own list only, also when the other one replaces the very same vectors", async () => {
+    await world();
+    const same = [{ entryId: "a", vectorIds: ["v-a-0"] }];
+    const first = await rebuildReplaces(t.env, same), second = await rebuildReplaces(t.env, same);
+    expect([first.afterHalfOne, second.afterHalfOne]).toEqual([false, true]);
+    const list = async () => (await t.all<{ value: string }>(`SELECT value FROM sign_in_state WHERE name = 'VECTORS_TO_DELETE:rebuild'`))[0].value;
+    await rebuildReplaced(t.env, first.mark);
+    expect(await list()).toBe(JSON.stringify(same));
+    await rebuildReplaced(t.env, second.mark);
+    expect(await list()).toBe("[]");
   });
 
   it("writes KV once a batch: a full index is almost 500 batches, and the free plan has 1,000 writes a day for everything", async () => {

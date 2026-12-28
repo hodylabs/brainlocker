@@ -103,8 +103,9 @@ const NIGHT_PLACE_STATEMENTS = 13;
 // Once per connection from before its secret was encrypted: its first write moves the secret from KV to D1. Is it an
 // old copy, which key, the key from KV, the first key ever made (one insert, two KV puts), the sealed secret, reading it
 // back, the record again, and blanking what it replaced. MOVED 9 -> 11: the write that moves the rotation on asks too
-// whether its record is an old copy (one read of D1, one of KV). The nights after stay under the ordinary budget.
-const SECRET_MOVE_STATEMENTS = 11;
+// whether its record is an old copy (one read of D1, one of KV). MOVED 11 -> 12: after the record is written, whether the app
+// was disconnected meanwhile (one read of D1). The nights after stay under the ordinary budget.
+const SECRET_MOVE_STATEMENTS = 12;
 // What a sync pays so that a run that ends halfway is not done again (src/integrations/mirror.ts): the read of what an ended
 // run had done and its removal at the end, and with several connections whose turn has begun, a read and a write.
 const SYNC_PROGRESS_STATEMENTS = 2;

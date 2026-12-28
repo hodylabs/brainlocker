@@ -407,13 +407,27 @@ const REPLACED_MS = 10 * 60_000;
 
 /** Which secret a record goes with. Without an id it is one from before, last written at `updatedAt`. */
 export interface AppSecretRef { provider: string; id?: string; updatedAt?: number }
-/** `stale`: it is lost. `replaced`: the record asked about is an old copy. undefined: cannot be told now. */
-export type AppSecret = string | { stale: true } | { replaced: true } | undefined;
+/**
+ * `stale`: it is lost. `replaced`: the record asked about is an old copy. undefined: cannot be told now.
+ * `ended`: a record from before whose disconnect was cut off. The secret in it counts no more, however long ago that was.
+ */
+export type AppSecret = string | { stale: true; ended?: true } | { replaced: true } | undefined;
 
-/** Saves it under an id of its own and returns that, with the activity log's lines about it in the same transaction. Throws like saveSetting. */
-export async function saveAppSecret(env: Env, provider: string, text: string, actorId: string, events: AdminEvent[] = []): Promise<string> {
-  const id = crypto.randomUUID();
-  const { write } = await sealedWrite(env, appSecret(provider, id), text, actorId);
+/** Ids of secrets that were moved out of a record from before. A connect's have no such start. */
+const MOVED = "moved-";
+export const isMovedSecret = (id: string | undefined): boolean => !!id?.startsWith(MOVED);
+
+/** The app's plain secrets were replaced, or it was disconnected, since `updatedAt`: args are the row's name and that time. */
+const PLAIN_ENDED = `EXISTS (SELECT 1 FROM app_secrets WHERE name = ? AND updated_at >= ?)`;
+
+/**
+ * Saves it under an id of its own and returns that, with the activity log's lines about it in the same transaction. Throws like saveSetting.
+ * `movedFrom`: it comes out of a record from before, last written then, and lands only while no disconnect came after that.
+ */
+export async function saveAppSecret(env: Env, provider: string, text: string, actorId: string, events: AdminEvent[] = [], movedFrom?: number): Promise<string> {
+  const moved = movedFrom !== undefined;
+  const id = (moved ? MOVED : "") + crypto.randomUUID();
+  const { write } = await sealedWrite(env, appSecret(provider, id), text, actorId, moved ? { sql: `NOT ${PLAIN_ENDED}`, args: [appSecret(provider, PLAIN), movedFrom] } : NO_CONDITION);
   // Each line follows a row that was written: the secret's, then the line before.
   if (!(await env.DB.batch([write, ...events.map((event) => adminEventStatement(env, event, IF_CHANGED))]))[0].results?.length) throw new TeamAdminError(409, KEY_CHANGED, "changed");
   return id;
@@ -426,8 +440,9 @@ export async function readAppSecrets(env: Env, refs: AppSecretRef[]): Promise<Ap
   return Promise.all(refs.map(async ({ provider, id, updatedAt }) => {
     const row = rows.get(appSecret(provider, id ?? PLAIN));
     if (row?.ciphertext) return unseal(key, row);
-    const replaced = row && Date.now() - row.updatedAt < REPLACED_MS && (id !== undefined || (updatedAt ?? 0) <= row.updatedAt);
-    return replaced ? { replaced: true as const } : { stale: true as const };
+    const old = row && (id !== undefined || (updatedAt ?? 0) <= row.updatedAt);
+    if (old && Date.now() - row.updatedAt < REPLACED_MS) return { replaced: true as const };
+    return { stale: true as const, ...(old && id === undefined && { ended: true as const }) };
   }));
 }
 
@@ -436,21 +451,28 @@ export async function dropAppSecret(env: Env, provider: string, id: string): Pro
   await env.DB.prepare(`DELETE FROM app_secrets WHERE name = ?`).bind(appSecret(provider, id)).run();
 }
 
+/** Whether the app was disconnected after its record from before was last written: nothing of it is saved, and it was connected no more. */
+export async function disconnectedSince(env: Env, provider: string, updatedAt: number): Promise<boolean> {
+  return !!(await env.DB.prepare(`SELECT 1 WHERE ${PLAIN_ENDED} AND NOT EXISTS (SELECT 1 FROM app_secrets WHERE name LIKE ? AND ciphertext <> '')`)
+    .bind(appSecret(provider, PLAIN), updatedAt, appSecret(provider, "%")).first());
+}
+
 /**
  * Blanks the secrets of this app except `keep`: the one of the record that was replaced (`old`), and all saved up to
- * `upTo`. A disconnect passes the moment it began. Otherwise it is two minutes ago, because a newer one can belong to
- * a connect that is still running. `event`: the activity log's line for a disconnect, in the same transaction.
+ * `upTo`. A disconnect passes the moment it began, and takes every moved one too (`moved`): that is the secret it ends,
+ * whenever it was sealed. Otherwise it is two minutes ago, because a newer one can belong to a connect that is still
+ * running. `event`: the activity log's line for a disconnect, in the same transaction.
  * shortcut: so the secret of a connect that lost to another one at the same moment stays, sealed and unused, until the
  * next connect or disconnect of that app. A nightly pass would take it sooner.
  */
-export async function retireAppSecrets(env: Env, provider: string, { old = "", keep = "", upTo = Date.now() - KEY_VISIBLE_MS }, event?: AdminEvent): Promise<void> {
+export async function retireAppSecrets(env: Env, provider: string, { old = "", keep = "", upTo = Date.now() - KEY_VISIBLE_MS, moved = false }, event?: AdminEvent): Promise<void> {
   await initializeDatabase(env);
   const now = Date.now();
   const mine = appSecret(provider, "%");
   await env.DB.batch([
     env.DB.prepare(`DELETE FROM app_secrets WHERE name LIKE ? AND ciphertext = '' AND updated_at <= ?`).bind(mine, now - REPLACED_MS),
-    env.DB.prepare(`UPDATE app_secrets SET ciphertext = '', iv = '', updated_at = ?1 WHERE name LIKE ?2 AND ciphertext <> '' AND name <> ?3 AND (name = ?4 OR updated_at <= ?5)`)
-      .bind(now, mine, appSecret(provider, keep), appSecret(provider, old), upTo),
+    env.DB.prepare(`UPDATE app_secrets SET ciphertext = '', iv = '', updated_at = ?1 WHERE name LIKE ?2 AND ciphertext <> '' AND name <> ?3 AND (name = ?4 OR updated_at <= ?5 OR (?6 AND name LIKE ?7))`)
+      .bind(now, mine, appSecret(provider, keep), appSecret(provider, old), upTo, moved ? 1 : 0, appSecret(provider, `${MOVED}%`)),
     env.DB.prepare(`INSERT INTO app_secrets (name, ciphertext, iv, key_id, updated_by, updated_at) VALUES (?, '', '', '', '', ?)
       ON CONFLICT(name) DO UPDATE SET updated_at = MAX(updated_at, excluded.updated_at)`).bind(appSecret(provider, PLAIN), now),
     ...(event ? [adminEventStatement(env, event)] : []),

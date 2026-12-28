@@ -9,7 +9,7 @@ import {
   narrowMirrorLayer,
 } from "../integrations";
 import type { IntegrationRecord } from "../integrations";
-import { dropAppSecret, readAppSecrets, retireAppSecrets, saveAppSecret, type AppSecretRef } from "../settings/secrets";
+import { dropAppSecret, isMovedSecret, readAppSecrets, retireAppSecrets, saveAppSecret, type AppSecretRef } from "../settings/secrets";
 import { isCurrent, JUST_CHANGED, secretRef } from "../integrations/app-secret";
 import { classifyD1DailyLimitError } from "../lib/daily-limit";
 import type { Env } from "../env";
@@ -131,8 +131,11 @@ function withTeam(config: Record<string, unknown>, team: string | null): Record<
 const changedMeanwhile = (more: { logged?: false } = {}) =>
   json({ ok: false, error: "This connection was changed while you were saving. Reload and try again.", code: "changed", ...more }, 409);
 
-/** Whether these are two connections: each connect has a secret of its own, and another account a new `createdAt` too. */
-const isAnother = (a: IntegrationRecord, b: IntegrationRecord) => a.createdAt !== b.createdAt || a.credentials?.secretId !== b.credentials?.secretId;
+/** Whether `live` is another connection than `mine`: each connect has a secret of its own, and another account a new `createdAt` too. Only moving the old plain secret makes no new one. */
+const isAnother = (live: IntegrationRecord, mine: IntegrationRecord) => {
+  const [now, before] = [live.credentials?.secretId, mine.credentials?.secretId];
+  return live.createdAt !== mine.createdAt || (now !== before && !(isMovedSecret(now) && (!before || isMovedSecret(before))));
+};
 
 export async function handleIntegrationsRoutes(
   request: Request,
@@ -409,9 +412,7 @@ export async function handleIntegrationsRoutes(
       let raced = false;
       // KV has no compare-and-set: a connect that lands between this last look and the save right after it is still overwritten.
       const saved = await updateIntegration(env, provider.id, (r) => {
-        // A plain secret from before gets its id in this very write, which leaves `updatedAt` alone. A connect does not.
-        const sealedNow = !fresh.credentials?.secretId && r.createdAt === fresh.createdAt && r.updatedAt === fresh.updatedAt;
-        if ((isAnother(r, fresh) && !sealedNow) || mirrorTargetKey(r.config) !== mirrorTargetKey(record.config)) { raced = true; return; }
+        if (isAnother(r, fresh) || mirrorTargetKey(r.config) !== mirrorTargetKey(record.config)) { raced = true; return; }
         r.config = withTeam({ ...r.config, mirrorWorkspace: to.layer }, to.team);
         r.updatedAt = Date.now();
       });
@@ -723,7 +724,7 @@ export async function handleIntegrationsRoutes(
     // reason member_suspended/member_unsuspended already gives: an auditor
     // scanning for "when did this stop mirroring" should not have to read a
     // payload to find out.
-    const secrets = { old: record.credentials?.secretId, upTo: began };
+    const secrets = { old: record.credentials?.secretId, upTo: began, moved: true };
     let logged = true as boolean;
     try {
       await retireAppSecrets(env, provider.id, secrets, { actorId: auth.userId, event: "integration_disconnected", payload: { provider: provider.id } }).catch(async (e) => {

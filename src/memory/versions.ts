@@ -234,7 +234,7 @@ export function buildGuardedSnapshotMany(s: GuardedSnapshotManyInput): BuiltStat
   const ws = p.add(s.workspaceId);
   const tuples = p.add(JSON.stringify(s.entries.map(e => [e.id, e.rowVersion, e.contentBytes])));
   return {
-    sql: `${INSERT_COLUMNS}\n${list}\n WHERE e.workspace_id = ${ws}
+    sql: `${INSERT_COLUMNS}\n${list}\n WHERE e.id IN (SELECT json_extract(k.value, '$[0]') FROM json_each(${tuples}) k) AND +e.workspace_id = ${ws}
        AND EXISTS (
          SELECT 1 FROM json_each(${tuples}) t
          WHERE json_extract(t.value, '$[0]') = e.id

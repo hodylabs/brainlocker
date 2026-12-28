@@ -96,6 +96,12 @@ export function zonedDateParts(utcMs: number, timezone: string): ZonedDateParts 
   };
 }
 
+/** Whether the day an ISO date begins with is in the calendar. Date.parse and Date.UTC move February 29 to March 1 in silence. */
+export function dayExists(iso: string): boolean {
+  const m = /^(\d{4}-\d{2}-(\d{2}))/.exec(iso);
+  return !m || new Date(`${m[1]}T00:00:00Z`).getUTCDate() === Number(m[2]);
+}
+
 /** Matches a bare ISO date or datetime with no offset — the two shapes this module anchors. */
 const BARE_DATE_TIME_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?$/;
 
@@ -109,6 +115,8 @@ export function zonedMsFromBareIso(raw: string, timezone: string): number | null
   const m = BARE_DATE_TIME_RE.exec(raw);
   if (!m) return null;
   const [, y, mo, d, h, mi, s] = m;
+  // Date.UTC carries a time that is out of range on to the next day. 24:00 is the end of a day.
+  if (!dayExists(raw) || (h && Number.isNaN(Date.parse(`${y}-${mo}-${d}T${h}:${mi}:${s ?? "00"}Z`)))) return null;
   return zonedTimeMs(
     Number(y), Number(mo) - 1, Number(d),
     h ? Number(h) : 0, mi ? Number(mi) : 0, s ? Number(s) : 0,
