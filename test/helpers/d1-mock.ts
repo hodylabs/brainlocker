@@ -1385,7 +1385,7 @@ export class D1Mock {
             .map((e: any) => ({ id: e.id, content: e.content, tags: e.tags, row_version: e.updated_at ?? e.created_at }));
           return { results };
         }
-        if (s.includes("SELECT id, content FROM entries WHERE id IN") || s.includes("SELECT id, content, tags, valid_until, created_at FROM entries WHERE id IN")) {
+        if (s.includes("SELECT id, content FROM entries WHERE id IN") || s.includes("SELECT id, content, tags, valid_until, created_at, source FROM entries WHERE id IN")) {
           const results = db.entries
             .filter((e: any) => args.includes(e.id))
             .map((e: any) => ({ id: e.id, content: e.content, tags: e.tags, valid_until: e.valid_until ?? null, created_at: e.created_at }));

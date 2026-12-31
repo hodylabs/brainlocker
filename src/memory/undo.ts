@@ -20,6 +20,7 @@ import { findSecret, writableLabel } from "../secrets/guard";
 import { findNewSensitive, labelIsSensitive, recordSavedAnyway, refuseSensitive, SensitiveBlockedError, SensitiveWarningError } from "../secrets/sensitive";
 import { VERSION_ROW_BUDGET_BYTES, UNDO_MERGE_REEMBED_INLINE } from "../constants";
 import { getTrashedEntry, restoreEntry } from "./trash";
+import { lostDigestMark } from "./retracted";
 import { isManagedMirror, mirrorRestoreWarning } from "../integrations/mirror";
 import {
   buildCasGuard, canRevert, changesOf, loadHistory, ownSnapshotLandedSql, pruneStatement, snapshotStatement, Params,
@@ -373,7 +374,7 @@ export async function revertEntry(
   if (!verdict.ok) return { status: verdict.code };
 
   const isPerson = change.channel === "rest" || change.channel === "mcp";
-  const restoredContent = chain.text(target.seq);
+  const targetContent = chain.text(target.seq);
   // Cross-vendor re-review MINOR (T-0102, on top of 0b970baa): an EXPLICIT to_version reaching
   // back past a later edit to land exactly on the hold transition itself must restore it held --
   // target.tags is that version's own (pre-hold, unheld) tags by definition, so using it bare
@@ -383,9 +384,13 @@ export async function revertEntry(
   const targetHoldMeta = toVersion !== undefined && isHoldVersion(target)
     ? (JSON.parse(target.meta || "{}") as { hold?: { reasons: HoldReason[] } }).hold
     : null;
-  const restoredTagsRaw: string[] = targetHoldMeta
+  const targetTags: string[] = targetHoldMeta
     ? heldTagsFor(JSON.parse(target.tags), targetHoldMeta.reasons)
     : JSON.parse(target.tags);
+  // Not back into a summary that is gone.
+  const lost = await lostDigestMark(env, row.workspace_id, targetContent, targetTags);
+  const restoredContent = lost ? targetContent.replaceAll(lost, "") : targetContent;
+  const restoredTagsRaw = lost ? targetTags.filter(t => t !== "rolled-up") : targetTags;
   const restoredTags = isPerson ? withUserEditMarker(restoredTagsRaw) : restoredTagsRaw;
 
   const targetState = JSON.parse(target.state || "{}") as StateChange;

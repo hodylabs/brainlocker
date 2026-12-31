@@ -28,6 +28,7 @@ import { contentLikePattern } from "../text/like";
 import { distillToRareTerms, isStateWord, inferQueryTagSignals, scopedEntryTotal, type DistilledQuery, type TimeBounds } from "./distill";
 import { synthesizeInsight } from "./insight";
 import { hasStaleAsOf } from "../memory/stale";
+import { hiddenRetractedSql, isHiddenRetracted } from "../memory/retracted";
 import { cosineSim, mmrRerank, queryTagOverlap, rerankWithTimeDecay, rerankWithTimeDecayTraced, type RankMultipliers, type VectorizeMatch } from "./math";
 import { rrfFuse } from "./rrf";
 import { computeCompoundStale } from "./compound-stale";
@@ -1103,7 +1104,7 @@ export async function recallEntries(
   ])];
   // validity: current: a replaced or ended fact must never be presented as current (5.5); as-of (5.7 item 3) instead keeps what was true at T plus belief candidates (confirmed by as-of.ts's belief batch)
   let d1Filters = asOf === undefined
-    ? ` AND tags NOT LIKE '%"auto-pattern"%' AND tags NOT LIKE '%"auto-insight"%' AND tags NOT LIKE '%"status:deprecated"%' AND (valid_until IS NULL OR valid_until > ?) AND ${NOT_HELD_SQL}`
+    ? ` AND tags NOT LIKE '%"auto-pattern"%' AND tags NOT LIKE '%"auto-insight"%' AND tags NOT LIKE '%"status:deprecated"%' AND (valid_until IS NULL OR valid_until > ?) AND ${NOT_HELD_SQL} AND NOT ${hiddenRetractedSql()}`
     : ` AND tags NOT LIKE '%"auto-pattern"%' AND tags NOT LIKE '%"auto-insight"%' AND ${asOfPredicateSql()} AND ${NOT_HELD_SQL}`;
   const filterBindings: (string | number)[] = asOf === undefined ? [now] : asOfPredicateBindings(asOf);
   if (tag) {
@@ -1378,7 +1379,7 @@ export async function recallEntries(
       // validity: current: candidateSignalById's read has no validity predicate of its own — this is its only current-only check
       const rowValidUntil = (row as { valid_until?: number | null }).valid_until;
       if (rowValidUntil !== null && rowValidUntil !== undefined && Number(rowValidUntil) <= now) continue;
-      if (isHeld(rowTags)) continue;
+      if (isHeld(rowTags) || isHiddenRetracted(rowTags, row.source as string)) continue;
       if (tag && !normalizedRowTags.includes(tag.toLowerCase())) continue;
       if (projectFilter && !normalizedRowTags.some(value => projectTags.has(value))) continue;
       if (kind && !rowTags.includes(`kind:${kind}`)) continue;

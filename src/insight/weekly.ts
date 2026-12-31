@@ -17,6 +17,7 @@ import { resolveConfig } from "../config";
 import { initializeDatabase } from "../db/init";
 import { captureEntry } from "../capture/entry";
 import { reasonOverPair, restatesRecent } from "./reason";
+import { hiddenRetractedSql } from "../memory/retracted";
 import { PENDING_INSIGHT_SQL, WRITTEN_INSIGHT_SQL } from "../memory/patterns";
 import { edgeInsertStatement, kindsAllowEdge, sameWorkspaceEdge } from "../graph/edges";
 import { getKind } from "../memory/kind";
@@ -411,12 +412,15 @@ export async function runWeeklyInsights(
         // against" — the drawn candidates' own workspace ids, read out of
         // `entries` by the query above and never out of a request. The content
         // is compared and never returned.
+        // One hidden for a source that was wrong does not count, or it would keep its own replacement
+        // out; one a person dismissed counts, whatever became of its sources.
         `SELECT workspace_id, content FROM (
            SELECT workspace_id, content,
                   ROW_NUMBER() OVER (PARTITION BY workspace_id
                                      ORDER BY created_at DESC, id DESC) AS rn
              FROM entries
             WHERE ${WRITTEN_INSIGHT_SQL}
+              AND (tags LIKE '%"status:deprecated"%' OR NOT ${hiddenRetractedSql()})
               AND workspace_id IN (${floorWorkspaces.map(() => "?").join(", ")})
          ) WHERE rn <= ?`,
       ).bind(...floorWorkspaces, RECENT_INSIGHT_WINDOW).all() as {

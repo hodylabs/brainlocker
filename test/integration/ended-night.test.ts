@@ -8,7 +8,7 @@ import { makeTrashEnv, seedTrashRows, type TrashEnv } from "../helpers/trash-env
 const NIGHTLY = "0 1 * * *", HOURLY = "30 * * * *", HOUR = 3_600_000, DAY = 24 * HOUR;
 const START = Date.UTC(2026, 6, 6, 1);
 const COUNTS = { digestsWritten: 0, linksInferred: 0, claimsFlagged: 0, insightsProposed: 0, whenExtracted: 0, whenJudged: 0, whenSkipped: 0 };
-const PARTS = 12, CLEANUP = 4, INDEXING = 4, FTS = 5;
+const PARTS = 13, CLEANUP = 4, INDEXING = 4, FTS = 5;
 /** The last part is left out, without a query, while its setting is off. */
 const DONE = PARTS - 1;
 

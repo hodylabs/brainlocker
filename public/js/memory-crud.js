@@ -529,6 +529,8 @@ function validityRestoredToastMessage(validity) {
   if (flagged > 0) {
     const flaggedMsg = tPlural('validity.flaggedToast', flagged)
     message = message ? `${message} ${flaggedMsg}` : flaggedMsg
+    // Only ever some of the flagged ones.
+    if (Number(validity.hidden) > 0) message += ` ${tPlural('validity.hiddenToast', validity.hidden)}`
   }
   return message
 }

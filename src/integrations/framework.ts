@@ -59,7 +59,8 @@ export interface IntegrationProvider {
 export type SyncOutcome =
   // `skipped`: items whose text held a credential (SECRET_CHECK), or a card number or the like for a shared locker (SENSITIVE_CHECK block).
   // `savedSensitive`: the same kind of text saved in mode warn. Both present only when there were some.
-  | { ok: true; created: number; updated: number; deleted: number; failed: number; skipped?: number; savedSensitive?: number; remaining: number; total: number }
+  // `removed`: items that changed, but whose memory a person had deleted here. Present only when there were some.
+  | { ok: true; created: number; updated: number; deleted: number; failed: number; removed?: number; skipped?: number; savedSensitive?: number; remaining: number; total: number }
   | { ok: false; error: string };
 
 // ─── Integration record (the KV blob) ─────────────────────────────────────────
@@ -69,6 +70,8 @@ export interface ItemMapEntry {
   version: string; // the item's change marker (e.g. Notion's last_edited_time) when mirrored
   /** Set while the latest version of the item was refused for holding a credential: the entry keeps its last clean text. Cleared by the next version that syncs. */
   skipped?: true;
+  /** A person deleted the memory here. The item is left alone until the memory is back from the trash, or the item was gone at the source and is there again. */
+  removed?: true;
 }
 
 export interface IntegrationRecord {
@@ -232,6 +235,21 @@ export async function updateIntegration(
 export const countSkippedItems = (itemMap: Record<string, ItemMapEntry>): number =>
   Object.values(itemMap).filter((e) => !e.entryId || e.skipped).length;
 
+/** Memories mirrored: an item left out for holding a credential is on the map with no entry, and one a person deleted here is not there. */
+export const countMirrored = (itemMap: Record<string, ItemMapEntry>): number =>
+  Object.values(itemMap).filter((e) => e.entryId && !e.removed).length;
+
+/** What stands on the map for an item whose memory a person deleted here. No version, so it syncs once the memory is restored. */
+export const removedHere = (entryId: string): ItemMapEntry => ({ entryId, version: "", removed: true });
+
+/** The items to leave alone: deleted here by a person, and not restored since. One read, only when there are such items. */
+export async function itemsLeftAlone(itemMap: Record<string, ItemMapEntry>, store: MirrorStore): Promise<Set<string>> {
+  const removed = Object.entries(itemMap).filter(([, e]) => e.removed);
+  if (!removed.length) return new Set();
+  const live = await store.liveEntries(removed.map(([, e]) => e.entryId));
+  return new Set(removed.filter(([, e]) => !live.has(e.entryId)).map(([key]) => key));
+}
+
 export class ItemMapDeltas {
   // Item ids are arbitrary upstream strings, so nothing here may treat a plain
   // object's inherited members ("constructor", "__proto__", ...) as entries:
@@ -289,8 +307,7 @@ export function integrationStatus(
     lastSyncError: record?.lastSyncError ?? null,
     ...(record?.lastSkipped ? { skippedCount: record.lastSkipped } : {}),
     ...(record?.savedSensitive ? { savedSensitiveCount: record.savedSensitive } : {}),
-    // Memories mirrored: an item skipped for holding a credential is on the map with no entry, and is not one.
-    itemCount: record ? Object.values(record.itemMap).filter((e) => e.entryId).length : 0,
+    itemCount: record ? countMirrored(record.itemMap) : 0,
     // Connection provenance. `mirrorWorkspace` is NARROWED here rather than
     // passed through, exactly as mirrorWriteContext narrows it: `config` is a
     // Record<string, unknown> escape hatch, and anything that is not "company"
@@ -326,14 +343,17 @@ export interface MirrorStore {
   // Insert a new entry and return its id. "" means the text held a credential and nothing was stored (SECRET_CHECK):
   // the caller records the item as seen at this version, with no entry, so it is not retried until it changes.
   createEntry(content: string, tags: string[], source: string, item?: SyncedItem): Promise<string>;
-  // Replace an entry's content wholesale (re-embed): "updated" on success, "not_found" when the
-  // entry is genuinely gone (the caller re-creates the mirror), "busy" when the row is still
+  // Replace an entry's content wholesale (re-embed): "updated" on success, "removed" when a person
+  // deleted it here (the caller leaves the item alone, removedHere), "not_found" when it is gone for
+  // any other reason (the caller re-creates the mirror), "busy" when the row is still
   // there but every compare-and-set attempt lost the race (round 2 adversary, ADV-8 exhaustion:
   // a caller that read "busy" as "gone" and re-created the mirror duplicated the memory). The
   // caller must leave its item map untouched on "busy" so the next sync retries the same row
   // rather than orphaning it under a second, freshly created copy. "skipped": the new text holds a credential,
   // the mirror keeps its last clean text, and the caller marks this version seen like an update.
-  updateEntry(entryId: string, content: string, item?: SyncedItem): Promise<"updated" | "not_found" | "busy" | "skipped">;
+  updateEntry(entryId: string, content: string, item?: SyncedItem): Promise<"updated" | "not_found" | "removed" | "busy" | "skipped">;
+  // Which of these entries are there now.
+  liveEntries(ids: string[]): Promise<Set<string>>;
   // Permanently delete an entry and its vectors.
   deleteEntry(entryId: string, key?: string): Promise<void>;
   // How many texts with a card number or the like were saved (SENSITIVE_CHECK warn) since this was last asked.

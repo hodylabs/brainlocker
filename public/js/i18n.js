@@ -374,6 +374,7 @@ const I18N_EN = {
     reasonMerge: 'Merged with a new memory',
     reasonReplace: 'Replaced with newer information',
     reasonRollup: 'Included in a summary',
+    reasonRollupReleased: 'No longer in a summary',
     reasonStatus: 'Status changed to {status}',
     reasonDue: 'Date changed',
     reasonMirror: 'Updated by sync',
@@ -596,6 +597,7 @@ const I18N_EN = {
     removedByMerge: 'Removed {date}: the locker it was merged into had the same memory',
     removedByDisconnect: 'Removed {date} when {provider} was disconnected',
     removedByRetention: 'Removed {date}: past the time this locker keeps memories',
+    removedByRetracted: 'Removed {date}: a summary of a memory later forgotten or marked Wrong',
     daysLeft: {
       one: 'Removed for good in {n} day',
       other: 'Removed for good in {n} days',
@@ -2339,7 +2341,7 @@ const I18N_EN = {
     trueSince: 'True since {from}',
     replacedBy: 'Replaced by: {preview}',
     ended: 'No longer true since {until}',
-    retractedSource: 'Based on a memory later marked Wrong',
+    retractedSource: 'Based on a memory later forgotten or marked Wrong',
     chipReplaced: 'Replaced',
     chipEnded: 'No longer true',
     chipCheck: 'Needs a check',
@@ -2348,6 +2350,10 @@ const I18N_EN = {
     flaggedToast: {
       one: '{n} memory based on it now needs a check.',
       other: '{n} memories based on it now need a check.',
+    },
+    hiddenToast: {
+      one: '{n} automatic digest or insight based on it is hidden.',
+      other: '{n} automatic digests or insights based on it are hidden.',
     },
     historyReplaced: 'Replaced by {preview} (true until {until})',
     historyCurrentAgain: 'Current again: {preview} was marked wrong',
@@ -2365,7 +2371,7 @@ const I18N_EN = {
   stale: {
     title: 'May be out of date',
     intro:
-      'These were true when you wrote them and carry a claim that ages. Update one to confirm it, add to it, keep it as still true, or forget it. Editing, appending, or keeping clears the flag, because the memory has just been confirmed.',
+      'These were true when you wrote them and carry a claim that ages. Update one to confirm it, add to it, keep it as still true, or forget it. Editing, appending, or keeping clears the flag, because the memory has just been confirmed. An automatic digest or insight based on a forgotten or wrong memory stays hidden until you keep or edit it.',
     empty: 'Nothing looks out of date.',
     loadFailed: 'Could not load what may be out of date.',
     lastConfirmed: 'Last confirmed {date}',
@@ -2374,7 +2380,7 @@ const I18N_EN = {
       other: 'Not confirmed in {n} days',
     },
     reasonDate: 'Its date has passed',
-    reasonRetracted: 'Based on a memory later marked Wrong',
+    reasonRetracted: 'Based on a memory later forgotten or marked Wrong',
     keep: 'Keep',
     keepFailed: 'Could not keep this memory: {message}',
     more: '{n} more',
@@ -3886,6 +3892,7 @@ const I18N_IT = {
     reasonMerge: 'Unito a un nuovo ricordo',
     reasonReplace: 'Sostituito con informazioni più recenti',
     reasonRollup: 'Incluso in un riepilogo',
+    reasonRollupReleased: 'Non più in un riepilogo',
     reasonStatus: 'Stato cambiato in {status}',
     reasonDue: 'Data modificata',
     reasonMirror: 'Aggiornato dalla sincronizzazione',
@@ -4082,6 +4089,7 @@ const I18N_IT = {
     removedByMerge: 'Rimosso il {date}: il Locker con cui è stato unito aveva lo stesso ricordo',
     removedByDisconnect: 'Rimosso il {date} quando {provider} è stato scollegato',
     removedByRetention: 'Rimosso il {date}: oltre il tempo di conservazione di questo Locker',
+    removedByRetracted: 'Rimosso il {date}: riepilogo di un ricordo poi dimenticato o segnato come Errato',
     daysLeft: {
       one: 'Eliminato definitivamente tra {n} giorno',
       other: 'Eliminato definitivamente tra {n} giorni',
@@ -5801,7 +5809,7 @@ const I18N_IT = {
     trueSince: 'Valido dal {from}',
     replacedBy: 'Sostituito da: «{preview}»',
     ended: 'Non più valido dal {until}',
-    retractedSource: 'Basato su un ricordo poi segnato come Errato',
+    retractedSource: 'Basato su un ricordo poi dimenticato o segnato come Errato',
     chipReplaced: 'Sostituito',
     chipEnded: 'Non più valido',
     chipCheck: 'Da verificare',
@@ -5810,6 +5818,10 @@ const I18N_IT = {
     flaggedToast: {
       one: '{n} ricordo basato su questo è ora da verificare.',
       other: '{n} ricordi basati su questo sono ora da verificare.',
+    },
+    hiddenToast: {
+      one: '{n} riepilogo o insight automatico basato su questo è nascosto.',
+      other: '{n} riepiloghi o insight automatici basati su questo sono nascosti.',
     },
     historyReplaced: 'Sostituito da {preview} (valido fino al {until})',
     historyCurrentAgain: 'Di nuovo valido: {preview} è stato segnato come errato',
@@ -5824,7 +5836,7 @@ const I18N_IT = {
   stale: {
     title: 'Potrebbe non essere aggiornato',
     intro:
-      'Erano veri quando li hai scritti e contengono un\'affermazione che invecchia. Aggiornane uno per confermarlo, aggiungi qualcosa, tienilo come ancora vero o dimenticalo. Modificare, aggiungere o tenere azzera il contrassegno, perché la memoria è appena stata confermata.',
+      'Erano veri quando li hai scritti e contengono un\'affermazione che invecchia. Aggiornane uno per confermarlo, aggiungi qualcosa, tienilo come ancora vero o dimenticalo. Modificare, aggiungere o tenere azzera il contrassegno, perché la memoria è appena stata confermata. Un riepilogo o un insight automatico basato su un ricordo dimenticato o errato resta nascosto finché non lo tieni o lo modifichi.',
     empty: 'Nulla sembra non aggiornato.',
     loadFailed: 'Impossibile caricare cosa potrebbe non essere aggiornato.',
     lastConfirmed: 'Confermato il {date}',
@@ -5833,7 +5845,7 @@ const I18N_IT = {
       other: 'Non confermato da {n} giorni',
     },
     reasonDate: 'La sua data è passata',
-    reasonRetracted: 'Basato su un ricordo poi segnato come Errato',
+    reasonRetracted: 'Basato su un ricordo poi dimenticato o segnato come Errato',
     keep: 'Tieni',
     keepFailed: 'Impossibile tenere questa memoria: {message}',
     more: 'Altri {n}',

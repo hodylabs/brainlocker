@@ -20,7 +20,7 @@ import type {
   MirrorStore,
   SyncOutcome,
 } from "./framework";
-import { countSkippedItems, ItemMapDeltas, loadIntegration, updateIntegration } from "./framework";
+import { countSkippedItems, ItemMapDeltas, itemsLeftAlone, loadIntegration, removedHere, updateIntegration } from "./framework";
 
 // ── Tunable constants ──────────────────────────────────────────────────────
 const DAY_MS = 86_400_000;
@@ -606,7 +606,9 @@ async function runCalendarSync(env: IntegrationEnv, store: MirrorStore, provider
   // sync re-creates then immediately re-deletes them — wasting the subrequest
   // budget and, past ~SYNC_EVENT_BATCH of them, keeping `remaining` above 0
   // forever so genuinely-new upcoming events never get reached.
+  const left = await itemsLeftAlone(record.itemMap, store);
   const creatable = plan.changed.filter((occ) => {
+    if (left.has(occ.key)) return false;
     const horizon = occ.isRecurring && RECURRING_RETENTION_MS != null ? RECURRING_RETENTION_MS : RETENTION_MS;
     return now - occ.end <= horizon;
   });
@@ -617,7 +619,7 @@ async function runCalendarSync(env: IntegrationEnv, store: MirrorStore, provider
   // they see this run's earlier work.
   const delta = new ItemMapDeltas(record.itemMap);
 
-  let created = 0, updated = 0, failed = 0, skipped = 0;
+  let created = 0, updated = 0, failed = 0, skipped = 0, removed = 0;
   for (const occ of batch) {
     const item = { key: occ.key, version: occ.version, meta: { start: occ.start, end: occ.end, isRecurring: occ.isRecurring } };
     try {
@@ -628,12 +630,15 @@ async function runCalendarSync(env: IntegrationEnv, store: MirrorStore, provider
         // "skipped": the new text holds a credential. The version is recorded all the same, so it is not retried every sync.
         delta.put(occ.key, { entryId: existing!.entryId, version: occ.version, ...(result === "skipped" ? { skipped: true as const } : {}) });
         if (result === "updated") updated++; else skipped++;
+      } else if (result === "removed") {
+        delta.put(occ.key, removedHere(existing!.entryId));
+        removed++;
       } else if (result === "busy") {
         // Still live, just lost every compare-and-set: leave the item map untouched so the
         // next sync retries this same occurrence rather than duplicating it (round 2 adversary).
         failed++;
       } else {
-        // New occurrence — or its mirror was deleted out-of-band; (re-)create it.
+        // New occurrence, or its mirror went without a person deleting it; (re-)create it.
         const entryId = await store.createEntry(content, ["calendar", providerId], providerId, item);
         // "" is an event whose text holds a credential: recorded with no entry, so it waits for an edit.
         delta.put(occ.key, { entryId, version: occ.version });
@@ -689,6 +694,7 @@ async function runCalendarSync(env: IntegrationEnv, store: MirrorStore, provider
     updated,
     deleted,
     failed,
+    ...(removed ? { removed } : {}),
     ...(skipped ? { skipped } : {}),
     ...(savedSensitive ? { savedSensitive } : {}),
     remaining: creatable.length - batch.length,

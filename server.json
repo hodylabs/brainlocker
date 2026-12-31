@@ -8,7 +8,7 @@
     "source": "github"
   },
   "websiteUrl": "https://github.com/hodylabs/brainlocker",
-  "version": "0.8.4",
+  "version": "0.8.5",
   "remotes": [
     {
       "type": "streamable-http",

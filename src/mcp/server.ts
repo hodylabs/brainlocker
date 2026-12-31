@@ -28,6 +28,7 @@ import { readEntryVersion } from "../memory/history-view";
 import { createEdge, deleteEdge, edgeLabel, isValidEdgeType, kindMismatchMessage, kindOfRow, kindsAllowEdge, CROSS_WORKSPACE_LINK_MESSAGE } from "../graph/edges";
 import { EDGE_TYPES } from "../graph/types";
 import { getConnections } from "../graph/traverse";
+import { hiddenRetractedSql, isHiddenRetracted } from "../memory/retracted";
 import type { Identity } from "../lib/identity";
 import { cameWithCode } from "../email-codes/limits";
 import { assertCanEditContent, assertCanMutateEntry, getReadableEntry, FORBIDDEN_MSG } from "../lib/entry-access";
@@ -352,7 +353,7 @@ function historyActorVia(client: string | null, channel: string): string {
 
 const HISTORY_REASON_LABELS: Record<string, string> = {
   update: "edited", append: "appended", merge: "merged", replace: "replaced",
-  rollup: "rolled up", status: "status changed", due: "due date changed",
+  rollup: "rolled up", rollup_released: "no longer rolled up", status: "status changed", due: "due date changed",
   mirror: "synced", revert: "undone",
 };
 
@@ -1517,7 +1518,7 @@ export function buildMcpServer(
       // scope-exempt: string search over sql, which buildEntryFilterQuery already produced and this block is about to scope; not a query of its own
       const fromEntriesAt = sql.lastIndexOf("FROM entries");
       const hasOuterWhere = sql.slice(fromEntriesAt, orderByAt).includes("WHERE");
-      sql = `${sql.slice(0, orderByAt)} ${hasOuterWhere ? "AND" : "WHERE"} ${scope.clause}${sql.slice(orderByAt)}`;
+      sql = `${sql.slice(0, orderByAt)} ${hasOuterWhere ? "AND" : "WHERE"} ${scope.clause} AND NOT ${hiddenRetractedSql()}${sql.slice(orderByAt)}`;
       bindings = [...bindings.slice(0, -1), ...scope.bindings, ...bindings.slice(-1)];
     }
     const { results } = await env.DB.prepare(sql).bind(...bindings).all();
@@ -1601,6 +1602,7 @@ export function buildMcpServer(
           const daysLabel = `${item.days_left} day${item.days_left === 1 ? "" : "s"} left`;
           const who = item.client ? `via ${item.client}`
             : item.reason === "mirror" ? "removed by sync"
+            : item.reason === "retracted" ? "summary of a memory later forgotten or marked Wrong"
             : item.reason === "retention" ? "past the time its locker keeps notes"
             : item.channel === "rest" ? "in the dashboard"
             : "via an AI tool";
@@ -1921,7 +1923,7 @@ export function buildMcpServer(
       annotations: { readOnlyHint: true },
     },
     async ({ id, type }) => {
-      const connections = await getConnections(id, type, env, await resolveConfig(env), identity);
+      const connections = (await getConnections(id, type, env, await resolveConfig(env), identity)).filter(c => !isHiddenRetracted(c.tags, c.source));
       if (!connections.length) {
         return { content: [{ type: "text", text: `No connections found for ${id}.` }] };
       }

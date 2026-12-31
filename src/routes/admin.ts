@@ -28,6 +28,7 @@ import { PENDING_WHERE, indexPendingRow, type PendingRow } from "../vectorize/pe
 import { INDEXABLE_SQL } from "../capture/lifecycle";
 import { hideUnreadableWorkspaces } from "../memory/history-visibility"; import { arrivedSql } from "../memory/history";
 import { PENDING_INSIGHT_SQL } from "../memory/patterns";
+import { hiddenRetractedSql } from "../memory/retracted";
 import { STALE_REVIEW_SQL, hasStaleAsOf, withoutStaleAsOf, staleReasonFor } from "../memory/stale";
 import { openLoopSql, withTaskDone, withoutTask } from "../memory/loops";
 import { openOutboundSql, openInboundSql, directionOf, counterpartyOf, dueKindOf } from "../commitments/direction";
@@ -990,7 +991,7 @@ export async function handleAdminRoutes(
       // over, or a colleague's digest in an unreadable workspace silently
       // removes a real candidate from the admin's own list.
       const existing = await env.DB.prepare(
-        `SELECT id FROM entries WHERE tags LIKE '%"synthesized"%' AND ${tagLikeSql(row.tag as string)} AND created_at > ? AND ${scope.clause} LIMIT 1`
+        `SELECT id FROM entries WHERE tags LIKE '%"synthesized"%' AND ${tagLikeSql(row.tag as string)} AND created_at > ? AND NOT ${hiddenRetractedSql()} AND ${scope.clause} LIMIT 1`
       ).bind(tagLikePattern(row.tag as string), cutoff, ...scope.bindings).first();
       if (!existing) digestCandidates.push({ tag: row.tag as string, count: row.count as number });
     }
@@ -2075,7 +2076,7 @@ export async function handleAdminRoutes(
     // duplicates something she cannot see and did not write.
     const scope = scopeWhere(auth);
     const { results: recentInsightRows } = await env.DB.prepare(
-      `SELECT content FROM entries WHERE ${PENDING_INSIGHT_SQL} AND ${scope.clause}
+      `SELECT content FROM entries WHERE ${PENDING_INSIGHT_SQL} AND NOT ${hiddenRetractedSql()} AND ${scope.clause}
        ORDER BY created_at DESC LIMIT ?`,
     ).bind(...scope.bindings, RECENT_INSIGHT_WINDOW).all() as { results: { content: string }[] };
     const writtenThisRun: string[] = recentInsightRows.map(r => rawInsightText(r.content));

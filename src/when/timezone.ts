@@ -102,6 +102,21 @@ export function dayExists(iso: string): boolean {
   return !m || new Date(`${m[1]}T00:00:00Z`).getUTCDate() === Number(m[2]);
 }
 
+/** An ISO date and time with an explicit UTC ("Z") or numeric offset. */
+const OFFSET_DATETIME_RE = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2}))$/i;
+
+/**
+ * The instant an ISO 8601 date and time with its own offset names, or null when it has another shape or does not exist.
+ * One reading for `when`, `valid_from`, `valid_until` and `as_of`.
+ */
+export function msFromOffsetIso(raw: string): number | null {
+  const m = OFFSET_DATETIME_RE.exec(raw);
+  if (!m || !dayExists(m[1])) return null;
+  // Always with the "T": with a space, Date.parse reads the year 0050 as 1950.
+  const ms = Date.parse(`${m[1]}T${m[2]}`);
+  return Number.isNaN(ms) ? null : ms;
+}
+
 /** Matches a bare ISO date or datetime with no offset — the two shapes this module anchors. */
 const BARE_DATE_TIME_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?$/;
 
@@ -109,7 +124,7 @@ const BARE_DATE_TIME_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d
  * Parses a bare ("no offset") ISO 8601 date or datetime string and anchors it
  * in `timezone`, or null if the string is not one of those two shapes —
  * callers with an offset already (a "Z" or "+02:00") should not route
- * through this at all; see src/when/input.ts's HAS_TIMEZONE_RE guard.
+ * through this at all; msFromOffsetIso above reads those.
  */
 export function zonedMsFromBareIso(raw: string, timezone: string): number | null {
   const m = BARE_DATE_TIME_RE.exec(raw);

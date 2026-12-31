@@ -1271,7 +1271,7 @@ describe("the checker over the real source tree", () => {
   // +2 queries, +1 exempt, +1 scope-checked: two conditions inside writes to note_clashes (src/contradictions/pairs.ts). Neither
   // returns anything of a note: whether one of the pair was edited since the night began (cron, by id), and whether the texts are
   // still those the person answered about, on a pair answerPair has just read within what they may decide.
-  it("reports the checker's pinned totals (355 queries, 184 exceptions, 45 scope-checked, 2 outer-join)", () => {
+  it("reports the checker's pinned totals (363 queries, 190 exceptions, 45 scope-checked, 2 outer-join)", () => {
     const run = spawnSync("node", [resolve(ROOT, "scripts/check-scope.mjs")], {
       cwd: ROOT,
       encoding: "utf8",
@@ -1650,7 +1650,12 @@ describe("the checker over the real source tree", () => {
     // Deliberate: +1 query, +1 exception (351/181 -> 352/182): whether a hold covers something a removed person wrote (src/people/erase.ts), by author and existence only.
     // Deliberate: +1 query, +1 exception (354/183 -> 355/184): whether the version a retirement writes is there (wroteVersion in
     // src/memory/validity.ts), by the id of a row the statement around it pinned, and existence only.
-    ).toEqual({ queries: 355, exempt: 184, checked: 45, outerJoin: 2 });
+    // Deliberate: +2 queries, +2 exceptions (355/184 -> 357/186): which entries a sync wrote are still there, and why one is not
+    // (src/integrations/mirror.ts), by id, existence and reason only.
+    // Deliberate: +6 queries, +4 exceptions (357/186 -> 363/190) for hidden digests that go to the trash at night (src/compression/retire.ts):
+    // which ones, tonight's locker or all of them, ids only; whether one is in the trash, before and after, by id; its sources, in its own
+    // locker; and whether the digest a returning note names is still there (src/memory/retracted.ts), by id and locker, existence only.
+    ).toEqual({ queries: 363, exempt: 190, checked: 45, outerJoin: 2 });
   });
 
   it("is wired into package.json and CI, or nothing runs it", () => {

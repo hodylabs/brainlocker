@@ -26,5 +26,6 @@ Use an app password, not your normal one. You make it in your Google or Apple ac
 
 - Brain Locker looks for changes by itself, taking turns between the connected apps, about once an hour. **Sync now** does it at once.
 - What you delete at the source is removed here too. Nothing is ever written back to the app.
+- What you delete here stays deleted, also when it changes at the source. Restore it from the trash and it syncs again.
 - An item with a password or key in it is left out, and the card says how many. Such an email is not looked at again.
 - **Disconnect** stops the sync. You choose whether the copies go to the trash or stay.

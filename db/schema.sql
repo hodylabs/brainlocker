@@ -916,7 +916,7 @@ CREATE TABLE IF NOT EXISTS entries_trash (
   deleted_at   INTEGER NOT NULL,
   deleted_by   TEXT NOT NULL DEFAULT '',
   channel      TEXT NOT NULL DEFAULT '',
-  reason       TEXT NOT NULL DEFAULT 'forget', -- forget | mirror | disconnect | retention
+  reason       TEXT NOT NULL DEFAULT 'forget', -- forget | mirror | disconnect | retention | merged | retracted
   nonce        TEXT NOT NULL DEFAULT ''        -- per-row identity (adv-final MAJOR 1): a
                                                 -- purge can free `id` and a fresh forget can
                                                 -- reuse it, with SQLite reusing its own rowid

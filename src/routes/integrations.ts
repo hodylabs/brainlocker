@@ -27,6 +27,7 @@ import {
   MIRROR_OWNER_LEFT_MESSAGE,
   MIRROR_STORED_TEAM_MESSAGE,
   MIRROR_UNNAMED_TEAM_MESSAGE,
+  liveEntries,
 } from "../integrations/mirror";
 import { moveEntry, restampVectorWorkspace } from "../capture/share";
 import { SecretRefusedError } from "../secrets/detect";
@@ -34,7 +35,7 @@ import { ensureTenantBootstrap } from "../lib/tenancy";
 import { DISCONNECT_PURGE_PAGE, VECTORIZE_GET_BY_IDS_BATCH } from "../constants";
 import { trashMirroredEntries } from "../memory/trash";
 import { assertLockerOpen, FOREIGN_TEAM_MESSAGE, openTeams, primaryCompanyWorkspaceId, readTeamParam, scopeWhere } from "../lib/scope";
-import { mirrorTargetKey, narrowMirrorTeam } from "../integrations/framework";
+import { countMirrored, mirrorTargetKey, narrowMirrorTeam } from "../integrations/framework";
 
 // Batch size for POST /integrations/:provider/move. No external fetch on this
 // path (unlike a sync batch), so the item-count ceiling is sized for D1 cost
@@ -696,7 +697,7 @@ export async function handleIntegrationsRoutes(
         const remainingKeys = cursor === undefined ? keys : keys.filter((k) => k > cursor);
         const page = remainingKeys.slice(0, DISCONNECT_PURGE_PAGE);
         // An item skipped for holding a credential has no entry to purge.
-        const pageIds = page.map((k) => itemMap[k].entryId).filter(Boolean);
+        const mapped = page.map((k) => itemMap[k]).filter((e) => e.entryId);
         // A restart without a cursor re-walks pages this same purge already finished (its own trash
         // rows, not a foreign delete): trashMirroredEntries only sees "not live" and would count them
         // as skipped, understating purged and overstating kept on every restart (ADV-trash-9). Ids
@@ -704,9 +705,11 @@ export async function handleIntegrationsRoutes(
         const scope = scopeWhere(auth);
         const { results: already } = await env.DB.prepare(
           `SELECT id FROM entries_trash WHERE reason = 'disconnect' AND id IN (SELECT value FROM json_each(?)) AND ${scope.clause}`,
-        ).bind(JSON.stringify(pageIds), ...scope.bindings).all<{ id: string }>();
+        ).bind(JSON.stringify(mapped.map((e) => e.entryId)), ...scope.bindings).all<{ id: string }>();
         const alreadyTrashed = new Set((already ?? []).map((r) => r.id));
-        const toProcess = pageIds.filter((id) => !alreadyTrashed.has(id));
+        // One a person deleted is neither purged nor kept, unless it was restored since the sync marked it.
+        const live = await liveEntries(env, mapped.filter((e) => e.removed).map((e) => e.entryId));
+        const toProcess = mapped.filter((e) => !alreadyTrashed.has(e.entryId) && (!e.removed || live.has(e.entryId))).map((e) => e.entryId);
         const result = await trashMirroredEntries(env, auth, toProcess, { provider: provider.id }, ctx);
         purged = tally.purged + alreadyTrashed.size + result.purged;
         skipped = tally.skipped + result.skipped;
@@ -719,6 +722,7 @@ export async function handleIntegrationsRoutes(
     }
     const live = await loadIntegration(env, provider.id);
     if (live && isAnother(live, record)) return changedMeanwhile();
+    const restored = body.purge ? 0 : (await liveEntries(env, Object.values(record.itemMap).filter((e) => e.removed).map((e) => e.entryId))).size;
     // The secret first: while it cannot be removed the connection stays, so pressing again works. Without it the connection is over,
     // so the line is in the same transaction, unless it is the line that fails: ending a connection does not wait for the log. A separate name rather than integration_connected with a boolean, for the
     // reason member_suspended/member_unsuspended already gives: an auditor
@@ -749,7 +753,7 @@ export async function handleIntegrationsRoutes(
       done: true,
       ...(!logged && { logged }),
       purged,
-      kept: body.purge ? skipped : Object.values(record.itemMap).filter((e) => e.entryId).length,
+      kept: body.purge ? skipped : countMirrored(record.itemMap) + restored,
     });
   }
 

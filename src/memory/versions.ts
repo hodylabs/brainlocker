@@ -181,17 +181,19 @@ export interface DerivedSnapshotInput {
   meta: (p: Params) => string;
   /** Everything after the snapshot's own FROM over entries (alias e): the rows to snapshot (WHERE ...); values only through p. */
   where: (p: Params) => string;
+  /** The write takes text away: keep the text itself, for its length says nothing about it then. */
+  shorter?: true;
 }
 
 /**
- * Content-unchanged snapshots of every row `where` selects, each with its own meta, in one statement.
+ * Content-unchanged (or `shorter`) snapshots of every row `where` selects, each with its own meta, in one statement.
  * The Track 2 retraction hooks (validity.ts) use it: the rows are found in SQL, inside the batch of
  * the write that retracted their closer, so no read runs first. Never skips a no-op.
  */
 export function buildDerivedSnapshot(s: DerivedSnapshotInput): BuiltStatement {
   const p = new Params();
   const metaSql = s.meta(p);
-  const list = selectList(p, `instr(e.content, char(0)) = 0`, { reason: s.reason, change: s.change, now: s.now, metaSql });
+  const list = selectList(p, s.shorter ? "0" : `instr(e.content, char(0)) = 0`, { reason: s.reason, change: s.change, now: s.now, metaSql });
   return { sql: `${INSERT_COLUMNS}\n${list}\n ${s.where(p)}`, bindings: p.values() };
 }
 

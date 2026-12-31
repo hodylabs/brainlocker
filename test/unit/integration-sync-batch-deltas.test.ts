@@ -33,7 +33,7 @@ function store() {
   return {
     createEntry: vi.fn(async () => `e-${++n}`),
     updateEntry: vi.fn(async (): Promise<"updated" | "not_found" | "busy"> => "updated"),
-    deleteEntry: vi.fn(async (_id: string) => {}),
+    deleteEntry: vi.fn(async (_id: string) => {}), liveEntries: async () => new Set<string>(),
   };
 }
 

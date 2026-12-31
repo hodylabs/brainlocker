@@ -84,7 +84,7 @@ The button copies the code into a repository of your own. Cloudflare deploys eve
 On GitLab, or if you like a terminal better, do the same with commands. You need git and Node.js 22.19 or newer. Download a backup first, in **Settings > Backup > Download everything**. Then, in a folder with your copy (`git clone`), with the number of the [newest release](https://github.com/hodylabs/brainlocker/releases) in the first line:
 
 ```bash
-TAG=v0.8.4
+TAG=v0.8.5
 git fetch --no-tags https://github.com/hodylabs/brainlocker.git "+refs/tags/$TAG:refs/brainlocker/release" +refs/heads/main:refs/brainlocker/main &&
 RELEASE=$(git rev-parse --verify "refs/brainlocker/release^{commit}") &&
 git merge-base --is-ancestor "$RELEASE" refs/brainlocker/main &&
@@ -695,7 +695,7 @@ A hold keeps notes that somebody may ask for later, for example in a dispute. It
 
 ### Keeping notes for a set time
 
-A shared locker can keep its notes for a set number of days. This is off until the owner turns it on for a locker. At night, notes that nobody changed for that long go to the trash. A note that a digest sums up counts as changed that night.
+A shared locker can keep its notes for a set number of days. This is off until the owner turns it on for a locker. At night, notes that nobody changed for that long go to the trash. A note that a digest sums up counts as changed that night, and so does one that comes out of a digest again.
 
 | Request | What it does | Who |
 | --- | --- | --- |

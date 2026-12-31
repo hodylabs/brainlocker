@@ -198,7 +198,8 @@ describe("R4-B1 (re-graded MINOR): the whole scheduled() invocation's real cost,
     // MOVED 61 -> 74: the night's place, read once, written before each of its 11 parts and deleted at the end.
     // MOVED 74 -> 75: one read of the vectors that wait for the index to show them (src/vectorize/batch.ts).
     // MOVED 75 -> 76: one read, whether the license renews by itself (src/license/renew.ts).
-    expect(L.calls.length).toBe(76);
+    // MOVED 76 -> 78: the night's place before its 12th part, and that part's one read: are there hidden digests (src/compression/retire.ts).
+    expect(L.calls.length).toBe(78);
     // MOVED 20 -> 21 (T-0089.1.1 round 5): the vectorize-pending failure-count read.
     // MOVED 21 -> 22 -> 21 (T-0089.4.2, Lane W follow-up, then withdrawn): the quarantine rescan
     // pass's own resolveConfig KV read, added then removed with rescan.ts itself.

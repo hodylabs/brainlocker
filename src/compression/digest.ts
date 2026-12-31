@@ -11,6 +11,7 @@ import { MAX_PROJECT_PATTERNS, expandProjectFilter, projectFilterSql } from "../
 import type { ProjectRow } from "../projects/registry";
 import { PROJECT_TAG_PREFIX } from "../tags/system";
 import { excludeHeld } from "../quarantine/tags";
+import { hiddenRetractedSql } from "../memory/retracted";
 import {
   compressionEligibilitySql,
   isTopicTag,
@@ -147,7 +148,7 @@ export function rolledUpStatements(
  * that would otherwise pay for a model call, after the cooldown and the source count.
  *
  * It releases when the person acts on the draft: edits it (`user-edited`), confirms it (status
- * canonical), deprecates it, or forgets it (the row is gone).
+ * canonical), deprecates it, or forgets it (the row is gone). One hidden for a source that was wrong holds nothing back.
  */
 export const heldDigestSql = (indexed: boolean, tag: string): string => `
   SELECT id FROM entries${indexed ? " INDEXED BY idx_entries_conflict_held" : ""}
@@ -157,6 +158,7 @@ export const heldDigestSql = (indexed: boolean, tag: string): string => `
     AND tags NOT LIKE '%"user-edited"%'
     AND tags NOT LIKE '%"status:canonical"%'
     AND tags NOT LIKE '%"status:deprecated"%'
+    AND NOT ${hiddenRetractedSql()}
   LIMIT 1`;
 
 /**
@@ -193,7 +195,8 @@ export function prepareHeldDigests(env: Env, workspaceId: string | null, indexed
       AND tags LIKE '%"synthesized"%'
       AND tags NOT LIKE '%"user-edited"%'
       AND tags NOT LIKE '%"status:canonical"%'
-      AND tags NOT LIKE '%"status:deprecated"%'${workspaceId === null ? "" : "\n      AND workspace_id = ?"}
+      AND tags NOT LIKE '%"status:deprecated"%'
+      AND NOT ${hiddenRetractedSql()}${workspaceId === null ? "" : "\n      AND workspace_id = ?"}
     LIMIT ${HELD_DIGESTS_READ_LIMIT}`;
   return env.DB.prepare(sql).bind(...(workspaceId === null ? [] : [workspaceId]));
 }
@@ -298,6 +301,7 @@ export async function compressTag(
         WHERE tags LIKE '%"synthesized"%'
           AND ${tagLikeSql(tag)}
           AND created_at > ?
+          AND NOT ${hiddenRetractedSql()}
           AND workspace_id = ?
         LIMIT 1
       `).bind(tagLikePattern(tag), Date.now() - 86400000, workspaceId).first();
@@ -308,6 +312,7 @@ export async function compressTag(
         WHERE tags LIKE '%"synthesized"%'
           AND ${tagLikeSql(tag)}
           AND created_at > ?
+          AND NOT ${hiddenRetractedSql()}
         LIMIT 1
       `).bind(tagLikePattern(tag), Date.now() - 86400000).first();
     }

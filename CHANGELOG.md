@@ -2,6 +2,25 @@
 
 What is new in Brain Locker, newest first. A version number has two parts: ours, then the Second Brain release it is built on, as in `0.2.0.4.2.4`. To install a new version, see [Updating](docs/help/updating.md).
 
+## 0.8.5
+
+**What you remove stays removed**
+
+- **A summary no longer repeats a note you deleted or marked Wrong.** Automatic digests and waiting insights made from such a note are hidden from your AI apps and your searches right away. At night the digest goes to the trash, its other notes are free again, and a new digest can be made without the wrong one. One that you edited or marked as canonical stays, with a warning. This also cleans up digests from before the update.
+- **A note from Notion or your calendar that you delete stays deleted.** It used to come back when the page or event changed. Restore it from the trash and it syncs again.
+- **Disconnecting an app with its notes also removes a note that you had restored from the trash.**
+- **A note marked Wrong goes into no new digest.**
+
+**Dates**
+
+- A date that does not exist, such as February 30, is now also refused for "true from" and "true until" and when you ask about the past, with a time zone too. It moved to the next day without a word. For reminders this was fixed in 0.8.1.
+
+**Codex**
+
+- The installer of the Codex hooks follows `CODEX_HOME`.
+
+These repairs come from Second Brain 4.2.8, in our own form.
+
 ## 0.8.4
 
 **A new look**

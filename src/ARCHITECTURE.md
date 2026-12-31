@@ -39,6 +39,7 @@ Incremental split of the former monolithic `index.ts`. Entry point remains `src/
 | FTS nightly backfill + integrity self-heal | `db/fts-backfill.ts` |
 | capture write path | `capture/*` |
 | compression nightly/digest | `compression/*` |
+| a digest or insight built on a memory that was wrong: hidden, then a digest goes to the trash and its sources are free | `memory/retracted.ts`, `compression/retire.ts` |
 | staleness pass + classifier | `staleness/*` |
 | integration mirror | `integrations/mirror.ts` |
 | project registry, alias filter expansion, read-side resolution, auto-create | `projects/*` |

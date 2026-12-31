@@ -18,7 +18,7 @@
  * the string is honoured as given and never reinterpreted in the configured
  * zone.
  */
-import { dayExists, zonedMsFromBareIso } from "./timezone";
+import { msFromOffsetIso, zonedMsFromBareIso } from "./timezone";
 
 export const WHEN_KIND_VALUES = ["due", "event", "wake"] as const;
 export type WhenKind = (typeof WHEN_KIND_VALUES)[number];
@@ -67,9 +67,6 @@ export interface ExplicitWhen {
   source: "explicit";
 }
 
-/** Carries an explicit UTC ("Z") or numeric offset already. */
-const HAS_TIMEZONE_RE = /(Z|[+-]\d{2}:?\d{2})$/i;
-
 /**
  * Validates a caller-supplied `when` (ISO 8601 date or datetime) and optional
  * `when_kind`, defaulting the kind to "wake" — a reminder to come back to
@@ -88,10 +85,8 @@ export function parseExplicitWhen(
   timezone: string = "UTC",
 ): { value?: ExplicitWhen; error?: string } {
   const trimmed = rawWhen.trim();
-  const at = trimmed && dayExists(trimmed)
-    ? (HAS_TIMEZONE_RE.test(trimmed) ? Date.parse(trimmed) : zonedMsFromBareIso(trimmed, timezone) ?? NaN)
-    : NaN;
-  if (!trimmed || Number.isNaN(at)) {
+  const at = msFromOffsetIso(trimmed) ?? zonedMsFromBareIso(trimmed, timezone);
+  if (at === null) {
     return { error: "when must be a parseable ISO 8601 date or datetime" };
   }
   if (at - now > WHEN_MAX_FUTURE_MS) {

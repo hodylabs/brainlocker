@@ -55,7 +55,7 @@ describe("email sync when the target changes during the last batch", () => {
         return `e-${saved.length}`;
       },
       updateEntry: async () => "updated",
-      deleteEntry: async () => {},
+      deleteEntry: async () => {}, liveEntries: async () => new Set<string>(),
     };
     const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
     const first = await provider.sync({ OAUTH_KV: kv }, store);

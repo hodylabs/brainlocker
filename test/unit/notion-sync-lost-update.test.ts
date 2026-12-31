@@ -26,7 +26,7 @@ function seedRecord(): IntegrationRecord {
 const stubStore = {
   createEntry: vi.fn().mockResolvedValue("entry-1"),
   updateEntry: vi.fn().mockResolvedValue(true),
-  deleteEntry: vi.fn().mockResolvedValue(undefined),
+  deleteEntry: vi.fn().mockResolvedValue(undefined), liveEntries: async () => new Set<string>(),
 };
 
 const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body });

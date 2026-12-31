@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs, upgrades, checks or removes the Brain Locker hooks in Codex CLI's
-# user hooks file (~/.codex/hooks.json).
+# user hooks file ($CODEX_HOME/hooks.json, by default ~/.codex/hooks.json).
 #
 #   bash install.sh https://your-worker.workers.dev your-key     install or upgrade
 #   bash install.sh                                              reuse ~/.config/brainlocker/config.json, or prompt
@@ -25,7 +25,7 @@
 set -euo pipefail
 
 HOOKS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-HOOKS_FILE="${CODEX_HOOKS_FILE:-$HOME/.codex/hooks.json}"
+HOOKS_FILE="${CODEX_HOOKS_FILE:-${CODEX_HOME:-$HOME/.codex}/hooks.json}"
 CONFIG_DIR="$HOME/.config/brainlocker"
 CONFIG_FILE="$CONFIG_DIR/config.json"
 # BRAINLOCKER_NODE: absolute path to a node binary, for a computer where node

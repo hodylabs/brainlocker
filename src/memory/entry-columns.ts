@@ -76,9 +76,10 @@ export function rowJsonSql(alias: string): string {
   return `json_object(${ENTRY_ROW_COLUMNS.map((c) => `'${c.name}', ${alias}.${c.name}`).join(", ")})`;
 }
 
-/** The restore's SELECT list: an absent key takes the column default, a stored null stays NULL, and one named in `without` is not restored. */
-export function restoreColumnsSql(alias: string, without: string[] = []): { names: string; exprs: string } {
+/** The restore's SELECT list: an absent key takes the column default, a stored null stays NULL, one named in `without` is not restored, and one in `set` gets that SQL instead. */
+export function restoreColumnsSql(alias: string, without: string[] = [], set: Record<string, string> = {}): { names: string; exprs: string } {
   const exprs = ENTRY_ROW_COLUMNS.map((c) => {
+    if (set[c.name]) return set[c.name];
     if (without.includes(c.name)) return c.default ?? "NULL";
     const path = `'$.${c.name}'`;
     return `CASE WHEN json_type(${alias}.row_json, ${path}) IS NULL THEN ${c.default ?? "NULL"} ELSE json_extract(${alias}.row_json, ${path}) END`;

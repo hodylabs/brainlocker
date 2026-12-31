@@ -55,3 +55,4 @@ Ask your AI app to "always remind me of this when the topic comes up" and the no
 - Each note keeps its earlier versions: open the note to see them and to undo.
 - A deleted note waits in the **trash** for 14 days, unless an admin chose another number. Find the trash in **Settings > Data and retention > History and trash**.
 - After that it is gone for good, except in backups you made and, for a few more days, in [Cloudflare's own history](backup-and-restore.md#go-back-to-an-earlier-moment).
+- When you delete a note or mark it **Wrong**, the automatic summaries and waiting insights made from it are hidden from your AI apps and your searches. At night such a summary goes to the trash, and a new one can be made without that note. One that you changed yourself or marked as canonical stays, with a warning.
