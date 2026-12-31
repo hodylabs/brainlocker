@@ -204,8 +204,17 @@ h1, h2, h3 { letter-spacing: -0.02em; }
   .tile-n { font-size: 24px; }
   #people-view > :is(#people-one, #people-gone, #people-add, #team-member-view, #people-waiting):not(:has(> .page-line)) { padding: 12px 18px; }
   #team-body > * { margin: 12px 18px; }
-  .settings-popup-body { grid-template-columns: minmax(0, 1fr); }
+  .auth-card { width: calc(100% - 32px); padding: 32px 22px; }
+}
+
+/* Settings on a phone fills the screen, so it stays clear of the clock and the bar at the bottom. The width is the one
+   main.css and settingsOnPhone() use. In the list of sections none is open, so none is orange. */
+@media (max-width: 760px) {
+  .settings-popup-head { padding: max(env(safe-area-inset-top), 12px) 14px 12px 22px; }
+  .settings-popup-body { grid-template-columns: minmax(0, 1fr); padding-bottom: env(safe-area-inset-bottom); }
   .settings-sections { border-left: 0; }
   .settings-nav-item { min-height: 46px; }
-  .auth-card { width: calc(100% - 32px); padding: 32px 22px; }
+  .settings-nav-item[aria-current='true'] { background: none; color: var(--text-secondary); font-weight: 400; }
+  .settings-nav-item[aria-current='true'] i { color: inherit; }
+  .settings-nav-item[aria-current='true']:focus-visible { outline-color: var(--accent-ink); }
 }

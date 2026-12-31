@@ -4996,7 +4996,6 @@
       }
 
       .team-select-wrap select:focus {
-        outline: none;
         border-color: var(--accent);
       }
 

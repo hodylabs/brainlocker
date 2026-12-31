@@ -40,6 +40,13 @@ describe("the look of the site in the app", () => {
     expect(contrast(token("--on-accent", dark), token("--action", dark))).toBeGreaterThanOrEqual(4.5);
   });
 
+  it("keeps Settings clear of a phone's clock and bottom bar, at the width the script uses", () => {
+    const phone = look.slice(look.indexOf("@media (max-width: 760px)"));
+    expect(phone).toMatch(/\.settings-popup-head \{ padding: max\(env\(safe-area-inset-top\)/);
+    expect(phone).toMatch(/\.settings-popup-body \{[^}]*env\(safe-area-inset-bottom\)/);
+    expect(read("js/settings-page.js")).toContain("(max-width: 760px)");
+  });
+
   it("whatever is solid orange has dark text, and a focus ring of its own", () => {
     const rules = [...look.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ selector: m[1].trim(), body: m[2] }));
     const solid = rules.filter((r) => /background: var\(--orange(-sheet)?\)/.test(r.body) && !/::|:first-child/.test(r.selector));
