@@ -28,6 +28,7 @@ import { contentLikePattern } from "../text/like";
 import { distillToRareTerms, isStateWord, inferQueryTagSignals, scopedEntryTotal, type DistilledQuery, type TimeBounds } from "./distill";
 import { synthesizeInsight } from "./insight";
 import { hasStaleAsOf } from "../memory/stale";
+import { hiddenRetractedSql, isHiddenRetracted } from "../memory/retracted";
 import { cosineSim, mmrRerank, queryTagOverlap, rerankWithTimeDecay, rerankWithTimeDecayTraced, type RankMultipliers, type VectorizeMatch } from "./math";
 import { rrfFuse } from "./rrf";
 import { computeCompoundStale } from "./compound-stale";
@@ -842,11 +843,14 @@ export async function recallEntries(
   const contradictionWins = new Map(rcRows.map(r => [r.id, r.contradiction_wins ?? 0]));
   const contradictionLosses = new Map(rcRows.map(r => [r.id, r.contradiction_losses ?? 0]));
   const d1Tags = new Map(rcRows.map(r => [r.id, JSON.parse(r.tags ?? "[]") as string[]]));
+  const d1Sources = new Map(rcRows.filter(r => r.source !== undefined).map(r => [r.id, r.source as string]));
+  // The past keeps a digest that was hidden later.
+  const leftOut = (tags: string[], source: string | undefined) => isHeld(tags) || (asOf === undefined && isHiddenRetracted(tags, source ?? ""));
   // A vector without a row here is not this caller's (the unfiltered fallback) or its note is gone, and one of a held note
   // is about to be deleted. Taken along it would hold a rank, so the two arms are joined again without it.
   const dense = (results.matches as VectorizeMatch[]).filter(m => {
-    const tags = d1Tags.get(((m.metadata as any)?.parentId ?? m.id) as string);
-    return tags !== undefined && !isHeld(tags);
+    const id = ((m.metadata as any)?.parentId ?? m.id) as string, tags = d1Tags.get(id);
+    return tags !== undefined && !leftOut(tags, d1Sources.get(id));
   });
   if (dense.length < results.matches.length) {
     ({ rootFusedMatches, fusedMatches, keywordTrace } = fuse(dense));
@@ -859,7 +863,6 @@ export async function recallEntries(
       const parentId = ((match.metadata as any)?.parentId ?? match.id) as string;
       if (!semanticRankByParent.has(parentId)) semanticRankByParent.set(parentId, semanticRankByParent.size + 1);
     });
-  const d1Sources = new Map(rcRows.filter(r => r.source !== undefined).map(r => [r.id, r.source as string]));
   const own = (id: string) => sourceClass(d1Sources.get(id), d1Tags.get(id) ?? []) === "direct";
   // Own notes only: a synced page is touched by its sync, and that must not make it newer than what the person wrote.
   const textAt = new Map(rcRows.flatMap(r => typeof r.text_at === "number" && own(r.id) ? [[r.id, r.text_at] as const] : []));
@@ -868,12 +871,13 @@ export async function recallEntries(
   // held row briefly still carrying vectors (the race window between its hold
   // commit and its vector delete) would otherwise take a dense or keyword
   // slot and rank before the model ever runs (5.3).
-  const notHeld = (list: VectorizeMatch[]) => list.filter(m => {
-    const tags = d1Tags.get(((m.metadata as any)?.parentId ?? m.id) as string);
-    return !tags || !isHeld(tags);
+  // A hidden digest the same: left in, several of them could fill every place and then be taken out of the answer.
+  const rankable = (list: VectorizeMatch[]) => list.filter(m => {
+    const id = ((m.metadata as any)?.parentId ?? m.id) as string, tags = d1Tags.get(id);
+    return !tags || !leftOut(tags, d1Sources.get(id));
   });
-  const fusedForRerank = notHeld(fusedMatches);
-  const rootFusedForRerank = notHeld(rootFusedMatches);
+  const fusedForRerank = rankable(fusedMatches);
+  const rootFusedForRerank = rankable(rootFusedMatches);
 
   // The traced variant is for explain only: off, recall runs the plain reranker it always ran.
   // intent (5.8/B6): stale_penalty applies only under "current" — profile.intent is the same
@@ -1103,7 +1107,7 @@ export async function recallEntries(
   ])];
   // validity: current: a replaced or ended fact must never be presented as current (5.5); as-of (5.7 item 3) instead keeps what was true at T plus belief candidates (confirmed by as-of.ts's belief batch)
   let d1Filters = asOf === undefined
-    ? ` AND tags NOT LIKE '%"auto-pattern"%' AND tags NOT LIKE '%"auto-insight"%' AND tags NOT LIKE '%"status:deprecated"%' AND (valid_until IS NULL OR valid_until > ?) AND ${NOT_HELD_SQL}`
+    ? ` AND tags NOT LIKE '%"auto-pattern"%' AND tags NOT LIKE '%"auto-insight"%' AND tags NOT LIKE '%"status:deprecated"%' AND (valid_until IS NULL OR valid_until > ?) AND ${NOT_HELD_SQL} AND NOT ${hiddenRetractedSql()}`
     : ` AND tags NOT LIKE '%"auto-pattern"%' AND tags NOT LIKE '%"auto-insight"%' AND ${asOfPredicateSql()} AND ${NOT_HELD_SQL}`;
   const filterBindings: (string | number)[] = asOf === undefined ? [now] : asOfPredicateBindings(asOf);
   if (tag) {
@@ -1378,7 +1382,7 @@ export async function recallEntries(
       // validity: current: candidateSignalById's read has no validity predicate of its own — this is its only current-only check
       const rowValidUntil = (row as { valid_until?: number | null }).valid_until;
       if (rowValidUntil !== null && rowValidUntil !== undefined && Number(rowValidUntil) <= now) continue;
-      if (isHeld(rowTags)) continue;
+      if (leftOut(rowTags, row.source as string)) continue;
       if (tag && !normalizedRowTags.includes(tag.toLowerCase())) continue;
       if (projectFilter && !normalizedRowTags.some(value => projectTags.has(value))) continue;
       if (kind && !rowTags.includes(`kind:${kind}`)) continue;

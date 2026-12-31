@@ -21,9 +21,10 @@ describe("validityReplySuffix", () => {
   it("says how many dependents were flagged", () => {
     expect(validityReplySuffix({ ...NO_VALIDITY_CHANGE, flagged: 1 }, "x", "status")).toBe(" 1 memory built on it was flagged for a check.");
     expect(validityReplySuffix({ ...NO_VALIDITY_CHANGE, flagged: 3 }, "x", "status")).toBe(" 3 memories built on it were flagged for a check.");
+    expect(validityReplySuffix({ ...NO_VALIDITY_CHANGE, flagged: 1, hidden: 1 }, "x", "status")).toBe(" 1 memory built on it was flagged for a check. 1 automatic digest or insight built on it is hidden.");
   });
   it("never uses an em dash", () => {
-    const all = validityReplySuffix({ restored: [one, one], reclosed: [one, one], flagged: 2, unflagged: 1 }, "x", "forget");
+    const all = validityReplySuffix({ restored: [one, one], reclosed: [one, one], flagged: 2, hidden: 2, unflagged: 1 }, "x", "forget");
     expect(all).not.toMatch(/—/);
   });
 });

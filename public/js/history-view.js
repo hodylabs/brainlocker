@@ -10,6 +10,7 @@ const HISTORY_REASON_KEYS = {
   merge: 'reasonMerge',
   replace: 'reasonReplace',
   rollup: 'reasonRollup',
+  rollup_released: 'reasonRollupReleased',
   status: 'reasonStatus',
   due: 'reasonDue',
   mirror: 'reasonMirror',

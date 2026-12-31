@@ -49,7 +49,8 @@ export interface HistoryChangeItem {
   kind: "change";
   seq: number;
   at: number;
-  reason: VersionReason;
+  /** rollup_released: a `rollup` version that took the text out of a summary again. */
+  reason: VersionReason | "rollup_released";
   channel: string;
   client: string | null;
   actor_name: string;
@@ -168,7 +169,8 @@ export async function buildEntryHistoryFromReads(
       kind: "change",
       seq: r.seq,
       at: r.created_at,
-      reason: r.reason,
+      // Its text came out of a summary again (src/compression/retire.ts), not into one.
+      reason: r.reason === "rollup" && meta.released === true ? "rollup_released" : r.reason,
       channel: r.channel,
       client: typeof meta.client === "string" ? meta.client : null,
       ...actorFields(r.actor_id, labelMap, { viewerId: identity.userId }),

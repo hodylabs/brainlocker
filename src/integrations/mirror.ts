@@ -9,7 +9,7 @@ import {
   deleteIntegration,
 } from "../integrations";
 import type { IntegrationProvider, IntegrationRecord, ItemMapEntry, MirrorStore, SyncedItem, SyncOutcome } from "./framework";
-import { ItemMapDeltas, MirrorTargetChangedError, mirrorTargetKey, narrowMirrorLayer, narrowMirrorTeam } from "./framework";
+import { ItemMapDeltas, removedHere, MirrorTargetChangedError, mirrorTargetKey, narrowMirrorLayer, narrowMirrorTeam } from "./framework";
 import { JUST_CHANGED } from "./app-secret";
 import { initializeDatabase } from "../db/init";
 import { forgetEntry } from "../capture/lifecycle";
@@ -101,6 +101,17 @@ export async function syncOnce(env: Env, provider: IntegrationProvider, store: R
   return result;
 }
 
+/** Which of a connection's entries are there, whatever its map says: one can be restored at any time. */
+export async function liveEntries(env: Env, ids: string[]): Promise<Set<string>> {
+  if (!ids.length) return new Set();
+  const { results } = await env.DB.prepare(
+    // scope-exempt: by-id: entries this connector wrote, only whether they are there
+    // validity: any: existence only
+    `SELECT id FROM entries WHERE id IN (SELECT value FROM json_each(?))`,
+  ).bind(JSON.stringify(ids)).all<{ id: string }>();
+  return new Set((results ?? []).map((r) => r.id));
+}
+
 /** The connection is removed: so is what its syncs had written down. */
 export const dropProgress = (env: Env, providerId: string) =>
   env.DB.prepare(`DELETE FROM sign_in_state WHERE (name > ? AND name < ?) OR name = ?`).bind(...progressRange(providerId), syncStarted(providerId)).run();
@@ -145,8 +156,26 @@ export function makeMirrorStore(env: Env, writeCtx: WriteContext = OWNER_WRITE_C
     if (statement) await statement.run();
   };
 
+  /**
+   * Whether an entry that is not there any more went without a person deleting it: past the locker's time to keep notes, or as
+   * the second of two equal notes in a merge. Those come back when the item changes. The trash knows, and after it the last
+   * event: "permanent" when a person deleted it for good, and the trash's own reason when the trash emptied itself, which
+   * decides nothing. Nothing found counts as deleted by a person, which is the one that must hold.
+   */
+  const goneBySystem = async (id: string): Promise<boolean> => {
+    // An item left out for holding a credential never had a memory.
+    if (!id) return true;
+    const row = await env.DB.prepare(
+      // scope-exempt: by-id: the entry this connector wrote, only why it went
+      `SELECT COALESCE((SELECT reason FROM entries_trash WHERE id = ?1),
+         (SELECT json_extract(payload, '$.reason') FROM entry_events WHERE entry_id = ?1 AND event IN ('purged', 'deleted') ORDER BY rowid DESC LIMIT 1)) AS reason`,
+    ).bind(id).first<{ reason: string | null }>();
+    return ["retention", "merged", "mirror", "disconnect"].includes(row?.reason ?? "");
+  };
+
   let savedSensitive = 0;
   const store: MirrorStore & { finish(): Promise<void> } = {
+    liveEntries: (ids) => liveEntries(env, ids),
     /** The sync has saved its map. */
     async finish() {
       if (written.length) await forgetProgress(env, written.splice(0));
@@ -292,7 +321,7 @@ export function makeMirrorStore(env: Env, writeCtx: WriteContext = OWNER_WRITE_C
           // scope-exempt: by-id: the mirrored row this connector wrote
           `SELECT content, tags, source, vector_ids, workspace_id FROM entries WHERE id = ?`
         ).bind(id).first() as Record<string, any> | null;
-        if (!row) return "not_found";
+        if (!row) return (await goneBySystem(id)) ? "not_found" : "removed";
         // The locker the note is in now, which may not be the one new items go to.
         const sensitive = await sensitiveMode(env, row.workspace_id, sensitiveKind);
         if (sensitive === "block") return "skipped";
@@ -433,6 +462,7 @@ export function makeMirrorStore(env: Env, writeCtx: WriteContext = OWNER_WRITE_C
       const before = savedSensitive;
       const result = await store.updateEntry(id, content);
       // Only now, not in the batch with the text: a run that ends before the note is indexed again must do it again.
+      if (item && result === "removed") await writeDown(item, { ...removedHere(id), ...(item.meta ? { meta: item.meta } : {}) });
       if (item && (result === "updated" || result === "skipped")) await writeDown(item, asDone(item, id, result === "skipped", savedSensitive > before));
       return result;
     },

@@ -7,6 +7,7 @@ import { scopeWhereForRead, readScopeWorkspaces, readableWorkspaces, type ScopeC
 import { INDEXABLE_SQL } from "../capture/lifecycle";
 import { isTopicTagSql } from "../compression/eligibility";
 import { PENDING_INSIGHT_SQL } from "../memory/patterns";
+import { hiddenRetractedSql } from "../memory/retracted";
 import { STALE_REVIEW_SQL, STALE_AS_OF } from "../memory/stale";
 import { openLoopSql } from "../memory/loops";
 import { openOutboundSql, openInboundSql, OWED_TO_ME_SQL } from "../commitments/direction";
@@ -496,10 +497,10 @@ export async function readAgentBrief(
   };
 
   const stalePart = async (): Promise<BriefSection> => run(`SELECT id, content, workspace_id, COUNT(*) OVER() AS total FROM entries
-      WHERE ${STALE_INDEXED} AND ${STALE_REVIEW_SQL} AND ${scope.clause} AND ${mine.clause} AND ${NOT_HELD_SQL}
+      WHERE ${STALE_INDEXED} AND ${STALE_REVIEW_SQL} AND ${scope.clause} AND ${mine.clause} AND ${NOT_HELD_SQL} AND NOT ${hiddenRetractedSql()}
       ORDER BY COALESCE(updated_at, created_at) ASC, id ASC LIMIT 2`, 2);
   const insightsPart = async (): Promise<BriefSection> => run(`SELECT id, content, workspace_id, COUNT(*) OVER() AS total FROM entries
-      WHERE ${INSIGHT_INDEXED} AND ${PENDING_INSIGHT_SQL} AND ${scope.clause} AND ${NOT_HELD_SQL}
+      WHERE ${INSIGHT_INDEXED} AND ${PENDING_INSIGHT_SQL} AND ${scope.clause} AND ${NOT_HELD_SQL} AND NOT ${hiddenRetractedSql()}
       ORDER BY created_at DESC, id DESC LIMIT 1`, 1, [], false);
 
   const wants = new Set(opts.parts);

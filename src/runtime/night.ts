@@ -1,6 +1,7 @@
 import type { Env } from "../env";
 import { classifyRecentUnsorted } from "../capture/classify";
 import { COMPRESSION_MAX_TAGS_PER_RUN, runNightlyCompression } from "../compression/nightly";
+import { RETIRE_DIGESTS_NIGHTLY, retireHiddenDigests } from "../compression/retire";
 import { resolveConfig } from "../config";
 import { runFtsMaintenance } from "../db/fts-backfill";
 import { initializeDatabase } from "../db/init";
@@ -72,6 +73,8 @@ const PARTS: Job[] = [
     if (!ok) console.error("when-extraction pass: batch write failed, cursor not advanced (non-fatal)");
   }],
   ["graph pass", async (env, ctx, night) => { night.counts.linksInferred = (await runGraphPass(env, ctx, night.slice, some(night, GRAPH_PASS_BACKFILL_LIMIT))).inserted; }],
+  // Before the digests: what it frees can go into one the same night.
+  ["retiring hidden digests", (env, _ctx, night) => retireHiddenDigests(env, night.slice, some(night, RETIRE_DIGESTS_NIGHTLY))],
   ["nightly compression", async (env, ctx, night) => { night.counts.digestsWritten = (await runNightlyCompression(env, ctx, night.slice, some(night, COMPRESSION_MAX_TAGS_PER_RUN))).digestsWritten; }],
   // For all lockers, not only tonight's: a person who saves two notes that disagree should not wait for their locker's turn.
   ["notes that may disagree", (env, _ctx, night) => checkQueuedPairs(env, some(night, CONTRADICTIONS_PER_NIGHT)),

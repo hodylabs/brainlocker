@@ -18,16 +18,17 @@ import { upsertEntryVectors, deleteStaleVectors, discardUpload, savedForLater } 
 import { isVectorizeUnavailable } from "../vectorize/health";
 import { resolveConfig, type Config } from "../config";
 import { getStatus } from "./status";
+import { digestIsThere, digestMarkOf, isHiddenRetracted } from "./retracted";
 import { isHeld } from "../quarantine/tags";
-import { normalizeTagList } from "../tags/system";
+import { normalizeTagList, USER_EDITED_TAG } from "../tags/system";
 import { Params } from "./params";
 import { chunkText } from "../text/chunk";
 import { auditValidity, outcomeOf, retractionHook, unretractionHook, type ValidityOutcome } from "./validity";
 import { standingTouched } from "../standing/cache";
 import { isChildSql } from "../family/sql";
 
-/** merged: a locker merge found the same note in the other locker (src/moves/drain.ts). */
-export type TrashReason = "forget" | "mirror" | "disconnect" | "retention" | "merged";
+/** merged: a locker merge found the same note in the other locker (src/moves/drain.ts). retracted: a digest built on a memory that was wrong (src/compression/retire.ts). */
+export type TrashReason = "forget" | "mirror" | "disconnect" | "retention" | "merged" | "retracted";
 
 /** Exact bytes a trash insert would write for one entry, read in the same statement as its vector ids. */
 export interface TrashSizes {
@@ -696,7 +697,15 @@ export async function restoreEntry(
   const row = JSON.parse(trashed.row_json) as Record<string, unknown>;
   // Codex review class B (T-0089.4.2): normalized here too, defensively — a row trashed before
   // this normalization landed could still carry a stray leading/trailing space on a reserved tag.
-  const tags: string[] = normalizeTagList((() => { try { return JSON.parse(String(row.tags ?? "[]")); } catch { return []; } })());
+  const stored: string[] = normalizeTagList((() => { try { return JSON.parse(String(row.tags ?? "[]")); } catch { return []; } })());
+  // The digest it was in is gone: it comes back as an ordinary note. Its text stays, mark and all, because the versions before it
+  // are kept as a length of this text and no version is written here.
+  const mark = await digestMarkOf(env, trashed.id, trashed.content, stored);
+  const lost = mark !== null && !await digestIsThere(env, trashed.workspace_id, mark.digestId);
+  // A summary that was hidden for a wrong source: whoever takes it back out wants it, so it is theirs now, and the night leaves it.
+  const wanted = isHiddenRetracted(stored, String(row.source ?? ""));
+  const tagsWhen = (free: boolean) => [...stored.filter(t => !(free && t === "rolled-up")), ...(wanted ? [USER_EDITED_TAG] : [])];
+  const tags = tagsWhen(lost);
   const deprecated = getStatus(tags) === "deprecated";
   // Codex review class A (T-0089.4.2): a held row must never be embedded, restore included — the
   // one gate every embed-or-upsert site for a row's real content routes through.
@@ -727,7 +736,14 @@ export async function restoreEntry(
   const confirmed = await refuseSensitive(env, trashed.workspace_id, findSensitive(trashed.content, tags, source), change.confirmSensitive, "restore");
   const writeCtx = { workspaceId: trashed.workspace_id, actorId: trashed.actor_id };
   // Before the upload, so that nothing is read between that and the write.
-  const { names, exprs } = restoreColumnsSql("t", writableLabel(cfg, row.when_label) === null || await labelIsSensitive(env, trashed.workspace_id, row.when_label) ? ["when_label"] : []);
+  const insertP = new Params();
+  // Asked by the write itself: the night can take the digest away after the read above.
+  const tagsSql = mark
+    // scope-checked: pinned to the locker of the trash row the caller was allowed to restore
+    // validity: any: whether that digest is still in the note's own locker, existence only
+    ? `CASE WHEN EXISTS (SELECT 1 FROM entries d WHERE d.id = ${insertP.add(mark.digestId)} AND d.workspace_id = t.workspace_id) THEN ${insertP.add(JSON.stringify(tagsWhen(false)))} ELSE ${insertP.add(JSON.stringify(tagsWhen(true)))} END`
+    : wanted ? insertP.add(JSON.stringify(tags)) : null;
+  const { names, exprs } = restoreColumnsSql("t", writableLabel(cfg, row.when_label) === null || await labelIsSensitive(env, trashed.workspace_id, row.when_label) ? ["when_label"] : [], tagsSql ? { tags: tagsSql } : {});
   let vectorIds: string[] = [];
   if (!deprecated && !heldRow) {
     try {
@@ -754,7 +770,6 @@ export async function restoreEntry(
   // would then restore (and delete) THEIR trash row under THIS caller's authorization. Nonce, not
   // rowid: SQLite can reuse a rowid too, on the same millisecond a fast enough race hits, which
   // rowid + deleted_at alone cannot rule out.
-  const insertP = new Params();
   const insertId = insertP.add(trashed.id);
   const insertNonce = insertP.add(trashed.nonce);
   // Its locker too: a merge may have taken the trash row along since, and the checks above were for the one it was in.

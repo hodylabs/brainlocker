@@ -15,6 +15,7 @@ import { runLlm } from "../lib/ai-budget";
 import { parseTags } from "../insight/candidates";
 import { MACHINE_TAGS } from "../insight/eligibility";
 import { excludeHeld } from "../quarantine/tags";
+import { isHiddenRetracted } from "../memory/retracted";
 import { isCapsuleTag, PROJECT_TAG_PREFIX } from "../tags/system";
 import { nearestParents } from "../vectorize/parents";
 import { queryVectorizeScoped, singleWorkspaceFilter } from "../vectorize/scope";
@@ -156,14 +157,16 @@ export async function checkDuplicateAndContradiction(
     // Scoped, not by-id-exempt: see the comment on the candidate prompt below.
     // validity: current: superseded rows are dropped in JS below, from the candidates and from the duplicate verdict
     const { results } = await env.DB.prepare(
-      `SELECT id, content, tags, valid_until, created_at FROM entries WHERE id IN (${placeholders}) AND +workspace_id = ?`
-    ).bind(...readIds, writerWorkspaceId).all() as { results: { id: string; content: string; tags: string; valid_until: number | null; created_at: number }[] };
+      `SELECT id, content, tags, valid_until, created_at, source FROM entries WHERE id IN (${placeholders}) AND +workspace_id = ?`
+    ).bind(...readIds, writerWorkspaceId).all() as { results: { id: string; content: string; tags: string; source: string; valid_until: number | null; created_at: number }[] };
     // Codex review class E (T-0089.4.2): Vectorize's stale vector for a row held AFTER it was
     // embedded can still surface here as a "match" — this read is what actually keeps a held
     // neighbor's content out of the merge/contradiction prompt below, not the vector query.
     for (const r of results ?? []) readable.add(r.id);
     for (const r of excludeHeld(results ?? [])) {
       if (r.valid_until !== null && r.valid_until !== undefined && r.valid_until <= now) superseded.add(r.id);
+      // A digest hidden for what it was built on: nobody sees it, so it may not stop or take in a new note either.
+      else if (isHiddenRetracted(parseTags(r.tags), r.source)) superseded.add(r.id);
       else if (!opts.digestTags || !r.tags.includes('"synthesized"') || opts.digestTags.every(tag => r.tags.includes(JSON.stringify(tag)))) {
         candidateRows.push({ id: r.id, content: r.content });
         const score = neighborScores.get(r.id) ?? 0;

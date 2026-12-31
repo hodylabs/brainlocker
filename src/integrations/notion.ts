@@ -9,7 +9,7 @@
 
 import { JUST_CHANGED, tokenOf } from "./app-secret";
 import type { IntegrationEnv, IntegrationProvider, ItemMapEntry, MirrorStore, SyncOutcome } from "./framework";
-import { countSkippedItems, ItemMapDeltas, loadIntegration, updateIntegration } from "./framework";
+import { countSkippedItems, ItemMapDeltas, itemsLeftAlone, loadIntegration, removedHere, updateIntegration } from "./framework";
 
 // ─── API client ───────────────────────────────────────────────────────────────
 
@@ -249,14 +249,16 @@ async function runNotionSync(env: IntegrationEnv, store: MirrorStore): Promise<S
   }
 
   const plan = computeSyncPlan(pages, record.itemMap, complete);
-  const batch = plan.changed.slice(0, SYNC_PAGE_BATCH);
+  const left = await itemsLeftAlone(record.itemMap, store);
+  const changed = plan.changed.filter((page) => !left.has(page.id));
+  const batch = changed.slice(0, SYNC_PAGE_BATCH);
 
   // `record` is only the read snapshot (credentials, plan input). Writes are
   // deltas, applied to a freshly read record at save time (#348); in-batch
   // lookups go through the deltas so they see this run's earlier work.
   const delta = new ItemMapDeltas(record.itemMap);
 
-  let created = 0, updated = 0, failed = 0, skipped = 0;
+  let created = 0, updated = 0, failed = 0, skipped = 0, removed = 0;
   for (const page of batch) {
     const item = { key: page.id, version: page.lastEdited };
     try {
@@ -268,12 +270,15 @@ async function runNotionSync(env: IntegrationEnv, store: MirrorStore): Promise<S
         // "skipped": the new text holds a credential. The version is recorded all the same, so it is not retried every sync.
         delta.put(page.id, { entryId: existing!.entryId, version: page.lastEdited, ...(result === "skipped" ? { skipped: true as const } : {}) });
         if (result === "updated") updated++; else skipped++;
+      } else if (result === "removed") {
+        delta.put(page.id, removedHere(existing!.entryId));
+        removed++;
       } else if (result === "busy") {
         // Still live, just lost every compare-and-set: leave the item map untouched so the
         // next sync retries this same page rather than duplicating it (round 2 adversary).
         failed++;
       } else {
-        // New page — or its mirror was deleted out-of-band; (re-)create it.
+        // New page, or its mirror went without a person deleting it; (re-)create it.
         const entryId = await store.createEntry(content, [notionProvider.id], notionProvider.id, item);
         // "" is a page whose text holds a credential: recorded with no entry, so it waits for an edit.
         delta.put(page.id, { entryId, version: page.lastEdited });
@@ -319,9 +324,10 @@ async function runNotionSync(env: IntegrationEnv, store: MirrorStore): Promise<S
     updated,
     deleted,
     failed,
+    ...(removed ? { removed } : {}),
     ...(skipped ? { skipped } : {}),
     ...(savedSensitive ? { savedSensitive } : {}),
-    remaining: plan.changed.length - batch.length,
+    remaining: changed.length - batch.length,
     total: pages.filter(p => !p.archived).length,
   };
 }

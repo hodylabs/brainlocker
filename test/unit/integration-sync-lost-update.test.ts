@@ -65,7 +65,7 @@ async function flipLayerToCompany(kv: KVNamespace, provider: string) {
 const store = () => ({
   createEntry: vi.fn().mockResolvedValue("entry-1"),
   updateEntry: vi.fn().mockResolvedValue(true),
-  deleteEntry: vi.fn().mockResolvedValue(undefined),
+  deleteEntry: vi.fn().mockResolvedValue(undefined), liveEntries: async () => new Set<string>(),
 });
 
 afterEach(() => vi.unstubAllGlobals());

@@ -892,7 +892,7 @@ describe("makeCalendarProvider sync (happy path)", () => {
         return "entry-fake-1";
       }),
       updateEntry: vi.fn().mockResolvedValue(true),
-      deleteEntry: vi.fn().mockResolvedValue(undefined),
+      deleteEntry: vi.fn().mockResolvedValue(undefined), liveEntries: async () => new Set<string>(),
     };
 
     const provider = makeCalendarProvider({

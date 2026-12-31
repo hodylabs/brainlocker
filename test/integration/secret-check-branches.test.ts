@@ -196,7 +196,7 @@ describe("sync providers record a skipped item and do not try it again", () => {
   const stubStore = (create: string, update: "updated" | "skipped") => ({
     createEntry: vi.fn(async () => create),
     updateEntry: vi.fn(async () => update),
-    deleteEntry: vi.fn(async () => undefined),
+    deleteEntry: vi.fn(async () => undefined), liveEntries: async () => new Set<string>(),
   }) satisfies MirrorStore;
 
   const record = (provider: string, over: Partial<IntegrationRecord> = {}): IntegrationRecord => ({

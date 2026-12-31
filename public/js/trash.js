@@ -66,6 +66,7 @@ function trashWhoLine(item) {
   if (item.reason === 'mirror') return t('trash.removedBySync', { date, provider: providerName(item.source) || '' });
   if (item.reason === 'disconnect') return t('trash.removedByDisconnect', { date, provider: providerName(item.source) || '' });
   if (item.reason === 'retention') return t('trash.removedByRetention', { date });
+  if (item.reason === 'retracted') return t('trash.removedByRetracted', { date });
   if (item.reason === 'merged') return t('trash.removedByMerge', { date });
   if (item.channel === 'mcp') {
     return item.client ? t('trash.deletedByClient', { date, client: item.client }) : t('trash.deletedByAgent', { date });

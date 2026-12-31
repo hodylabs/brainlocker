@@ -12,9 +12,10 @@ import type { Config } from "../config";
 import { childHistorySql } from "../family/sql";
 import { keptNoteSql } from "../hold/condition";
 import type { MemoryStatus } from "./status";
-import { zonedTimeMs } from "../when/timezone";
+import { msFromOffsetIso, zonedTimeMs } from "../when/timezone";
 import { edgeEndpointsReadableSql } from "../graph/edges";
 import { RETRACTED_SOURCE_TAG } from "../tags/system";
+import { hiddenRetractedSql } from "./retracted";
 
 export { RETRACTED_SOURCE_TAG };
 import { buildDerivedSnapshot, changesOf, LOCKER_OPEN, Params, pruneStatement, snapshotStatement } from "./versions";
@@ -218,7 +219,8 @@ export const wroteVersion = (nonce: string): LandedGuard => (p) =>
   `EXISTS (SELECT 1 FROM entry_versions ov WHERE ov.entry_id = x.id AND json_extract(ov.meta, '$.nonce') = ${p.add(nonce)})`;
 export interface ValidityChange { id: string; preview: string; by: string; until: number | null }
 /** A memory built on a retracted one (T-0089.2.4 cascade), flagged or unflagged by a hook. */
-export interface DependentChange { id: string; by: string; demoted: boolean }
+/** `hidden`: readers now leave it out (memory/retracted.ts). */
+export interface DependentChange { id: string; by: string; demoted: boolean; hidden: boolean }
 /** What one hook changed, read back from its batch results. */
 export interface HookResult { restored: ValidityChange[]; reclosed: ValidityChange[]; flagged: DependentChange[]; unflagged: DependentChange[] }
 export interface ValidityHook {
@@ -244,9 +246,21 @@ const authorized = (pairs: string, x: string) =>
   `EXISTS (SELECT 1 FROM json_each(${pairs}) k WHERE json_extract(k.value, '$[0]') = ${x}.id AND json_extract(k.value, '$[1]') = ${x}.workspace_id)`;
 const ids = (pairs: string) => `(SELECT json_extract(k.value, '$[0]') FROM json_each(${pairs}) k)`;
 
-/** The digest a source's "[Digest: <id>]" marker names (compression/digest.ts rolledUpStatements), or NULL. */
-const digestOf = (x: string) =>
-  `CASE WHEN instr(${x}.content, '[Digest: ') > 0 THEN substr(${x}.content, instr(${x}.content, '[Digest: ') + 9, instr(substr(${x}.content, instr(${x}.content, '[Digest: ') + 9), ']') - 1) END`;
+const DIGEST_MARK = `char(10, 10) || '[Digest: '`;
+/** The digest the pipeline wrote down for `x` when it put it in one (rolledUpStatements), or NULL when that version is gone. */
+export const recordedDigestSql = (x: string) =>
+  // scope-exempt: by-id: versions of a row the enclosing statement already pinned
+  `(SELECT json_extract(v.meta, '$.digestId') FROM entry_versions v WHERE v.entry_id = ${x}.id AND v.reason = 'rollup' AND json_extract(v.meta, '$.released') IS NULL ORDER BY v.seq DESC LIMIT 1)`;
+/**
+ * The digest the source `x` (tagged `rolled-up`) is in, or NULL: the one written down, because anybody who can write in the text
+ * can also write a marker. Without that version the last marker counts. digestMarkOf (retracted.ts) says the same.
+ * Kept shallow: it stands deep inside other statements, and D1 refuses one of more than 100 levels.
+ * shortcut: the 50th marker when a text holds more, so that no text makes this slow.
+ */
+export const digestOf = (x: string) =>
+  `COALESCE(${recordedDigestSql(x)}, (WITH RECURSIVE m(n, rest) AS (SELECT 0, ${x}.content
+     UNION ALL SELECT n + 1, substr(rest, instr(rest, ${DIGEST_MARK}) + 11) FROM m WHERE n < 50 AND instr(rest, ${DIGEST_MARK}))
+     SELECT substr(rest, 1, instr(rest, ']') - 1) FROM m WHERE n ORDER BY n DESC LIMIT 1))`;
 /** Memories built on the retracted rows: insights drawn from them, memories caused by them, their digests. */
 const dependentsOf = (pairs: string) =>
   // scope-exempt: by-id: dependents of the caller's authorized rows; each statement pins the workspace
@@ -277,8 +291,8 @@ function readChanged(results: D1Result[], index: number): ValidityChange[] {
   return rows.map(r => ({ id: r.id, preview: r.preview ?? "", by: r.by_id ?? "", until: r.until_ms ?? null }));
 }
 function readDependents(results: D1Result[], index: number): DependentChange[] {
-  const rows = (results[index]?.results ?? []) as { id: string; by_id: string | null; demoted: number | null }[];
-  return rows.map(r => ({ id: r.id, by: r.by_id ?? "", demoted: r.demoted === 1 }));
+  const rows = (results[index]?.results ?? []) as { id: string; by_id: string | null; demoted: number | null; hidden: number | null }[];
+  return rows.map(r => ({ id: r.id, by: r.by_id ?? "", demoted: r.demoted === 1, hidden: r.hidden === 1 }));
 }
 
 /**
@@ -389,7 +403,7 @@ function flagStatements(env: Env, pairsJson: string, landed: LandedGuard, change
          WHEN e.tags LIKE '%"${RETRACTED_SOURCE_TAG}"%' THEN e.tags
          ELSE ${flagged} END
      WHERE e.id IN ${dependentsOf(pairs)} AND json_extract(${NEWEST_META("e")}, '$.nonce') = ${up.add(nonce)}
-     RETURNING id, json_extract(${NEWEST_META("entries")}, '$.retracted') AS by_id, json_extract(${NEWEST_META("entries")}, '$.demoted') AS demoted`;
+     RETURNING id, json_extract(${NEWEST_META("entries")}, '$.retracted') AS by_id, json_extract(${NEWEST_META("entries")}, '$.demoted') AS demoted, ${hiddenRetractedSql()} AS hidden`;
   return [
     env.DB.prepare(snapshot.sql).bind(...snapshot.bindings),
     env.DB.prepare(updateSql).bind(...up.values()),
@@ -475,7 +489,7 @@ function unflagStatements(env: Env, pairsJson: string, landed: LandedGuard, chan
          SELECT value FROM json_each(e.tags) WHERE value <> '${RETRACTED_SOURCE_TAG}' AND NOT (${restoreStatus} AND value LIKE 'status:%')
          UNION ALL SELECT ${priorStatus} WHERE ${restoreStatus} AND ${priorStatus} IS NOT NULL))
      WHERE e.id IN ${dependentsOf(pairs)} AND json_extract(${NEWEST_META("e")}, '$.nonce') = ${up.add(nonce)}
-     RETURNING id, json_extract(${NEWEST_META("entries")}, '$.by') AS by_id, 0 AS demoted`;
+     RETURNING id, json_extract(${NEWEST_META("entries")}, '$.by') AS by_id, 0 AS demoted, 0 AS hidden`;
   return [
     env.DB.prepare(snapshot.sql).bind(...snapshot.bindings),
     env.DB.prepare(updateSql).bind(...up.values()),
@@ -511,13 +525,14 @@ export async function auditValidity(env: Env, change: ChangeContext, ...hooks: H
 }
 
 /** Result field every retraction entry point returns (spec 14 5.6). */
-export interface ValidityOutcome { restored: { id: string; preview: string }[]; reclosed: { id: string; preview: string }[]; flagged: number; unflagged: number }
-export const NO_VALIDITY_CHANGE: ValidityOutcome = { restored: [], reclosed: [], flagged: 0, unflagged: 0 };
+export interface ValidityOutcome { restored: { id: string; preview: string }[]; reclosed: { id: string; preview: string }[]; flagged: number; /** Of the flagged ones, those readers now leave out. */ hidden: number; unflagged: number }
+export const NO_VALIDITY_CHANGE: ValidityOutcome = { restored: [], reclosed: [], flagged: 0, hidden: 0, unflagged: 0 };
 export function outcomeOf(...hooks: HookResult[]): ValidityOutcome {
   return {
     restored: hooks.flatMap(h => h.restored.map(c => ({ id: c.id, preview: c.preview }))),
     reclosed: hooks.flatMap(h => h.reclosed.map(c => ({ id: c.id, preview: c.preview }))),
     flagged: hooks.reduce((n, h) => n + h.flagged.length, 0),
+    hidden: hooks.reduce((n, h) => n + h.flagged.filter(d => d.hidden).length, 0),
     unflagged: hooks.reduce((n, h) => n + h.unflagged.length, 0),
   };
 }
@@ -538,6 +553,8 @@ export function validityReplySuffix(v: ValidityOutcome, subject: string, kind: "
   else if (v.reclosed.length > 1) text += ` Memories ${v.reclosed.map(r => r.id).join(", ")} are replaced by ${subject} again.`;
   if (v.flagged === 1) text += " 1 memory built on it was flagged for a check.";
   else if (v.flagged > 1) text += ` ${v.flagged} memories built on it were flagged for a check.`;
+  if (v.hidden === 1) text += " 1 automatic digest or insight built on it is hidden.";
+  else if (v.hidden > 1) text += ` ${v.hidden} automatic digests or insights built on it are hidden.`;
   return text;
 }
 
@@ -717,7 +734,6 @@ export function updateValidityReply(id: string, r: Extract<UpdateValidityResult,
 const FUTURE_ERROR = "That date is in the future. Use when for plans and deadlines; valid dates are for what has already happened.";
 const PARSE_ERROR = "Use a date like 2026-06-15, a month like 2026-06, or a year like 2026.";
 const PERIOD_RE = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/;
-const OFFSET_DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
 const BARE_DATETIME_RE = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/;
 
 /** The calendar date `ms` falls on in `timezone`. */
@@ -758,11 +774,10 @@ export function parseValidityDate(raw: string, now: number, timezone: string, bo
     const [y, m0, d, h, mi, sec] = [Number(bare[1]), Number(bare[2]) - 1, Number(bare[3]), Number(bare[4]), Number(bare[5]), Number(bare[6] ?? 0)];
     if (!validDay(y, m0, d) || h > 23 || mi > 59 || sec > 59) return { error: PARSE_ERROR };
     start = end = zonedTimeMs(y, m0, d, h, mi, sec, timezone);
-  } else if (OFFSET_DATETIME_RE.test(s)) {
-    start = end = Date.parse(s);
-    if (Number.isNaN(start)) return { error: PARSE_ERROR };
   } else {
-    return { error: PARSE_ERROR };
+    const at = msFromOffsetIso(s);
+    if (at === null) return { error: PARSE_ERROR };
+    start = end = at;
   }
   if (start > endOfToday) return { error: FUTURE_ERROR };
   return bound === "start" ? start : Math.min(end, endOfToday);

@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Installs, upgrades, checks or removes the Brain Locker hooks in Codex CLI's
-  user hooks file (%USERPROFILE%\.codex\hooks.json).
+  user hooks file (%CODEX_HOME%\hooks.json, by default %USERPROFILE%\.codex\hooks.json).
 
 .DESCRIPTION
   The PowerShell mirror of install.sh, for Windows machines without Git Bash.
@@ -57,7 +57,7 @@ function Stop-WithError {
 
 $HooksDir = $PSScriptRoot
 $HomeDir = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
-$HooksFile = if ($env:CODEX_HOOKS_FILE) { $env:CODEX_HOOKS_FILE } else { Join-Path $HomeDir ".codex/hooks.json" }
+$HooksFile = if ($env:CODEX_HOOKS_FILE) { $env:CODEX_HOOKS_FILE } elseif ($env:CODEX_HOME) { Join-Path $env:CODEX_HOME "hooks.json" } else { Join-Path $HomeDir ".codex/hooks.json" }
 $ConfigDir = Join-Path $HomeDir ".config/brainlocker"
 $ConfigFile = Join-Path $ConfigDir "config.json"
 # BRAINLOCKER_NODE: absolute path to node.exe, for a computer where node is

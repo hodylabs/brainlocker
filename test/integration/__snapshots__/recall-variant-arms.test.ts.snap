@@ -88,7 +88,7 @@ exports[`internal.variant.arms > matches the unmodified SQL, top-k IDs, and stab
         AND s.workspace_id = entries.workspace_id
         AND COALESCE(s.valid_from, s.created_at) = entries.valid_until
       ORDER BY s.created_at DESC LIMIT 1) END AS superseded_by_json
-         FROM entries WHERE id IN (?) AND tags NOT LIKE '%"auto-pattern"%' AND tags NOT LIKE '%"auto-insight"%' AND tags NOT LIKE '%"status:deprecated"%' AND (valid_until IS NULL OR valid_until > ?) AND tags NOT LIKE '%"quarantine:instruction"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:hidden"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:burst"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:capsule"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:too\\_long"%' ESCAPE '\\'",
+         FROM entries WHERE id IN (?) AND tags NOT LIKE '%"auto-pattern"%' AND tags NOT LIKE '%"auto-insight"%' AND tags NOT LIKE '%"status:deprecated"%' AND (valid_until IS NULL OR valid_until > ?) AND tags NOT LIKE '%"quarantine:instruction"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:hidden"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:burst"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:capsule"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:too\\_long"%' ESCAPE '\\' AND NOT (source = 'system' AND tags LIKE '%"retracted-source"%' AND (tags LIKE '%"synthesized"%' OR tags LIKE '%"auto-insight"%') AND tags NOT LIKE '%"user-edited"%' AND tags NOT LIKE '%"status:canonical"%')",
     "UPDATE entries SET recall_count = recall_count + 1 WHERE id IN (?)",
   ],
 }
@@ -184,7 +184,7 @@ exports[`internal.variant.arms > matches the unmodified SQL, top-k IDs, and stab
         AND s.workspace_id = entries.workspace_id
         AND COALESCE(s.valid_from, s.created_at) = entries.valid_until
       ORDER BY s.created_at DESC LIMIT 1) END AS superseded_by_json
-         FROM entries WHERE id IN (?) AND tags NOT LIKE '%"auto-pattern"%' AND tags NOT LIKE '%"auto-insight"%' AND tags NOT LIKE '%"status:deprecated"%' AND (valid_until IS NULL OR valid_until > ?) AND tags NOT LIKE '%"quarantine:instruction"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:hidden"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:burst"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:capsule"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:too\\_long"%' ESCAPE '\\'",
+         FROM entries WHERE id IN (?) AND tags NOT LIKE '%"auto-pattern"%' AND tags NOT LIKE '%"auto-insight"%' AND tags NOT LIKE '%"status:deprecated"%' AND (valid_until IS NULL OR valid_until > ?) AND tags NOT LIKE '%"quarantine:instruction"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:hidden"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:burst"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:capsule"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:too\\_long"%' ESCAPE '\\' AND NOT (source = 'system' AND tags LIKE '%"retracted-source"%' AND (tags LIKE '%"synthesized"%' OR tags LIKE '%"auto-insight"%') AND tags NOT LIKE '%"user-edited"%' AND tags NOT LIKE '%"status:canonical"%')",
     "UPDATE entries SET recall_count = recall_count + 1 WHERE id IN (?)",
   ],
 }
@@ -284,7 +284,7 @@ exports[`internal.variant.arms > matches the unmodified SQL, top-k IDs, and stab
         AND s.workspace_id = entries.workspace_id
         AND COALESCE(s.valid_from, s.created_at) = entries.valid_until
       ORDER BY s.created_at DESC LIMIT 1) END AS superseded_by_json
-         FROM entries WHERE id IN (?, ?) AND tags NOT LIKE '%"auto-pattern"%' AND tags NOT LIKE '%"auto-insight"%' AND tags NOT LIKE '%"status:deprecated"%' AND (valid_until IS NULL OR valid_until > ?) AND tags NOT LIKE '%"quarantine:instruction"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:hidden"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:burst"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:capsule"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:too\\_long"%' ESCAPE '\\'",
+         FROM entries WHERE id IN (?, ?) AND tags NOT LIKE '%"auto-pattern"%' AND tags NOT LIKE '%"auto-insight"%' AND tags NOT LIKE '%"status:deprecated"%' AND (valid_until IS NULL OR valid_until > ?) AND tags NOT LIKE '%"quarantine:instruction"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:hidden"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:burst"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:capsule"%' ESCAPE '\\' AND tags NOT LIKE '%"quarantine:too\\_long"%' ESCAPE '\\' AND NOT (source = 'system' AND tags LIKE '%"retracted-source"%' AND (tags LIKE '%"synthesized"%' OR tags LIKE '%"auto-insight"%') AND tags NOT LIKE '%"user-edited"%' AND tags NOT LIKE '%"status:canonical"%')",
     "UPDATE entries SET recall_count = recall_count + 1 WHERE id IN (?, ?)",
   ],
 }
