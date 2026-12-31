@@ -382,7 +382,8 @@ describe("nightly cron D1 subrequest cost", () => {
     // deletes it at the end (src/runtime/night.ts), so that an ended night goes on in the hourly runs.
     // MOVED 40 -> 41: one KV read, whether the check for notes that may disagree is on (src/runtime/night.ts).
     // MOVED 41 -> 42: one read of the vectors that wait for the index to show them (src/vectorize/batch.ts).
-    expect(statements.length).toBe(42);
+    // MOVED 42 -> 43: one read, whether the license renews by itself (src/license/renew.ts).
+    expect(statements.length).toBe(43);
   });
 
   it("keeps a sweep night (the weekly dangling-edge sweep runs) inside the free-plan D1 budget", async () => {
@@ -420,7 +421,8 @@ describe("nightly cron D1 subrequest cost", () => {
     // deletes it at the end (src/runtime/night.ts), so that an ended night goes on in the hourly runs.
     // MOVED 41 -> 42: one KV read, whether the check for notes that may disagree is on (src/runtime/night.ts).
     // MOVED 42 -> 43: one read of the vectors that wait for the index to show them (src/vectorize/batch.ts).
-    expect(statements.length).toBe(43);
+    // MOVED 43 -> 44: one read, whether the license renews by itself (src/license/renew.ts).
+    expect(statements.length).toBe(44);
   });
 
   // The other FTS night shape: ready already latched, so the backfill is
@@ -477,7 +479,8 @@ describe("nightly cron D1 subrequest cost", () => {
     // deletes it at the end (src/runtime/night.ts), so that an ended night goes on in the hourly runs.
     // MOVED 42 -> 43: one KV read, whether the check for notes that may disagree is on (src/runtime/night.ts).
     // MOVED 43 -> 44: one read of the vectors that wait for the index to show them (src/vectorize/batch.ts).
-    expect(statements.length).toBe(44);
+    // MOVED 44 -> 45: one read, whether the license renews by itself (src/license/renew.ts).
+    expect(statements.length).toBe(45);
   });
 
   it("pins the pending-delete drain's worst night: one list, then at most VECTORIZE_PENDING_DELETE_KEYS_PER_DRAIN keys", async () => {

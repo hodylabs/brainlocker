@@ -32,7 +32,7 @@ Your notes are in your own Cloudflare account, or in the account of whoever runs
 
 - **Connected apps:** Brain Locker contacts only the services an admin connected, and only reads from them.
 - **Your browser** looks for a new version at GitHub. No notes are sent with that. These help pages load nothing from elsewhere.
-- **The license of a company** is checked here, in your own Brain Locker. Nothing about it is sent to us or anybody else. See [What we learn about you](license.md#what-we-learn-about-you).
+- **The license of a company** is checked here, in your own Brain Locker. Nothing about it is sent to us or anybody else, unless an admin turns on [Renew by itself](license.md#renew-by-itself). Then the license text is sent to us around the renewal, to fetch the next one. See [What we learn about you](license.md#what-we-learn-about-you).
 - **Company sign-in**, if the owner set it up, sends you to that company's sign-in page, and Brain Locker checks the answer with it.
 - **Notifications** on your device travel through the maker of your browser. You can hide the text of notes in them, in **Settings > Notifications**.
 - **Emails** go through the email service the owner chose, if any. They never hold a note.

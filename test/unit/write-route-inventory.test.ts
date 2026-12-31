@@ -60,7 +60,7 @@ const EXEMPT: Record<string, string> = {
   ].map(route => [route, "Family Controls: a way of its own into a child's My Locker, for a signed-in parent; never a shared locker (family.test.ts, family-privacy.test.ts)"])),
   "GET /access-log": "who read or searched, for the owner and admins; no note's text (access-log.test.ts)",
   "GET /license": "whether a license is needed and which one is here, for the owner and admins; no memory (license.test.ts)",
-  "PUT /license": "the owner or an admin enters the license; changes no memory (license.test.ts)",
+  "PUT /license": "the owner or an admin enters the license, or switches that it renews by itself; changes no memory (license.test.ts, license-renew.test.ts)",
   "GET /holds": "the legal holds, for the owner and admins; no note's text (legal-hold.test.ts)",
   "GET /team/lockers/all": "names, people and state of every shared locker, for the owner in the dashboard (all-lockers.test.ts)",
   "GET /retention": "how long each shared locker keeps its notes, for the owner and admins (retention.test.ts)", "GET /retention/preview": "how many notes would go: a count, for the owner (retention.test.ts)",

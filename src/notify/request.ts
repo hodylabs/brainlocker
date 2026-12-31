@@ -12,6 +12,23 @@ export function resultOf(status: number | null): SendResult {
   return { ok: false, retry: status === 429 || status >= 500, error: `HTTP ${status}` };
 }
 
+/** The answer as JSON, or null when it is something else, too long, or cut off. */
+export async function readJson(res: Response, maxBytes = 256 * 1024): Promise<any> {
+  const reader = res.body?.getReader();
+  if (!reader) return null;
+  const decoder = new TextDecoder();
+  let body = "";
+  let bytes = 0;
+  try {
+    for (let part = await reader.read(); !part.done; part = await reader.read()) {
+      bytes += part.value.byteLength;
+      if (bytes > maxBytes) { await reader.cancel(); return null; }
+      body += decoder.decode(part.value, { stream: true });
+    }
+    return JSON.parse(body + decoder.decode());
+  } catch { return null; }
+}
+
 /** Names reserved for, or habitually used on, private networks, and public services that answer with whatever private address the name spells. */
 const INSIDE_NAME = /(^|\.)(localhost|local|internal|intranet|private|corp|home|lan|localdomain|home\.arpa|test|invalid|onion|nip\.io|sslip\.io|xip\.io|localtest\.me|lvh\.me)$/;
 

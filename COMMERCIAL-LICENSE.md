@@ -31,8 +31,8 @@ It does not allow you to sell Brain Locker, to offer it to others as a service, 
 ## How it works
 
 1. Your Brain Locker shows its **deployment ID** in the settings. We need it to make the license.
-2. You get a license text by email, and enter it in Brain Locker.
-3. Brain Locker checks it by itself. It sends nothing to us, and we do not see your notes or how many people you are.
+2. You buy at [buy.brainlocker.dev](https://buy.brainlocker.dev). Your license text is shown right after you pay, on a page to bookmark. That page always shows the newest one. We do not email it.
+3. You enter the text in Brain Locker, which checks it by itself. It sends nothing to us, unless you turn on "Renew by itself": then it sends us the license text it has around the renewal, to fetch the next one. We never see your notes or how many people you are.
 
 ## If you have to redo the deployment
 
@@ -50,4 +50,4 @@ Versions 0.2.0 to 0.5.1 were given out under the GNU AGPL, version 3. Copies of 
 
 ## Buy or ask
 
-Write to [licensing@brainlocker.dev](mailto:licensing@brainlocker.dev) with the name of your company and the deployment ID. We send you a payment link, and then the license. The [terms of sale](https://brainlocker.dev/terms-of-sale) apply. Questions go to the same address.
+Buy a yearly license at [buy.brainlocker.dev](https://buy.brainlocker.dev) with the name of your company and the deployment ID. It is $299 a year, and tax is added. The sale goes through Link, a service of Stripe. The [terms of sale](https://brainlocker.dev/terms-of-sale) apply. Lifetime licenses are not sold online. For questions, write to [licensing@brainlocker.dev](mailto:licensing@brainlocker.dev).

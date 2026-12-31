@@ -11,6 +11,7 @@ import { deliverAfter } from "./siem/soon";
 import { MAX_PUSH_FETCHES_PER_RUN, newPushBudget, pushDueItemsAllWorkspaces, PLATFORM_EXTERNAL_FETCH_BUDGET_PER_RUN } from "./push/send";
 import { drainOutbox, readAhead, type DrainBudget } from "./notify/outbox";
 import { leaving, runHourlyWork } from "./runtime/hourly";
+import { renewLicense } from "./license/renew";
 import { runNight } from "./runtime/night";
 import { runInsightAccrual } from "./insight/candidates";
 import { queueWeeklySummaries } from "./family/alerts";
@@ -361,6 +362,8 @@ const app = {
     //
     // One workspace slice per night (v3 Team Edition), part by part: src/runtime/night.ts.
     job("nightly maintenance", runNight(env, ctx));
+    // Apart from its parts: an hourly run goes on with those, and may have no outside request left. When it is off it is one read.
+    job("license renewal", renewLicense(env));
   },
 };
 

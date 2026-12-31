@@ -2,6 +2,18 @@
 
 What is new in Brain Locker, newest first. A version number has two parts: ours, then the Second Brain release it is built on, as in `0.2.0.4.2.4`. To install a new version, see [Updating](docs/help/updating.md).
 
+## 0.8.3
+
+**Licenses for companies**
+
+- **A Business license can be bought online**, at [buy.brainlocker.dev](https://buy.brainlocker.dev). The button **Buy a license** in **Settings > General > License** fills in your deployment ID. The license text is shown right after you pay.
+- **Renew by itself** is a new switch on the same page, for a yearly license. It is off until the owner or an admin turns it on. Then Brain Locker fetches the next license at night, around the renewal, and enters it. For that it sends us the license text you have, and nothing else about you or your notes. With the switch off it sends us nothing, as before. See [Renew by itself](docs/help/license.md#renew-by-itself).
+- Personal and family use stays free and needs no license. The same goes for a company with fewer than 5 people.
+
+**Error reports**
+
+- If you connected Sentry, an error that quoted an ID with `4006` or `3036` in it was taken for a used-up AI allowance, and was not reported. Now it is.
+
 ## 0.8.2
 
 - **Signing in with a passkey opens Brain Locker again.** Since 0.6.0 the page could say "That did not work. Try again." although the sign-in had worked, and you had to reload it.
