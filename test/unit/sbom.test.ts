@@ -32,7 +32,7 @@ it("names every npm package in the Worker and no other, each with the hash the l
 });
 
 it("names the parts that come from no npm package", () => {
-  expect(list.components.filter((c: Part) => !c.hashes).map(id)).toEqual([`second-brain-cloudflare ${SB_VERSION}`, "@tabler/icons-webfont 2.44.0", "DM Sans undefined", "Sora undefined"]);
+  expect(list.components.filter((c: Part) => !c.hashes).map(id)).toEqual([`second-brain-cloudflare ${SB_VERSION}`, "@tabler/icons-webfont 2.44.0", "DM Sans undefined", "Host Grotesk undefined", "Geist Mono undefined"]);
 });
 
 it("is about this version, and the same each time", () => {

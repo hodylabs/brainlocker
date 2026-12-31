@@ -149,7 +149,7 @@
 }
 
 .project-slug--ready {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-mono);
   color: var(--text-primary);
 }
 
@@ -248,7 +248,7 @@
 .project-row-slug {
   max-width: 160px;
   overflow: hidden;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   color: var(--text-secondary);
   text-overflow: ellipsis;

@@ -1,0 +1,211 @@
+/* The look of brainlocker.dev: one ruled sheet. Lines instead of boxes, a small square where two lines meet, dotted
+   paper where nothing is, and solid orange for where you are, what you ask and what you opened. Loaded last.
+   Text on orange is always --on-orange, and so is its focus ring: test/ui/look.test.ts measures both. */
+h1, h2, h3 { letter-spacing: -0.02em; }
+::selection { background: var(--orange); color: var(--on-orange); }
+
+/* ── The bar on the left ── */
+#sidebar { width: 216px; padding: 0; gap: 0; position: relative; }
+.brand { display: flex; align-items: center; width: auto; height: 60px; margin: 0; padding: 0 18px; border-bottom: 1px solid var(--line); flex: none; }
+.brand img { width: 152px; }
+#sidebar::after { content: ''; position: absolute; z-index: 11; top: 56px; right: -4px; width: 7px; height: 7px; background: var(--bg); border: 1px solid var(--orange); }
+.rail-status { margin: 0; padding: 11px 18px 12px; border-bottom: 1px solid var(--line); }
+.sb-brand-team { font-weight: 600; color: var(--text-primary); }
+.sb-brand-status { margin-top: 0; }
+.sb-nav { gap: 0; padding: 0; border-bottom: 1px solid var(--line); }
+.sb-tab, .sb-footer-btn { padding: 0 18px; border-radius: 0; font-size: 14.5px; }
+.sb-tab { height: 42px; }
+.sb-footer-btn { height: 38px; }
+.sb-tab + .sb-tab { border-top: 1px solid var(--line); }
+.sb-tab .tag-chip { margin-left: auto; }
+.sb-tab.active::before { display: none; }
+.sb-footer { flex: 1; justify-content: flex-end; gap: 0; background: var(--dots); }
+.sb-footer > * { background: var(--bg); }
+.sb-footer-btn:hover { background: var(--surface-muted); }
+.sb-footer .refresh-now { border-top: 1px solid var(--line); padding-top: 0; }
+.rail-note { margin: 0; padding: 12px 18px; border-top: 1px solid var(--line); }
+
+/* ── Where you are is solid orange ── */
+.sb-tab.active, .sb-tab.active:hover, .settings-nav-item[aria-current='true'] { background: var(--orange); color: var(--on-orange); font-weight: 600; box-shadow: none; }
+.sb-tab.active i, .settings-nav-item[aria-current='true'] i { color: var(--on-orange); }
+.sb-tab.active .tag-chip, .settings-nav-item[aria-current='true'] .settings-badge { background: var(--on-orange); color: #ffd9ad; }
+.sb-tab:focus-visible, .settings-nav-item:focus-visible { outline-offset: -4px; }
+.sb-tab.active:focus-visible, .settings-nav-item[aria-current='true']:focus-visible { outline-color: var(--on-orange); }
+
+/* ── Every page has the same head, on the line of the logo ── */
+.mem-bar { min-height: 60px; box-sizing: border-box; padding-block: 9px; }
+.mem-bar .filter-inner { min-height: 40px; box-sizing: border-box; }
+.team-page-bar h2 { font-size: 27px; letter-spacing: -0.035em; }
+.btn { font-weight: 600; }
+.btn-secondary { background: var(--bg-card); }
+.btn-secondary:hover { background: var(--bg-card); border-color: var(--text-secondary); }
+.memory-card { border-radius: var(--r-card); }
+.card-title { font-size: 16px; }
+
+/* Choices in a row: a line under the chosen one, in the orange that can be read on this ground */
+.view-toggle, .seg, .theme-toggle, .loops-tabs, .status-control { border: 1px solid var(--line); border-radius: 0; background: none; padding: 0; gap: 0; }
+.view-toggle-btn, .seg button, .theme-toggle button, .loops-tab, .status-option { border-radius: 0; min-height: 36px; }
+:is(.view-toggle-btn, .seg button, .theme-toggle button, .loops-tab, .status-option) + :is(button, .status-option) { border-left: 1px solid var(--line); }
+:is(.view-toggle-btn, .theme-toggle button, .settings-sections .theme-toggle button, .loops-tab).active, :is(.seg button, .activity-filters button, .status-option)[aria-checked='true'] { background: var(--bg-card); border-color: var(--surface-3); color: var(--text-primary); font-weight: 600; box-shadow: inset 0 -2px 0 var(--accent-ink); }
+:is(.view-toggle-btn, .seg button, .theme-toggle button, .loops-tab, .status-option):focus-visible { outline-offset: -3px; }
+
+/* ── Where nothing is: dotted paper ── */
+.projects-content, .team-content, #recent-list, #recall-messages, #mem-graph, .empty-state { background: var(--dots); }
+#recent-list .date-group, .project-rows, #projects-detail-view, #team-list, .skills-view:not(:empty), #people-view > :is(section, #team-body, #team-member-view), #review-list:not(:empty), #recall-messages > :is(.board, .home) { background: var(--bg); }
+
+/* ── Home ── */
+.home { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); padding: 0 0 18px; }
+.home::before { content: ''; grid-area: 1 / 1 / 3 / 2; margin: 10px 10px 0; border-radius: 12px; background: var(--orange-sheet); }
+.home-head, .composer { position: relative; z-index: 1; }
+.home-head { grid-area: 1 / 1; flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 0 14px; padding: 24px 32px 0; }
+.home-greet { font-size: 34px; letter-spacing: -0.035em; gap: 0; }
+.home-greet, .home-sub { color: var(--on-orange); }
+.home-mark { display: none; }
+.composer { grid-area: 2 / 1; margin: 14px 32px 22px; border-color: transparent; box-shadow: 0 0 0 1px rgba(60, 25, 0, 0.3), 0 18px 34px -16px rgba(90, 35, 0, 0.6); }
+.composer:focus-within { border-color: transparent; box-shadow: 0 0 0 2px var(--on-orange), 0 18px 34px -16px rgba(90, 35, 0, 0.6); }
+.composer:has(textarea:focus-visible) { outline-color: var(--on-orange); }
+.home > :not(.home-head):not(.composer) { margin-inline: 24px; }
+.coach-mark { background: var(--bg-card); }
+.suggestion-pill { border-radius: var(--r-button); }
+.suggestion-pill:hover { border-color: var(--accent-ink); color: var(--text-primary); }
+.panel h2 { font-size: 18px; font-weight: 500; }
+
+/* The numbers are one row of cells, and the first one is the locker itself */
+.tiles { position: relative; gap: 0; margin-top: 0; border: 1px solid var(--line); border-inline: 0; border-radius: 0; background: var(--bg-card); }
+.tile { border-radius: 0; padding: 14px 18px; background: none; }
+.tile:hover { background: var(--surface-muted); }
+.tile-n { font-size: 40px; letter-spacing: -0.04em; }
+.tiles .tile:first-child { background: var(--orange); }
+.tiles .tile:first-child :is(.tile-n, .tile-l, .tile-d) { color: var(--on-orange); }
+.tiles .tile:first-child .tile-d::before { background: var(--on-orange); }
+.tiles .tile:first-child:focus-visible, .tiles .tile:first-child :focus-visible { outline-color: var(--on-orange); outline-offset: -4px; }
+/* Nothing to decide: the chart takes the row instead of leaving a hole beside it */
+.board > .growth:has(+ .panel:not([class*='span'])) { grid-column: 1 / -1; }
+
+/* ── A conversation ── */
+#recall-messages { padding: 0 0 24px; gap: 0; }
+#recall-messages > :is(.bubble-row, .answer-card, .memory-card, .sources-toggle, .recall-row) { margin-block: 5px; }
+#recall-messages > .bubble-row { margin-top: 12px; }
+.bubble.user, .ex-q { background: var(--orange); color: var(--on-orange); font-weight: 500; }
+.bubble.user .hashtag { color: inherit; }
+.bubble.user :focus-visible, .ex-q :focus-visible { outline-color: var(--on-orange); }
+#recall-messages > .ex-q { margin: 16px 24px 12px auto; }
+.input-inner { border: 1px solid var(--border-input); border-radius: var(--r-panel); }
+.input-inner:focus-within { border-color: var(--accent-ink); }
+
+/* ── Lists go from side to side, a line between two rows ── */
+.projects-content, .team-content { padding: 0; }
+#projects-list-view, #projects-detail-view, .skills-view, #people-view > * { max-width: none; }
+.project-rows { border-width: 0 0 1px; border-radius: 0; }
+.projects-archived-toggle { margin-inline: 14px; }
+#recent-list { padding: 0 0 22px; }
+.date-group { margin: 0; }
+.date-label { margin: 0; padding: 14px 18px 7px; text-transform: none; letter-spacing: 0; font-size: 13px; font-weight: 600; }
+#recent-list .recent-cards { gap: 0; }
+#recent-list .memory-card { border-width: 0 0 1px; border-radius: 0; background: none; padding: 11px 18px 10px; }
+#recent-list .memory-card:hover { background: var(--bg-card); box-shadow: none; }
+#coach-memories { margin: 0; border-width: 0 0 1px; border-radius: 0; padding-inline: 18px; }
+#people-view :is(.page-line, .page-line-pair) { padding-inline: 18px; }
+#people-view .page-line:last-child { border-bottom: 1px solid var(--line); }
+#people-view .page-line:hover { background: var(--bg-card); }
+/* One project, one skill */
+#projects-detail-view, .skills-view:not(:empty) { padding: 14px 18px 24px; }
+.project-head-top h2 { font-size: 34px; letter-spacing: -0.035em; }
+.skills-view :is(.project-rows, .panel) { border-width: 1px; margin-right: 0; }
+#people-view :is(#people-one, #team-member-view) :is(.page-line, .page-line-pair) { padding-inline: 0; }
+/* What waits for a decision */
+#review-list:not(:empty) { display: block; padding: 0; }
+#review-list > .team-panel, #review-list > .panel { margin: 0; border-width: 0 0 1px; border-radius: 0; background: none; padding: 16px 18px; }
+#review-list > .digest-note, #review-list > .digest-btn { margin: 14px 18px; }
+
+/* ── What you opened: an orange head on a raised sheet ── */
+.view-inner, .menu-inner, .edit-inner, .append-inner, .confirm-sheet { background: var(--bg-card); }
+.settings-popup-head, :is(.view-inner, .menu-inner) > .view-header { background: var(--orange-sheet); color: var(--on-orange); }
+.view-inner > .view-header { margin: -22px -22px 14px; padding: 11px 12px 11px 22px; border-radius: var(--r-panel) var(--r-panel) 0 0; }
+.menu-inner > .view-header { margin: -24px -22px 14px; padding: 11px 12px 11px 22px; }
+:is(.settings-popup-head, :is(.view-inner, .menu-inner) > .view-header) :is(h2, .view-title, span) { color: var(--on-orange); font-size: 22px; letter-spacing: -0.03em; margin-bottom: 0; }
+:is(.settings-popup-head, :is(.view-inner, .menu-inner) > .view-header) button { background: var(--on-orange); color: #fff0cf; }
+:is(.settings-popup-head, :is(.view-inner, .menu-inner) > .view-header) button i { color: inherit; }
+:is(.settings-popup-head, :is(.view-inner, .menu-inner) > .view-header) :focus-visible { outline-color: var(--on-orange); outline-offset: 2px; }
+
+/* ── Settings: the list, a line, the page ── */
+.settings-popup-head { margin: 0; padding: 12px 14px 12px 22px; border-bottom: 1px solid var(--line); }
+.settings-popup-body { gap: 0; padding: 0; grid-template-columns: 228px minmax(0, 1fr); }
+.settings-nav { margin: 0; padding: 12px 0; }
+.settings-nav-group h3 { padding-inline: 22px; }
+.settings-nav-item { min-height: 36px; padding: 7px 14px 7px 22px; border-radius: 0; }
+.settings-badge { border-radius: var(--r-chip); }
+.settings-sections { margin: 0; padding: 0; border-left: 1px solid var(--line); }
+.settings-sections > .panel, .settings-sections > * > .panel { border: 0; border-radius: 0; background: none; margin: 0; }
+
+/* ── Signing in: the orange sheet with the box on it ── */
+#auth-overlay { background: var(--orange-dots), radial-gradient(90% 70% at 50% 112%, #fff0cf 0, #ffc983 40%, rgba(253, 141, 39, 0) 100%), var(--orange); backdrop-filter: none; }
+.auth-card { border-radius: 14px; box-shadow: 0 0 0 1px rgba(60, 25, 0, 0.3), 0 30px 60px -18px rgba(90, 35, 0, 0.6); }
+
+@media (min-width: 768px) {
+  .date-label, #recent-list .memory-card, #coach-memories, .mem-bar, .project-row, #people-view :is(.page-line, .page-line-pair) { padding-inline: 24px; }
+  #projects-detail-view, .skills-view:not(:empty) { padding: 16px 24px 28px; }
+  #review-list > .team-panel, #review-list > .panel { padding-inline: 24px; }
+  #recall-messages > :not(.home):not(.tiles):not(.board):not(.ex-q) { margin-inline: 24px; }
+  .quick { margin-top: 14px; }
+  .quick .suggestions-row { flex: 0 1 auto; margin: 0; flex-wrap: wrap; }
+  .coach-mark { margin-top: 12px; }
+  .tile { padding-inline: 24px; }
+  .tile + .tile { border-left: 1px solid var(--line); }
+  /* A square where the lines of the numbers meet */
+  .tiles::before, .tiles::after { content: ''; position: absolute; z-index: 2; left: -4px; width: 7px; height: 7px; background: var(--bg); border: 1px solid var(--orange); }
+  .tiles::before { top: -4px; }
+  .tiles::after { bottom: -4px; }
+  /* The panels are cells of the sheet */
+  .board { gap: 0; margin: 0; overflow: hidden; }
+  .panel { border-radius: 0; border-width: 0 1px 1px 0; margin-right: -1px; padding: 18px 24px 20px; background: none; }
+  .settings-sections .panel, .team-panels .panel, .project-sections .panel { margin: 0; border-width: 1px; }
+  /* So are the projects */
+  #projects-list-view .project-rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); border: 0; background: none; }
+  #projects-list-view .project-row { flex-direction: column; align-items: stretch; gap: 26px; min-height: 168px; padding: 20px 24px 16px; border: 0; background: var(--bg); box-shadow: 0 0 0 1px var(--line); margin: 0 1px 1px 0; }
+  #projects-list-view .project-row:hover { background: var(--bg-card); box-shadow: inset 0 3px 0 var(--orange), 0 0 0 1px var(--line); }
+  #projects-list-view .project-row-main { flex: 1; }
+  #projects-list-view .project-row-name { font-size: 21px; letter-spacing: -0.025em; }
+  #projects-list-view .project-row-desc { font-size: 14px; white-space: normal; margin-top: 4px; }
+  #projects-list-view .project-row-count { margin-left: auto; min-width: 0; }
+  #projects-list-view .project-row > i:last-child { display: none; }
+  #people-view > :is(#people-one, #people-gone, #people-add, #team-member-view, #people-waiting):not(:has(> .page-line)) { padding: 16px 24px; max-width: none; }
+  #team-body > * { margin: 16px 24px; }
+  .settings-popup { width: min(960px, calc(100vw - 32px)); }
+  .settings-sections > .panel, .settings-sections > * > .panel { padding: 18px 24px 24px; }
+}
+
+@media (min-width: 701px) and (max-width: 1240px) {
+  .tile { border-bottom: 1px solid var(--line); margin-bottom: -1px; }
+  .tile:nth-child(4) { border-left: 0; }
+}
+
+/* A hint takes one line where there is room, its button at the end */
+@media (min-width: 900px) {
+  .coach-mark:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 20px; padding-block: 9px; }
+  .coach-mark-title { margin-bottom: 1px; }
+  .coach-mark-body { grid-column: 1; }
+  .coach-mark-dismiss { grid-area: 1 / 2 / 3 / 3; align-self: center; margin: 0; }
+}
+
+@media (max-width: 767px) {
+  :is(.loops-tab, .status-option) { min-height: 44px; }
+  .nav-tab.active::before { display: none; }
+  .nav-tab.active i { background: var(--orange); color: var(--on-orange); border-radius: 8px; padding: 4px 13px; margin: -4px 0; }
+  #recall-messages { padding-bottom: 8px; }
+  #recall-messages > :not(.home):not(.tiles):not(.ex-q) { margin-inline: 14px; }
+  #recall-messages > .ex-q { margin-inline-end: 14px; }
+  .home::before { margin: 8px 8px 0; }
+  .home-head { gap: 0 10px; padding: 18px 20px 0; }
+  .home-greet { font-size: 26px; }
+  .home-sub { font-size: 14px; }
+  .composer { margin: 10px 18px 18px; }
+  .home > :not(.home-head):not(.composer) { margin-inline: 14px; }
+  .tile-n { font-size: 24px; }
+  #people-view > :is(#people-one, #people-gone, #people-add, #team-member-view, #people-waiting):not(:has(> .page-line)) { padding: 12px 18px; }
+  #team-body > * { margin: 12px 18px; }
+  .settings-popup-body { grid-template-columns: minmax(0, 1fr); }
+  .settings-sections { border-left: 0; }
+  .settings-nav-item { min-height: 46px; }
+  .auth-card { width: calc(100% - 32px); padding: 32px 22px; }
+}

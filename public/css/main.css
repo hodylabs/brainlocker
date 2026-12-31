@@ -5,28 +5,20 @@
        backward-compatible so inline styles keep resolving.
        ============================================================ */
 
+      /* For the letters Host Grotesk's file does not have, such as Polish and Turkish ones. */
+      @font-face { font-family: 'DM Sans'; src: url(/fonts/dm-sans-400.ttf) format('truetype'); font-weight: 400; font-display: swap; }
+      @font-face { font-family: 'DM Sans'; src: url(/fonts/dm-sans-500.ttf) format('truetype'); font-weight: 500; font-display: swap; }
+      @font-face { font-family: 'DM Sans'; src: url(/fonts/dm-sans-600.ttf) format('truetype'); font-weight: 600; font-display: swap; }
       @font-face {
-        font-family: 'DM Sans';
-        src: url(../fonts/dm-sans-400.ttf) format('truetype');
-        font-weight: 400;
+        font-family: 'Host Grotesk';
+        src: url(../fonts/host-grotesk.woff2) format('woff2');
+        font-weight: 300 800;
         font-display: swap;
       }
       @font-face {
-        font-family: 'DM Sans';
-        src: url(../fonts/dm-sans-500.ttf) format('truetype');
-        font-weight: 500;
-        font-display: swap;
-      }
-      @font-face {
-        font-family: 'DM Sans';
-        src: url(../fonts/dm-sans-600.ttf) format('truetype');
-        font-weight: 600;
-        font-display: swap;
-      }
-      @font-face {
-        font-family: 'Sora';
-        src: url(../fonts/sora.ttf) format('truetype');
-        font-weight: 100 800;
+        font-family: 'Geist Mono';
+        src: url(../fonts/geist-mono.woff2) format('woff2');
+        font-weight: 100 900;
         font-display: swap;
       }
 
@@ -40,16 +32,16 @@
 
       :root {
         /* surfaces */
-        --bg: #ffffff;
+        --bg: #faf9f7;
         --bg-card: #ffffff;
-        --bg-tag: #f3f4f6;
-        --bg-secondary: #f3f4f6;
+        --bg-tag: #f1eeea;
+        --bg-secondary: #f1eeea;
         --bg-confirm: rgba(233, 116, 20, 0.1);
         --bg-tag-confirmed: #e97414;
-        --surface-2: #f3f4f6;
-        --surface-3: #e2e4e8;
-        --surface-muted: #f3f4f6;
-        --charcoal: #17181b;
+        --surface-2: #f1eeea;
+        --surface-3: #e3dfd9;
+        --surface-muted: #f1eeea;
+        --charcoal: #161615;
 
         /* This surface is deliberately dark in BOTH themes — it is an overlay
            chip (the toast), not a page surface, and its ink is therefore
@@ -61,7 +53,7 @@
            tuned per theme against each theme's own page surface, but this
            overlay is dark in BOTH themes. Contrast is re-verified by
            toast-contrast.test.ts on every change to these three tokens. */
-        --surface-elevated: #17181b;
+        --surface-elevated: #161615;
         --text-on-elevated: #ffffff;
         --accent-on-elevated: #fd8d27;
 
@@ -76,24 +68,24 @@
         --switch-knob: #ffffff;
 
         /* ink */
-        --text-primary: #202124;
-        --text-secondary: #61646c;
+        --text-primary: #1c1b19;
+        --text-secondary: #57534d;
         /* Lighter than --text-secondary on purpose: the design palette has one
            "muted" ink, but the ink ramp needs three visible steps (see
            card-stale-contrast.test.ts). Tuned to the tightest gap that still
            clears AA (4.5:1) on --bg-card and stays a visible step (>1.3:1)
            below --text-secondary. */
-        --text-tertiary: #74767d;
-        --text-tag: #61646c;
-        --text-tag-confirmed: #202124;
+        --text-tertiary: #6e6962;
+        --text-tag: #57534d;
+        --text-tag-confirmed: #1f1206;
 
         /* lines */
-        --border: #e2e4e8;
-        --border-card: rgba(32, 33, 36, 0.06);
-        --border-input: #e2e4e8;
-        --line: #e2e4e8;
-        --line-soft: rgba(32, 33, 36, 0.05);
-        --border-soft: #d5d8de;
+        --border: #e3dfd9;
+        --border-card: #e3dfd9;
+        --border-input: #d8d3cc;
+        --line: #e3dfd9;
+        --line-soft: #eeebe6;
+        --border-soft: #cfc9c1;
 
         /* orange roles: brand identity, action buttons, focus/link accent */
         --brand-orange: #e97414;
@@ -102,7 +94,7 @@
         --action-hover: #963f00;
         --accent-press: #963f00;
         --accent-soft: rgba(233, 116, 20, 0.1);
-        --accent-ink: #b84e00;
+        --accent-ink: #b34c00;
         --good: #008300;
         --warn: #b45309;
         --danger: #b42318;
@@ -117,25 +109,31 @@
         --s4: #4a3aa7;
         --s5: #8a8f99;
 
-        /* type: name kept for compatibility, Sora is the display face now */
-        --font-serif: 'Sora', 'DM Sans', sans-serif;
-        --font-display: 'Sora', 'DM Sans', sans-serif;
-        --font-sans: 'DM Sans', system-ui, sans-serif;
+        /* type: name kept for compatibility, Host Grotesk is the display face now */
+        --font-serif: 'Host Grotesk', 'DM Sans', system-ui, sans-serif;
+        --font-display: 'Host Grotesk', 'DM Sans', system-ui, sans-serif;
+        --font-mono: 'Geist Mono', ui-monospace, monospace;
+        --orange: #fd8d27;
+        --on-orange: #1f1206;
+        --orange-dots: radial-gradient(circle, rgba(120, 48, 0, 0.34) 1px, transparent 1.5px) 0 0 / 9px 9px;
+        --orange-sheet: var(--orange-dots), radial-gradient(70% 130% at 50% 125%, #fff0cf 0, #ffc983 40%, rgba(253, 141, 39, 0) 100%), var(--orange);
+        --dots: radial-gradient(circle, rgba(184, 78, 0, 0.2) 1px, transparent 1.4px) 0 0 / 11px 11px;
+        --font-sans: 'Host Grotesk', 'DM Sans', system-ui, sans-serif;
 
         /* radii: old names kept, new living-thread scale added */
-        --radius-card: 14px;
+        --radius-card: 10px;
         --radius-pill: 999px;
         --radius-tag: 4px;
-        --radius-bubble: 14px;
+        --radius-bubble: 12px;
         --r-chip: 4px;
         --r-chip-outline: 5px;
-        --r-input: 6px;
-        --r-button: 7px;
-        --r-card: 12px;
-        --r-panel: 14px;
+        --r-input: 8px;
+        --r-button: 8px;
+        --r-card: 10px;
+        --r-panel: 12px;
 
         /* elevation */
-        --shadow-card: 0 12px 32px #2021240b;
+        --shadow-card: none;
         --shadow-float: 0 24px 50px rgba(0, 0, 0, 0.18);
         --shadow-sheet: 0 -10px 44px rgba(32, 33, 36, 0.16);
 
@@ -156,65 +154,66 @@
       }
 
       html[data-theme='dark'] {
-        --bg: #17181b;
-        --bg-card: #1e1f23;
-        --bg-tag: #24262b;
-        --bg-secondary: #24262b;
+        --dots: radial-gradient(circle, rgba(253, 141, 39, 0.17) 1px, transparent 1.4px) 0 0 / 11px 11px;
+        --bg: #0e0e0d;
+        --bg-card: #161615;
+        --bg-tag: #1f1e1c;
+        --bg-secondary: #1b1b19;
         --bg-confirm: rgba(255, 154, 97, 0.16);
         --bg-tag-confirmed: #fd8d27;
-        --surface-2: #24262b;
-        --surface-3: #2f3237;
-        --surface-muted: #24262b;
-        --charcoal: #0f1012;
+        --surface-2: #1f1e1c;
+        --surface-3: #34312d;
+        --surface-muted: #1b1b19;
+        --charcoal: #0a0a09;
 
         /* Same deliberately-dark overlay surface as the light theme, reusing
            --surface-3 so the toast still separates from --bg. Contrast
            re-verified by toast-contrast.test.ts; see the light-theme comment
            above for why these three stay fixed rather than theme-flipping. */
-        --surface-elevated: #2f3237;
-        --text-on-elevated: #f3f4f6;
+        --surface-elevated: #2c2a27;
+        --text-on-elevated: #f0ece5;
         --accent-on-elevated: #ffab6e;
 
         /* Not pure white: this theme's lightest ink stays a touch warmer so
            the knob reads as part of the surface, not a hole punched in it.
            Contrast re-verified by switch-contrast.test.ts. */
-        --switch-knob: #f3f4f6;
+        --switch-knob: #f0ece5;
 
-        --text-primary: #f3f4f6;
-        --text-secondary: #c3c6cc;
+        --text-primary: #f0ece5;
+        --text-secondary: #a8a299;
         /* Same ink-ramp requirement as the light theme's comment above. */
-        --text-tertiary: #929499;
-        --text-tag: #c3c6cc;
-        --text-tag-confirmed: #17181b;
+        --text-tertiary: #8f8981;
+        --text-tag: #c4bdb3;
+        --text-tag-confirmed: #1f1206;
 
-        --border: #2f3237;
-        --border-card: rgba(255, 255, 255, 0.07);
-        --border-input: #3a3d43;
-        --line: #2f3237;
-        --line-soft: rgba(255, 255, 255, 0.05);
-        --border-soft: #454850;
+        --border: #2c2a27;
+        --border-card: #2c2a27;
+        --border-input: #3a3733;
+        --line: #2c2a27;
+        --line-soft: #211f1d;
+        --border-soft: #4a4640;
 
         --brand-orange: #e97414;
         --accent: #fd8d27;
         --action: #fd8d27;
-        --action-hover: #ffab6e;
-        --accent-press: #ffab6e;
+        --action-hover: #ffa24d;
+        --accent-press: #ffa24d;
         --accent-soft: rgba(255, 154, 97, 0.16);
         --accent-ink: #fd8d27;
-        --on-accent: #17181b;
+        --on-accent: #1f1206;
         --good: #7bd389;
         --warn: #e0b15e;
         --danger: #ff8a7a;
         --danger-soft: rgba(255, 138, 122, 0.14);
 
-        --data: #9aa0aa;
+        --data: #a8a299;
         --s1: #fd8d27;
         --s2: #5aa0f2;
         --s3: #3fb554;
         --s4: #9a8cf0;
-        --s5: #9aa0aa;
+        --s5: #a8a299;
 
-        --shadow-card: 0 12px 32px rgba(0, 0, 0, 0.35);
+        --shadow-card: none;
         --shadow-float: 0 24px 50px rgba(0, 0, 0, 0.55);
         --shadow-sheet: 0 -10px 44px rgba(0, 0, 0, 0.6);
       }
@@ -889,7 +888,7 @@
       }
 
       /* The assistant's answer: paper, a hairline border and the system's
-         answer-card shadow, DM Sans rather than the earlier literary serif
+         answer-card shadow, a sans rather than the earlier literary serif
          voice reserved for headings and numerals now. */
       .ex-a {
         max-width: 92%;
@@ -989,7 +988,7 @@
         font-variant-numeric: tabular-nums;
       }
       .ex-a code {
-        font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+        font-family: var(--font-mono);
         font-size: 0.82em;
         background: var(--surface-2);
         padding: 0.1em 0.4em;
@@ -1993,7 +1992,7 @@
         max-height: 90vh;
       }
 
-      /* Sheet and dialog titles: Sora 17px as h2, per the system's panel
+      /* Sheet and dialog titles: 17px as h2, per the system's panel
          anatomy (confirm, append, edit, view, menu, integrations, patterns
          and stale sheets all promoted from h3, same ids). */
       .confirm-sheet h2,
@@ -3041,7 +3040,7 @@
       /* Browsers do not inherit font-family into form controls: a <button>,
          <select>, <input> or <textarea> falls back to a system font unless you
          say otherwise. Half the controls in this app — 207 of 416 — were
-         rendering in Arial next to DM Sans copy, which is most of why the
+         rendering in Arial next to Host Grotesk copy, which is most of why the
          interface read as unfinished.
 
          font-family only, not the `font` shorthand: size, weight and
@@ -3452,7 +3451,7 @@
         display: flex;
         align-items: center;
         gap: 10px;
-        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-family: var(--font-mono);
         font-size: 11px;
         color: var(--text-secondary);
         margin-bottom: 6px;
@@ -3590,7 +3589,7 @@
         flex-wrap: wrap;
         align-items: center;
         gap: 6px 12px;
-        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-family: var(--font-mono);
         font-size: 11px;
         color: var(--text-secondary);
         margin-bottom: 14px;
@@ -3617,7 +3616,7 @@
       }
 
       .view-brain-label {
-        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-family: var(--font-mono);
         font-size: 10px;
         letter-spacing: 0.08em;
         text-transform: uppercase;
@@ -3675,7 +3674,7 @@
         color: var(--accent-ink);
         border: 0;
         border-radius: 5px;
-        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-family: var(--font-mono);
         font-size: 10.5px;
         line-height: 1;
         cursor: pointer;
@@ -3708,7 +3707,7 @@
         display: flex;
         align-items: center;
         gap: 8px;
-        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-family: var(--font-mono);
         font-size: 11.5px;
         color: var(--accent-ink);
       }
@@ -3752,7 +3751,7 @@
         background: var(--accent-soft);
         color: var(--accent-ink);
         border-radius: 5px;
-        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-family: var(--font-mono);
         font-size: 10.5px;
         line-height: 1;
         flex-shrink: 0;
@@ -3894,7 +3893,7 @@
       }
 
       .brief-eyebrow {
-        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-family: var(--font-mono);
         font-size: 10px;
         letter-spacing: 0.1em;
         text-transform: uppercase;
@@ -3917,7 +3916,7 @@
       }
 
       .brief-label {
-        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-family: var(--font-mono);
         font-size: 10px;
         letter-spacing: 0.08em;
         text-transform: uppercase;
@@ -4005,7 +4004,7 @@
         align-items: center;
         gap: 5px;
         min-width: 88px;
-        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-family: var(--font-mono);
         font-size: 11px;
       }
 
@@ -4025,7 +4024,7 @@
       }
 
       .src-n {
-        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-family: var(--font-mono);
         font-size: 11px;
         color: var(--text-secondary);
         min-width: 22px;
@@ -4054,7 +4053,7 @@
       }
 
       .topic-chip span {
-        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-family: var(--font-mono);
         font-size: 10px;
         /* --text-tertiary does not clear AA on --bg-tag with the
            living-thread palette (only on --bg-card); --text-secondary does. */

@@ -54,7 +54,7 @@ The `identity` job in CI checks our pull requests and each merge on `main`. It l
 
 ## Version numbers
 
-People see one number: Brain Locker's version, then the Second Brain release it is built on. `0.8.3.4.2.5` is Brain Locker 0.8.3 on Second Brain 4.2.5, the one we are on. In `src/env.ts`, `SB_VERSION` is upstream's: a sync brings it, never edit it. `BRAINLOCKER_VERSION` is ours: raise it for each release, together with `package.json`, `package-lock.json` (two places) and `server.json` (`test/unit/version-consistency.test.ts` compares them). `/health` sends upstream's as `version`, which the hooks compare, and the whole number as `product_version`, which the installer and the dashboard's update notice compare.
+People see one number: Brain Locker's version, then the Second Brain release it is built on. `0.8.4.4.2.5` is Brain Locker 0.8.4 on Second Brain 4.2.5, the one we are on. In `src/env.ts`, `SB_VERSION` is upstream's: a sync brings it, never edit it. `BRAINLOCKER_VERSION` is ours: raise it for each release, together with `package.json`, `package-lock.json` (two places) and `server.json` (`test/unit/version-consistency.test.ts` compares them). `/health` sends upstream's as `version`, which the hooks compare, and the whole number as `product_version`, which the installer and the dashboard's update notice compare.
 
 ## Making a release
 
@@ -74,10 +74,10 @@ gh run download RUN-ID -R hodylabs/brainlocker -n release-files -D release-files
 (for f in release-files/*; do
   gh attestation verify "$f" -R hodylabs/brainlocker --signer-workflow hodylabs/brainlocker/.github/workflows/release-files.yml --source-ref refs/heads/main --source-digest COMMIT || exit 1
 done) &&
-gh release create v0.8.3 release-files/* -R hodylabs/brainlocker --target COMMIT --title v0.8.3 --notes-file NOTES.md
+gh release create v0.8.4 release-files/* -R hodylabs/brainlocker --target COMMIT --title v0.8.4 --notes-file NOTES.md
 ```
 
-3. Look at it as everybody can: `gh release verify v0.8.3 -R hodylabs/brainlocker` prints COMMIT. Do not make the tag yourself. `gh` makes it, at COMMIT.
+3. Look at it as everybody can: `gh release verify v0.8.4 -R hodylabs/brainlocker` prints COMMIT. Do not make the tag yourself. `gh` makes it, at COMMIT.
 
 The workflow cannot start from the published release, because that is too late for the files. It has no right to change the code, a tag or a release. A signature stays in a public log for good, also when no release follows.
 
@@ -195,6 +195,7 @@ These are ours and will show up as conflicts if upstream touches the same lines.
 | `src/integrations/framework.ts`, `notion.ts`, `calendar.ts`, `email.ts` beside it, `src/routes/integrations.ts` | A connected app's secret is encrypted in the database, not in its KV record. The record names its secret (`credentials.secretId`), and writing the record is the one switch. `updateIntegration` moves an old plain secret, never writes back an old copy that KV still shows (only the end of a sync writes when the database cannot say), and takes the record a sync began with, so its items never land in another account's. A sync whose last write was refused answers `ok: false` |
 | `src/mcp/server.ts`, `src/routes/capture.ts` | `append` passes the error of the daily database limit on, so the answer names the limit |
 | `public/index.html`, `public/css/tabler-icons.min.css`, `public/fonts/tabler-icons.woff2`, `public/_headers` | The icons come from here, not from jsdelivr, and the static pages have security headers. The Content-Security-Policy is in `public/_headers` (see "The page policy of the dashboard" above): scripts only from our own files, styles may still stand in the page |
+| `public/css/look.css`, `public/css/main.css`, `public/fonts/` | The look is ours: our colours and fonts are in `main.css`, the layout in `look.css`, which is loaded last. Keep our values when a sync changes a colour, and put a new screen's look in `look.css` |
 | `public/js/update-banner.js` | Leads the owner to Settings > General > Updates, everybody else to our help page on updating. Can ask again before the 12 hours are over |
 | `src/config.ts`, `src/routes/config.ts`, `src/lib/team-admin.ts`, `src/routes/admin.ts`, `src/lib/admin-audit.ts`, `public/js/activity.js` | A changed setting is in the activity log. What is in the database has its line in the same batch (`adminEventStatement`). What is in KV has it first, and is not saved without it. `LOGGED_STRINGS` names the texts whose value may be shown. The sign-in settings take a session or `AUTH_TOKEN`, and ask for the role again right before the write |
 | `src/routes/integrations.ts`, `src/routes/oauth-revoke.ts`, `src/settings/secrets.ts` | Connecting or redirecting an integration has its line first (`logFirst`) or in the batch of the secret. Taking access away tries the line and goes ahead without it: disconnecting an integration, every AI app, or every app approved with a token (`src/lib/token-sign-in.ts`). The answer then has `logged: false`. Disconnecting one app (`src/oauth/connected-apps.ts`) goes ahead too: without its row the answer has `mayReturn: true` |

@@ -33,7 +33,8 @@ const others = (read) => {
     part("second-brain-cloudflare", upstream, "MIT", `pkg:github/rahilp/second-brain-cloudflare@installer-v${upstream}`, "https://github.com/rahilp/second-brain-cloudflare"),
     part("@tabler/icons-webfont", icons, "MIT", `pkg:npm/%40tabler/icons-webfont@${icons}`, "https://github.com/tabler/tabler-icons"),
     part("DM Sans", undefined, "OFL-1.1", undefined, "https://github.com/googlefonts/dm-fonts"),
-    part("Sora", undefined, "OFL-1.1", undefined, "https://github.com/sora-xor/sora-font"),
+    part("Host Grotesk", undefined, "OFL-1.1", undefined, "https://github.com/Element-Type/HostGrotesk"),
+    part("Geist Mono", undefined, "OFL-1.1", undefined, "https://github.com/vercel/geist-font"),
   ];
 };
 

@@ -2,6 +2,18 @@
 
 What is new in Brain Locker, newest first. A version number has two parts: ours, then the Second Brain release it is built on, as in `0.2.0.4.2.4`. To install a new version, see [Updating](docs/help/updating.md).
 
+## 0.8.4
+
+**A new look**
+
+- **The app now looks like [brainlocker.dev](https://brainlocker.dev).** The page you are on is solid orange in the menu, lists run from side to side with a line between two rows, and places with nothing in them are dotted. Home shows bigger numbers, and projects are cells beside each other.
+- The page where you approve an AI app, the setup page and the help pages match.
+- Light mode is still there, with warmer colors. Choose it in **Settings > General > Appearance**.
+- The chart on Home uses the whole width when nothing waits for a decision.
+- The labels in the graph can be read in dark mode again.
+
+Nothing about your notes, your settings or the AI apps you connected changes.
+
 ## 0.8.3
 
 **Licenses for companies**

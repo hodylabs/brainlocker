@@ -1,30 +1,30 @@
 import type { InviteWords } from "./invite-words";
 
 const OAUTH_PAGE_STYLES = `
-    @font-face { font-family: 'Sora'; src: url(/fonts/sora.ttf) format('truetype'); font-weight: 100 800; font-display: swap; }
+    @font-face { font-family: 'Host Grotesk'; src: url(/fonts/host-grotesk.woff2) format('woff2'); font-weight: 300 800; font-display: swap; }
     @font-face { font-family: 'DM Sans'; src: url(/fonts/dm-sans-400.ttf) format('truetype'); font-weight: 400; font-display: swap; }
     @font-face { font-family: 'DM Sans'; src: url(/fonts/dm-sans-500.ttf) format('truetype'); font-weight: 500; font-display: swap; }
     @font-face { font-family: 'DM Sans'; src: url(/fonts/dm-sans-600.ttf) format('truetype'); font-weight: 600; font-display: swap; }
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     :root {
-      --bg: #ffffff; --card: #f3f4f6;
-      --ink: #202124; --muted: #61646c; --line: #e2e4e8;
+      --bg: #faf9f7; --card: #ffffff;
+      --ink: #1c1b19; --muted: #57534d; --line: #e3dfd9;
       --action: #b84e00; --action-hover: #963f00; --on-action: #ffffff;
       --focus: #b84e00; --danger: #b42318;
-      --font-display: 'Sora', 'DM Sans', system-ui, sans-serif;
-      --font-sans: 'DM Sans', system-ui, sans-serif;
+      --font-display: 'Host Grotesk', 'DM Sans', system-ui, sans-serif;
+      --font-sans: 'Host Grotesk', 'DM Sans', system-ui, sans-serif;
       --ease: cubic-bezier(0.16, 1, 0.3, 1);
     }
     @media (prefers-color-scheme: dark) {
       :root {
-        --bg: #17181b; --card: #1e1f23;
-        --ink: #f3f4f6; --muted: #c3c6cc; --line: #2f3237;
-        --action: #fd8d27; --action-hover: #ffab6e; --on-action: #17181b;
+        --bg: #0e0e0d; --card: #161615;
+        --ink: #f0ece5; --muted: #a8a299; --line: #3a3733;
+        --action: #fd8d27; --action-hover: #ffa24d; --on-action: #1f1206;
         --focus: #fd8d27; --danger: #ff8a7a;
       }
     }
-    body { background: var(--bg); font-family: var(--font-sans); color: var(--ink); min-height: 100vh; display: flex; align-items: center; justify-content: center; }
-    .auth-card { width: 100%; max-width: 400px; padding: 40px 32px; background: var(--card); border-radius: 14px; display: flex; flex-direction: column; align-items: center; animation: fade-in 0.5s var(--ease); }
+    body { padding: 16px; background: radial-gradient(circle, rgba(120, 48, 0, 0.34) 1px, transparent 1.5px) 0 0 / 9px 9px, radial-gradient(90% 70% at 50% 112%, #fff0cf 0, #ffc983 40%, rgba(253, 141, 39, 0) 100%), #fd8d27; font-family: var(--font-sans); color: var(--ink); min-height: 100vh; display: flex; align-items: center; justify-content: center; }
+    .auth-card { width: 100%; max-width: 400px; padding: 40px 32px; background: var(--card); border-radius: 14px; box-shadow: 0 0 0 1px rgba(60, 25, 0, 0.3), 0 30px 60px -18px rgba(90, 35, 0, 0.6); display: flex; flex-direction: column; align-items: center; animation: fade-in 0.5s var(--ease); }
     @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
     .brand-lockup { display: block; width: 216px; height: auto; margin-bottom: 28px; }
     h1 { font-family: var(--font-display); font-size: 24px; font-weight: 500; letter-spacing: -0.02em; margin-bottom: 9px; text-align: center; }
@@ -83,8 +83,7 @@ export function oauthPageHtml(title: string, body: string, lang = "en"): string 
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#ffffff" />
-  <meta name="theme-color" content="#17181b" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#fd8d27" />
   <link rel="icon" type="image/svg+xml" href="/sb-mark-square.svg" />
   <title>${escapeHtml(title)}</title>
   <style>${OAUTH_PAGE_STYLES}</style>
