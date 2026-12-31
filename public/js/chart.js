@@ -128,18 +128,19 @@ function renderActivityChart(el, opts) {
   svg.innerHTML = out
 
   const legend = el.parentElement && el.parentElement.querySelector('.legend')
-  let solo = null
+  // Kept when the same chart is drawn again at another width; another range starts without a choice.
+  if (el._soloOf !== opts) { el._soloOf = opts; el._solo = null }
   const applySolo = () => {
     svg.querySelectorAll('.area, .line').forEach((path) => {
-      const selected = Number(path.dataset.series) === solo
-      path.classList.toggle('is-solo', solo !== null && selected)
-      path.classList.toggle('is-muted', solo !== null && !selected)
+      const selected = Number(path.dataset.series) === el._solo
+      path.classList.toggle('is-solo', el._solo !== null && selected)
+      path.classList.toggle('is-muted', el._solo !== null && !selected)
     })
     if (legend) {
       legend.querySelectorAll('.legend-item').forEach((item, index) => {
-        const selected = index === solo
-        item.classList.toggle('is-solo', solo !== null && selected)
-        item.classList.toggle('is-muted', solo !== null && !selected)
+        const selected = index === el._solo
+        item.classList.toggle('is-solo', el._solo !== null && selected)
+        item.classList.toggle('is-muted', el._solo !== null && !selected)
         item.setAttribute('aria-pressed', String(selected))
       })
     }
@@ -147,6 +148,7 @@ function renderActivityChart(el, opts) {
   if (legend) {
     const sums = series.map((_, k) => sumRows.reduce((n, r) => n + (r.s[k] || 0), 0))
     const all = sums.reduce((a, b) => a + b, 0) || 1
+    const focused = [...legend.children].indexOf(document.activeElement)
     legend.innerHTML = ''
     series.forEach((s, k) => {
       const item = document.createElement('button')
@@ -154,9 +156,11 @@ function renderActivityChart(el, opts) {
       item.className = 'legend-item'
       item.setAttribute('aria-pressed', 'false')
       item.innerHTML = `<i style="background:${colors[k]}"></i>${escHtml(s.name)} <span class="num">${escHtml(formatNumberUI(sums[k]))} · ${Math.round((sums[k] / all) * 100)}%</span>`
-      item.onclick = () => { solo = solo === k ? null : k; applySolo() }
+      item.onclick = () => { el._solo = el._solo === k ? null : k; applySolo() }
       legend.appendChild(item)
     })
+    if (el._solo !== null) applySolo()
+    if (focused >= 0 && legend.children[focused]) legend.children[focused].focus({ preventScroll: true })
   }
 
   const table = el.parentElement && el.parentElement.querySelector('.data-table')
@@ -238,7 +242,7 @@ function renderActivityChart(el, opts) {
         const base = el._kbIndex == null ? st.rows.length - 1 : el._kbIndex
         showAt(base + (e.key === 'ArrowRight' ? 1 : -1))
       } else if (e.key === 'Escape') {
-        solo = null
+        el._solo = null
         applySolo()
         hide()
       }

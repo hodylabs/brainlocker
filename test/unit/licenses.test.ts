@@ -9,7 +9,7 @@ const read = (path: string) => readFileSync(resolve(import.meta.dirname, "../.."
 describe("licenses", () => {
   it("the dashboard serves every notice exactly as its original has it", () => {
     const served = read("public/licenses.txt");
-    for (const file of ["NOTICE", "LICENSE-UPSTREAM", "public/fonts/OFL.txt", "public/fonts/Sora-OFL.txt"]) {
+    for (const file of ["NOTICE", "LICENSE-UPSTREAM", "public/fonts/OFL.txt", "public/fonts/HostGrotesk-OFL.txt", "public/fonts/GeistMono-OFL.txt"]) {
       expect(served.includes(read(file).trim()), `public/licenses.txt differs from ${file}`).toBe(true);
     }
     expect(served).toContain("Tabler Icons");

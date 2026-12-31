@@ -174,7 +174,7 @@ export function buildHelp() {
     ...Object.values(DOWNLOADS).map((name) => `/help/files/${name}`),
     ...byHand.map((f) => `/help/${f}`),
     "/brand-lockup.png", "/brand-lockup-reverse.png", "/sb-mark-square.svg",
-    "/fonts/sora.ttf", "/fonts/dm-sans-400.ttf", "/fonts/dm-sans-600.ttf",
+    "/fonts/host-grotesk.woff2", "/fonts/geist-mono.woff2", "/fonts/dm-sans-400.ttf", "/fonts/dm-sans-600.ttf",
   ];
   files.set("sw.js", serviceWorker(paths, hash.digest("hex").slice(0, 12)));
   return files;

@@ -121,7 +121,8 @@ against the page rather than maintained by hand.
 | Sheet listeners, `init()` | `js/app.js` |
 | Escaping, graph layout, vectorize banner | `utils.js` (existing) |
 | About credits | `credits.js` |
-| Self-hosted fonts (Sora, DM Sans) | `public/fonts/` (`@font-face` in `css/main.css`, no `<link>` tag) |
+| The look of brainlocker.dev | `css/look.css`, loaded last. Colours stay in `css/main.css`; `test/ui/look.test.ts` measures text on orange |
+| Self-hosted fonts (Host Grotesk, Geist Mono; DM Sans for letters they lack) | `public/fonts/` (`@font-face` in `css/main.css`, no `<link>` tag) |
 | Icons (Tabler 2.44.0) | `css/tabler-icons.min.css` and `fonts/tabler-icons.woff2`: the package's own files, with only the woff2 address left |
 | Headers for these files | `public/_headers`. With a Content-Security-Policy: scripts only from these files, none in a page (`js/actions.js` runs what `data-onclick` names). Styles may stand in a page |
 

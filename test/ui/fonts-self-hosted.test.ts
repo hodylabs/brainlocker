@@ -1,4 +1,4 @@
-import { readFileSync, existsSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it, expect } from "vitest";
 
@@ -11,16 +11,20 @@ describe("dashboard fonts", () => {
     expect(html).not.toMatch(/fonts\.googleapis\.com/);
     expect(html).not.toMatch(/Lora|Geist/);
   });
-  it("self-hosts Sora and DM Sans with their licenses", () => {
-    for (const f of ["sora.ttf", "dm-sans-400.ttf", "dm-sans-500.ttf", "dm-sans-600.ttf", "OFL.txt", "Sora-OFL.txt"]) {
-      expect(existsSync(resolve(ROOT, "public/fonts", f)), f).toBe(true);
-    }
-    expect(css).toMatch(/@font-face\s*{[^}]*font-family:\s*'?Sora'?/);
-    expect(css).toMatch(/@font-face\s*{[^}]*font-family:\s*'?DM Sans'?/);
+  it("self-hosts its fonts with their licenses, and has no other", () => {
+    expect(readdirSync(resolve(ROOT, "public/fonts")).sort()).toEqual([
+      "GeistMono-OFL.txt", "HostGrotesk-OFL.txt", "OFL.txt", "dm-sans-400.ttf", "dm-sans-500.ttf", "dm-sans-600.ttf",
+      "geist-mono.woff2", "host-grotesk.woff2", "tabler-icons.woff2",
+    ]);
   });
-  it("points the font tokens at the new families", () => {
-    expect(css).toMatch(/--font-serif:\s*'Sora'/);
-    expect(css).toMatch(/--font-sans:\s*'DM Sans'/);
-    expect(css).toMatch(/--font-display:\s*'Sora'/);
+  // A font that is named and not there falls back in silence, or stops the help pages' offline copy.
+  it.each(["public/css/main.css", "public/help/help.css", "public/help/sw.js", "src/oauth/pages.ts"])("%s asks only for fonts that are there", (file) => {
+    const asked = [...readFileSync(resolve(ROOT, file), "utf8").matchAll(/\/fonts\/([\w.-]+)/g)].map((m) => m[1]);
+    expect(asked).toContain("host-grotesk.woff2");
+    for (const f of asked) expect(existsSync(resolve(ROOT, "public/fonts", f)), f).toBe(true);
+  });
+  it("points every font token at the new family, with DM Sans for the letters it lacks", () => {
+    for (const token of ["serif", "sans", "display"]) expect(css).toMatch(new RegExp(`--font-${token}: 'Host Grotesk', 'DM Sans',`));
+    expect(css).toMatch(/--font-mono: 'Geist Mono',/);
   });
 });

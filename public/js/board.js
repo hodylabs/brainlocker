@@ -617,6 +617,17 @@ async function renderGrowthPanel(board, brief) {
 
   let range = 90
   let cachedInitial = initial
+  let painted = null
+
+  // Again when the panel gets another width: the panels beside it load later, and a window can change size.
+  function paint(opts) {
+    if (typeof renderActivityChart !== 'function') return
+    if (!painted && typeof ResizeObserver === 'function') {
+      new ResizeObserver(() => { if (chartEl.clientWidth && chartEl.clientWidth !== painted.width) paint(painted.opts) }).observe(chartEl)
+    }
+    painted = { opts, width: chartEl.clientWidth }
+    renderActivityChart(chartEl, opts)
+  }
 
   async function draw() {
     const data = live ? (range === 90 && cachedInitial ? cachedInitial : await boardFetch(`/stats/activity?days=${range}`)) : null
@@ -637,14 +648,14 @@ async function renderGrowthPanel(board, brief) {
         })
       }
       const rows = bucketActivityRows(rawRows, mode)
-      if (typeof renderActivityChart === 'function') renderActivityChart(chartEl, { rows, series: seriesMeta, mode, subEl: panel.subEl, totalsRows: rawRows })
+      paint({ rows, series: seriesMeta, mode, subEl: panel.subEl, totalsRows: rawRows })
     } else {
       // Older Worker (or a range refetch that failed): the 14-day single
       // series /brief already returns, honestly scoped as "last 14 days".
       if (panel.subEl) panel.subEl.textContent = t('board.growthSubBrief')
       const rows = brief14.map((d) => ({ d: String(d.day), label: formatDateUI(d.day * 86400000, { month: 'short', day: 'numeric' }), s: [d.count || 0] }))
       const series = [{ name: t('board.seriesAll') }]
-      if (typeof renderActivityChart === 'function') renderActivityChart(chartEl, { rows, series, mode: 'day' })
+      paint({ rows, series, mode: 'day' })
     }
   }
 

@@ -423,7 +423,7 @@ function initGraphSim(canvas, nodes, edges) {
   // constant light-mode treatment regardless of theme.
   function labelPill(text, cx, topY, emphasize, alpha) {
     const darkTheme = document.documentElement.getAttribute('data-theme') === 'dark'
-    ctx.font = (emphasize ? '600 ' : '') + '11px "Geist", system-ui, sans-serif'
+    ctx.font = (emphasize ? '600 ' : '') + '11px "Host Grotesk", system-ui, sans-serif'
     const tw = ctx.measureText(text).width
     const padX = 5,
       h = 16,
@@ -567,7 +567,7 @@ function initGraphSim(canvas, nodes, edges) {
     // that hovering (which always draws its own label alone, at full alpha) is the real way to
     // read one, not the always-on layer.
     if (SHOW_LABELS && cam.scale >= 0.5) {
-      ctx.font = '11px "Geist", system-ui, sans-serif'
+      ctx.font = '11px "Host Grotesk", system-ui, sans-serif'
       const placed = []
       const rowH = 18 / cam.scale
       const overlaps = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
@@ -606,7 +606,7 @@ function initGraphSim(canvas, nodes, edges) {
       for (const c of clusterList) {
         const cx = c.cx
         const cy = c.cy - c.R - 16 * k
-        ctx.font = `700 ${13 * k}px "Geist", system-ui, sans-serif`
+        ctx.font = `700 ${13 * k}px "Host Grotesk", system-ui, sans-serif`
         const tw = ctx.measureText(c.label).width
         const padX = 7 * k
         const h = 20 * k
@@ -623,7 +623,7 @@ function initGraphSim(canvas, nodes, edges) {
         const w = tw + padX * 2
         const topY = cy - h / 2
         ctx.globalAlpha = 0.92
-        ctx.fillStyle = 'rgba(252,251,247,0.9)'
+        ctx.fillStyle = darkTheme ? 'rgba(22,22,21,0.94)' : 'rgba(252,251,247,0.9)'
         ctx.beginPath()
         ctx.moveTo(x + rr, topY)
         ctx.arcTo(x + w, topY, x + w, topY + h, rr)
@@ -643,7 +643,7 @@ function initGraphSim(canvas, nodes, edges) {
       for (const s of subList) {
         const cx = s.cx
         const cy = s.cy - s.R - 9
-        ctx.font = '600 10px "Geist", system-ui, sans-serif'
+        ctx.font = '600 10px "Host Grotesk", system-ui, sans-serif'
         const tw = ctx.measureText(s.label).width
         const padX = 5
         const h = 15
@@ -652,7 +652,7 @@ function initGraphSim(canvas, nodes, edges) {
         const w = tw + padX * 2
         const topY = cy - h / 2
         ctx.globalAlpha = 0.9
-        ctx.fillStyle = 'rgba(252,251,247,0.88)'
+        ctx.fillStyle = darkTheme ? 'rgba(22,22,21,0.92)' : 'rgba(252,251,247,0.88)'
         ctx.beginPath()
         ctx.moveTo(x + rr, topY)
         ctx.arcTo(x + w, topY, x + w, topY + h, rr)
@@ -676,7 +676,7 @@ function initGraphSim(canvas, nodes, edges) {
       labelPill(withKind, hover.x, hover.y + nodeRadius(hover) + 4, true, 1)
     }
     // Legend (screen space): color swatch + label + count per cluster, top-left,
-    // fixed while the graph pans/zooms. Ivory pill + dark text reads on both themes.
+    // fixed while the graph pans/zooms. The box and its text follow the theme.
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     const hasSharedNode = nodes.some((n) => n.workspace === 'company')
     // T-0101.6.1 UI review: a graph of nothing but replaced/ended nodes (no clusters, no
@@ -713,7 +713,7 @@ function initGraphSim(canvas, nodes, edges) {
       if (hasDimmedNode) {
         rows.push({ label: t('validity.chipReplaced'), color: inkHex, count: '', ring: true, dashed: true })
       }
-      ctx.font = '600 11px "Geist", system-ui, sans-serif'
+      ctx.font = '600 11px "Host Grotesk", system-ui, sans-serif'
       let maxW = 0
       for (const r of rows) maxW = Math.max(maxW, ctx.measureText(r.label).width + ctx.measureText(String(r.count)).width)
       const padX = 8
@@ -722,7 +722,7 @@ function initGraphSim(canvas, nodes, edges) {
       const boxW = padX * 2 + sw + 6 + maxW + gap
       const boxH = padX + rows.length * rowH
       ctx.globalAlpha = 0.92
-      ctx.fillStyle = 'rgba(252,251,247,0.9)'
+      ctx.fillStyle = darkTheme ? 'rgba(22,22,21,0.94)' : 'rgba(252,251,247,0.9)'
       ctx.beginPath()
       ctx.rect(10, 10, boxW, boxH)
       ctx.fill()
@@ -743,10 +743,10 @@ function initGraphSim(canvas, nodes, edges) {
           ctx.fill()
         }
         ctx.textAlign = 'left'
-        ctx.fillStyle = '#161616'
+        ctx.fillStyle = darkTheme ? '#f0ece5' : '#161616'
         ctx.fillText(r.label, 10 + padX + sw + 6, y)
         ctx.textAlign = 'right'
-        ctx.fillStyle = '#68635f'
+        ctx.fillStyle = darkTheme ? '#a8a299' : '#68635f'
         ctx.fillText(String(r.count), 10 + boxW - padX, y)
       })
     }

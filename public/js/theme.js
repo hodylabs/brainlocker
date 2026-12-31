@@ -9,7 +9,7 @@ function applyTheme() {
   const dark = mode === 'dark' || (mode === 'auto' && _prefersDark.matches)
   document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light')
   const tc = document.querySelector('meta[name="theme-color"]')
-  if (tc) tc.setAttribute('content', dark ? '#161616' : '#ffffff')
+  if (tc) tc.setAttribute('content', dark ? '#0e0e0d' : '#faf9f7')
   document.querySelectorAll('#theme-toggle [data-theme-val]').forEach((b) => b.classList.toggle('active', b.dataset.themeVal === mode))
   if (graphState && graphState.api) graphState.api.redraw() // repaint the graph in the new theme's ink
 }

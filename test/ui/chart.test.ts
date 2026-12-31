@@ -215,6 +215,20 @@ describe("chart legend and aria-label totals", () => {
     expect(legendEl.children[1].classList.contains("is-muted")).toBe(false);
   });
 
+  it("keeps the chosen line when the same chart is drawn again at another width, and drops it for another range", () => {
+    const ctx = loadWithDom();
+    const { chartEl, legendEl } = buildChartDom();
+    const opts = { rows: [{ d: "0", label: "Mon", s: [3, 4] }], series: [{ name: "One" }, { name: "Two" }], mode: "day" };
+    ctx.renderActivityChart(chartEl, opts);
+    legendEl.children[1].onclick();
+    // A real page empties the list when innerHTML is set; this one does not.
+    const again = (o: typeof opts) => { legendEl.children.length = 0; ctx.renderActivityChart(chartEl, o); };
+    again(opts);
+    expect(legendEl.children[1].classList.contains("is-solo")).toBe(true);
+    again({ ...opts });
+    expect(legendEl.children[1].classList.contains("is-solo")).toBe(false);
+  });
+
   // Regression: legend-item buttons are siblings of the svg, not descendants
   // of the chart container, so a keydown while a legend button has focus (the
   // natural place focus sits right after toggling isolation) never used to

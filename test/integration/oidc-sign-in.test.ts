@@ -31,7 +31,7 @@ const ERIN: Person = { sub: "erin-sub", name: "Erin P" };
 const TOOL_REDIRECT = "https://tool.example/callback";
 const VERIFIER = "v".repeat(64);
 /** SHA-256 of the authorize page without the OIDC settings. It names the tool that asks and where it leads. */
-const PAGE_BEFORE = "dd0eb99487d7caaedeb2c7a534cba2086c5a14d3e8180e310220a00d4f1de83e";
+const PAGE_BEFORE = "79424b7957f32e8f181e3eedfb92cc1a17e2663fb38d507c88509ea7ec6b128b";
 
 interface Member { id: string; token: string }
 let sqlite: SqliteD1;
