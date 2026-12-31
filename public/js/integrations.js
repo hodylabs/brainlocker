@@ -571,8 +571,8 @@ async function syncIntegration(provider, btn) {
     // Each call processes a bounded batch and reports what's left — loop
     // until the backlog drains (same pattern as runVectorize).
     let remaining = 1, processed = 0, skipped = 0, guard = 0
-    // 400 rounds: 2,000 notes or more.
-    while (remaining > 0 && guard < 400) {
+    // 2,000 rounds: 10,000 notes, the most a list has. The hourly run does what is left.
+    while (remaining > 0 && guard < 2000) {
       guard++
       const res = await fetch(`${WORKER_URL}/integrations/${encodeURIComponent(provider)}/sync`, {
         method: 'POST',

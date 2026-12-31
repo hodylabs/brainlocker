@@ -43,7 +43,7 @@ export function sourceWeight(cls: SourceClass, cfg: Readonly<Config>): number {
 export const SOURCE_LIFT_WORDS: readonly string[] = [
   "email", "e-mail", "mail", "inbox", "gmail", "outlook", "icloud",
   "calendar", "meeting", "invite", "event",
-  "notion", "obsidian",
+  "notion", "termynl", "obsidian",
   "commit", "git",
   "transcript", "session", "conversation", "chat", "codex", "cursor", "claude code",
 ];

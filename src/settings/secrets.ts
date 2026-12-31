@@ -446,8 +446,8 @@ export async function readAppSecrets(env: Env, refs: AppSecretRef[]): Promise<Ap
   }));
 }
 
-/** Long enough for one refresh with its timeout. A run that was cut off holds it no longer than this. */
-const RENEW_LEASE_MS = 60_000;
+/** Far longer than one refresh with its timeout and three tries to save: a second run would spend the same key again. One that was cut off holds it this long. */
+const RENEW_LEASE_MS = 5 * 60_000;
 
 /**
  * Replaces a secret in its own row, so the record in KV goes on naming it. `next` gets the saved one and returns the new
@@ -463,7 +463,7 @@ export async function renewAppSecret(env: Env, provider: string, id: string, nex
     `INSERT INTO sign_in_state (name, value, updated_by, updated_at) VALUES (?, ?, '', ?)
      ON CONFLICT(name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at WHERE sign_in_state.updated_at < ? RETURNING 1`,
   ).bind(lease, mine, now, now - RENEW_LEASE_MS).all();
-  if (!got.results?.length) throw new TeamAdminError(503, "Another sync is running. Try again in a minute.");
+  if (!got.results?.length) throw new TeamAdminError(503, "Another sync is running. Try again in a few minutes.");
   try {
     const [current] = await readAppSecrets(env, [{ provider, id }]);
     if (typeof current !== "string") throw pending();

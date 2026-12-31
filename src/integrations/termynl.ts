@@ -22,6 +22,7 @@ const CLOUD: Place = { issuer: "https://api.termynl.com", resource: "https://mcp
 /** Asked for by name: without it termynl grants writing too, and that ends after 90 days instead of a year. */
 const SCOPE = "termynl:read";
 const TIMEOUT_MS = 15_000;
+const MAX_ANSWER_BYTES = 10_000_000;
 const AGENT = "Brain-Locker/1.0 (+https://brainlocker.dev)";
 const LIST_PAGE_SIZE = 500; // termynl's most
 // Of the 50 outside requests a free-plan run has: these, one refresh, and one per synced item (5).
@@ -47,6 +48,24 @@ async function post(url: string, body: BodyInit, headers: Record<string, string>
   return res;
 }
 
+/** An answer's text. Anybody's server can be asked, so it is read only up to a size that fits in memory. */
+async function bodyOf(res: Response): Promise<string> {
+  const reader = res.body?.getReader(), decoder = new TextDecoder();
+  let said = "", size = 0;
+  for (let part = await reader?.read(); part && !part.done; part = await reader!.read()) {
+    size += part.value.byteLength;
+    if (size > MAX_ANSWER_BYTES) {
+      await reader!.cancel().catch(() => {});
+      throw new Error("termynl sent more than Brain Locker can read at once");
+    }
+    said += decoder.decode(part.value, { stream: true });
+  }
+  return said + decoder.decode();
+}
+
+/** An answer that should be JSON, or null. */
+const jsonOf = async (res: Response) => { try { return JSON.parse(await bodyOf(res)) as Record<string, unknown> | null; } catch { return null; } };
+
 const jsonBody = { "Content-Type": "application/json" };
 
 const text = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 2048;
@@ -69,7 +88,7 @@ async function placeOf(address: unknown): Promise<Place> {
   const res = await fetch(`${url.origin}/.well-known/oauth-protected-resource/mcp`, {
     redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS), headers: { Accept: "application/json", "User-Agent": AGENT },
   }).catch(() => { throw none(); });
-  const said = res.status === 200 ? await res.json().catch(() => null) as Record<string, unknown> | null : null;
+  const said = res.status === 200 ? await jsonOf(res) : null;
   const issuer = Array.isArray(said?.authorization_servers) ? said.authorization_servers[0] : null;
   if (said?.resource_name !== "termynl" || !text(said.resource) || !text(issuer)) throw none();
   // The same server can have several names. Only the one it was set up with works, and is asked itself.
@@ -97,7 +116,7 @@ async function endGrant(secret: string): Promise<void> {
 async function tokens(at: Place, client: string, params: Record<string, string>): Promise<Grant> {
   const asked = Date.now();
   const res = await post(`${at.issuer}/oauth/token`, new URLSearchParams({ client_id: client, resource: at.resource, ...params }));
-  const answer = await res.json().catch(() => null) as Record<string, unknown> | null;
+  const answer = await jsonOf(res);
   if (res.status === 400 && answer?.error === "invalid_grant") throw new Error(SIGN_IN_ENDED);
   if (res.status !== 200 || !text(answer?.access_token) || !text(answer.refresh_token) || typeof answer.expires_in !== "number") {
     throw new Error(`termynl did not accept the sign-in (${res.status})`);
@@ -127,7 +146,7 @@ async function start(origin: string, address?: unknown): Promise<SignInStart> {
     client_name: "Brain Locker", redirect_uris: [redirectOf(origin)], token_endpoint_auth_method: "none",
     grant_types: ["authorization_code", "refresh_token"], response_types: ["code"],
   }), jsonBody);
-  const client = (await res.json().catch(() => null) as { client_id?: unknown } | null)?.client_id;
+  const client = (await jsonOf(res))?.client_id;
   if (res.status !== 201 || !text(client)) throw new Error(`termynl did not accept this address (${res.status})`);
   const state = random(), verifier = random();
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
@@ -176,7 +195,7 @@ async function callTool({ access, resource }: Access, name: string, args: object
   if (res.status === 401) throw new Error(SIGN_IN_ENDED);
   if (res.status !== 200) throw new Error(`termynl error (${res.status})`);
   // MCP lets a server answer with a stream too. The answer is its last event.
-  const sent = await res.text();
+  const sent = await bodyOf(res);
   const body = res.headers.get("Content-Type")?.startsWith("text/event-stream") ? sent.split("\n").filter((l) => l.startsWith("data:")).pop()?.slice(5) : sent;
   let answer: any = null;
   try { answer = JSON.parse(body ?? ""); } catch { /* said below */ }

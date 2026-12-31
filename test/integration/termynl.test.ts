@@ -169,6 +169,17 @@ describe("termynl", () => {
       expect(new URL((await startAt("mcp.example.org")).body.url).origin).toBe("https://api.example.org");
     });
 
+    it("stops reading an answer that never ends", async () => {
+      let sent = 0, stopped = false;
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(new ReadableStream({
+        pull(c) { sent++; c.enqueue(new Uint8Array(1_000_000)); if (sent > 100) c.close(); },
+        cancel() { stopped = true; },
+      }))));
+      expect((await startAt(OWN)).body.error).toContain("No termynl was found");
+      expect(stopped).toBe(true);
+      expect(sent).toBeLessThan(15);
+    });
+
     it("counts another termynl as another account", async () => {
       api.items = [{ id: "a", version: "1" }];
       await connect(); await sync();

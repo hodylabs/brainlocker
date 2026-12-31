@@ -249,7 +249,7 @@ describe("collapseNearDuplicates (T-0089.3.1, 4.4)", () => {
 
 describe("lift conditions (T-0089.3.1, 4.3, 4.4)", () => {
   it("a source word lifts (mail, calendar, notes, code, sessions)", () => {
-    for (const word of ["email", "meeting", "notion", "commit", "transcript", "claude code"]) {
+    for (const word of ["email", "meeting", "notion", "termynl", "commit", "transcript", "claude code"]) {
       expect(sourceWordLift(`show me the ${word} from yesterday`)).toBe(true);
     }
   });
