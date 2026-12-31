@@ -50,8 +50,9 @@ async function askForNext(license: string): Promise<string | null | undefined> {
 export async function renewLicense(env: Env): Promise<void> {
   await initializeDatabase(env);
   const row = await env.DB.prepare(
-    `SELECT value AS result, updated_at AS at, (SELECT value FROM sign_in_state WHERE name = '${LICENSE_ROW}') AS text FROM sign_in_state WHERE name = '${RENEW_ROW}'`,
-  ).first<{ result: string; at: number; text: string | null }>();
+    `SELECT value AS result, updated_at AS at, (SELECT value FROM sign_in_state WHERE name = '${LICENSE_ROW}') AS text,
+       (SELECT updated_at FROM sign_in_state WHERE name = '${LICENSE_ROW}') AS saved FROM sign_in_state WHERE name = '${RENEW_ROW}'`,
+  ).first<{ result: string; at: number; text: string | null; saved: number }>();
   const today = dayOf(Date.now());
   if (!row?.text || (row.result !== "on" && dayOf(row.at) === today)) return;
   const { usedBy, license: now } = await licenseState(env);
@@ -74,10 +75,10 @@ export async function renewLicense(env: Env): Promise<void> {
     return;
   }
   const { id, kind, until: end } = next.license;
-  // Not over one that somebody pasted meanwhile, and not when it was turned off meanwhile, also when it is on again.
+  // Not over one that somebody pasted meanwhile, even the same one again, and not when it was turned off meanwhile, also when it is on again.
   await env.DB.batch([
-    env.DB.prepare(`UPDATE sign_in_state SET value = ?1, updated_by = '', updated_at = ?2 WHERE name = '${LICENSE_ROW}' AND value = ?3
-      AND EXISTS (SELECT 1 FROM sign_in_state WHERE name = '${RENEW_ROW}' AND value = 'failed' AND updated_at = ?4)`).bind(next.text, Date.now(), row.text, asked),
+    env.DB.prepare(`UPDATE sign_in_state SET value = ?1, updated_by = '', updated_at = ?2 WHERE name = '${LICENSE_ROW}' AND value = ?3 AND updated_at = ?5
+      AND EXISTS (SELECT 1 FROM sign_in_state WHERE name = '${RENEW_ROW}' AND value = 'failed' AND updated_at = ?4)`).bind(next.text, Date.now(), row.text, asked, row.saved),
     adminEventStatement(env, { actorId: "", event: "license_renewed", payload: { license: id, kind, until: end } }, IF_CHANGED),
     env.DB.prepare(`UPDATE sign_in_state SET value = CASE WHEN ${IF_CHANGED} THEN 'renewed' ELSE 'none' END WHERE name = '${RENEW_ROW}' AND value = 'failed' AND updated_at = ?1`).bind(asked),
   ]);

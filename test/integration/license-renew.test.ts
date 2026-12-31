@@ -255,6 +255,15 @@ describe("the answer", () => {
     expect((await lines()).map(([event]) => event)).not.toContain("license_renewed");
   });
 
+  it("does not take the place of the same text, put back after another one meanwhile", async () => {
+    at(90); // Not ended yet, so it can be put back.
+    const [good, other] = [await next(), await next({ until: date(300), id: "L-PASTED12" })];
+    shop.mockImplementation(async () => { await send({ license: other }); await send({ license: mine }); return Response.json({ text: good }); });
+    await night();
+    expect([await saved(), await result()]).toEqual([mine, "none"]);
+    expect((await lines()).map(([event]) => event)).not.toContain("license_renewed");
+  });
+
   it("does not count when it was turned off meanwhile", async () => {
     const good = await next();
     shop.mockImplementation(async () => { await send({ renew: false }); return Response.json({ text: good }); });

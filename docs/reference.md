@@ -202,7 +202,7 @@ A company where 5 or more people can sign in needs a license. Everybody who can 
 
 | Request | What it does | Who |
 | --- | --- | --- |
-| `GET /license` | `state` (`not_needed`, `licensed`, `reminder`, `frozen`), `usedBy` (`family`, `company`, `unsaid`), and for a company `people`, `freeBelow`, `daysLeft`, `clockWrong`, `license`, `deployment`, the ID, and `renew`: `null` while **Renew by itself** is off, else `result` (`on` before it asked, `none`, `renewed`, `failed`) and `at`, when it last asked. While `frozen` also `waits`: the routes that may refuse something new now | Owner and admins |
+| `GET /license` | `state` (`not_needed`, `licensed`, `reminder`, `frozen`), `usedBy` (`family`, `company`, `unsaid`), and for a company `people`, `freeBelow`, `daysLeft`, `clockWrong`, `license`, `deployment`, the ID, and `renew`: `null` while **Renew by itself** is off, else `result` (`on` before it asked, `none`, `renewed`, `failed`) and `at`, when it last asked, or with `on` when it was turned on. While `frozen` also `waits`: the routes that may refuse something new now | Owner and admins |
 | `PUT /license` `{ "license": "BL1...." }` | Enter one. With `"check": true` it answers what the license says and saves nothing. Refused with `license_unreadable`, `license_newer`, `license_ended` or `license_elsewhere` (it is for another deployment: `for` and `here` are the two IDs) | Owner and admins |
 | `PUT /license` `{ "renew": true }` | Turn **Renew by itself** on, or off with `false`. `"logged": false` in the answer: it is off, but the activity log could not be written | Owner and admins |
 

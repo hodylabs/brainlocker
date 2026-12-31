@@ -61,7 +61,7 @@ If it is refused, the old one stays as it was:
 
 ## Renew by itself
 
-With a yearly license there is a switch **Renew by itself** in **Settings > General > License**. It is off until the owner or an admin turns it on. The activity log has a line about each change.
+With a yearly license there is a switch **Renew by itself** in **Settings > General > License**. It is off until the owner or an admin turns it on. The activity log has a line about each change. Only if that line cannot be written, turning it off works without one.
 
 While it is on, Brain Locker asks us for the next license at night, once a night, from 14 days before the license ends until 30 days after. A yearly license runs 14 days longer than the year you paid for, so that is when it renews. Once it has the new one, it stops asking until the next year. At other times it asks nothing.
 
