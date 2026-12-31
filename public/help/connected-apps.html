@@ -5,7 +5,7 @@
   <meta charset="utf-8" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="description" content="Brain Locker can keep copies of what is in Notion, a calendar or a mailbox, so you find it next to your own notes." />
+  <meta name="description" content="Brain Locker can keep copies of what is in Notion, termynl, a calendar or a mailbox, so you find it next to your own notes." />
   <title>Connected apps · Brain Locker help</title>
   <link rel="icon" href="/sb-mark-square.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="/help/help.css" />
@@ -20,7 +20,7 @@
 <div class="columns">
 <main id="main" tabindex="-1">
 <h1 id="connected-apps">Connected apps</h1>
-<p>Brain Locker can keep copies of what is in Notion, a calendar or a mailbox, so you find it next to your own notes.</p>
+<p>Brain Locker can keep copies of what is in Notion, termynl, a calendar or a mailbox, so you find it next to your own notes.</p>
 <p>An admin connects them in <strong>Settings &gt; Integrations</strong>. Each app can be connected once for the whole Brain Locker. Choose where its notes go before the first sync: a shared locker shows them to everyone who can open it. While that locker is off, the app pauses.</p>
 <h2 id="notion">Notion</h2>
 <ol>
@@ -28,6 +28,16 @@
   <li>In Notion, share the pages you want with that connection. Nothing else is read.</li>
   <li>Paste its secret in Brain Locker.</li>
 </ol>
+<h2 id="termynl">termynl</h2>
+<ol>
+  <li>Choose <strong>termynl Cloud</strong>, or <strong>Self-hosted</strong> and enter the address you open it at, such as <code>termynl.example.com</code>. That one needs https and has to be reachable from the internet.</li>
+  <li>Press <strong>Connect</strong>. Brain Locker sends you there.</li>
+  <li>Sign in there and allow reading. You come back by yourself, and the first sync starts. There is no key to copy.</li>
+</ol>
+<p>Every doc and project you can read in termynl is copied, also those of other people. From then on the locker you choose decides who can read the copies, not termynl. Tasks, issues, sheets and whiteboards are not copied, and only the first 8,000 characters or so of a long doc are.</p>
+<p>Archive or delete something in termynl, or lose access to it, and its copy here goes to the trash too. The same when termynl&#39;s projects are turned off: their copies go to the trash, and come back as new ones when projects are on again. With more than 10,000 docs and projects, the first 10,000 are copied, and a copy whose original is gone may stay.</p>
+<p>Brain Locker can only read, never change anything there. The access lasts up to a year and ends sooner after 30 days without a sync. Then the card says so: press <strong>Connect</strong> again, and what is synced stays. <strong>Disconnect</strong> also ends the access at termynl. If termynl cannot be reached then, remove Brain Locker in termynl under connected apps.</p>
+<p>Connect in a browser that is open at the address of your Brain Locker.</p>
 <h2 id="calendars">Calendars</h2>
 <p>Paste the private link of the calendar. Anyone with that link can read the calendar, so treat it like a password.</p>
 <ul>
@@ -40,6 +50,7 @@
 <h2 id="what-happens-then">What happens then</h2>
 <ul>
   <li>Brain Locker looks for changes by itself, taking turns between the connected apps, about once an hour. <strong>Sync now</strong> does it at once.</li>
+  <li>The first time can take a while. Leave the page open until the button says how many are synced. When you close it, the rest follows, a few each time.</li>
   <li>What you delete at the source is removed here too. Nothing is ever written back to the app.</li>
   <li>What you delete here stays deleted, also when it changes at the source. Restore it from the trash and it syncs again.</li>
   <li>An item with a password or key in it is left out, and the card says how many. Such an email is not looked at again.</li>

@@ -57,8 +57,8 @@ export const TRANSACTIONAL_LIFT_WORDS: readonly string[] = [
   "deposit", "payment", "statement", "invoice", "receipt", "bill", "order", "booking", "flight", "prescription",
 ];
 
-/** Tags a mirror write sets on its own rows (src/integrations/{email,calendar,notion}.ts), enumerated by Task R4. */
-export const MIRROR_WRITTEN_TAGS: ReadonlySet<string> = new Set(["email", "calendar", "notion"]);
+/** Tags a mirror write sets on its own rows (src/integrations/{email,calendar,notion,termynl}.ts), enumerated by Task R4. */
+export const MIRROR_WRITTEN_TAGS: ReadonlySet<string> = new Set(["email", "calendar", "notion", "termynl"]);
 
 /** Intent words that ask for a rollup rather than one item — the collapse's extra lift condition (4.4). */
 export const ENUMERATE_RE = /\b(all|every|each|list|show|how many|history of)\b/i;

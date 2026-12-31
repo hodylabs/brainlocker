@@ -52,9 +52,24 @@ export interface IntegrationProvider {
   // workspace label for the UI's "Connected to …" confirmation. Throws with a
   // user-presentable message when the token is rejected.
   validateToken(token: string): Promise<string>;
+  // For an app one signs in to instead of pasting a key. The connect route then gets what the browser came back with.
+  signIn?: {
+    // `address`: as typed, for an app people can host themselves.
+    start(origin: string, address?: unknown): Promise<SignInStart>;
+    // Returns the secret to save, or throws like validateToken.
+    finish(input: string, origin: string): Promise<string>;
+    // Ends the access at the app. Never throws.
+    end(secret: string): Promise<void>;
+    // For an app people can also host themselves: `start` then takes its address, and this is the one a connection uses.
+    selfHosted?: boolean;
+    siteOf?(secret: string): string | undefined;
+  };
   // Run one bounded sync batch against the stored record.
   sync(env: IntegrationEnv, store: MirrorStore): Promise<SyncOutcome>;
 }
+
+/** Where to send the browser, and what it keeps until it comes back with the same `state`. */
+export interface SignInStart { url: string; state: string; keep: Record<string, string> }
 
 export type SyncOutcome =
   // `skipped`: items whose text held a credential (SECRET_CHECK), or a card number or the like for a shared locker (SENSITIVE_CHECK block).
@@ -294,7 +309,7 @@ export async function deleteIntegration(env: IntegrationEnv, provider: string): 
 // is write-only from the dashboard's perspective. Presentational hints pass
 // through only when set, so providers that omit them (Notion) are unchanged.
 export function integrationStatus(
-  provider: Pick<IntegrationProvider, "id" | "name" | "connectLabel" | "connectPlaceholder" | "connectHint" | "category">,
+  provider: Pick<IntegrationProvider, "id" | "name" | "connectLabel" | "connectPlaceholder" | "connectHint" | "category" | "signIn">,
   record: IntegrationRecord | null,
 ) {
   return {
@@ -323,6 +338,9 @@ export function integrationStatus(
     ...(provider.connectPlaceholder ? { connectPlaceholder: provider.connectPlaceholder } : {}),
     ...(provider.connectHint ? { connectHint: provider.connectHint } : {}),
     ...(provider.category ? { category: provider.category } : {}),
+    ...(provider.signIn ? { signIn: true } : {}),
+    ...(provider.signIn?.selfHosted ? { selfHosted: true } : {}),
+    ...(typeof record?.config?.site === "string" ? { site: record.config.site } : {}),
   };
 }
 

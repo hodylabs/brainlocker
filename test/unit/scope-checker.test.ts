@@ -1271,7 +1271,7 @@ describe("the checker over the real source tree", () => {
   // +2 queries, +1 exempt, +1 scope-checked: two conditions inside writes to note_clashes (src/contradictions/pairs.ts). Neither
   // returns anything of a note: whether one of the pair was edited since the night began (cron, by id), and whether the texts are
   // still those the person answered about, on a pair answerPair has just read within what they may decide.
-  it("reports the checker's pinned totals (366 queries, 192 exceptions, 46 scope-checked, 2 outer-join)", () => {
+  it("reports the checker's pinned totals (367 queries, 192 exceptions, 46 scope-checked, 2 outer-join)", () => {
     const run = spawnSync("node", [resolve(ROOT, "scripts/check-scope.mjs")], {
       cwd: ROOT,
       encoding: "utf8",
@@ -1658,7 +1658,8 @@ describe("the checker over the real source tree", () => {
     // Deliberate: +3 queries, +2 exceptions, +1 scope-checked (363/190/45 -> 366/192/46): no request waits for a source, asked again by the write (retire.ts); the digest
     // a source was put in, from its own version (recordedDigestSql in src/memory/validity.ts, digestMarkOf in retracted.ts), by the id of a row
     // already read. The look at whether that digest is there is asked once more, by the restore itself, in the locker of its trash row.
-    ).toEqual({ queries: 366, exempt: 192, checked: 46, outerJoin: 2 });
+    // Deliberate: +1 query (366 -> 367), pinned by its own clause: an undo that puts a note back into a digest asks in its own write whether that digest is still there.
+    ).toEqual({ queries: 367, exempt: 192, checked: 46, outerJoin: 2 });
   });
 
   it("is wired into package.json and CI, or nothing runs it", () => {

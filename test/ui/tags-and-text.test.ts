@@ -243,12 +243,12 @@ describe("stripToPlainText / titleLine", () => {
   });
 
   it("uses a real brand mark wherever the icon font has one", () => {
-    expect(sourceBadge("email-gmail")).toEqual({ icon: "ti-brand-google", label: "gmail" });
-    expect(sourceBadge("email-icloud")).toEqual({ icon: "ti-brand-apple", label: "icloud" });
+    expect(sourceBadge("email-gmail")).toEqual({ icon: "app-gmail", label: "gmail" });
+    expect(sourceBadge("email-icloud")).toEqual({ icon: "app-icloud", label: "icloud" });
     expect(sourceBadge("chatgpt").icon).toBe("ti-brand-openai");
     expect(sourceBadge("codex").icon).toBe("ti-brand-openai");
     expect(sourceBadge("git-hook").icon).toBe("ti-brand-github");
-    expect(sourceBadge("notion").icon).toBe("ti-brand-notion");
+    expect(sourceBadge("notion").icon).toBe("app-notion");
   });
 
   it("describes the kind of source honestly where no brand mark exists", () => {

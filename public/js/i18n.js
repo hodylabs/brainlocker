@@ -1722,6 +1722,14 @@ const I18N_EN = {
     syncFailed: 'Sync failed',
     lastSyncFailed: 'Last sync failed: {error}',
     connectAgain: 'The saved secret can no longer be read. Connect again; what is already synced stays.',
+    accessEnded: 'The access has ended. Connect again; what is already synced stays.',
+    signInBrowser: 'Open Brain Locker in your browser to connect this app.',
+    hostWhere: 'Where your {name} is',
+    hostCloud: '{name} Cloud',
+    hostOwn: 'Self-hosted',
+    hostAddress: 'Address of your {name}',
+    needAddress: 'Enter the address you open it at, such as termynl.example.com.',
+    signInUnfinished: 'The sign-in was not finished. Press Connect to try again.',
     countSynced: { one: '{n} {noun} synced', other: '{n} {noun} synced' },
     skippedNoteEmail: {
       one: '{n} message was left out because it contains a password, key or private number. Messages are not looked at again, so it will not be added later.',
@@ -1748,6 +1756,10 @@ const I18N_EN = {
     nounItem: { one: 'item', other: 'items' },
     nounMemory: { one: 'memory', other: 'memories' },
     connect: {
+      termynl: {
+        hint:
+          'Sign in to termynl and allow reading. Every doc and project you can read there is copied, also those of other people. Whoever can open the locker you choose can read the copies.',
+      },
       'calendar-google': {
         label: 'Paste your Google Calendar secret iCal URL',
         placeholder: 'https://calendar.google.com/calendar/ical/…/basic.ics',
@@ -5213,6 +5225,14 @@ const I18N_IT = {
     syncFailed: 'Sincronizzazione non riuscita',
     lastSyncFailed: 'Ultima sincronizzazione non riuscita: {error}',
     connectAgain: 'Il segreto salvato non si può più leggere. Collega di nuovo; ciò che è già sincronizzato resta.',
+    accessEnded: 'L’accesso è terminato. Collega di nuovo; ciò che è già sincronizzato resta.',
+    signInBrowser: 'Apri Brain Locker nel browser per collegare questa app.',
+    hostWhere: 'Dove si trova il tuo {name}',
+    hostCloud: '{name} Cloud',
+    hostOwn: 'Ospitato da te',
+    hostAddress: 'Indirizzo del tuo {name}',
+    needAddress: 'Inserisci l’indirizzo con cui lo apri, ad esempio termynl.example.com.',
+    signInUnfinished: 'L’accesso non è stato completato. Premi Connetti per riprovare.',
     countSynced: { one: '{n} {noun} sincronizzato', other: '{n} {noun} sincronizzati' },
     skippedNoteEmail: {
       one: '{n} messaggio è stato escluso perché contiene una password, una chiave o un numero riservato. I messaggi non vengono riesaminati, quindi non verrà aggiunto in seguito.',
@@ -5236,6 +5256,10 @@ const I18N_IT = {
     nounItem: { one: 'elemento', other: 'elementi' },
     nounMemory: { one: 'ricordo', other: 'ricordi' },
     connect: {
+      termynl: {
+        hint:
+          'Accedi a termynl e consenti la lettura. Vengono copiati tutti i documenti e i progetti che puoi leggere lì, anche quelli di altre persone. Chi può aprire il locker che scegli può leggere le copie.',
+      },
       'calendar-google': {
         label: 'Incolla l’URL iCal segreto di Google Calendar',
         placeholder: 'https://calendar.google.com/calendar/ical/…/basic.ics',

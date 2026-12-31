@@ -447,6 +447,7 @@ const SOURCE_DISPLAY_NAMES = {
   gmail: 'Gmail',
   icloud: 'iCloud',
   notion: 'Notion',
+  termynl: 'termynl',
   'web-ui': 'Dashboard',
   dashboard: 'Dashboard',
   ios: 'Phone',
@@ -1025,13 +1026,6 @@ async function renderUpkeepPanel(board) {
   board.appendChild(panel)
 }
 
-function integrationIcon(provider) {
-  if (/^email-/.test(provider)) return 'ti-mail'
-  if (/^calendar-/.test(provider)) return 'ti-calendar'
-  if (provider === 'notion') return 'ti-brand-notion'
-  return 'ti-plug'
-}
-
 /** Connected sources, each with its own last-sync line or a way to connect it. */
 async function renderSourcesStatusPanel(board) {
   const data = await boardFetch('/integrations')
@@ -1046,11 +1040,11 @@ async function renderSourcesStatusPanel(board) {
   })
   panel.body.innerHTML = `<div class="rows">${rows
     .map((r) => {
-      const icon = integrationIcon(r.provider)
+      const icon = appIcon(r.provider)
       const meta = r.connected
         ? `<i class="src-dot" style="background:var(--good)"></i>${escHtml(t('board.synced', { when: relativeTime(r.lastSyncedAt) }))}`
         : `${escHtml(t('board.notConnected'))} &middot; <a href="#" data-onclick="openIntegrations(); return false">${escHtml(t('auth.connect'))}</a>`
-      return `<div class="src"><i class="ti ${icon}"></i><span class="src-name">${escHtml(r.name)}<span class="src-meta">${meta}</span></span></div>`
+      return `<div class="src"><i class="ti ${icon}"></i><span class="src-name">${appLink(r.provider, r.name, r.site)}<span class="src-meta">${meta}</span></span></div>`
     })
     .join('')}</div>`
   board.appendChild(panel)

@@ -446,6 +446,40 @@ export async function readAppSecrets(env: Env, refs: AppSecretRef[]): Promise<Ap
   }));
 }
 
+/** Long enough for one refresh with its timeout. A run that was cut off holds it no longer than this. */
+const RENEW_LEASE_MS = 60_000;
+
+/**
+ * Replaces a secret in its own row, so the record in KV goes on naming it. `next` gets the saved one and returns the new
+ * one, or the same when nothing is to be done. It may use up the old one for good: so one run at a time, and only once
+ * the settings key is there to seal the new one. Throws when another run is at it, or the app was disconnected meanwhile.
+ */
+export async function renewAppSecret(env: Env, provider: string, id: string, next: (current: string) => Promise<string>): Promise<string> {
+  await keyForWrite(env);
+  const lease = `RENEW:${provider}:${id}`;
+  const mine = crypto.randomUUID();
+  const now = Date.now();
+  const got = await env.DB.prepare(
+    `INSERT INTO sign_in_state (name, value, updated_by, updated_at) VALUES (?, ?, '', ?)
+     ON CONFLICT(name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at WHERE sign_in_state.updated_at < ? RETURNING 1`,
+  ).bind(lease, mine, now, now - RENEW_LEASE_MS).all();
+  if (!got.results?.length) throw new TeamAdminError(503, "Another sync is running. Try again in a minute.");
+  try {
+    const [current] = await readAppSecrets(env, [{ provider, id }]);
+    if (typeof current !== "string") throw pending();
+    const made = await next(current);
+    if (made === current) return current;
+    const name = appSecret(provider, id);
+    // A disconnect blanks the row: that one wins.
+    const save = async () => (await (await sealedWrite(env, name, made, "", { sql: `EXISTS (SELECT 1 FROM app_secrets WHERE name = ? AND ciphertext <> '')`, args: [name] })).write.all()).results?.length;
+    // The old one is used up, so a database that fails once is asked again.
+    if (!(await save().catch(save).catch(save))) throw new TeamAdminError(409, KEY_CHANGED, "changed");
+    return made;
+  } finally {
+    await env.DB.prepare(`DELETE FROM sign_in_state WHERE name = ? AND value = ?`).bind(lease, mine).run().catch(() => {});
+  }
+}
+
 /** For a secret no record names. */
 export async function dropAppSecret(env: Env, provider: string, id: string): Promise<void> {
   await env.DB.prepare(`DELETE FROM app_secrets WHERE name = ?`).bind(appSecret(provider, id)).run();

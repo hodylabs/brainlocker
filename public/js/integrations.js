@@ -9,13 +9,6 @@ const CATEGORY_META = [
   { id: 'email', icon: 'ti-mail' },
 ]
 
-const INTEGRATION_ICONS = {
-  notion: 'ti-brand-notion',
-  'calendar-google': 'ti-brand-google',
-  'calendar-outlook': 'ti-brand-windows',
-  'calendar-icloud': 'ti-brand-apple',
-}
-
 /** Whether this caller may change connections; see loadIntegrations. */
 let integrationsAdmin = true
 /** Whether this caller IS the tenant owner; see loadIntegrations. Only the
@@ -209,7 +202,12 @@ function integrationInputs(info) {
   )
   const isEmail = p.startsWith('email')
   let inputs
-  if (isEmail) {
+  if (info.signIn) {
+    // Only the button: it leads to the app's own sign-in. An app people can host themselves asks where it is first (main.css shows the field), and one that is connected stays there.
+    inputs = info.selfHosted && !info.connected
+      ? `<input type="text" id="addr-${p}" placeholder="${escAttr(p)}.example.com" aria-label="${escAttr(t('integrations.hostAddress', { name: info.name }))}" inputmode="url" autocapitalize="none" spellcheck="false" autocomplete="off" />`
+      : ''
+  } else if (isEmail) {
     // Email needs two fields; connectIntegration packs them into the token.
     inputs =
       `<input type="email" id="email-${p}" placeholder="${escAttr(t('integrations.emailPlaceholder'))}" aria-label="${escAttr(t('integrations.emailAria'))}" autocomplete="off" />` +
@@ -230,9 +228,18 @@ function integrationInputs(info) {
   return { isEmail, inputs }
 }
 
+/** For an app people can also host themselves: in its cloud, or at an address of their own. */
+function integrationHostChoice(info) {
+  const p = info.provider
+  const option = (value, label, more) => `<label><input type="radio" name="host-${p}" value="${value}"${more}><span>${escHtml(label)}</span></label>`
+  return `<div class="host-choice" role="radiogroup" aria-label="${escAttr(t('integrations.hostWhere', { name: info.name }))}">
+          ${option('cloud', t('integrations.hostCloud', { name: info.name }), ' checked')}${option('own', t('integrations.hostOwn'), ` id="own-${p}"`)}
+        </div>`
+}
+
 function renderIntegrationCard(info) {
   const p = info.provider
-  const icon = INTEGRATION_ICONS[p] || 'ti-plug'
+  const icon = appIcon(p)
   if (!info.connected) {
     const hint =
       p === 'notion'
@@ -254,9 +261,9 @@ function renderIntegrationCard(info) {
       : `<p class="digest-note">${escHtml(t('integrations.adminsOnly'))}</p>`
     return `
       <div class="integration-row">
-        <div class="integration-head"><i class="ti ${icon}"></i><span>${escHtml(info.name)}</span><span class="integration-state">${escHtml(t('integrations.notConnected'))}</span></div>
+        <div class="integration-head"><i class="ti ${icon}"></i><span>${appLink(p, info.name, info.site)}</span><span class="integration-state">${escHtml(t('integrations.notConnected'))}</span></div>
         <p class="digest-note">${hint}</p>
-        ${connectRow}
+        ${info.selfHosted && integrationsAdmin ? integrationHostChoice(info) : ''}${connectRow}
       </div>`
   }
   const last = info.lastSyncedAt
@@ -318,7 +325,7 @@ function renderIntegrationCard(info) {
       </div>${layerControl ? '' : `<div class="integration-error" id="err-${p}" role="alert"></div>`}`
     : ''
   const err = info.connectAgain
-    ? `<div class="integration-error">${escHtml(t('integrations.connectAgain'))}</div>${againRow}`
+    ? `<div class="integration-error">${escHtml(info.signIn ? t('integrations.accessEnded') : t('integrations.connectAgain'))}</div>${againRow}`
     : info.lastSyncError
       ? `<div class="integration-error">${escHtml(t('integrations.lastSyncFailed', { error: info.lastSyncError }))}</div>`
       : ''
@@ -338,7 +345,7 @@ function renderIntegrationCard(info) {
     : ''
   return `
     <div class="integration-row">
-      <div class="integration-head"><i class="ti ${icon}"></i><span>${escHtml(info.name)}</span><span class="integration-state connected">${escHtml(info.workspaceName || t('integrations.connected'))}</span></div>
+      <div class="integration-head"><i class="ti ${icon}"></i><span>${appLink(p, info.name, info.site)}</span><span class="integration-state connected">${escHtml(info.workspaceName || t('integrations.connected'))}</span></div>
       <p class="digest-note" id="note-${p}">${escHtml(count)} &middot; ${escHtml(t('integrations.lastSync', { when: last }))}</p>
       ${provenance ? `<p class="digest-note">${escHtml(provenance)}</p>` : ''}${integrationPaused(info) ? `
       <p class="digest-note"><i class="ti ti-player-pause"></i> ${escHtml(t('integrations.paused', { locker: integrationPlaceName(info) }))}</p>` : ''}
@@ -358,8 +365,12 @@ function renderIntegrationCard(info) {
 
 async function connectIntegration(provider, btn) {
   const errEl = document.getElementById(`err-${provider}`)
+  const signIn = integrationsInfo.some((i) => i.provider === provider && i.signIn)
   let token
-  if (provider.startsWith('email')) {
+  if (signIn) {
+    // The app sends the browser back to this address, so it has to be the one that is open.
+    if (WORKER_URL !== window.location.origin) { errEl.textContent = t('integrations.signInBrowser'); return }
+  } else if (provider.startsWith('email')) {
     const email = (document.getElementById(`email-${provider}`).value || '').trim()
     const pw = (document.getElementById(`tok-${provider}`).value || '').trim()
     if (!email || !pw) { errEl.textContent = t('integrations.needEmailPw'); return }
@@ -372,6 +383,11 @@ async function connectIntegration(provider, btn) {
   // One that is connected keeps its place, so none is named.
   const connected = integrationsInfo.some((i) => i.provider === provider && i.connected)
   const target = connected ? {} : integrationTarget(wsEl && TEAM_MODE ? wsEl.value : 'personal')
+  if (signIn) await startSignIn(provider, target, btn, errEl)
+  else await sendConnection(provider, token, target, btn, errEl)
+}
+
+async function sendConnection(provider, token, target, btn, errEl) {
   btn.disabled = true
   btn.textContent = t('auth.connectingEllipsis')
   errEl.textContent = ''
@@ -392,6 +408,60 @@ async function connectIntegration(provider, btn) {
     btn.disabled = false
     btn.textContent = t('auth.connect')
   }
+}
+
+const SIGN_IN_KEY = 'sb_connect'
+
+/** To the app's own sign-in. What this tab keeps meanwhile is needed to finish, so a link somebody sends cannot. */
+async function startSignIn(provider, target, btn, errEl) {
+  const field = document.getElementById(`addr-${provider}`)
+  const own = document.getElementById(`own-${provider}`)
+  // Nothing for one that is connected: it stays where it is.
+  const address = !field ? undefined : own && own.checked ? field.value.trim() : ''
+  if (own && own.checked && !address) { errEl.textContent = t('integrations.needAddress'); field.focus(); return }
+  btn.disabled = true
+  errEl.textContent = ''
+  try {
+    const res = await fetch(`${WORKER_URL}/integrations/${encodeURIComponent(provider)}/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH_TOKEN}` },
+      body: JSON.stringify({ address }),
+    })
+    const data = await res.json()
+    if (!res.ok || !data.ok) throw new Error(data.error || t('integrations.couldNotConnectShort'))
+    sessionStorage.setItem(SIGN_IN_KEY, JSON.stringify({ provider, state: data.state, keep: data.keep, target }))
+    window.location.assign(data.url)
+  } catch (e) {
+    errEl.textContent = e.message || t('auth.couldNotConnect')
+    btn.disabled = false
+  }
+}
+
+/** Back from there: `/?connect=<provider>&code=…&state=…`. On load (auth.js showApp). */
+async function handleConnectLink() {
+  const params = new URLSearchParams(window.location.search)
+  const provider = params.get('connect')
+  if (!provider || !AUTH_TOKEN) return
+  history.replaceState(null, '', window.location.pathname)
+  let kept = null
+  try {
+    kept = JSON.parse(sessionStorage.getItem(SIGN_IN_KEY))
+    sessionStorage.removeItem(SIGN_IN_KEY)
+  } catch {}
+  await openSettings('integrations')
+  await loadIntegrations()
+  const info = integrationsInfo.find((i) => i.provider === provider && i.signIn)
+  if (!info) return
+  openCategory(integrationCategoryId(info))
+  const errEl = document.getElementById(`err-${provider}`)
+  const btn = document.querySelector(`[data-onclick^="connectIntegration('${provider}'"]`)
+  if (!errEl || !btn) return
+  const code = params.get('code')
+  if (!code || !kept || kept.provider !== provider || !kept.state || kept.state !== params.get('state')) {
+    errEl.textContent = t('integrations.signInUnfinished')
+    return
+  }
+  await sendConnection(provider, JSON.stringify({ ...kept.keep, code, iss: params.get('iss') }), kept.target, btn, errEl)
 }
 
 /**
@@ -501,7 +571,8 @@ async function syncIntegration(provider, btn) {
     // Each call processes a bounded batch and reports what's left — loop
     // until the backlog drains (same pattern as runVectorize).
     let remaining = 1, processed = 0, skipped = 0, guard = 0
-    while (remaining > 0 && guard < 40) {
+    // 400 rounds: 2,000 notes or more.
+    while (remaining > 0 && guard < 400) {
       guard++
       const res = await fetch(`${WORKER_URL}/integrations/${encodeURIComponent(provider)}/sync`, {
         method: 'POST',

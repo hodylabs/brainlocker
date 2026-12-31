@@ -233,6 +233,19 @@ describe("recall reranker step", () => {
     expect(result.matches.map(m => m.id)).toContain("rare"); // still in the top 10 with the model on
   });
 
+  it("a digest hidden for a wrong source takes no seat, and its text is not sent to the model", async () => {
+    const extraVectors = Array.from({ length: 34 }, (_, i) => ({ id: `p${i}`, score: 0.895 - i * 0.001, metadata: { parentId: `p${i}`, created_at: 100 + i } }));
+    const s = await setup({ extraVectors });
+    for (let i = 0; i < 34; i++) s.sqlite.seed({ id: `p${i}`, content: `weekly gardening note ${i} about tomatoes`, createdAt: 100 + i });
+    s.sqlite.seed({ id: "rare", content: "Glisteria Labs demoed their sensor.", createdAt: 5 });
+    s.sqlite.seed({ id: "hidden", content: "Summary: Glisteria Labs is wrong.", createdAt: 6, source: "system", tags: ["synthesized", "retracted-source"] });
+    await recallEntries({ query: "glisteria", topK: 10, hops: 0, synthesize: false }, s.env, s.ctx, { ...DEFAULTS, RERANK_MODE: "on" }, {});
+    await Promise.all(s.deferred);
+    const sent = [...s.rerankInputs[0]];
+    expect(sent.some(t => /Glisteria Labs demoed/.test(t))).toBe(true);
+    expect(sent.some(t => /Glisteria Labs is wrong/.test(t))).toBe(false);
+  });
+
   it("keyword evidence comes from the bounded keyword plan: an old note holding every term is scored though 2,100 newer rows share two of them", async () => {
     // widget and gadget are past the FTS budget together, so keyword search runs the bounded plan (T-0073); the old LIKE window
     // (newest 500) would never have returned the three holders. zorblax alone fits the OR tier, and the evidence read still finds them.

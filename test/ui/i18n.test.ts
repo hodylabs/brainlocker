@@ -454,6 +454,7 @@ describe("dashboard i18n", () => {
   // reaching for it because a translation has not been written yet, the answer is
   // to write the translation.
   const IDENTICAL_BY_DESIGN = [
+  'integrations.hostCloud', // a product name
     // The same word in Italian.
     "family.no",
     "team.emailPlaceholder",

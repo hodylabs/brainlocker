@@ -174,9 +174,9 @@ function relativeTime(ts) {
 /**
  * Icon and label for where a memory came from.
  *
- * Real brand marks wherever the icon font has one — Tabler ships OpenAI,
- * GitHub, Google, Apple and Notion, and a recognisable logo reads faster than
- * any glyph. Where it has none (Anthropic, Obsidian) the fallback describes
+ * The logo of an app one can connect (APPS below), and a brand mark wherever
+ * the icon font has one. A recognisable logo reads faster than any glyph.
+ * Where there is none (Anthropic, Obsidian) the fallback describes
  * the *kind* of source honestly rather than reaching for a generic AI sparkle:
  * a Claude memory came from a conversation, so it gets a conversation icon.
  *
@@ -224,8 +224,10 @@ const SOURCE_BADGES = [
   [/^codex$|codex-cli/, 'ti-brand-openai', 'codex'],
   [/^cursor$/, 'ti-code', 'cursor'],
   // Mail, branded by provider where we know it.
-  [/gmail/, 'ti-brand-google', 'gmail'],
-  [/icloud/, 'ti-brand-apple', 'icloud'],
+  [/gmail/, 'app-gmail', 'gmail'],
+  [/icloud/, 'app-icloud', 'icloud'],
+  [/^calendar-google$/, 'app-google-calendar', 'calendar-google'],
+  [/^calendar-outlook$/, 'app-outlook', 'calendar-outlook'],
   [/mail/, 'ti-mail', 'email'],
   // Assistants. OpenAI has a brand mark; Anthropic does not, so Claude takes
   // the conversation icon rather than a sparkle that means nothing.
@@ -233,7 +235,8 @@ const SOURCE_BADGES = [
   [/claude/, 'ti-message-2', 'claude'],
   [/conversation|^chat$/, 'ti-message-2', 'chat'],
   // Surfaces.
-  [/notion/, 'ti-brand-notion', 'notion'],
+  [/notion/, 'app-notion', 'notion'],
+  [/^termynl$/, 'app-termynl', 'termynl'],
   [/obsidian/, 'ti-notes', 'obsidian'],
   [/extension|browser/, 'ti-browser', 'browser'],
   [/web-ui|dashboard/, 'ti-browser', 'dashboard'],
@@ -278,6 +281,7 @@ function sourceBadge(source) {
  */
 const PROVIDER_NAMES = {
   notion: 'Notion',
+  termynl: 'termynl',
   'calendar-google': 'Google Calendar',
   'calendar-outlook': 'Outlook Calendar',
   'calendar-icloud': 'iCloud Calendar',
@@ -286,6 +290,28 @@ const PROVIDER_NAMES = {
   obsidian: 'Obsidian',
   github: 'GitHub',
   'git-hook': 'Git',
+}
+
+/**
+ * The apps one can connect: the logo (its class in main.css, the file in public/img/apps) and where the name leads.
+ * Every app has its own logo: a new one gets it here, never a general icon (test/ui/app-logos.test.ts).
+ */
+const APPS = {
+  notion: ['app-notion', 'https://www.notion.com'],
+  termynl: ['app-termynl', 'https://termynl.com'],
+  'calendar-google': ['app-google-calendar', 'https://calendar.google.com'],
+  'calendar-outlook': ['app-outlook', 'https://outlook.live.com/calendar'],
+  'calendar-icloud': ['app-icloud', 'https://www.icloud.com/calendar'],
+  'email-gmail': ['app-gmail', 'https://mail.google.com'],
+  'email-icloud': ['app-icloud', 'https://www.icloud.com/mail'],
+}
+
+const appIcon = (provider) => (APPS[provider] || ['ti-plug'])[0]
+
+/** An app's name, which leads to the app, or to the one at `site`. It looks like the text around it. */
+function appLink(provider, name, site) {
+  const app = APPS[provider]
+  return app ? `<a class="app-link" href="${escAttr(/^https:\/\//.test(site) ? site : app[1])}" target="_blank" rel="noopener noreferrer">${escHtml(name)}</a>` : escHtml(name)
 }
 
 function providerName(source) {

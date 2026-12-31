@@ -97,6 +97,8 @@ import { drainPendingVectorDeletes } from "../../src/vectorize/batch";
 // recent notes that still need sorting, and one batch that saves the AI use at the end. The integration sync
 // pays the first and the last.
 const NIGHTLY_D1_STATEMENT_BUDGET = 64;
+/** termynl: the hourly run reads the record of each app there is to see whose turn it is, one KV read more. */
+const NEW_APP_RECORD_READS = 1;
 // What a night pays so that one that is ended goes on where it was (src/runtime/night.ts): its place read once, written
 // before each of its 11 parts, and deleted at the end.
 const NIGHT_PLACE_STATEMENTS = 13;
@@ -611,7 +613,7 @@ describe("nightly cron D1 subrequest cost", () => {
       await runCron(env, INTEGRATION_SYNC_CRON);
 
       expect(db.entries.filter(e => e.source === "calendar-google")).toHaveLength(SYNC_EVENT_BATCH);
-      expect(statements.length).toBeLessThanOrEqual(NIGHTLY_D1_STATEMENT_BUDGET + SECRET_MOVE_STATEMENTS + SYNC_PROGRESS_STATEMENTS);
+      expect(statements.length).toBeLessThanOrEqual(NIGHTLY_D1_STATEMENT_BUDGET + SECRET_MOVE_STATEMENTS + SYNC_PROGRESS_STATEMENTS + NEW_APP_RECORD_READS);
 
       // The next night: moved, and a new isolate, so the key comes from KV again.
       resetSettingsKeyCache();
@@ -619,7 +621,7 @@ describe("nightly cron D1 subrequest cost", () => {
       statements.length = 0;
       await runCron(env, INTEGRATION_SYNC_CRON);
       expect(db.entries.filter(e => e.source === "calendar-google")).toHaveLength(2 * SYNC_EVENT_BATCH);
-      expect(statements.length).toBeLessThanOrEqual(NIGHTLY_D1_STATEMENT_BUDGET + SYNC_PROGRESS_STATEMENTS);
+      expect(statements.length).toBeLessThanOrEqual(NIGHTLY_D1_STATEMENT_BUDGET + SYNC_PROGRESS_STATEMENTS + NEW_APP_RECORD_READS);
       // MOVED 1 -> 3: one for the secret, and one before each of the two writes of the record, so an old copy of it
       // that KV still shows is never written over a newer connection.
       expect(statements.filter(s => s.includes("app_secrets"))).toHaveLength(3);
@@ -643,7 +645,7 @@ describe("nightly cron D1 subrequest cost", () => {
 
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(db.entries.filter(e => e.source.startsWith("calendar-"))).toHaveLength(SYNC_EVENT_BATCH);
-      expect(statements.length).toBeLessThanOrEqual(NIGHTLY_D1_STATEMENT_BUDGET + SECRET_MOVE_STATEMENTS + SYNC_PROGRESS_STATEMENTS + SYNC_TURN_STATEMENTS);
+      expect(statements.length).toBeLessThanOrEqual(NIGHTLY_D1_STATEMENT_BUDGET + SECRET_MOVE_STATEMENTS + SYNC_PROGRESS_STATEMENTS + NEW_APP_RECORD_READS + SYNC_TURN_STATEMENTS);
     });
 
     it("rotates to the least recently attempted provider on the next run", async () => {

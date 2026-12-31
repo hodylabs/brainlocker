@@ -2,6 +2,14 @@
 
 What is new in Brain Locker, newest first. A version number has two parts: ours, then the Second Brain release it is built on, as in `0.2.0.4.2.4`. To install a new version, see [Updating](docs/help/updating.md).
 
+## 0.9.0
+
+- **Connect [termynl](https://termynl.com)**, in the cloud or the one you host yourself. Press **Connect**, sign in there and allow reading. Brain Locker keeps copies of every doc and project you can read in termynl, also those of other people, and looks for changes about once an hour. What you archive or delete there goes here too. Nothing is ever written back. **Disconnect** also ends the access at termynl. See [Connected apps](docs/help/connected-apps.md#termynl).
+- **Every app you can connect shows its own logo**, and its name leads to the app.
+- **The two buttons of a note on Home** no longer lie on top of each other on a wide screen.
+- **The first sync of a connected app goes on until it is done.** It stopped after 200 notes, and you had to press **Sync now** again.
+- **A few notes that cannot be read no longer hold up the rest** of a connected app.
+
 ## 0.8.5
 
 **What you remove stays removed**
