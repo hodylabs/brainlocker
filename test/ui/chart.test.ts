@@ -221,10 +221,12 @@ describe("chart legend and aria-label totals", () => {
     const opts = { rows: [{ d: "0", label: "Mon", s: [3, 4] }], series: [{ name: "One" }, { name: "Two" }], mode: "day" };
     ctx.renderActivityChart(chartEl, opts);
     legendEl.children[1].onclick();
-    ctx.renderActivityChart(chartEl, opts); // the test page keeps the old buttons: the last one is new
-    expect(legendEl.children.at(-1).classList.contains("is-solo")).toBe(true);
-    ctx.renderActivityChart(chartEl, { ...opts });
-    expect(legendEl.children.at(-1).classList.contains("is-solo")).toBe(false);
+    // A real page empties the list when innerHTML is set; this one does not.
+    const again = (o: typeof opts) => { legendEl.children.length = 0; ctx.renderActivityChart(chartEl, o); };
+    again(opts);
+    expect(legendEl.children[1].classList.contains("is-solo")).toBe(true);
+    again({ ...opts });
+    expect(legendEl.children[1].classList.contains("is-solo")).toBe(false);
   });
 
   // Regression: legend-item buttons are siblings of the svg, not descendants
