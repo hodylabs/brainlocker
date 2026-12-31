@@ -8,7 +8,7 @@
  */
 
 import { JUST_CHANGED, tokenOf } from "./app-secret";
-import type { IntegrationEnv, IntegrationProvider, ItemMapEntry, MirrorStore, SyncOutcome } from "./framework";
+import type { IntegrationEnv, IntegrationProvider, IntegrationRecord, ItemMapEntry, MirrorStore, SyncOutcome } from "./framework";
 import { countSkippedItems, ItemMapDeltas, itemsLeftAlone, loadIntegration, removedHere, updateIntegration } from "./framework";
 
 // ─── API client ───────────────────────────────────────────────────────────────
@@ -228,19 +228,31 @@ export function computeSyncPlan(
 
 // ─── Sync loop ────────────────────────────────────────────────────────────────
 
-async function runNotionSync(env: IntegrationEnv, store: MirrorStore): Promise<SyncOutcome> {
-  const record = await loadIntegration(env, notionProvider.id);
-  if (!record) return { ok: false, error: "Notion is not connected" };
+/** An app whose documents are listed with a change marker and read one by one. */
+export interface PageSource<T = string> {
+  id: string;
+  name: string;
+  /** What `list` and `text` get in place of the saved secret. */
+  open?(secret: string, record: IntegrationRecord): Promise<T>;
+  /** Every page there is. `complete` only when none can be missing: a page that is not on a complete list is removed here. */
+  list(token: T): Promise<{ pages: NotionPageMeta[]; complete: boolean }>;
+  text(token: T, id: string): Promise<string>;
+}
+
+export async function runPageSync<T = string>(env: IntegrationEnv, store: MirrorStore, source: PageSource<T>): Promise<SyncOutcome> {
+  const record = await loadIntegration(env, source.id);
+  if (!record) return { ok: false, error: `${source.name} is not connected` };
 
   let pages: NotionPageMeta[];
   let complete: boolean;
-  let token: string;
+  let token: T;
   try {
-    token = await tokenOf(env, notionProvider.id, record);
-    ({ pages, complete } = await notionListPages(token));
+    const secret = await tokenOf(env, source.id, record);
+    token = source.open ? await source.open(secret, record) : secret as T;
+    ({ pages, complete } = await source.list(token));
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);
-    await updateIntegration(env, notionProvider.id, (r) => {
+    await updateIntegration(env, source.id, (r) => {
       r.status = "error";
       r.lastSyncError = error;
       r.updatedAt = Date.now();
@@ -251,7 +263,10 @@ async function runNotionSync(env: IntegrationEnv, store: MirrorStore): Promise<S
   const plan = computeSyncPlan(pages, record.itemMap, complete);
   const left = await itemsLeftAlone(record.itemMap, store);
   const changed = plan.changed.filter((page) => !left.has(page.id));
-  const batch = changed.slice(0, SYNC_PAGE_BATCH);
+  // Those that failed last time go last. A few that always fail would otherwise be every batch, and nothing else would sync.
+  const before = new Set(Array.isArray(record.config?.failedItems) ? record.config.failedItems : []);
+  const batch = [...changed].sort((a, b) => Number(before.has(a.id)) - Number(before.has(b.id))).slice(0, SYNC_PAGE_BATCH);
+  const failedNow = new Set<string>();
 
   // `record` is only the read snapshot (credentials, plan input). Writes are
   // deltas, applied to a freshly read record at save time (#348); in-batch
@@ -262,7 +277,7 @@ async function runNotionSync(env: IntegrationEnv, store: MirrorStore): Promise<S
   for (const page of batch) {
     const item = { key: page.id, version: page.lastEdited };
     try {
-      const text = await notionFetchPageText(token, page.id);
+      const text = await source.text(token, page.id);
       const content = buildPageContent(page.title, page.url, text);
       const existing = delta.get(page.id);
       const result = existing ? await store.updateEntry(existing.entryId, content, item) : "not_found";
@@ -277,9 +292,10 @@ async function runNotionSync(env: IntegrationEnv, store: MirrorStore): Promise<S
         // Still live, just lost every compare-and-set: leave the item map untouched so the
         // next sync retries this same page rather than duplicating it (round 2 adversary).
         failed++;
+        failedNow.add(page.id);
       } else {
         // New page, or its mirror went without a person deleting it; (re-)create it.
-        const entryId = await store.createEntry(content, [notionProvider.id], notionProvider.id, item);
+        const entryId = await store.createEntry(content, [source.id], source.id, item);
         // "" is a page whose text holds a credential: recorded with no entry, so it waits for an edit.
         delta.put(page.id, { entryId, version: page.lastEdited });
         if (entryId) created++; else skipped++;
@@ -287,8 +303,9 @@ async function runNotionSync(env: IntegrationEnv, store: MirrorStore): Promise<S
     } catch (e) {
       // Per-page failure is non-fatal: the itemMap doesn't advance for this
       // page, so the next sync retries it.
-      console.error(`Notion sync failed for page ${page.id} (non-fatal):`, e);
+      console.error(`${source.name} sync failed for page ${page.id} (non-fatal):`, e);
       failed++;
+      failedNow.add(page.id);
     }
   }
 
@@ -301,13 +318,19 @@ async function runNotionSync(env: IntegrationEnv, store: MirrorStore): Promise<S
       delta.delete(pageId);
       deleted++;
     } catch (e) {
-      console.error(`Notion mirror delete failed for page ${pageId} (non-fatal):`, e);
+      console.error(`${source.name} mirror delete failed for page ${pageId} (non-fatal):`, e);
     }
   }
 
+  // Still waiting: failed now, or before and not tried again. Only for the order, so a cap loses nothing.
+  const tried = new Set(batch.map((p) => p.id));
+  const failedItems = plan.changed.filter((p) => failedNow.has(p.id) || (before.has(p.id) && !tried.has(p.id))).map((p) => p.id).slice(0, 500);
+
   const savedSensitive = store.takeSavedSensitive?.() ?? 0;
-  const saved = await updateIntegration(env, notionProvider.id, (r) => {
+  const saved = await updateIntegration(env, source.id, (r) => {
     delta.applyTo(r.itemMap);
+    const { failedItems: _, ...config } = r.config ?? {};
+    r.config = failedItems.length ? { ...config, failedItems } : config;
     r.lastSkipped = countSkippedItems(r.itemMap);
     if (savedSensitive) r.savedSensitive = (r.savedSensitive ?? 0) + savedSensitive;
     r.status = "connected";
@@ -337,5 +360,5 @@ export const notionProvider: IntegrationProvider = {
   name: "Notion",
   category: "knowledge",
   validateToken: notionValidateToken,
-  sync: runNotionSync,
+  sync: (env, store) => runPageSync(env, store, { id: "notion", name: "Notion", list: notionListPages, text: notionFetchPageText }),
 };

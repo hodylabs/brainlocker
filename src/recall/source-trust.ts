@@ -43,7 +43,7 @@ export function sourceWeight(cls: SourceClass, cfg: Readonly<Config>): number {
 export const SOURCE_LIFT_WORDS: readonly string[] = [
   "email", "e-mail", "mail", "inbox", "gmail", "outlook", "icloud",
   "calendar", "meeting", "invite", "event",
-  "notion", "obsidian",
+  "notion", "termynl", "obsidian",
   "commit", "git",
   "transcript", "session", "conversation", "chat", "codex", "cursor", "claude code",
 ];
@@ -57,8 +57,8 @@ export const TRANSACTIONAL_LIFT_WORDS: readonly string[] = [
   "deposit", "payment", "statement", "invoice", "receipt", "bill", "order", "booking", "flight", "prescription",
 ];
 
-/** Tags a mirror write sets on its own rows (src/integrations/{email,calendar,notion}.ts), enumerated by Task R4. */
-export const MIRROR_WRITTEN_TAGS: ReadonlySet<string> = new Set(["email", "calendar", "notion"]);
+/** Tags a mirror write sets on its own rows (src/integrations/{email,calendar,notion,termynl}.ts), enumerated by Task R4. */
+export const MIRROR_WRITTEN_TAGS: ReadonlySet<string> = new Set(["email", "calendar", "notion", "termynl"]);
 
 /** Intent words that ask for a rollup rather than one item — the collapse's extra lift condition (4.4). */
 export const ENUMERATE_RE = /\b(all|every|each|list|show|how many|history of)\b/i;

@@ -25,7 +25,8 @@ export interface Note { id: string; content: string; ageMs: number; editedMs?: n
 export function wordVector(text: string): number[] {
   const v = new Array<number>(DIM).fill(0);
   const body = text.replace(/^(?:title: [^|]*\| text: |task: [^|]*\| query: )/, "");
-  for (const word of new Set(tokenizeQuery(body.replace(/[.,:;?!()]+(?=\s|$)/g, " ")))) {
+  // Every day gets the place of one that shares it with no word here: 2026-12-28 had that of "quill", and its note won.
+  for (const word of new Set(tokenizeQuery(body.replace(/[.,:;?!()]+(?=\s|$)/g, " ")).map(w => w.replace(/^\d{4}-\d\d-\d\d$/, "2026-12-27")))) {
     let h = 2166136261;
     for (let i = 0; i < word.length; i++) h = Math.imul(h ^ word.charCodeAt(i), 16777619) >>> 0;
     v[h % DIM] += 1;

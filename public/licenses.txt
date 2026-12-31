@@ -21,6 +21,9 @@ and marks of HodyLabs LLC, and no right to use them is given. Please give a
 changed version a name and a logo of its own. You may always say that it is
 based on Brain Locker.
 
+The logos in public/img/apps belong to the makers of those apps. They only show
+which app is meant. The makers have nothing to do with Brain Locker.
+
 Brain Locker was developed from second-brain-cloudflare, called Second Brain, by
 Rahil Pirani (https://github.com/rahilp/second-brain-cloudflare). The parts that
 come from there, by him and the contributors to that project, are under the MIT

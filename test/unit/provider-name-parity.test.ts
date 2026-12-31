@@ -36,6 +36,7 @@ function registryProviders(): Record<string, string> {
   return {
     ...idNamePairs(read("src/integrations/index.ts")),
     ...idNamePairs(read("src/integrations/notion.ts")),
+    ...idNamePairs(read("src/integrations/termynl.ts")),
   };
 }
 
@@ -54,7 +55,7 @@ describe("providerName() covers every registered integration", () => {
   const names = providerNamesMap();
 
   it("the registry actually has providers to check (a broken reader would pass vacuously)", () => {
-    expect(Object.keys(registry).length).toBeGreaterThanOrEqual(6);
+    expect(Object.keys(registry).length).toBeGreaterThanOrEqual(7);
   });
 
   it("every registry id is in PROVIDER_NAMES, with the same name", () => {

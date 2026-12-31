@@ -14,7 +14,7 @@ Brain Locker is one memory for you and all your AI apps. It runs in your own Clo
 - [Lockers: who can see what](lockers.md): your own notes, and the ones you share
 - [People and approvals](teams-and-approvals.md): people, roles, and reviewing notes first
 - [Skills](skills.md): write down how a job is done, or let an AI app do it, for all your AI apps
-- [Connected apps](connected-apps.md): Notion, calendars and email
+- [Connected apps](connected-apps.md): Notion, termynl, calendars and email
 
 ## Look after it
 

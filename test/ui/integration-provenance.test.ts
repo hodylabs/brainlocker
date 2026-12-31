@@ -199,7 +199,7 @@ describe("integrations sheet: connection provenance", () => {
     const nonBlankLines = (html as string).split("\n").map((l: string) => l.trim()).filter(Boolean);
     expect(nonBlankLines).toEqual([
       '<div class="integration-row">',
-      '<div class="integration-head"><i class="ti ti-brand-notion"></i><span>Notion</span><span class="integration-state connected">Acme Notion</span></div>',
+      '<div class="integration-head"><i class="ti app-notion"></i><span><a class="app-link" href="https://www.notion.com" target="_blank" rel="noopener noreferrer">Notion</a></span><span class="integration-state connected">Acme Notion</span></div>',
       `<p class="digest-note" id="note-notion">5 items synced &middot; Last sync: ${ctx.formatDateUI(BASE.lastSyncedAt, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</p>`,
       '<div class="integration-actions">',
       '<button class="digest-btn" data-onclick="syncIntegration(\'notion\', this)"><i class="ti ti-refresh"></i> Sync now</button>',
@@ -234,7 +234,7 @@ describe("integrations sheet: connection provenance", () => {
     const nonBlankLines = (html as string).split("\n").map((l: string) => l.trim()).filter(Boolean);
     expect(nonBlankLines).toEqual([
       '<div class="integration-row">',
-      '<div class="integration-head"><i class="ti ti-brand-notion"></i><span>Notion</span><span class="integration-state connected">Acme Notion</span></div>',
+      '<div class="integration-head"><i class="ti app-notion"></i><span><a class="app-link" href="https://www.notion.com" target="_blank" rel="noopener noreferrer">Notion</a></span><span class="integration-state connected">Acme Notion</span></div>',
       `<p class="digest-note" id="note-notion">5 items synced &middot; Last sync: ${ctx.formatDateUI(BASE.lastSyncedAt, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</p>`,
       '<div class="integration-actions">',
       '<button class="digest-btn" data-onclick="syncIntegration(\'notion\', this)"><i class="ti ti-refresh"></i> Sync now</button>',

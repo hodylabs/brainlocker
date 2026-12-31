@@ -11,7 +11,7 @@ const PATH_VARIABLES: Record<string, string> = {
 /** Lines about a path or method that are not themselves an `if (path && method)` route check. Exact text: anything else is reported. */
 const UNDERSTOOD = [
   `const isCollection = url.pathname === "/projects";`, `const item = PROJECT_PATH.exec(url.pathname);`,
-  String.raw`const integrationRoute = url.pathname.match(/^\/integrations\/([a-z0-9-]+)\/(connect|sync|disconnect|layer|move)$/);`,
+  String.raw`const integrationRoute = url.pathname.match(/^\/integrations\/([a-z0-9-]+)\/(start|connect|sync|disconnect|layer|move)$/);`,
   String.raw`const decision = url.pathname.match(/^\/approvals\/([^/]+)\/(approve|reject|withdraw|dismiss)$/);`,
   `const removing = url.pathname.endsWith("/remove");`, `const key = decodeURIComponent(url.pathname.slice("/config/".length));`,
   `request.method === "OPTIONS"`,

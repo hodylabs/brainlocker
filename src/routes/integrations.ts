@@ -10,7 +10,7 @@ import {
 } from "../integrations";
 import type { IntegrationRecord } from "../integrations";
 import { dropAppSecret, isMovedSecret, readAppSecrets, retireAppSecrets, saveAppSecret, type AppSecretRef } from "../settings/secrets";
-import { isCurrent, JUST_CHANGED, secretRef } from "../integrations/app-secret";
+import { isCurrent, JUST_CHANGED, secretRef, SIGN_IN_ENDED } from "../integrations/app-secret";
 import { classifyD1DailyLimitError } from "../lib/daily-limit";
 import type { Env } from "../env";
 import { json } from "../lib/http";
@@ -149,10 +149,12 @@ export async function handleIntegrationsRoutes(
     const auth = await requireIdentity(request, env);
     if (auth instanceof Response) return auth;
     const integrations = [];
+    const ended = new Set<string>();
     const sealed: AppSecretRef[] = [];
     for (const provider of Object.values(INTEGRATION_PROVIDERS)) {
       const record = await loadIntegration(env, provider.id);
       if (record && !record.credentials?.token) sealed.push(secretRef(provider.id, record));
+      if (record?.lastSyncError === SIGN_IN_ENDED) ended.add(provider.id);
       // The route swaps the id for `mirrorTeam` below; integrationStatus itself never carries a team.
       integrations.push({ ...integrationStatus(provider, record), mirrorTeamId: narrowMirrorTeam(record?.config) });
     }
@@ -201,7 +203,7 @@ export async function handleIntegrationsRoutes(
       // people-shaped field this codebase publishes.
       integrations: integrations.map(({ connectedByUserId, mirrorTeamId, ...rest }) => ({
         ...rest,
-        ...(lost.has(rest.provider) && { connectAgain: true }),
+        ...((lost.has(rest.provider) || ended.has(rest.provider)) && { connectAgain: true }),
         mirrorTeam: !mirrorTeamId
           ? null
           : auth.companyWorkspaceIds.includes(mirrorTeamId)
@@ -227,7 +229,7 @@ export async function handleIntegrationsRoutes(
   // If per-member connections land later, this gate is what comes off, together
   // with the storage key. test/integration/integrations-tenancy.test.ts pins the
   // current contract either way.
-  const integrationRoute = url.pathname.match(/^\/integrations\/([a-z0-9-]+)\/(connect|sync|disconnect|layer|move)$/);
+  const integrationRoute = url.pathname.match(/^\/integrations\/([a-z0-9-]+)\/(start|connect|sync|disconnect|layer|move)$/);
   if (integrationRoute && request.method === "POST") {
     const auth = await requireAdmin(request, env);
     if (auth instanceof Response) return auth;
@@ -235,13 +237,26 @@ export async function handleIntegrationsRoutes(
     if (!provider) return json({ ok: false, error: `Unknown integration: ${integrationRoute[1]}` }, 404);
     const action = integrationRoute[2];
 
+    // start: where the browser goes to sign in. It comes back to the dashboard, which then calls connect.
+    if (action === "start") {
+      if (!provider.signIn) return json({ ok: false, error: `${provider.name} has no sign-in` }, 400);
+      try {
+        const { address } = await request.json<{ address?: unknown }>().catch(() => ({ address: undefined }));
+        // Connecting again without naming an address is at the same place.
+        const site = address ?? (await loadIntegration(env, provider.id))?.config?.site;
+        return json({ ok: true, ...(await provider.signIn.start(url.origin, site)) });
+      } catch (e) {
+        return json({ ok: false, error: e instanceof Error ? e.message : String(e), code: "connect_failed" }, 502);
+      }
+    }
+
     // connect — validate the pasted token against the provider's API
     // (server-side; the browser can't for CORS reasons) and store it only if
     // it works.
     if (action === "connect") {
       let body: { token?: string; workspace?: string; team?: unknown };
       try { body = await request.json(); } catch { return json({ ok: false, error: "Invalid JSON" }, 400); }
-      const token = body.token?.trim();
+      let token = body.token?.trim();
       if (!token) return json({ ok: false, error: "token is required" }, 400);
       // A reconnect that names no workspace keeps the stored layer (and so its team); one that names a
       // workspace takes it, and keeps the team only for "company".
@@ -254,21 +269,31 @@ export async function handleIntegrationsRoutes(
       if (refused instanceof Response) return refused;
 
       let workspaceName: string;
+      /** Ends, at the app, an access nobody will use: the new one of a connect that is refused, or the one it replaced. */
+      const end = (secret: unknown) => { if (provider.signIn && typeof secret === "string") ctx.waitUntil(provider.signIn.end(secret)); };
+      let issued: string | undefined;
       try {
+        if (provider.signIn) token = issued = await provider.signIn.finish(token, url.origin);
         workspaceName = await provider.validateToken(token);
       } catch (e) {
+        end(issued);
         return json({ ok: false, error: e instanceof Error ? e.message : String(e), code: "connect_failed" }, 400);
       }
 
       // The provider call is outside our control and takes time: the layer, the team or the item map may have
       // changed meanwhile, so everything saved below comes from a fresh read and the target is resolved again.
       // Preserve the item map across reconnects so already-mirrored items update in place instead of duplicating.
-      const existing = await loadIntegration(env, provider.id);
-      if (existing?.disconnecting) return json({ ok: false, error: `${provider.name} is being disconnected`, code: "disconnecting" }, 409);
+      const orEnd = (e: unknown): never => { end(issued); throw e; };
+      const existing = await loadIntegration(env, provider.id).catch(orEnd);
+      if (existing?.disconnecting) {
+        end(issued);
+        return json({ ok: false, error: `${provider.name} is being disconnected`, code: "disconnecting" }, 409);
+      }
       // A token for another account would make every synced item look deleted at the source, and the next sync would
       // trash them all. A calendar's name is its own title or host and changes with the same account, so those are not compared.
       const otherAccount = provider.category !== "calendar" && !!existing?.workspaceName && existing.workspaceName !== workspaceName;
       if (otherAccount && Object.keys(existing!.itemMap).length > 0) {
+        end(issued);
         // Both names come from outside, so they are capped; the dashboard prints the message as text.
         const cap = (s: string) => (s.length > 60 ? `${s.slice(0, 60)}...` : s);
         return json({
@@ -278,8 +303,9 @@ export async function handleIntegrationsRoutes(
         }, 409);
       }
       const mirrorWorkspace = layerFor(existing);
-      const target = await resolveTarget(env, auth, mirrorWorkspace, body.team, existing ? targetOf(existing.config) : null);
-      if (target instanceof Response) return target;
+      const target = await resolveTarget(env, auth, mirrorWorkspace, body.team, existing ? targetOf(existing.config) : null).catch(orEnd);
+      if (target instanceof Response) { end(issued); return target; }
+      const replaced = provider.signIn && existing ? (await readAppSecrets(env, [secretRef(provider.id, existing)]).catch(() => []))[0] : undefined;
 
       // The trail, not the blob. `connectedByUserId` below answers "who
       // connected the thing that is connected NOW" and is overwritten by the
@@ -307,6 +333,7 @@ export async function handleIntegrationsRoutes(
       try {
         secretId = await saveAppSecret(env, provider.id, token, auth.userId, events);
       } catch (e) {
+        end(issued);
         if (e instanceof TeamAdminError || classifyD1DailyLimitError(e)) throw e;
         return notLogged(e);
       }
@@ -322,7 +349,7 @@ export async function handleIntegrationsRoutes(
         // original one. It lives in `config` beside mirrorWorkspace — the
         // documented escape hatch, carried across reconnects by the spread, and
         // one place to look for connection policy.
-        config: withTeam({ ...(existing?.config ?? {}), mirrorWorkspace, connectedByUserId: auth.userId }, target.team),
+        config: withTeam({ ...(existing?.config ?? {}), mirrorWorkspace, connectedByUserId: auth.userId, site: provider.signIn?.siteOf?.(token) }, target.team),
         status: "connected",
         workspaceName,
         lastSyncedAt: existing?.lastSyncedAt ?? null,
@@ -335,6 +362,7 @@ export async function handleIntegrationsRoutes(
       try {
         await saveIntegration(env, record);
       } catch (e) {
+        end(issued);
         await dropAppSecret(env, provider.id, secretId).catch((err) => console.error(`An unused secret of ${provider.id} was not removed:`, err));
         throw e;
       }
@@ -343,10 +371,12 @@ export async function handleIntegrationsRoutes(
       if (typeof own === "object" && "replaced" in own) {
         const live = await loadIntegration(env, provider.id);
         if (live?.credentials.secretId === record.credentials.secretId) await deleteIntegration(env, provider.id);
+        end(issued);
         return changedMeanwhile();
       }
       await retireAppSecrets(env, provider.id, { old: existing?.credentials?.secretId, keep: record.credentials.secretId })
         .catch((e) => console.error(`Old secrets of ${provider.id} were not removed:`, e));
+      end(replaced);
       return json({ ok: true, provider: provider.id, workspaceName, mirrorWorkspace, ...(target.team ? { mirrorTeam: target.team } : {}) });
     }
 
@@ -728,6 +758,7 @@ export async function handleIntegrationsRoutes(
     // reason member_suspended/member_unsuspended already gives: an auditor
     // scanning for "when did this stop mirroring" should not have to read a
     // payload to find out.
+    const access = provider.signIn ? (await readAppSecrets(env, [secretRef(provider.id, record)]).catch(() => []))[0] : undefined;
     const secrets = { old: record.credentials?.secretId, upTo: began, moved: true };
     let logged = true as boolean;
     try {
@@ -741,6 +772,7 @@ export async function handleIntegrationsRoutes(
       console.error(`The secret of ${provider.id} was not removed:`, e);
       return json({ ok: false, error: `The saved secret could not be removed, so ${provider.name} is still connected. Try again in a minute.`, code: "still_connected" }, 503);
     }
+    if (provider.signIn && typeof access === "string") ctx.waitUntil(provider.signIn.end(access));
     // Another connection made meanwhile stays. KV has no compare-and-set: one saved between this look and the delete, or not shown here yet, still goes.
     const now = await loadIntegration(env, provider.id);
     if (now && isAnother(now, record)) return changedMeanwhile(logged ? {} : { logged: false });

@@ -202,6 +202,20 @@ describe("the night after a source was wrong", () => {
     expect(await tags("s1")).toEqual(["ledger"]);
   });
 
+  it("an undo changes nothing when the night takes the digest in the middle of it, and the next one frees the note", async () => {
+    await digest();
+    const rolled = (await note("s1")).content;
+    await w.run(`UPDATE entries SET tags = '["ledger"]', content = 'Written anew.' WHERE id = 's1'`);
+    await w.run(`INSERT INTO entry_versions (entry_id, workspace_id, seq, content, tags, state, actor_id, channel, reason, meta, valid_from, created_at) VALUES ('s1', ?, 2, ?, '["ledger","rolled-up"]', '{}', ?, 'rest', 'update', '{}', 1, 2)`, mine(), rolled, w.admin.id);
+    await wrong("s0");
+    between("INSERT INTO entry_versions", async () => { expect(await night()).toBe(1); });
+    expect((await w.rest(w.admin, "POST", "/undo", { id: "s1" })).status).toBe(409);
+    expect((await note("s1")).content).toBe("Written anew.");
+    expect((await w.rest(w.admin, "POST", "/undo", { id: "s1" })).body).toMatchObject({ ok: true });
+    expect(await note("s1")).toMatchObject({ content: text("s1") });
+    expect(await tags("s1")).not.toContain("rolled-up");
+  });
+
   it("waits when a request for a source comes in between its read and its write", async () => {
     const id = await digest(12, w.team);
     await wrong("s0", w.team);

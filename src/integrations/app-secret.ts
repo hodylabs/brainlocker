@@ -9,6 +9,8 @@ import { dropAppSecret, readAppSecrets, saveAppSecret, type AppSecretRef } from 
 import type { IntegrationEnv, IntegrationRecord } from "./framework";
 
 export const CONNECT_AGAIN = "The saved secret can no longer be read. Connect again; what is already synced stays.";
+/** The app itself no longer lets this connection in. The card then has its Connect button again. */
+export const SIGN_IN_ENDED = "The sign-in has ended. Connect again; what is already synced stays.";
 const NOT_NOW = "The saved secret cannot be read right now. The next sync tries again.";
 export const JUST_CHANGED = "This connection was changed a moment ago. Try again in a minute.";
 

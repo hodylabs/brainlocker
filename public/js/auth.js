@@ -515,6 +515,7 @@ async function showApp() {
   if (typeof handleDueLink === 'function') handleDueLink()
   if (typeof handleReviewLink === 'function') handleReviewLink()
   if (typeof handleSettingsLink === 'function') handleSettingsLink()
+  if (typeof handleConnectLink === 'function') void handleConnectLink()
   if (typeof resumeMoves === 'function') resumeMoves()
   if (typeof handleFamilyLink === 'function') void handleFamilyLink()
   if (typeof flushPendingDueLinkMessage === 'function') flushPendingDueLinkMessage()

@@ -553,7 +553,10 @@ export async function revertEntry(
   const revertGuard = (guardP: Params) => {
     const cols: Record<string, unknown> = { workspace_id: authorizedWorkspaceId };
     if (nextVectorIds !== undefined) cols.vector_ids = readVectorIds;
-    return buildCasGuard(guardP, cols);
+    // The night can take the digest away after the look above: then this misses like after any other change, and nothing goes back into it.
+    // validity: any: whether that digest is still in the note's own locker, existence only
+    // scope-checked: pinned to the locker the undo was authorized in
+    return buildCasGuard(guardP, cols) + (mark && !lost ? ` AND EXISTS (SELECT 1 FROM entries d WHERE d.id = ${guardP.add(mark.digestId)} AND d.workspace_id = ${guardP.add(authorizedWorkspaceId)})` : "");
   };
   const p = new Params();
   // The when_* columns are set only when this revert is actually restoring the date. Rebinding them
