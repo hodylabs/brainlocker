@@ -302,6 +302,9 @@ function activityEventLabel(event, detail) {
     warnings_set: 'activity.evWarningsSet',
     used_by_set: 'activity.evUsedBySet',
     license_entered: 'activity.evLicenseEntered',
+    license_renew_on: 'activity.evLicenseRenewOn',
+    license_renew_off: 'activity.evLicenseRenewOff',
+    license_renewed: 'activity.evLicenseRenewed',
     family_marked: 'activity.evFamilyMarked',
     family_answered: 'activity.evFamilyAnswered',
     family_own_locker_set: 'activity.evFamilyOwnLockerSet',
@@ -366,7 +369,7 @@ function activityRow(row) {
     `<div class="activity-row">` +
     `<div class="activity-line">${[
       // The account sync has no person behind it, and says so in its payload (src/routes/scim.ts).
-      escHtml(shownName(row.actor) || (['odd_activity', 'backup_failing'].includes(row.event) ? 'Brain Locker' : row.detail?.via === 'scim' ? t('activity.accountSync') : t('activity.unknownActor'))),
+      escHtml(shownName(row.actor) || (['odd_activity', 'backup_failing', 'license_renewed'].includes(row.event) ? 'Brain Locker' : row.detail?.via === 'scim' ? t('activity.accountSync') : t('activity.unknownActor'))),
       escHtml(activityEventLabel(row.event, row.detail)),
       escHtml(activityLocker(row)),
       escHtml(activitySetting(row)),

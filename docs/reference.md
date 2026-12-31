@@ -84,7 +84,7 @@ The button copies the code into a repository of your own. Cloudflare deploys eve
 On GitLab, or if you like a terminal better, do the same with commands. You need git and Node.js 22.19 or newer. Download a backup first, in **Settings > Backup > Download everything**. Then, in a folder with your copy (`git clone`), with the number of the [newest release](https://github.com/hodylabs/brainlocker/releases) in the first line:
 
 ```bash
-TAG=v0.8.2
+TAG=v0.8.3
 git fetch --no-tags https://github.com/hodylabs/brainlocker.git "+refs/tags/$TAG:refs/brainlocker/release" +refs/heads/main:refs/brainlocker/main &&
 RELEASE=$(git rev-parse --verify "refs/brainlocker/release^{commit}") &&
 git merge-base --is-ancestor "$RELEASE" refs/brainlocker/main &&
@@ -197,12 +197,14 @@ A company where 5 or more people can sign in needs a license. Everybody who can 
 - **A family** cannot turn on something for companies: `409`, code `family_not_company`. If nobody has chosen, turning it on writes down that a company uses this. Choosing a family while something for companies is on gets `409`, code `company_settings_on`, with the list in `on`.
 - **Never held up:** signing in, reading, writing, searching, AI apps, export, backup, updates, letting back in who was there before, legal holds, and everything that takes access away. If the state cannot be read, nothing waits.
 - **A license is for one deployment**, which has a random ID in its database. It stays the same with a new domain or version. A new database has a new one, and needs a new license: write to licensing@brainlocker.dev. No export and no backup has the ID or the license in it.
-- **It is checked here**, with public keys that come with the app (`src/license/keys.ts`). The app asks nobody about it and sends nothing.
+- **It is checked here**, with public keys that come with the app (`src/license/keys.ts`). The app asks nobody about it and sends nothing, unless **Renew by itself** is on.
+- **Renew by itself** is off until the owner or an admin turns it on. Then the nightly run sends the license text to `https://buy.brainlocker.dev/api/renew`, once a night from 14 days before the end of a yearly license until 30 days after, and enters the next one (`src/license/renew.ts`). The address is no setting.
 
 | Request | What it does | Who |
 | --- | --- | --- |
-| `GET /license` | `state` (`not_needed`, `licensed`, `reminder`, `frozen`), `usedBy` (`family`, `company`, `unsaid`), and for a company `people`, `freeBelow`, `daysLeft`, `clockWrong`, `license` and `deployment`, the ID. While `frozen` also `waits`: the routes that may refuse something new now | Owner and admins |
+| `GET /license` | `state` (`not_needed`, `licensed`, `reminder`, `frozen`), `usedBy` (`family`, `company`, `unsaid`), and for a company `people`, `freeBelow`, `daysLeft`, `clockWrong`, `license`, `deployment`, the ID, and `renew`: `null` while **Renew by itself** is off, else `result` (`on` before it asked, `none`, `renewed`, `failed`) and `at`, when it last asked. While `frozen` also `waits`: the routes that may refuse something new now | Owner and admins |
 | `PUT /license` `{ "license": "BL1...." }` | Enter one. With `"check": true` it answers what the license says and saves nothing. Refused with `license_unreadable`, `license_newer`, `license_ended` or `license_elsewhere` (it is for another deployment: `for` and `here` are the two IDs) | Owner and admins |
+| `PUT /license` `{ "renew": true }` | Turn **Renew by itself** on, or off with `false`. `"logged": false` in the answer: it is off, but the activity log could not be written | Owner and admins |
 
 ### The credential check
 

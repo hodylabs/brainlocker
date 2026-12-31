@@ -11,6 +11,8 @@ let license = null
 /** What the check said about the text in the field: { text, license }. */
 let licenseChecked = null
 let licenseBusy = false
+/** One at a time with licenseBusy: each answer holds the whole license, and an older one must not come last. */
+let licenseSwitching = false
 
 /** What this answer shows to this person. Who uses it is looked at first: only a company hears of a license. */
 function licenseShows(answer, owner) {
@@ -77,12 +79,45 @@ function renderLicensePage() {
   orgAt('license-detail').hidden = !detail
   orgAt('license-clock').hidden = !(here && license.clockWrong)
   orgAt('license-deployment').textContent = (here && license.deployment) || ''
+  orgAt('license-buy').href = `https://buy.brainlocker.dev/${here && license.deployment ? `?deployment=${encodeURIComponent(license.deployment)}` : ''}`
+  // Not beside one that is paid, so that nobody buys a second one. A trial is followed by one.
+  orgAt('license-buy').hidden = here && license.state === 'licensed' && own.kind !== 'trial'
+  renderLicenseRenew(own)
   const checked = licenseChecked && licenseChecked.license
   orgAt('license-checked').hidden = !checked
   orgAt('license-check-row').hidden = !!checked
   orgAt('license-checked-to').textContent = checked ? t('license.licensedTo', { company: checked.to }) : ''
   orgAt('license-checked-kind').textContent = checked ? licenseKind(checked) : ''
-  for (const id of ['license-check', 'license-use', 'license-cancel']) orgAt(id).disabled = licenseBusy
+  for (const id of ['license-check', 'license-use', 'license-cancel']) orgAt(id).disabled = licenseBusy || licenseSwitching
+}
+
+/** Only a yearly license for this deployment has a next one, also for a while after it ended. */
+function renderLicenseRenew(own) {
+  const renew = own && license.renew
+  const date = renew ? licenseDay(renew.at) : ''
+  const last = renew ? { none: t('license.renewNone', { date }), renewed: t('license.renewRenewed', { date }), failed: t('license.renewFailed', { date }) }[renew.result] : ''
+  orgAt('license-renew').hidden = !own || own.kind !== 'yearly' || own.elsewhere
+  orgAt('license-renew-on').checked = !!renew
+  orgAt('license-renew-on').disabled = licenseBusy || licenseSwitching
+  orgAt('license-renew-last').textContent = last || ''
+  orgAt('license-renew-last').hidden = !last
+}
+
+async function switchLicenseRenew(on) {
+  if (licenseBusy || licenseSwitching) return
+  const view = orgView
+  orgError('license-renew-error', '')
+  licenseSwitching = true
+  renderLicensePage()
+  const r = await orgSave('PUT', '/license', { renew: on })
+  if (!r) return
+  licenseSwitching = false
+  if (r.ok) license = r.data
+  renderLicense()
+  if (view !== orgView) return
+  if (!r.ok) orgError('license-renew-error', r.error)
+  else showToast(r.data.logged === false ? t('signInMethods.notLogged') : t('settingsPanel.saved'))
+  orgFocus('license-renew-on')
 }
 
 function licenseClosedToday() {
@@ -195,7 +230,7 @@ function licenseError(r) {
 /** Looks at the text first and saves nothing: the person sees whose license it is before it counts. */
 async function sendLicense(save) {
   const text = save ? licenseChecked && licenseChecked.text : (orgAt('license-text').value || '').trim()
-  if (licenseBusy || (save && !text)) return
+  if (licenseBusy || licenseSwitching || (save && !text)) return
   orgError('license-error', '')
   if (!text) {
     orgError('license-error', t('license.missing'))
@@ -232,6 +267,7 @@ function closeLicense() {
   licenseChecked = null
   orgAt('license-text').value = ''
   orgError('license-error', '')
+  orgError('license-renew-error', '')
   renderLicensePage()
 }
 
@@ -239,6 +275,7 @@ function forgetLicense() {
   license = null
   licenseDrawn = licenseKey() // Nothing of the last person is drawn once more: the pages are emptied by their own files.
   licenseBusy = false
+  licenseSwitching = false
   closeLicense()
   renderLicenseHome()
   renderLicenseNotes()
@@ -249,6 +286,7 @@ for (const [id, event, run] of [
   // Another text is another license, so what was checked does not count for it.
   ['license-text', 'input', () => { licenseChecked = null; orgError('license-error', ''); renderLicensePage() }],
   ['license-cancel', 'click', cancelLicense],
+  ['license-renew-on', 'change', (e) => switchLicenseRenew(e.target.checked)],
   ['license-copy', 'click', () => settingsCopy(orgAt('license-deployment').textContent, 'license-copy')],
   ['license-line-open', 'click', () => openSettings('general', 'license')],
   ['license-line-close', 'click', closeLicenseLine],

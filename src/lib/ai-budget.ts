@@ -101,7 +101,8 @@ export function aiPausedResponse(pause: AiPause, now: number = Date.now()): Resp
  */
 export function isAiAllowanceError(e: unknown): boolean {
   const { message, code, cause } = (e ?? {}) as { message?: unknown; code?: unknown; cause?: unknown };
-  return /\b(3036|4006)\b|daily free allocation/i.test(`${code ?? ""} ${message ?? e}`) || (!!cause && cause !== e && isAiAllowanceError(cause));
+  // Not inside an ID that the text quotes: one random ID in 4,096 has "-4006-" in it.
+  return /(?<![\w-])(3036|4006)(?![\w-])|daily free allocation/i.test(`${code ?? ""} ${message ?? e}`) || (!!cause && cause !== e && isAiAllowanceError(cause));
 }
 
 interface DayCounts { day: string; at: number; byJob: Map<string, number> }

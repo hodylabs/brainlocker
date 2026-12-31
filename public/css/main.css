@@ -6096,6 +6096,8 @@
       #settings-sheet .org-section .team-open-row:not(.settings-secret, .org-address) { flex-wrap: nowrap; }
       .org-address code { font-size: 12px; overflow-wrap: anywhere; }
       .org-address > span { flex: 1 0 70%; }
+      @media (min-width: 768px) { #license-deployment-label { flex-basis: auto; } }
+      #license-buy { display: inline-flex; align-items: center; text-decoration: none; }
       #settings-key-reset, #settings-key-reset > p, #account-sync-reveal { margin-bottom: 10px; }
       #access-open { margin-top: 10px; }
       #settings-sheet .org-section .team-open-row:not(.settings-secret, .org-address) > span:not(.team-select-wrap) { flex: 1; min-width: 0; }

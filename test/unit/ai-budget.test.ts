@@ -153,6 +153,7 @@ describe("isAiAllowanceError", () => {
     [new Error("3040: Capacity temporarily exceeded, please try again."), false],
     [new Error("429 Too Many Requests"), false],
     [new Error("request 13036 failed"), false],
+    [new Error('D1_ERROR: near "8f1c2a77-51de-4006-9b1e-0c5f6a7d8e90": syntax error'), false],
     [undefined, false],
   ])("%s -> %s", (e, expected) => expect(isAiAllowanceError(e)).toBe(expected));
 });

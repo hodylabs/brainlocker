@@ -1,7 +1,8 @@
 import { LIVE_LICENSE_KEYS } from "./keys";
 
 /**
- * The license of a company for one deployment, as a text to paste. It is checked here and nowhere else: this app never asks anybody about it.
+ * The license of a company for one deployment, as a text to paste. It is checked here and nowhere else. This app asks nobody
+ * about it, unless an admin turned on that it fetches the next one (./renew.ts).
  *
  *   BL1.<key>.<content>.<signature>
  *

@@ -44,7 +44,7 @@ async function boot(answer: object | Reply, o: { owner?: boolean; locale?: "it";
 }
 
 /** All of the page that license.js fills. */
-const SAID = ["license-state", "license-detail", "license-deployment", "license-line-text", "team-add-license", "a-note-for-companies", "people-waiting-text"];
+const SAID = ["license-state", "license-detail", "license-deployment", "license-renew-last", "license-line-text", "team-add-license", "a-note-for-companies", "people-waiting-text"];
 
 describe("who is shown what", () => {
   // Who uses it is looked at before the state: a wrong state for a family still shows nothing.
@@ -169,6 +169,76 @@ describe("the page", () => {
     saving = true;
     await d.ctx.sendLicense(true);
     expect(d.el("license-text").value).toBe("BL1.other");
+  });
+});
+
+describe("Renew by itself", () => {
+  const licensed = (more: object = {}, renew: object | null = null) => company({ state: "licensed", license: { ...yearly, ...more }, renew });
+  it.each([
+    ["yearly", licensed(), true], ["yearly that ended", licensed({ ended: true }), true], ["trial", licensed({ kind: "trial" }), false],
+    ["lifetime", licensed({ kind: "lifetime", until: null }), false], ["elsewhere", licensed({ elsewhere: true, for: OTHER }), false], ["none", company(), false],
+  ])("is offered, and off: %s, %s", async (_, answer, there) => {
+    const d = await boot(answer);
+    await d.open();
+    expect([!d.el("license-renew").hidden, d.el("license-renew-on").checked, d.text("license-renew-last")]).toEqual([there, false, null]);
+  });
+
+  const at = Date.UTC(2028, 1, 17, 1);
+  it.each([["on", null, null], ["none", "Asked on February 17, 2028: no newer license yet.", /^Richiesta il 17 febbraio 2028/], ["renewed", "Asked on February 17, 2028: the new license is entered.", /nuova licenza/],
+    ["failed", "Asked on February 17, 2028: that did not work this time. Your license stays as it is.", /questa volta non ha funzionato/]] as const)("says how asking last went: %s", async (result, en, it) => {
+    const d = await boot(licensed({}, { result, at }));
+    expect([d.el("license-renew-on").checked, d.text("license-renew-last")]).toEqual([true, en]);
+    if (it) expect((await boot(licensed({}, { result, at }), { locale: "it" })).text("license-renew-last")).toMatch(it);
+  });
+
+  it("is saved at once, both ways, and a line that is missing in the log is told", async () => {
+    const d = await boot(licensed(), { put: (r) => ({ body: r.body.renew ? licensed({}, { result: "on", at }) : { ...licensed(), logged: false } }) });
+    await d.open();
+    await d.ctx.switchLicenseRenew(true);
+    expect([d.el("license-renew-on").checked, d.el("license-renew-on").disabled, d.toasts.at(-1)!.message]).toEqual([true, false, d.ctx.t("settingsPanel.saved")]);
+    await d.ctx.switchLicenseRenew(false);
+    expect([d.el("license-renew-on").checked, d.toasts.at(-1)!.message]).toEqual([false, d.ctx.t("signInMethods.notLogged")]);
+    expect(d.sent.filter((r) => r.method === "PUT").map((r) => r.body)).toEqual([{ renew: true }, { renew: false }]);
+  });
+
+  it("and a license text are saved one at a time, so that no older answer comes last", async () => {
+    const d = await boot(licensed(), { put: () => ({ body: licensed({}, { result: "on", at }) }) });
+    await d.open();
+    d.el("license-text").value = "BL1.a.b.c";
+    const first = d.ctx.switchLicenseRenew(true);
+    expect(d.el("license-check").disabled).toBe(true);
+    await d.ctx.sendLicense(false);
+    await first;
+    const second = d.ctx.sendLicense(false);
+    expect(d.el("license-renew-on").disabled).toBe(true);
+    await d.ctx.switchLicenseRenew(false);
+    await second;
+    expect(d.sent.filter((r) => r.method === "PUT").map((r) => Object.keys(r.body))).toEqual([["renew"], ["license", "check"]]);
+    expect([d.el("license-check").disabled, d.el("license-renew-on").disabled]).toEqual([false, false]);
+  });
+
+  it("goes back when it was refused, and says why", async () => {
+    const d = await boot(licensed(), { put: () => ({ status: 503, body: { ok: false, error: "Not now." } }) });
+    await d.open();
+    d.el("license-renew-on").checked = true;
+    await d.ctx.switchLicenseRenew(true);
+    expect([d.el("license-renew-on").checked, d.text("license-renew-error")]).toEqual([false, "Not now."]);
+  });
+
+  it("says beside the switch what is sent and to whom, and the button to buy knows the deployment", async () => {
+    expect(HTML).toMatch(/id="license-renew-on"[^>]*aria-describedby="license-renew-about /);
+    expect(HTML).toMatch(/id="license-renew-about"[^>]*>[^<]*sends the license text you have now to HodyLabs \(buy\.brainlocker\.dev\)/);
+    const d = await boot(company());
+    expect(d.el("license-buy").href).toBe(`https://buy.brainlocker.dev/?deployment=${HERE}`);
+    d.ctx.forgetOrganization();
+    expect(d.el("license-buy").href).toBe("https://buy.brainlocker.dev/");
+  });
+
+  it.each([["none", company(), false], ["trial", licensed({ kind: "trial" }), false], ["yearly", licensed(), true], ["lifetime", licensed({ kind: "lifetime", until: null }), true],
+    ["yearly that ended", company({ state: "reminder", license: { ...yearly, ended: true }, daysLeft: 9 }), false]])("the button to buy is hidden beside a license that is paid: %s", async (_name, answer, hidden) => {
+    const d = await boot(answer);
+    await d.open();
+    expect(d.el("license-buy").hidden).toBe(hidden);
   });
 });
 

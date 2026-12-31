@@ -19,6 +19,9 @@ export const REMINDER_DAYS = 30;
  */
 export const LICENSE_ROW = "LICENSE";
 export const NEEDED_ROW = "LICENSE_NEEDED_FROM";
+/** There while "Renew by itself" is on: what came of asking last, and in updated_at when that was. "on": not asked yet. */
+export const RENEW_ROW = "LICENSE_RENEW";
+export type RenewResult = "on" | "none" | "renewed" | "failed";
 const DAY_MS = 86_400_000;
 
 export interface LicenseState {
@@ -37,11 +40,20 @@ export interface LicenseState {
   license: (License & { ended: boolean; elsewhere: boolean }) | null;
   /** This clock is behind what was written down before. It never freezes anything. */
   clockWrong: boolean;
+  /** Null while "Renew by itself" is off (./renew.ts). */
+  renew: { result: RenewResult; at: number } | null;
 }
 
 export const dayOf = (at: number): number => Math.floor(at / DAY_MS);
 /** The last day of a license counts to its end. */
 export const hasEnded = (license: License): boolean => license.until !== null && dayOf(Date.now()) > dayOf(Date.parse(license.until));
+
+/** What a text has to pass before it is saved, whoever brings it. `text` is what to save. */
+export async function checkLicense(pasted: string, here: string): Promise<{ problem: LicenseProblem } | { problem: "elsewhere" | "ended" | null; license: License; text: string }> {
+  const license = await readLicense(pasted);
+  if (typeof license === "string") return { problem: license };
+  return { problem: license.for !== here ? "elsewhere" : hasEnded(license) ? "ended" : null, license, text: pasted.replace(/\s+/g, "") };
+}
 
 /**
  * Whether each feature for companies is on, as SQL. One that is on says who uses this as well as an answer would. Single sign-on is asked apart, below:
@@ -93,15 +105,17 @@ export async function licenseState(env: Env): Promise<LicenseState> {
   const there = inCloudflare(env);
   const read = await env.DB.prepare(
     `SELECT ${PEOPLE_SQL} AS people, ${row("LOCKER_WORDS")} AS words, ${row(LICENSE_ROW)} AS text, ${row(DEPLOYMENT_ROW)} AS here, ${row(NEEDED_ROW)} AS needed,
+       (SELECT json_object('result', value, 'at', updated_at) FROM sign_in_state WHERE name = '${RENEW_ROW}') AS renew,
        ${COMPANY_ON_SQL} AS business, ${SSO_SAVED_SQL} AS sso`,
-  ).bind(JSON.stringify(there)).first<{ people: number; words: string | null; text: string | null; here: string | null; needed: string | null; business: number; sso: number }>();
+  ).bind(JSON.stringify(there)).first<{ people: number; words: string | null; text: string | null; here: string | null; needed: string | null; renew: string | null; business: number; sso: number }>();
   const { people, words, text, here, needed, business, sso } = read!;
+  const renew: LicenseState["renew"] = read!.renew ? JSON.parse(read!.renew) : null;
   const said = text === null ? null : await saidBy(text);
   const license = said && typeof said === "object" ? { ...said, ended: hasEnded(said), elsewhere: said.for !== here } : null;
   // What 0.3.0 left in KV counts while there is no row. "work" there cannot be told from the default, so that owner is asked as well.
   const family = words === null ? (await resolveConfig(env)).LOCKER_WORDS === "family" : words === "family";
   const usedBy: LicenseState["usedBy"] = family ? "family" : words !== null || business || there.length + sso === OIDC_NAMES.length ? "company" : "unsaid";
-  const answer = { usedBy, people, daysLeft: null, license, clockWrong: false };
+  const answer = { usedBy, people, daysLeft: null, license, clockWrong: false, renew };
   if (family) return { ...answer, state: "not_needed" };
   if (license && !license.ended && !license.elsewhere) return { ...answer, state: "licensed" };
   if (people < FREE_BELOW) return { ...answer, state: "not_needed" };

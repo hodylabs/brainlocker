@@ -3,7 +3,7 @@
  * error type: an answer's text can quote what we sent, and a failed fetch can name the address.
  */
 import { TeamAdminError } from "../lib/team-admin";
-import { requestLimits } from "../notify/request";
+import { readJson, requestLimits } from "../notify/request";
 import { parseWebhookUrl, signWebhook } from "../notify/webhooks";
 import { toBase64Url } from "../push/base64url";
 import type { ActivityEvent } from "./events";
@@ -22,8 +22,6 @@ export interface Failure { code: "refused" | "no_answer" | "failed" | "unreadabl
 
 /** Outside requests for one delivery: Azure wants a fresh token first. */
 export const fetchesFor = (kind: StreamKind): number => (kind === "sentinel" ? 2 : 1);
-
-const MAX_ANSWER_BYTES = 256 * 1024;
 
 /** Microsoft's own clouds: the endpoint's ending decides where the app signs in, so its secret goes nowhere else. */
 const AZURE: Record<string, { login: string; audience: string }> = {
@@ -88,23 +86,6 @@ const lines = (rows: unknown[]) => rows.map(r => JSON.stringify(r)).join("\n") +
 const failure = (code: Failure["code"], status: number | null, type: unknown = null): Failure =>
   ({ code, status, type: typeof type === "string" && /^[\w.]{1,60}$/.test(type) ? type : null });
 const byStatus = (status: number, type?: unknown) => failure(status === 401 || status === 403 ? "refused" : "failed", status, type);
-
-/** The answer as JSON, or null when it is something else, too long, or cut off. */
-async function readJson(res: Response): Promise<any> {
-  const reader = res.body?.getReader();
-  if (!reader) return null;
-  const decoder = new TextDecoder();
-  let body = "";
-  let bytes = 0;
-  try {
-    for (let part = await reader.read(); !part.done; part = await reader.read()) {
-      bytes += part.value.byteLength;
-      if (bytes > MAX_ANSWER_BYTES) { await reader.cancel(); return null; }
-      body += decoder.decode(part.value, { stream: true });
-    }
-    return JSON.parse(body + decoder.decode());
-  } catch { return null; }
-}
 
 /** Sends one batch. null: all of it arrived. Anything less is a failure, and the whole batch goes again: every event has its own ID.
  * `mayGo` is asked right before each request. After a no nothing is sent, and the caller knows why. */

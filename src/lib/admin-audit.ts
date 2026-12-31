@@ -178,6 +178,11 @@ export type AdminEventName =
   | "used_by_set"
   // The license of a company was entered (src/license/): { license, kind, until }, its ID, and "" for no end.
   | "license_entered"
+  // "Renew by itself" switched (src/license/renew.ts). No payload.
+  | "license_renew_on"
+  | "license_renew_off"
+  // The nightly run fetched the next license and it counts now. No actor, payload as for license_entered.
+  | "license_renewed"
   // Below: the owner reads these, nobody else (GET /team/activity), and no log stream gets them. The payload never names a note.
   // The owner marked a person: { as }, "parent", "child" or "none".
   | "family_marked"

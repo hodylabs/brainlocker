@@ -166,6 +166,15 @@ describe("the activity feed", () => {
     }
   });
 
+  it("says that Brain Locker itself renewed the license", async () => {
+    const { ctx, els } = setup(async () => ok([memberRow(1, { event: "license_renewed", actor: null, actorId: "", subject: null, detail: { license: "L-NEXT1234", kind: "yearly", until: "2029-01-29" } })]));
+    await ctx.maybeRevealActivity();
+    const html = els.get("activity-list").innerHTML as string;
+    expect(html).toContain("The license renewed by itself");
+    expect(html).toContain("Brain Locker");
+    expect(html).not.toContain(ctx.t("activity.unknownActor"));
+  });
+
   it("says what a warning about odd activity was about, in English and Italian, and names no removed account as who did it", async () => {
     const rows = [["reading", 1200], ["deleting", 30], ["export", 4], ["new_access", 1], ["failed_sign_ins", 200], ["new_admin", 1], ["later_kind", 9]]
       .map(([kind, count], i) => memberRow(i, { event: "odd_activity", actor: null, actorId: "", subject: "Bob <b>Stone", detail: { kind, count } }));
@@ -608,13 +617,13 @@ describe("the activity feed's event vocabulary", () => {
   });
 
   it("holds the admitted set at the size the endpoint's two arms produce", () => {
-    // A hundred and nineteen AdminEventName + four entry-arm names (team_deleted and team_delete_finished added with deleting a team;
+    // A hundred and twenty-two AdminEventName + four entry-arm names (team_deleted and team_delete_finished added with deleting a team;
     // setting_saved, setting_cleared, sign_in_sessions_ended and settings_key_reset with the settings page;
     // scim_token_created and scim_token_revoked with account sync; passkey_added and passkey_removed; app_disconnected;
-    // script_key_created and script_key_revoked; lockers_opened and lockers_closed; the token sign-in switch, its tools and the setup code, five; owner_change_refused; automatic_updates_on, automatic_updates_off and update_copy_saved; the seven skill_ names, and skill_from_backup; the ten of the SIEM, the access log and the sensitive data check; group_linked and group_unlinked; app_rule_set and the three networks_ names; the four of the backup to own storage; odd_activity and warnings_set; used_by_set and the six family_ names; locker_merged and locker_merge_undone; the six of leavers; member_made_admin and member_admin_ended; member_role_given and member_role_ended; owner_joined_locker, owner_left_locker and owner_got_notes; email_codes_on, email_codes_off, address_confirmed and app_connected_by_code; setting_changed and group_person_confirmed; all_apps_disconnected; logs_opened; license_entered; log_stream_key). Deliberately pinned: a name
+    // script_key_created and script_key_revoked; lockers_opened and lockers_closed; the token sign-in switch, its tools and the setup code, five; owner_change_refused; automatic_updates_on, automatic_updates_off and update_copy_saved; the seven skill_ names, and skill_from_backup; the ten of the SIEM, the access log and the sensitive data check; group_linked and group_unlinked; app_rule_set and the three networks_ names; the four of the backup to own storage; odd_activity and warnings_set; used_by_set and the six family_ names; locker_merged and locker_merge_undone; the six of leavers; member_made_admin and member_admin_ended; member_role_given and member_role_ended; owner_joined_locker, owner_left_locker and owner_got_notes; email_codes_on, email_codes_off, address_confirmed and app_connected_by_code; setting_changed and group_person_confirmed; all_apps_disconnected; logs_opened; license_entered and the three license_renew names; log_stream_key). Deliberately pinned: a name
     // arriving in src/ has to be a decision taken here, in the same commit
     // that gives it a sentence in both catalogs.
-    expect(admitted()).toHaveLength(124);
+    expect(admitted()).toHaveLength(127);
   });
 
   it("keeps the entry-arm names it lists anchored to EntryEventName", () => {

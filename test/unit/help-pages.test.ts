@@ -47,8 +47,8 @@ describe("help pages", () => {
     for (const [name, html] of pages) {
       expect(html, name).toContain("default-src 'none'; script-src 'self'");
       expect(html.match(/<script\b[^>]*>/gi), name).toEqual(['<script src="/help/help.js">']);
-      // Ours, on the page about the license: where to write.
-      expect(html.replaceAll("licensing@brainlocker.dev", ""), name).not.toMatch(/ style=| on[a-z]+=|\u2014|rahilp|hody\.|brainlocker\.dev/);
+      // Ours, on the page about the license: where to write and where to buy.
+      expect(html.replace(/(licensing@|buy\.)brainlocker\.dev/g, ""), name).not.toMatch(/ style=| on[a-z]+=|\u2014|rahilp|hody\.|brainlocker\.dev/);
     }
   });
 

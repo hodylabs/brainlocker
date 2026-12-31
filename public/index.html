@@ -906,6 +906,17 @@
                     <span id="license-deployment-label" data-i18n="license.deployment">Deployment ID</span>
                     <code id="license-deployment"></code>
                     <button class="digest-btn" id="license-copy" type="button" aria-describedby="license-deployment-label" data-i18n="team.copy">Copy</button>
+                    <a class="digest-btn" id="license-buy" href="https://buy.brainlocker.dev/" target="_blank" rel="noopener noreferrer" data-i18n="license.buy">Buy a license</a>
+                  </div>
+                  <div id="license-renew" hidden>
+                    <div class="team-open-row">
+                      <i class="ti ti-refresh" aria-hidden="true"></i>
+                      <span data-i18n="license.renew">Renew by itself</span>
+                      <label class="sb-switch"><input type="checkbox" class="sb-switch-input" id="license-renew-on" aria-label="Renew by itself" data-i18n="license.renew" data-i18n-attr="aria-label" aria-describedby="license-renew-about license-renew-last" /><span class="sb-switch-track"><span class="sb-switch-knob"></span></span></label>
+                    </div>
+                    <p class="digest-note" id="license-renew-about" data-i18n="license.renewAbout">Around the renewal, this sends the license text you have now to HodyLabs (buy.brainlocker.dev), at most once a night, and enters the next one. Off, nothing is sent.</p>
+                    <p class="digest-note" id="license-renew-last" role="status" hidden></p>
+                    <p class="inline-error" id="license-renew-error" role="alert" hidden></p>
                   </div>
                   <form class="org-form" id="license-form" novalidate>
                     <div class="org-field org-wide"><label for="license-text" data-i18n="license.text">License text</label><textarea class="filter-field" id="license-text" rows="3" maxlength="4000" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="BL1..." aria-describedby="license-error"></textarea></div>
@@ -916,7 +927,7 @@
                     </div>
                   </form>
                   <p class="inline-error" id="license-error" role="alert" hidden></p>
-                  <p class="digest-note org-end" id="license-write"><span data-i18n="license.write">To buy a license, or for another deployment, write to</span> <a href="mailto:licensing@brainlocker.dev">licensing@brainlocker.dev</a>. <a href="/help/license" target="_blank" rel="noopener" data-i18n="license.help">Help</a></p>
+                  <p class="digest-note org-end" id="license-write"><span data-i18n="license.write">With a question, or to move the license to another deployment, write to</span> <a href="mailto:licensing@brainlocker.dev">licensing@brainlocker.dev</a>. <a href="/help/license" target="_blank" rel="noopener" data-i18n="license.help">Help</a></p>
                 </div>
                 <!-- The owner's: the version, the update button and the switch (js/automatic-updates.js). -->
                 <div id="org-page-updates" hidden>
