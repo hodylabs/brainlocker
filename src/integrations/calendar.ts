@@ -608,7 +608,11 @@ async function runCalendarSync(env: IntegrationEnv, store: MirrorStore, provider
   // forever so genuinely-new upcoming events never get reached.
   const left = await itemsLeftAlone(record.itemMap, store);
   const creatable = plan.changed.filter((occ) => {
-    if (left.has(occ.key)) return false;
+    if (left.has(occ.key)) {
+      // Its dates are still followed: with an old end the item would be forgotten here, and come back while the event goes on.
+      meta[occ.key] = { start: occ.start, end: occ.end, isRecurring: occ.isRecurring };
+      return false;
+    }
     const horizon = occ.isRecurring && RECURRING_RETENTION_MS != null ? RECURRING_RETENTION_MS : RETENTION_MS;
     return now - occ.end <= horizon;
   });

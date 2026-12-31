@@ -246,9 +246,21 @@ const authorized = (pairs: string, x: string) =>
   `EXISTS (SELECT 1 FROM json_each(${pairs}) k WHERE json_extract(k.value, '$[0]') = ${x}.id AND json_extract(k.value, '$[1]') = ${x}.workspace_id)`;
 const ids = (pairs: string) => `(SELECT json_extract(k.value, '$[0]') FROM json_each(${pairs}) k)`;
 
-/** The digest a source's "[Digest: <id>]" marker names (compression/digest.ts rolledUpStatements), or NULL. */
+const DIGEST_MARK = `char(10, 10) || '[Digest: '`;
+/** The digest the pipeline wrote down for `x` when it put it in one (rolledUpStatements), or NULL when that version is gone. */
+export const recordedDigestSql = (x: string) =>
+  // scope-exempt: by-id: versions of a row the enclosing statement already pinned
+  `(SELECT json_extract(v.meta, '$.digestId') FROM entry_versions v WHERE v.entry_id = ${x}.id AND v.reason = 'rollup' AND json_extract(v.meta, '$.released') IS NULL ORDER BY v.seq DESC LIMIT 1)`;
+/**
+ * The digest the source `x` (tagged `rolled-up`) is in, or NULL: the one written down, because anybody who can write in the text
+ * can also write a marker. Without that version the last marker counts. digestMarkOf (retracted.ts) says the same.
+ * Kept shallow: it stands deep inside other statements, and D1 refuses one of more than 100 levels.
+ * shortcut: the 50th marker when a text holds more, so that no text makes this slow.
+ */
 export const digestOf = (x: string) =>
-  `CASE WHEN instr(${x}.content, '[Digest: ') > 0 THEN substr(${x}.content, instr(${x}.content, '[Digest: ') + 9, instr(substr(${x}.content, instr(${x}.content, '[Digest: ') + 9), ']') - 1) END`;
+  `COALESCE(${recordedDigestSql(x)}, (WITH RECURSIVE m(n, rest) AS (SELECT 0, ${x}.content
+     UNION ALL SELECT n + 1, substr(rest, instr(rest, ${DIGEST_MARK}) + 11) FROM m WHERE n < 50 AND instr(rest, ${DIGEST_MARK}))
+     SELECT substr(rest, 1, instr(rest, ']') - 1) FROM m WHERE n ORDER BY n DESC LIMIT 1))`;
 /** Memories built on the retracted rows: insights drawn from them, memories caused by them, their digests. */
 const dependentsOf = (pairs: string) =>
   // scope-exempt: by-id: dependents of the caller's authorized rows; each statement pins the workspace

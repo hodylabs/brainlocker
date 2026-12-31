@@ -63,7 +63,7 @@ describe("every life-end marker insert shares its delete's guard", () => {
       "src/lib/team-admin.ts:752",
       "src/memory/trash.ts:308",
       "src/memory/trash.ts:585",
-      "src/memory/trash.ts:924",
+      "src/memory/trash.ts:932",
       // The trash marker of a note a merge found twice, on the same condition as its move to the trash.
       "src/moves/drain.ts:139",
       // The notes a sync, a disconnect or a locker's time put in the trash, read back from it in the same batch.

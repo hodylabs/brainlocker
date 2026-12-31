@@ -330,3 +330,21 @@ describe("a memory deleted here that the other side still has", () => {
     expect(await texts()).toEqual(["Item 1", "Item 3", "Item 4"]);
   });
 });
+
+it("a deleted event that is made longer stays deleted", async () => {
+  await connect("calendar-google");
+  let end = Date.now() + 3_600_000;
+  const from = Date.now() - 3_600_000;
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//t//t//EN", "BEGIN:VEVENT", "UID:long", `DTSTAMP:${stamp(from)}`, `LAST-MODIFIED:${stamp(end)}`,
+    `DTSTART:${stamp(from)}`, `DTEND:${stamp(end)}`, "SUMMARY:Item 1 text 1", "END:VEVENT", "END:VCALENDAR"].join("\r\n"), { status: 200 })));
+  await runScheduledIntegrationSync(t.env);
+  const [{ id }] = await t.all<{ id: string }>(`SELECT id FROM entries`);
+  expect((await worker.fetch(new Request("http://localhost/forget", {
+    method: "POST", headers: { Authorization: `Bearer ${t.env.AUTH_TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ id }),
+  }), t.env, { waitUntil() {}, passThroughOnException() {} } as any)).status).toBe(200);
+  // The first change finds the deletion, the second is the one whose end was not followed.
+  for (const later of [2, 3]) { end = from + later * 86_400_000; await runScheduledIntegrationSync(t.env); }
+  const ends = Object.values((await loadIntegration(t.env, "calendar-google"))!.config!.calendarMeta as Record<string, { end: number }>).map(m => m.end);
+  expect(ends).toEqual([Math.floor(end / 1000) * 1000]);
+  expect(await texts()).toEqual([]);
+});

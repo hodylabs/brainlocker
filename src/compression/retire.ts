@@ -22,6 +22,13 @@ const retirableSql =
   `${hiddenRetractedSql("e.")} AND e.tags LIKE '%"synthesized"%' AND NOT ${unreadLockerSql("e.workspace_id")} AND ${notWaitingSql("e")} AND NOT ${keptRowSql("e")}
      AND NOT EXISTS (SELECT 1 FROM entries_trash et WHERE et.id = e.id)`;
 
+/** No source of the digest `e` waits for an approver: new text would end that request. Asked by the write, because a request can come after the read. */
+const sourcesReadySql =
+  // scope-exempt: a condition; the statement around it names the row and its locker
+  // validity: any: a request waits whatever the dates of its memory
+  `NOT EXISTS (SELECT 1 FROM share_requests sr JOIN entries s ON s.id = sr.entry_id
+     WHERE sr.status = 'pending' AND s.workspace_id = e.workspace_id AND s.tags LIKE '%"rolled-up"%' AND ${digestOf("s")} = e.id)`;
+
 /** Read through the index on `source`, so only what the pipeline wrote is read, never the notes of people. `slice`: one locker, or null for all. */
 export const retirableDigestsSql = (slice: boolean): string =>
   // scope-exempt: cron: the hidden digests of tonight's locker, ids only
@@ -69,11 +76,11 @@ async function retireIn(env: Env, workspaceId: string, digests: string[], limit:
     `EXISTS (SELECT 1 FROM entries_trash xt WHERE xt.id = ${id} AND xt.reason = 'retracted' AND xt.deleted_at = ${now})`;
   const hook = retractionHook(env, workspacePairs, () => inTrash("x.id"), change, cfg, now);
 
-  // The sources go free only with their digest, and what they are is asked by the write itself: nothing is taken from the read but their IDs.
+  // The sources go free only with their digest, and which they are is asked by the write itself: one can come back from the trash after the read.
   const freed = (sources ?? []).filter(s => plan.tier1.includes(s.digest)).map(s => s.id);
   const isFreed = (p: Params) =>
     // scope-checked: pinned to the digests' locker
-    `e.id IN (SELECT value FROM json_each(${p.add(JSON.stringify(freed))})) AND +e.workspace_id = ${p.add(workspaceId)} AND e.tags LIKE '%"rolled-up"%' AND ${inTrash(digestOf("e"))}`;
+    `e.workspace_id = ${p.add(workspaceId)} AND e.tags LIKE '%"rolled-up"%' AND ${inTrash(digestOf("e"))}`;
   const snapshot = buildDerivedSnapshot({
     reason: "rollup", change, now, shorter: true,
     meta: () => `json_object('digestId', ${digestOf("e")}, 'released', json('true'))`,
@@ -86,7 +93,7 @@ async function retireIn(env: Env, workspaceId: string, digests: string[], limit:
      WHERE ${isFreed(p)}`;
 
   const results = await env.DB.batch<{ id: string }>([
-    ...trashManyStatements(env, plan, { reason: "retracted", change, now, hook: hook.statements, workspacePairs, onlyIf: () => retirableSql }),
+    ...trashManyStatements(env, plan, { reason: "retracted", change, now, hook: hook.statements, workspacePairs, onlyIf: () => `${retirableSql} AND ${sourcesReadySql}` }),
     trashedEventsStatement(env, plan.tier1, "retracted", now, {}),
     env.DB.prepare(snapshot.sql).bind(...snapshot.bindings),
     env.DB.prepare(free).bind(...p.values()),

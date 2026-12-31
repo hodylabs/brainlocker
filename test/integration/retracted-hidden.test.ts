@@ -100,6 +100,19 @@ describe("a digest built on a forgotten or wrong memory", () => {
     expect(await recalled("Ledger work covers invoices", { hops: 2 })).not.toContain(id);
   });
 
+  it("takes no place in the answer, however many are hidden", async () => {
+    const query = vi.fn(async () => ({ matches: [] as any[] }));
+    await open(makeVectorizeMock({ query } as any));
+    const hidden = Array.from({ length: 12 }, (_, i) => `hid${i}`);
+    for (const id of hidden) t.seed(id, { content: `Summary ${id}`, source: "system", tags: '["ledger","synthesized","retracted-source"]' });
+    t.seed("good", { content: "The only right note", tags: '["ledger"]' });
+    query.mockImplementation(async () => ({ matches: [...hidden, "good"].map((id, i) => ({ id, score: 0.99 - i / 50, metadata: { parentId: id } })) }));
+    const identity = (await resolveIdentityFromToken("test-token", t.env))!;
+    const found = async (asOf?: number) => (await recallEntries({ query: "zebra crossing", topK: 5, hops: 0, synthesize: false }, t.env, ctx, DEFAULTS, { identity, asOf })).matches.map(m => m.id);
+    expect(await found()).toEqual(["good"]);
+    expect(await found(Date.now())).toContain("hid0");
+  });
+
   it("stays in the list, by its id, in the export, in the check queue and in the past", async () => {
     await open();
     const id = await digest();

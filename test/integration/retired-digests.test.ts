@@ -115,8 +115,100 @@ describe("the night after a source was wrong", () => {
     expect(await night()).toBe(1);
     expect(await inDigest()).toBe(0);
     expect((await w.rest(w.admin, "POST", "/restore", { id: "s0" })).body).toMatchObject({ ok: true });
-    expect(await note("s0")).toMatchObject({ content: text("s0"), tags: '["ledger"]' });
+    // Its text stays: the versions before it are kept as a length of this text.
+    expect(await note("s0")).toMatchObject({ content: `${text("s0")}\n\n[Digest: ${id}]`, tags: '["ledger"]' });
     expect((await trash()).map(t => t.id)).toEqual([id]);
+  });
+
+  it("keeps the versions of a restored source readable, and its last addition can be undone", async () => {
+    const id = await digest();
+    const marked = `${text("s0")}\n\n[Digest: ${id}]`;
+    expect((await w.rest(w.admin, "POST", "/append", { id: "s0", addition: "Paid." })).body).toMatchObject({ ok: true });
+    const added = (await note("s0")).content;
+    await forgetEntry("s0", w.env, change(), { reason: "forget", config: DEFAULTS, purge: false }, mine());
+    expect(await night()).toBe(1);
+    await w.rest(w.admin, "POST", "/restore", { id: "s0" });
+    expect((await note("s0")).content).toBe(added);
+    expect((await w.rest(w.admin, "POST", "/undo", { id: "s0" })).body).toMatchObject({ ok: true });
+    expect([marked, text("s0")]).toContain((await note("s0")).content);
+    expect(await tags("s0")).not.toContain("rolled-up");
+  });
+
+  it("frees a source that quotes the mark of another digest, and leaves the quote", async () => {
+    const quote = "Copied from a note.\n\n[Digest: some-other-id]";
+    await w.seed(w.admin, mine(), { id: "q", content: quote, tags: '["ledger"]', created_at: OLD, updated_at: OLD });
+    const id = await digest();
+    expect((await note("q")).content).toBe(`${quote}\n\n[Digest: ${id}]`);
+    await wrong("q");
+    expect(await tags(id)).toContain("retracted-source");
+    expect(await night()).toBe(1);
+    expect((await note("q")).content).toBe(quote);
+    expect(await tags("q")).not.toContain("rolled-up");
+    const rolled = (await w.row(`SELECT seq FROM entry_versions WHERE entry_id = 'q' AND reason = 'status'`)).seq;
+    expect((await w.rest(w.admin, "POST", "/undo", { id: "q", to_version: rolled })).body).toMatchObject({ ok: true });
+    expect((await note("q")).content).toBe(quote);
+  });
+
+  it("goes by the digest that was written down, not by a mark somebody added to the text", async () => {
+    const id = await digest();
+    const added = "\n\n[Digest: some-other-id]";
+    await w.run(`UPDATE entries SET content = content || ? WHERE id IN ('s0', 's1')`, added);
+    await wrong("s0");
+    expect(await tags(id)).toContain("retracted-source");
+    expect(await night()).toBe(1);
+    expect((await note("s1")).content).toBe(`${text("s1")}${added}`);
+    expect(await inDigest()).toBe(2);
+    expect(await tags("s1")).toEqual(["ledger"]);
+  });
+
+  it("frees a source whose text was written anew, and one whose version with the digest is gone", async () => {
+    const id = await digest();
+    await w.run(`UPDATE entries SET content = 'All new.' WHERE id = 's1'`);
+    await w.run(`DELETE FROM entry_versions WHERE entry_id IN ('s0', 's2')`);
+    await wrong("s0");
+    expect(await tags(id)).toContain("retracted-source");
+    expect(await night()).toBe(1);
+    expect([(await note("s1")).content, (await note("s2")).content]).toEqual(["All new.", text("s2")]);
+    expect(await inDigest()).toBe(0);
+  });
+
+  /** Runs `act` right before the batch with a statement that begins like `sql`: after everything read before it. */
+  const between = (sql: string, act: () => Promise<unknown>) => {
+    const { batch, prepare } = w.env.DB;
+    let next = false;
+    w.env.DB.prepare = ((q: string) => { next ||= q.trimStart().startsWith(sql); return prepare.call(w.env.DB, q); }) as typeof prepare;
+    w.env.DB.batch = (async (l: D1PreparedStatement[]) => {
+      if (next) { Object.assign(w.env.DB, { batch, prepare }); await act(); }
+      return batch.call(w.env.DB, l);
+    }) as typeof batch;
+  };
+
+  it("frees one that comes back from the trash between its read and its write", async () => {
+    await digest();
+    await wrong("s0");
+    await forgetEntry("s1", w.env, change(), { reason: "forget", config: DEFAULTS, purge: false }, mine());
+    between("INSERT INTO entries_trash", () => w.rest(w.admin, "POST", "/restore", { id: "s1" }));
+    expect(await night()).toBe(1);
+    expect(await note("s1")).toMatchObject({ content: text("s1"), tags: '["ledger"]' });
+    expect(await inDigest()).toBe(0);
+  });
+
+  it("restores one as an ordinary note when the night takes its digest in the middle of that", async () => {
+    await digest();
+    await wrong("s0");
+    await forgetEntry("s1", w.env, change(), { reason: "forget", config: DEFAULTS, purge: false }, mine());
+    between("INSERT INTO entries (id", async () => { expect(await night()).toBe(1); });
+    expect((await w.rest(w.admin, "POST", "/restore", { id: "s1" })).body).toMatchObject({ ok: true });
+    expect(await tags("s1")).toEqual(["ledger"]);
+  });
+
+  it("waits when a request for a source comes in between its read and its write", async () => {
+    const id = await digest(12, w.team);
+    await wrong("s0", w.team);
+    between("INSERT INTO entries_trash", () => w.run(`INSERT INTO share_requests (id, kind, entry_id, team_id, requester_id, content, base_hash, status, created_at) VALUES ('r', 'edit', 's1', ?, ?, 'x', 'h', 'pending', 1)`, w.team, w.admin.id));
+    expect(await night(w.team)).toBe(0);
+    expect([await inDigest(), (await note(id)).id]).toEqual([12, id]);
+    expect((await w.row(`SELECT status FROM share_requests WHERE id = 'r'`)).status).toBe("pending");
   });
 
   it("restores a source as it was while its digest is still there", async () => {

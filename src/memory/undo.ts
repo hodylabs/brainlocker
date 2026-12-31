@@ -20,7 +20,7 @@ import { findSecret, writableLabel } from "../secrets/guard";
 import { findNewSensitive, labelIsSensitive, recordSavedAnyway, refuseSensitive, SensitiveBlockedError, SensitiveWarningError } from "../secrets/sensitive";
 import { VERSION_ROW_BUDGET_BYTES, UNDO_MERGE_REEMBED_INLINE } from "../constants";
 import { getTrashedEntry, restoreEntry } from "./trash";
-import { lostDigestMark } from "./retracted";
+import { digestIsThere, digestMarkOf } from "./retracted";
 import { isManagedMirror, mirrorRestoreWarning } from "../integrations/mirror";
 import {
   buildCasGuard, canRevert, changesOf, loadHistory, ownSnapshotLandedSql, pruneStatement, snapshotStatement, Params,
@@ -388,7 +388,8 @@ export async function revertEntry(
     ? heldTagsFor(JSON.parse(target.tags), targetHoldMeta.reasons)
     : JSON.parse(target.tags);
   // Not back into a summary that is gone.
-  const lost = await lostDigestMark(env, row.workspace_id, targetContent, targetTags);
+  const mark = await digestMarkOf(env, row.id, targetContent, targetTags);
+  const lost = mark && !await digestIsThere(env, row.workspace_id, mark.digestId) ? mark.text : null;
   const restoredContent = lost ? targetContent.replaceAll(lost, "") : targetContent;
   const restoredTagsRaw = lost ? targetTags.filter(t => t !== "rolled-up") : targetTags;
   const restoredTags = isPerson ? withUserEditMarker(restoredTagsRaw) : restoredTagsRaw;
